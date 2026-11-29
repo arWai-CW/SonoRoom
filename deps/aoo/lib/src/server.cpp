@@ -1021,6 +1021,11 @@ client_endpoint::client_endpoint(server &s, int sock, const ip_address &addr)
         LOG_ERROR("client_endpoint: couldn't set socket to non-blocking (" << err << ")");
         close();
     }
+#if defined(SO_NOSIGPIPE) && !defined(MSG_NOSIGNAL)
+    if (setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &val, sizeof(val)) < 0){
+        LOG_WARNING("client_endpoint: couldn't disable SIGPIPE (" << socket_errno() << ")");
+    }
+#endif
 #endif
 
     // set TCP_NODELAY
@@ -1122,7 +1127,12 @@ void client_endpoint::send_message(const char *msg, int32_t size){
 
             int32_t nbytes = 0;
             while (nbytes < total){
-                auto res = ::send(socket, (char *)buf + nbytes, total - nbytes, 0);
+#ifdef MSG_NOSIGNAL
+                constexpr int flags = MSG_NOSIGNAL;
+#else
+                constexpr int flags = 0;
+#endif
+                auto res = ::send(socket, (char *)buf + nbytes, total - nbytes, flags);
                 if (res >= 0){
                     nbytes += res;
                 #if 0

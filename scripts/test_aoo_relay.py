@@ -168,6 +168,11 @@ def main():
         third.expect_no_packet()
         print("Forwarding stops when a sender no longer shares a room")
 
+    with ExitStack() as stack:
+        reconnected = Client(stack, server, "Left" + suffix)
+        reconnected.register()
+        print("Server accepts a new login and relay registration after all clients disconnect")
+
 
 if __name__ == "__main__":
     main()
