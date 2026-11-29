@@ -138,6 +138,7 @@ publicGroupsListModel(this)
     configEditor(mServerHostEditor.get());
 
     mServerUsernameEditor = std::make_unique<TextEditor>("srvaddredit");
+    mServerUsernameEditor->setInputRestrictions(AooServerConnectionInfo::maxNicknameLength);
     mServerUsernameEditor->setTitle(TRANS("Your Displayed Name:"));
     mServerUsernameEditor->setFont(Font(16 * SonoLookAndFeel::getFontScale()));
     mServerUsernameEditor->setText(processor.getCurrentUsername(), false);
@@ -168,6 +169,7 @@ publicGroupsListModel(this)
 
 
     mServerGroupEditor = std::make_unique<TextEditor>("groupedit");
+    mServerGroupEditor->setInputRestrictions(AooServerConnectionInfo::maxRoomNameLength);
     mServerGroupEditor->setTitle(TRANS("Group Name:"));
     mServerGroupEditor->setFont(Font(16 * SonoLookAndFeel::getFontScale()));
     mServerGroupEditor->setText(!currConnectionInfo.groupIsPublic ? currConnectionInfo.groupName : "", false);
@@ -299,6 +301,7 @@ publicGroupsListModel(this)
     mPublicServerStatusInfoLabel->setJustificationType(Justification::centredLeft);
 
     mPublicServerUsernameEditor = std::make_unique<TextEditor>("pubsrvuseredit");
+    mPublicServerUsernameEditor->setInputRestrictions(AooServerConnectionInfo::maxNicknameLength);
     mPublicServerUsernameEditor->setTitle(TRANS("Nickname"));
     mPublicServerUsernameEditor->setFont(Font(16 * SonoLookAndFeel::getFontScale()));
     mPublicServerUsernameEditor->setText(processor.getCurrentUsername(), false);
@@ -323,9 +326,9 @@ publicGroupsListModel(this)
     mPublicServerAddGroupButton->setWantsKeyboardFocus(true);
 
     mPublicServerGroupEditor = std::make_unique<TextEditor>("pubgroupedit");
+    mPublicServerGroupEditor->setInputRestrictions(AooServerConnectionInfo::maxRoomNameLength);
     mPublicServerGroupEditor->setTitle(TRANS("Room Name"));
     mPublicServerGroupEditor->setFont(Font(16 * SonoLookAndFeel::getFontScale()));
-    mPublicServerGroupEditor->setText(currConnectionInfo.groupIsPublic ? currConnectionInfo.groupName : "", false);
     configEditor(mPublicServerGroupEditor.get());
     mPublicServerGroupEditor->setTextToShowWhenEmpty(TRANS("Room name"), Colour(0x99ffffff));
 
@@ -450,7 +453,22 @@ void ConnectView::escapePressed()
 
 void ConnectView::timerCallback(int timerid)
 {
+    stopTimer(timerid);
+    if (!quickMatchPending) return;
+    finishQuickMatch();
+}
 
+void ConnectView::finishQuickMatch()
+{
+    stopTimer(1);
+    quickMatchPending = false;
+
+    AooServerConnectionInfo info;
+    if (!readLobbyConnectionInfo(info) || !hasLobbySession(info)) return;
+    updatePublicGroups();
+    if (!publicGroupsListModel.quickMatch()) {
+        mPublicServerStatusInfoLabel->setText(TRANS("No public rooms with space. You can create a room below."), dontSendNotification);
+    }
 }
 
 void ConnectView::configServerLabel(Label *label)
@@ -745,8 +763,9 @@ void ConnectView::resized()  {
 
 void ConnectView::groupJoinFailed()
 {
-    mServerGroupPasswordEditor->setColour(TextEditor::backgroundColourId, Colour(0xff880000));
-    mServerGroupPasswordEditor->repaint();
+    auto* password = lobbyRoomRequest ? mLobbyRoomPasswordEditor.get() : mServerGroupPasswordEditor.get();
+    password->setColour(TextEditor::backgroundColourId, Colour(0xff880000));
+    password->repaint();
 }
 
 
@@ -787,7 +806,7 @@ void ConnectView::visibilityChanged ()
 {
     if (isVisible()) {
         if (mConnectTab->getCurrentContentComponent() == mPublicServerConnectContainer.get()) {
-            connectTabChanged(mConnectTab->getCurrentTabIndex());
+            refreshLobby(true);
         }
     } else {
         // force password show to off here
@@ -795,6 +814,7 @@ void ConnectView::visibilityChanged ()
         mServerGroupPasswordEditor->setPasswordCharacter(0x2022);
         if (!privateFormHasInvite
             && mConnectTab->getCurrentContentComponent() == mServerConnectViewport.get()
+            && !processor.isConnectedToServer()
             && processor.getCurrentJoinedGroup().isEmpty()) {
             currConnectionInfo.userName = mServerUsernameEditor->getText().trim();
             currConnectionInfo.groupName = mServerGroupEditor->getText().trim();
@@ -812,10 +832,7 @@ void ConnectView::connectTabChanged (int newCurrentTabIndex)
 
     // public groups
     if (adjindex == 2 && mPublicGroupsListBox) {
-        if (processor.isConnectedToServer() && !processor.getWatchPublicGroups()) {
-            processor.setWatchPublicGroups(true);
-        }
-        updatePublicGroups();
+        refreshLobby();
     }
     else if (adjindex == 1) {
         // private groups
@@ -837,6 +854,10 @@ bool ConnectView::readLobbyConnectionInfo(AooServerConnectionInfo& info)
         mPublicServerStatusInfoLabel->setText(TRANS("Enter a nickname first."), dontSendNotification);
         return false;
     }
+    if (info.userName.length() > AooServerConnectionInfo::maxNicknameLength && !hasLobbySession(info)) {
+        mPublicServerStatusInfoLabel->setText(TRANS("Use a nickname of at most 64 characters."), dontSendNotification);
+        return false;
+    }
     if (info.serverHost.isEmpty() || !port.containsOnly("0123456789")
         || info.serverPort < 1 || info.serverPort > 65535) {
         mPublicServerStatusInfoLabel->setText(TRANS("Enter a server name or host:port."), dontSendNotification);
@@ -852,7 +873,7 @@ bool ConnectView::hasLobbySession(const AooServerConnectionInfo& info) const
         && info.userName == processor.getCurrentUsername();
 }
 
-void ConnectView::publicGroupLogin()
+void ConnectView::publicGroupLogin(bool quickMatch)
 {
     AooServerConnectionInfo info;
     if (!readLobbyConnectionInfo(info)) return;
@@ -861,31 +882,45 @@ void ConnectView::publicGroupLogin()
         if (!processor.getWatchPublicGroups()) {
             processor.setWatchPublicGroups(true);
         }
-        mPublicServerStatusInfoLabel->setText(TRANS("Signed in. Select a room or use Quick Match."), dontSendNotification);
+        quickMatchPending = quickMatch;
+        if (quickMatch) {
+            mPublicServerStatusInfoLabel->setText(TRANS("Looking for a public room..."), dontSendNotification);
+            if (processor.hasPublicGroupSnapshot())
+                finishQuickMatch();
+            else
+                startTimer(1, 3000);
+        } else {
+            refreshLobby();
+        }
     } else {
         mPublicServerStatusInfoLabel->setText(TRANS("Signing in..."), dontSendNotification);
         connectWithInfo(info, true);
+        quickMatchPending = quickMatch;
     }
     updatePublicGroups();
 }
 
 void ConnectView::joinLobbyRoom(AooServerConnectionInfo info)
 {
+    if (info.groupName.length() > AooServerConnectionInfo::maxRoomNameLength) {
+        mPublicServerStatusInfoLabel->setText(TRANS("Use a room name of at most 128 characters."), dontSendNotification);
+        return;
+    }
     if (!hasLobbySession(info)) {
         connectWithInfo(info);
+        lobbyRoomRequest = true;
         return;
     }
 
     const auto previousRoom = processor.getCurrentJoinedGroup();
     if (previousRoom == info.groupName) return;
 
-    info.timestamp = Time::getCurrentTime().toMilliseconds();
+    quickMatchPending = false;
+    lobbyRoomRequest = true;
     currConnectionInfo = info;
-    processor.addRecentServerConnectionInfo(info);
     if (previousRoom.isNotEmpty()) {
         processor.leaveServerGroup(previousRoom);
     }
-    processor.setWatchPublicGroups(false);
     updatePublicGroups();
     processor.joinServerGroup(info.groupName, info.groupPassword, info.groupIsPublic);
 }
@@ -902,8 +937,8 @@ bool ConnectView::copyInfoToClipboard(bool singleURL, String * retmessage)
 {
     String message = TRANS("Share this link with others to connect with SonoBus:") + " \n";
 
-    const bool connected = processor.isConnectedToServer();
-    String hostport = connected ? connectionHostText(currConnectionInfo) : mServerHostEditor->getText();
+    const bool joined = processor.isConnectedToServer() && processor.getCurrentJoinedGroup().isNotEmpty();
+    String hostport = joined ? connectionHostText(currConnectionInfo) : mServerHostEditor->getText();
     if (hostport.isEmpty()) {
         hostport = DEFAULT_SERVER_HOST;
     }
@@ -911,14 +946,11 @@ bool ConnectView::copyInfoToClipboard(bool singleURL, String * retmessage)
     String groupName;
     String groupPassword;
 
-    if (!connected) {
-        if (mConnectTab->getCurrentContentComponent() == mServerConnectViewport.get()) {
-            groupName = mServerGroupEditor->getText().trim();
-            groupPassword = mServerGroupPasswordEditor->getText();
-        }
-    } else {
+    if (joined) {
         groupName = currConnectionInfo.groupName;
         groupPassword = currConnectionInfo.groupPassword;
+    } else if (!getServerGroupAndPasswordText(groupName, groupPassword)) {
+        return false;
     }
 
     String urlstr1;
@@ -938,7 +970,7 @@ bool ConnectView::copyInfoToClipboard(bool singleURL, String * retmessage)
             url2 = url2.withParameter("p", groupPassword);
         }
 
-        if (connected ? currConnectionInfo.groupIsPublic : privateFormUsesPublicInvite) {
+        if (joined ? currConnectionInfo.groupIsPublic : privateFormUsesPublicInvite) {
             url = url.withParameter("public", "1");
             url2 = url2.withParameter("public", "1");
         }
@@ -1095,13 +1127,7 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
         publicGroupLogin();
     }
     else if (buttonThatWasClicked == mQuickMatchButton.get()) {
-        AooServerConnectionInfo info;
-        if (!readLobbyConnectionInfo(info)) return;
-        if (!hasLobbySession(info) || !processor.getWatchPublicGroups()) {
-            mPublicServerStatusInfoLabel->setText(TRANS("Sign in to refresh the room list first."), dontSendNotification);
-        } else if (!publicGroupsListModel.quickMatch()) {
-            mPublicServerStatusInfoLabel->setText(TRANS("No public rooms with space. You can create a room below."), dontSendNotification);
-        }
+        publicGroupLogin(true);
     }
     else if (buttonThatWasClicked == mPublicServerAddGroupButton.get()) {
         AooServerConnectionInfo info;
@@ -1112,6 +1138,7 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
             return;
         }
         info.groupPassword = mLobbyRoomPasswordEditor->getText();
+        mLobbyRoomPasswordEditor->setColour(TextEditor::backgroundColourId, Colour(0xff050505));
         info.groupIsPublic = info.groupPassword.isEmpty();
         joinLobbyRoom(info);
     }
@@ -1163,10 +1190,6 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
     }
     else if (buttonThatWasClicked == mConnectCloseButton.get()) {
         setVisible(false);
-
-        processor.setWatchPublicGroups(false);
-
-        updateState();
     }
     else if (buttonThatWasClicked == mConnectMenuButton.get()) {
 
@@ -1230,6 +1253,18 @@ void ConnectView::showAdvancedMenu()
 
 void ConnectView::connectWithInfo(const AooServerConnectionInfo & info, bool allowEmptyGroup)
 {
+    if (&info != &currConnectionInfo) {
+        quickMatchPending = false;
+        lobbyRoomRequest = false;
+    }
+    if (info.userName.length() > AooServerConnectionInfo::maxNicknameLength) {
+        updateServerStatusLabel(TRANS("Use a nickname of at most 64 characters."), false);
+        return;
+    }
+    if (info.groupName.length() > AooServerConnectionInfo::maxRoomNameLength) {
+        updateServerStatusLabel(TRANS("Use a room name of at most 128 characters."), false);
+        return;
+    }
     currConnectionInfo = info;
 
     if (currConnectionInfo.groupName.isEmpty() && !allowEmptyGroup) {
@@ -1333,6 +1368,48 @@ void ConnectView::updatePublicGroups()
     mPublicGroupsListBox->updateContent();
     mPublicGroupsListBox->repaint();
     mPublicGroupsListBox->deselectAllRows();
+}
+
+void ConnectView::refreshLobby(bool resubscribe)
+{
+    if (processor.isConnectedToServer()) {
+        if (resubscribe || !processor.getWatchPublicGroups())
+            processor.setWatchPublicGroups(true);
+        const auto group = processor.getCurrentJoinedGroup();
+        mPublicServerStatusInfoLabel->setText(
+            group.isEmpty() ? TRANS("Signed in. Select a room or use Quick Match.")
+                            : TRANS("Joined Group: ") + group, dontSendNotification);
+    } else {
+        mPublicServerStatusInfoLabel->setText(TRANS("Sign in with a nickname to see public rooms."), dontSendNotification);
+    }
+    updatePublicGroups();
+}
+
+void ConnectView::lobbyConnected()
+{
+    if (quickMatchPending)
+        startTimer(1, 3000);
+    updatePublicGroups();
+}
+
+void ConnectView::publicGroupWatchReply()
+{
+    if (quickMatchPending && processor.hasPublicGroupSnapshot())
+        finishQuickMatch();
+}
+
+void ConnectView::lobbyDisconnected()
+{
+    stopTimer(1);
+    updatePublicGroups();
+}
+
+void ConnectView::lobbyRoomJoined()
+{
+    if (!lobbyRoomRequest) return;
+    mPublicServerGroupEditor->clear();
+    mLobbyRoomPasswordEditor->clear();
+    mLobbyRoomPasswordEditor->setColour(TextEditor::backgroundColourId, Colour(0xff050505));
 }
 
 void ConnectView::resetPrivateGroupLabels()
@@ -1471,9 +1548,6 @@ void ConnectView::updateServerFieldsFromConnectionInfo()
     }
     mPublicServerHostEditor->setText(connectionHostText(currConnectionInfo), false);
     mPublicServerUsernameEditor->setText(currConnectionInfo.userName, false);
-    if (currConnectionInfo.groupIsPublic) {
-        mPublicServerGroupEditor->setText(currConnectionInfo.groupName, false);
-    }
 }
 
 void ConnectView::showPastedConnection(const AooServerConnectionInfo& info)

@@ -646,6 +646,29 @@ void CoreGraphicsContext::drawGlyph (int glyphNumber, const AffineTransform& tra
 {
     if (state->fontRef != nullptr && state->fillType.isColour())
     {
+        const auto typeface = state->font.getTypefacePtr();
+        if (auto* osxTypeface = dynamic_cast<OSXTypeface*> (typeface.get()))
+        {
+            auto glyphFont = osxTypeface->getFontForGlyph (glyphNumber);
+            if (glyphFont != nullptr && ((glyphNumber >> 16) != 0
+                                         || (CTFontGetSymbolicTraits (glyphFont) & kCTFontTraitColorGlyphs) != 0))
+            {
+                const ScopedCGContextState scopedState (context.get());
+                flip();
+                applyTransform (transform);
+                CGContextScaleCTM (context.get(), state->font.getHorizontalScale(), -1.0);
+                CGContextSetTextMatrix (context.get(), CGAffineTransformIdentity);
+
+                const auto scale = state->font.getHeight() * osxTypeface->fontHeightToPointsFactor / referenceFontSize;
+                const auto sizedFont = CoreTextTypeLayout::getFontWithPointSize (glyphFont, (float) CTFontGetSize (glyphFont) * scale);
+                const CGGlyph glyph = (CGGlyph) glyphNumber;
+                const CGPoint position = CGPointZero;
+                if (sizedFont != nullptr)
+                    CTFontDrawGlyphs (sizedFont.get(), &glyph, &position, 1, context.get());
+                return;
+            }
+        }
+
         auto cgTransformIsOnlyTranslation = [] (CGAffineTransform t)
         {
             return t.a == 1.0f && t.d == 1.0f && t.b == 0.0f && t.c == 0.0f;

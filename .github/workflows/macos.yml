@@ -36,6 +36,7 @@ jobs:
           trap 'rm -rf "$stage"' EXIT
           ditto "$app" "$stage/SonoRoom.app"
           ln -s /Applications "$stage/Applications"
+          cp "release/How to open SonoRoom.txt" "$stage/"
           hdiutil create -srcfolder "$stage" -volname SonoRoom -format UDZO dist/SonoRoom-mac.dmg
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -64,6 +65,8 @@ jobs:
           path: dist
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
+          body: Download SonoRoom for macOS from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases).
+          append_body: true
           files: |
             dist/SonoRoom-mac.zip
             dist/SonoRoom-mac.dmg

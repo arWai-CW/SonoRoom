@@ -1125,8 +1125,13 @@ bool SonobusAudioProcessor::setCurrentUsername(const String & name)
 
 bool SonobusAudioProcessor::connectToServer(const String & host, int port, const String & username, const String & passwd)
 {
-    if (!mAooClient) return false;
-    
+    if (!mAooClient || username.trim().isEmpty() || username.length() > AooServerConnectionInfo::maxNicknameLength)
+        return false;
+    return sendServerConnect(host, port, username, passwd);
+}
+
+bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, const String & username, const String & passwd)
+{
     // disconnect from everything else, unless we are recovering from server loss
     if (!mRecoveringFromServerLoss) {
         removeAllRemotePeers();
@@ -1177,6 +1182,8 @@ bool SonobusAudioProcessor::disconnectFromServer()
         const ScopedLock sl (mPublicGroupsLock);
 
         mPublicGroupInfos.clear();
+        mWatchPublicGroups = false;
+        mPublicGroupSnapshotReady = false;
     }
 
 
@@ -1250,13 +1257,11 @@ bool SonobusAudioProcessor::setWatchPublicGroups(bool flag)
 {
     if (!mAooClient) return false;
 
-    mWatchPublicGroups = flag;
-
-    int32_t retval = mAooClient->group_watch_public(flag);
-
     const ScopedLock sl (mPublicGroupsLock);
-
     mPublicGroupInfos.clear();
+    mWatchPublicGroups = flag;
+    mPublicGroupSnapshotReady = false;
+    int32_t retval = mAooClient->group_watch_public(flag);
 
 
     if (retval < 0) {
@@ -1270,8 +1275,13 @@ bool SonobusAudioProcessor::setWatchPublicGroups(bool flag)
 
 bool SonobusAudioProcessor::joinServerGroup(const String & group, const String & groupsecret, bool isPublic)
 {
-    if (!mAooClient) return false;
+    if (!mAooClient || group.trim().isEmpty() || group.length() > AooServerConnectionInfo::maxRoomNameLength)
+        return false;
+    return sendServerGroupJoin(group, groupsecret, isPublic);
+}
 
+bool SonobusAudioProcessor::sendServerGroupJoin(const String & group, const String & groupsecret, bool isPublic)
+{
     int32_t retval = mAooClient->group_join(group.toRawUTF8(), groupsecret.toRawUTF8(), isPublic);
     
     if (retval < 0) {
@@ -4178,14 +4188,15 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                 mSessionConnectionStamp = 0.0;
             }
 
-            if (mPendingReconnect) {
+            const bool reconnecting = mPendingReconnect;
+            if (reconnecting) {
                 
                 if (mIsConnectedToServer && mPendingReconnectInfo.groupName.isNotEmpty()) {
-                    mPendingReconnectInfo.timestamp = Time::getCurrentTime().toMilliseconds();
-                    addRecentServerConnectionInfo(mPendingReconnectInfo);
                     setWatchPublicGroups(false);
                     DBG("Joining group after pending reconnect: " << mPendingReconnectInfo.groupName);
-                    joinServerGroup(mPendingReconnectInfo.groupName, mPendingReconnectInfo.groupPassword, mPendingReconnectInfo.groupIsPublic);
+                    if (!sendServerGroupJoin(mPendingReconnectInfo.groupName, mPendingReconnectInfo.groupPassword, mPendingReconnectInfo.groupIsPublic))
+                        clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientGroupJoined, this, false,
+                                             mPendingReconnectInfo.groupName, TRANS("Could not send the saved room join."));
                 }
                 
                 mPendingReconnect = false;
@@ -4197,7 +4208,7 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                 mRecoveringFromServerLoss = false;
             }
             
-            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientConnected, this, e->result > 0, String::fromUTF8(e->errormsg));
+            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientConnected, this, e->result > 0, String::fromUTF8(e->errormsg), reconnecting);
             
             break;
         }
@@ -4221,6 +4232,12 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
             
             mIsConnectedToServer = false;
             mSessionConnectionStamp = 0.0;
+            {
+                const ScopedLock sl (mPublicGroupsLock);
+                mPublicGroupInfos.clear();
+                mWatchPublicGroups = false;
+                mPublicGroupSnapshotReady = false;
+            }
             
             clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientDisconnected, this, e->result > 0, String::fromUTF8(e->errormsg));
 
@@ -4267,12 +4284,23 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
 
             break;
         }
+        case AOONET_CLIENT_GROUP_PUBLIC_WATCH_EVENT:
+        {
+            auto* e = (aoonet_client_group_event *)events[i];
+            {
+                const ScopedLock sl (mPublicGroupsLock);
+                mPublicGroupSnapshotReady = mWatchPublicGroups && e->result > 0;
+            }
+            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPublicGroupWatchReply, this);
+            break;
+        }
         case AOONET_CLIENT_GROUP_PUBLIC_ADD_EVENT:
         {
             aoonet_client_group_event *e = (aoonet_client_group_event *)events[i];
             DBG("Public group add/changed - " << e->name << " count: " << e->result);
             {
                 const ScopedLock sl (mPublicGroupsLock);
+                if (!mWatchPublicGroups) break;
                 String group = CharPointer_UTF8 (e->name);
                 AooPublicGroupInfo & ginfo = mPublicGroupInfos[group];
                 ginfo.groupName = group;
@@ -8848,19 +8876,28 @@ bool SonobusAudioProcessor::reconnectToMostRecent()
 {
     Array<AooServerConnectionInfo> recents;
     getRecentServerConnectionInfos(recents);
-    
-    if (recents.size() > 0) {
-        const auto & info = recents.getReference(0);
+    return !recents.isEmpty() && reconnectToSavedRoom(recents.getReference(0));
+}
 
-        if (info.serverHost.isNotEmpty() && info.userName.isNotEmpty()) {
-            DBG("Reconnecting to server and group: " << info.groupName);
-            mPendingReconnectInfo = info;
-            mPendingReconnect = true;
-            connectToServer(info.serverHost, info.serverPort, info.userName, info.userPassword);
-            return true;
-        }
+bool SonobusAudioProcessor::reconnectToSavedRoom(const AooServerConnectionInfo & info)
+{
+    // AOO peer messages carry both names, plus addresses and OSC framing.
+    constexpr size_t maxCombinedNameBytes = AOO_MAXPACKETSIZE - 256;
+    if (!mAooClient || info.serverHost.isEmpty() || info.userName.trim().isEmpty()
+        || info.userName.getNumBytesAsUTF8() + info.groupName.getNumBytesAsUTF8() > maxCombinedNameBytes) {
+        clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientConnected, this, false,
+                             TRANS("The saved connection is invalid or its names are too long for the server protocol."), true);
+        return false;
     }
 
+    mPendingReconnectInfo = info;
+    mPendingReconnect = true;
+    if (sendServerConnect(info.serverHost, info.serverPort, info.userName, info.userPassword))
+        return true;
+
+    mPendingReconnect = false;
+    clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientConnected, this, false,
+                         TRANS("Could not reconnect to the saved server."), true);
     return false;
 }
 

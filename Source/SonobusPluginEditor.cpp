@@ -346,7 +346,7 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
         currConnectionInfo.userName = lastusername;
     }
 
-    mTitleLabel = std::make_unique<Label>("title", TRANS("SonoBus"));
+    mTitleLabel = std::make_unique<Label>("title", TRANS("SonoRoom"));
     mTitleLabel->setFont(20);
     mTitleLabel->setAccessible(false);
     mTitleLabel->setColour(Label::textColourId, Colour(0xff47b0f8));
@@ -1577,12 +1577,14 @@ void SonobusAudioProcessorEditor::configLevelSlider(Slider * slider)
 //////////////////
 // these client listener callbacks will be from a different thread
 
-void SonobusAudioProcessorEditor::aooClientConnected(SonobusAudioProcessor *comp, bool success, const String & errmesg) 
+void SonobusAudioProcessorEditor::aooClientConnected(SonobusAudioProcessor *comp, bool success, const String & errmesg, bool reconnecting)
 {
     DBG("Client connect success: " <<  (int) success << "  mesg: " << errmesg);
     {
         const ScopedLock sl (clientStateLock);        
-        clientEvents.add(ClientEvent(ClientEvent::ConnectEvent, success, errmesg));
+        ClientEvent event(ClientEvent::ConnectEvent, success, errmesg);
+        event.reconnecting = reconnecting;
+        clientEvents.add(event);
     }
     triggerAsyncUpdate();
 }
@@ -1647,6 +1649,15 @@ void SonobusAudioProcessorEditor::aooClientPublicGroupDeleted(SonobusAudioProces
     triggerAsyncUpdate();
 }
 
+
+void SonobusAudioProcessorEditor::aooClientPublicGroupWatchReply(SonobusAudioProcessor *)
+{
+    {
+        const ScopedLock sl (clientStateLock);
+        clientEvents.add(ClientEvent(ClientEvent::PublicGroupWatchReplyEvent, String()));
+    }
+    triggerAsyncUpdate();
+}
 
 void SonobusAudioProcessorEditor::aooClientPeerJoined(SonobusAudioProcessor *comp, const String & group, const String & user)  
 {
@@ -2001,12 +2012,7 @@ void SonobusAudioProcessorEditor::buttonClicked (Button* buttonThatWasClicked)
             mConnectButton->setTextJustification(Justification::centredTop);
             mConnectionTimeLabel->setEnabled(true);
 
-            if (processor.getWatchPublicGroups()) {
-                processor.leaveServerGroup(processor.getCurrentJoinedGroup());
-            }
-            else {
-                processor.disconnectFromServer();
-            }
+            processor.leaveServerGroup(processor.getCurrentJoinedGroup());
             updateState();
         }
         else {
@@ -3580,7 +3586,7 @@ void SonobusAudioProcessorEditor::updateState(bool rebuildInputChannels)
     currGroup = processor.getCurrentJoinedGroup();
 
     if (currConnected && currGroup.isNotEmpty()) {
-        mConnectButton->setButtonText(TRANS("Disconnect"));
+        mConnectButton->setButtonText(TRANS("Leave Room"));
         mConnectButton->setTextJustification(Justification::centredTop);
         mConnectButton->setToggleState(true, dontSendNotification);
     }
@@ -3835,27 +3841,18 @@ void SonobusAudioProcessorEditor::updateServerStatusLabel(const String & mesg, b
 
 String SonobusAudioProcessorEditor::generateNewUsername(const AooServerConnectionInfo & info)
 {
-    String newname = info.userName;
-    
-    // look for number as last word
-    int spacepos = newname.lastIndexOf(" ");
+    String base = info.userName;
+    int64 suffix = 2;
+    const int spacepos = base.lastIndexOf(" ");
     if (spacepos >= 0) {
-        String lastword = newname.substring(spacepos+1);
-        int ival = lastword.getIntValue();
-        if (ival > 0) {
-            // found a number, increment it
-            newname = newname.substring(0, spacepos) + String::formatted(" %d", ival+1);
+        const auto lastword = base.substring(spacepos + 1);
+        if (lastword.length() <= 9 && lastword.containsOnly("0123456789") && lastword.getIntValue() > 0) {
+            suffix = static_cast<int64>(lastword.getIntValue()) + 1;
+            base = base.substring(0, spacepos);
         }
-        else {
-            // no number, add one
-            newname += " 2";
-        }
-    } else {
-        // nothing, append a number 2
-        newname += " 2";
     }
-    
-    return newname.trim();
+    const String ending = " " + String(suffix);
+    return base.substring(0, AooServerConnectionInfo::maxNicknameLength - ending.length()).trimEnd() + ending;
 }
 
 
@@ -3882,23 +3879,28 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
         else if (ev.type == ClientEvent::ConnectEvent) {
             String statstr;
             if (ev.success) {
-                statstr = TRANS("Connected to server");                
+                statstr = retryingNickname
+                    ? TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername()
+                    : TRANS("Connected to server");
             } else {
-                if (String(ev.message).contains("access denied")) {
-                    statstr = TRANS("Already connected with this user name");
-
-                    // try again with different username (auto-incremented)
+                if (!ev.reconnecting && String(ev.message).contains("access denied")) {
                     currConnectionInfo.userName = generateNewUsername(currConnectionInfo);
-
+                    retryingNickname = true;
                     DBG("Trying again with name: " << currConnectionInfo.userName);
                     connectWithInfo(currConnectionInfo, true);
-                    
-                    return;
+                    updateServerStatusLabel(TRANS("Nickname in use. Trying ") + currConnectionInfo.userName, false);
+                    continue;
                     
                 } else {
                     statstr = TRANS("Connect failed: ") + ev.message;
                 }
 
+            }
+            if (!ev.success) {
+                retryingNickname = false;
+                mConnectView->lobbyDisconnected();
+                if (ev.reconnecting)
+                    showConnectPopup(true);
             }
             
             // we might already have autojoined a group, only attempt if we haven't
@@ -3907,22 +3909,19 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 // now attempt to join group
                 if (ev.success) {
                     
-                    if (currConnectionInfo.groupName.isNotEmpty()) {
+                    if (!ev.reconnecting && currConnectionInfo.groupName.isNotEmpty()) {
                         
-                        currConnectionInfo.timestamp = Time::getCurrentTime().toMilliseconds();
-                        processor.addRecentServerConnectionInfo(currConnectionInfo);
-                        
-                        processor.setWatchPublicGroups(false);
+                        processor.setWatchPublicGroups(mConnectView->isLobbyRoomRequest());
                         
                         processor.joinServerGroup(currConnectionInfo.groupName, currConnectionInfo.groupPassword, currConnectionInfo.groupIsPublic);
                     }
-                    else {
+                    else if (currConnectionInfo.groupName.isEmpty()) {
                         // we've connected but have not specified group, assume we want to see public groups
                         processor.setWatchPublicGroups(true);
-                        mConnectView->updatePublicGroups();
                     }
                     
                     mConnectView->updateServerFieldsFromConnectionInfo();
+                    mConnectView->lobbyConnected();
                     
                     //mChatView->addNewChatMessage(SBChatEvent(SBChatEvent::SystemType, "", "", "", "", statstr));
                     
@@ -3955,6 +3954,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
 
 
             mPeerContainer->resetPendingUsers();
+            mConnectView->lobbyDisconnected();
             updateServerStatusLabel(statstr);
             updatePeerState(true);
             updateState();
@@ -3963,6 +3963,15 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             String statstr;
             if (ev.success) {
                 statstr = TRANS("Joined Group: ") + ev.group;
+                if (currConnectionInfo.groupName == ev.group) {
+                    currConnectionInfo.timestamp = Time::getCurrentTime().toMilliseconds();
+                    processor.addRecentServerConnectionInfo(currConnectionInfo);
+                }
+                mConnectView->lobbyRoomJoined();
+                if (retryingNickname)
+                    showPopTip(TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername(),
+                               6000, mConnectButton.get(), 280);
+                retryingNickname = false;
 
                 //AccessibilityHandler::postAnnouncement(statstr, AccessibilityHandler::AnnouncementPriority::high);
 
@@ -3986,15 +3995,23 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 }
             } else {
 
-                if (processor.getCurrentJoinedGroup().isEmpty()) {
-                    statstr = TRANS("Failed to join group: ") + ev.message;
+                if (processor.getCurrentJoinedGroup().isEmpty() || processor.getCurrentJoinedGroup() == ev.group) {
+                    if (ev.message == "permission denied")
+                        statstr = TRANS("Room name is already in use. Try a different name.");
+                    else if (ev.message == "wrong password")
+                        statstr = TRANS("Incorrect room password. Check the password and try again.");
+                    else
+                        statstr = TRANS("Failed to join group: ") + ev.message;
 
-                    mConnectView->groupJoinFailed();
+                    showConnectPopup(true);
+                    if (ev.message == "wrong password")
+                        mConnectView->groupJoinFailed();
                     
                     mChatView->addNewChatMessage(SBChatEvent(SBChatEvent::SystemType, ev.group, "", "", "", statstr));
                     
                     // disconnect
-                    processor.disconnectFromServer();
+                    if (!mConnectView->isLobbyRoomRequest())
+                        processor.disconnectFromServer();
                 }
                 
             }
@@ -4015,6 +4032,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
 
             mPeerContainer->resetPendingUsers();
             updateServerStatusLabel(statstr);
+            if (ev.success)
+                mConnectView->refreshLobby();
             updatePeerState(true);
             updateState();
             // need to update layout too
@@ -4026,6 +4045,9 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
         }
         else if (ev.type == ClientEvent::PublicGroupDeletedEvent) {
             mConnectView->updatePublicGroups();
+        }
+        else if (ev.type == ClientEvent::PublicGroupWatchReplyEvent) {
+            mConnectView->publicGroupWatchReply();
         }
         else if (ev.type == ClientEvent::PeerJoinEvent) {
             DBG("Peer " << ev.user << "joined doing full update");
@@ -5565,8 +5587,8 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
             }
             break;
         case SonobusCommands::Disconnect:
-            info.setInfo (TRANS("Disconnect"),
-                          TRANS("Disconnect"),
+            info.setInfo (TRANS("Leave Room"),
+                          TRANS("Leave Room"),
                           TRANS("Popup"), 0);
             info.setActive(currConnected && currGroup.isNotEmpty());
             if (useKeybindings) {

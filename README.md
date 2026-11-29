@@ -35,7 +35,15 @@ intercepted, please keep that in mind. All audio is sent directly between users 
 
 Download `SonoRoom-mac.dmg` or `SonoRoom-mac.zip` from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases). Open the DMG or unzip the ZIP, then move `SonoRoom.app` to Applications.
 
-The preview is ad-hoc signed, not notarized by Apple. For the first launch, right-click `SonoRoom.app` in Finder and choose **Open**. If your macOS version still blocks it, go to **System Settings → Privacy & Security** and choose **Open Anyway** for SonoRoom after verifying that you downloaded it from this project's Releases.
+The preview is ad-hoc signed, not notarized by Apple. Only follow these steps for a copy you downloaded from this project's GitHub Releases:
+
+1. Open SonoRoom from Applications. If macOS shows **SonoRoom Not Opened** with only **Move to Trash** and **Done**, choose **Done**.
+2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to the SonoRoom message. Authenticate if prompted, then confirm **Open**.
+3. If **Open Anyway** is unavailable, open Terminal and run the following for the copy installed in Applications, then reopen SonoRoom. This removes quarantine only from that app; it does not disable Gatekeeper.
+
+   ```sh
+   xattr -dr com.apple.quarantine "/Applications/SonoRoom.app"
+   ```
 
 For clear bass, start at **48 kHz / 128 samples** in Audio Settings, plug the bass into your interface's **Hi-Z/instrument input** or a **DI box**, and use **wired headphones**. On a stable connection, try 16-bit PCM; if that drops out, try Opus at 96–128 kbps per channel.
 

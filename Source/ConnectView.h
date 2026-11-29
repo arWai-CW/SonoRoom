@@ -85,6 +85,12 @@ public:
     void updateServerFieldsFromConnectionInfo();
 
     void updatePublicGroups();
+    void lobbyConnected();
+    void lobbyDisconnected();
+    void lobbyRoomJoined();
+    void refreshLobby(bool resubscribe = false);
+    void publicGroupWatchReply();
+    bool isLobbyRoomRequest() const { return lobbyRoomRequest; }
     void resetPrivateGroupLabels();
     void groupJoinFailed();
 
@@ -93,7 +99,8 @@ protected:
     void configEditor(TextEditor *editor, bool passwd = false);
     void configServerLabel(Label *label);
 
-    void publicGroupLogin();
+    void publicGroupLogin(bool quickMatch = false);
+    void finishQuickMatch();
     bool readLobbyConnectionInfo(AooServerConnectionInfo& info);
     bool hasLobbySession(const AooServerConnectionInfo& info) const;
     void joinLobbyRoom(AooServerConnectionInfo info);
@@ -108,6 +115,8 @@ protected:
     AooServerConnectionInfo & currConnectionInfo;
     bool privateFormHasInvite = false;
     bool privateFormUsesPublicInvite = false;
+    bool quickMatchPending = false;
+    bool lobbyRoomRequest = false;
     unsigned int connectRequestId = 0;
     bool currConnected = false;
 
