@@ -9,6 +9,8 @@
 
 using namespace SonoAudio;
 
+static constexpr int maxLobbyRoomMembers = MAX_PEERS + 1;
+
 class SonobusConnectTabbedComponent : public TabbedComponent
 {
 public:
@@ -1805,8 +1807,8 @@ int ConnectView::PublicGroupsListModel::getNumRows()
 static String roomCapacityText(const AooPublicGroupInfo& room)
 {
     String text;
-    text << room.activeCount << " / " << MAX_PEERS;
-    if (room.activeCount >= MAX_PEERS)
+    text << room.activeCount << " / " << maxLobbyRoomMembers;
+    if (room.activeCount >= maxLobbyRoomMembers)
         text << "  " << TRANS("Full");
     return text;
 }
@@ -1873,7 +1875,7 @@ void ConnectView::PublicGroupsListModel::groupSelected(int rowNumber)
 
 void ConnectView::PublicGroupsListModel::joinRoom(const AooPublicGroupInfo& room)
 {
-    if (room.activeCount >= MAX_PEERS) {
+    if (room.activeCount >= maxLobbyRoomMembers) {
         parent->mPublicServerStatusInfoLabel->setText(TRANS("This room is full. Choose another room."), dontSendNotification);
         return;
     }
@@ -1893,7 +1895,7 @@ bool ConnectView::PublicGroupsListModel::quickMatch()
 {
     const auto currentRoom = parent->processor.getCurrentJoinedGroup();
     for (const auto& room : groups) {
-        if (room.groupName != currentRoom && room.activeCount > 0 && room.activeCount < MAX_PEERS) {
+        if (room.groupName != currentRoom && room.activeCount > 0 && room.activeCount < maxLobbyRoomMembers) {
             joinRoom(room);
             return true;
         }
