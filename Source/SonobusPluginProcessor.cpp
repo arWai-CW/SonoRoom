@@ -1413,7 +1413,6 @@ bool SonobusAudioProcessor::getAudioCodeFormatInfo(int formatIndex, AudioCodecFo
 void SonobusAudioProcessor::setDefaultAudioCodecFormat(int formatIndex)
 {
     if (formatIndex < mAudioFormats.size() && formatIndex >= 0) {
-        formatIndex = getSafeCodecFormat(formatIndex);
         mDefaultAudioFormatIndex = formatIndex;
         mDefaultAudioFormatParam->setValueNotifyingHost(mDefaultAudioFormatParam->convertTo0to1(mDefaultAudioFormatIndex));
     }
@@ -1431,16 +1430,16 @@ int SonobusAudioProcessor::getSafeCodecFormat(int formatIndex) const
 void SonobusAudioProcessor::setAutomaticSafeCodec(bool enabled)
 {
     const ScopedReadLock lock(mCoreLock);
-    automaticSafeCodec = enabled;
-    if (enabled)
-        setDefaultAudioCodecFormat(mDefaultAudioFormatIndex);
-    for (int i = 0; i < mRemotePeers.size(); ++i) {
-        auto* peer = mRemotePeers.getUnchecked(i);
+    if (automaticSafeCodec.exchange(enabled) == enabled)
+        return;
+    for (auto* peer : mRemotePeers) {
         peer->oursource->set_respect_codec_change_requests(!enabled);
         peer->latencysource->set_respect_codec_change_requests(!enabled);
         peer->echosource->set_respect_codec_change_requests(!enabled);
-        if (enabled && peer->formatIndex != getSafeCodecFormat(peer->formatIndex))
-            setRemotePeerAudioCodecFormat(i, getSafeCodecFormat(peer->formatIndex));
+        const int preferred = peer->formatIndex < 0 ? mDefaultAudioFormatIndex : peer->formatIndex;
+        if (isPositiveAndBelow(preferred, mAudioFormats.size())
+            && mAudioFormats.getReference(preferred).hasBassDropoutRisk())
+            applyPeerSourceFormat(peer);
     }
 }
 
@@ -1456,13 +1455,15 @@ void SonobusAudioProcessor::setDefaultAutoresizeBufferMode(AutoNetBufferMode fla
 void SonobusAudioProcessor::setRemotePeerAudioCodecFormat(int index, int formatIndex)
 {
     if (!isPositiveAndBelow(formatIndex, mAudioFormats.size()) || index >= mRemotePeers.size()) return;
-    formatIndex = getSafeCodecFormat(formatIndex);
-
     const ScopedReadLock sl (mCoreLock);        
  
     auto remote = mRemotePeers.getUnchecked(index);
     remote->formatIndex = formatIndex;
-    
+    applyPeerSourceFormat(remote);
+}
+
+void SonobusAudioProcessor::applyPeerSourceFormat(RemotePeer* remote)
+{
     if (remote->oursource) {
         setupSourceFormat(remote, remote->oursource.get());
         remote->oursource->setup(getSampleRate(), currSamplesPerBlock, remote->sendChannels);
@@ -1483,7 +1484,7 @@ int SonobusAudioProcessor::getRemotePeerAudioCodecFormat(int index) const
     
     const ScopedReadLock sl (mCoreLock);        
     auto remote = mRemotePeers.getUnchecked(index);
-    return remote->formatIndex;
+    return getSafeCodecFormat(remote->formatIndex < 0 ? mDefaultAudioFormatIndex : remote->formatIndex);
 }
 
 bool SonobusAudioProcessor::getRemotePeerReceiveAudioCodecFormat(int index, AudioCodecFormatInfo & retinfo) const
@@ -3747,7 +3748,7 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int
             EndpointState * es = (EndpointState *)e->endpoint;
             RemotePeer * peer = findRemotePeerByRemoteSinkId(es, e->id);
             
-            if (peer) {
+            if (peer && !automaticSafeCodec.get()) {
                 // now we need to set our latency and echo source to match our main source's format
                 aoo_format_storage fmt;
                 if (peer->oursource->get_format(fmt) > 0) {
@@ -5860,8 +5861,7 @@ bool SonobusAudioProcessor::getRemotePeerLatencyInfo(int index, LatencyInfo & re
             float buftimeMs = jmax((double)remote->buffertimeMs, 1000.0f * currSamplesPerBlock / getSampleRate());
             auto halfping = retinfo.pingMs*0.5f;
             auto absizeMs = 1e3*currSamplesPerBlock/getSampleRate();
-            int sendformatIndex = remote->formatIndex;
-            if (sendformatIndex < 0 || sendformatIndex >= mAudioFormats.size()) sendformatIndex = 4; //emergency default
+            const int sendformatIndex = getSafeCodecFormat(remote->formatIndex < 0 ? mDefaultAudioFormatIndex : remote->formatIndex);
             const AudioCodecFormatInfo & sendformatinfo =  mAudioFormats.getReference(sendformatIndex);
             auto sendcodecLat = sendformatinfo.codec == CodecOpus ? 2.5f : 0.0f; // Opus adds codec latency
 
@@ -6202,7 +6202,6 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
 
         retpeer->sendAllow = !mMainSendMute.get();
         findAndLoadCacheForPeer(retpeer);
-        retpeer->formatIndex = getSafeCodecFormat(retpeer->formatIndex);
 
         retpeer->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
         retpeer->buffertimeMs = (retpeer->autosizeBufferMode == AutoNetBufferModeInitAuto
@@ -6513,8 +6512,7 @@ bool SonobusAudioProcessor::formatInfoToAooFormat(const AudioCodecFormatInfo & i
 void SonobusAudioProcessor::setupSourceFormat(SonobusAudioProcessor::RemotePeer * peer, aoo::isource * source, bool latencymode)
 {
     // have choice and parameters
-    int formatIndex = (!peer || peer->formatIndex < 0) ? mDefaultAudioFormatIndex : peer->formatIndex;
-    if (formatIndex < 0 || formatIndex >= mAudioFormats.size()) formatIndex = 4; //emergency default
+    const int formatIndex = getSafeCodecFormat((!peer || peer->formatIndex < 0) ? mDefaultAudioFormatIndex : peer->formatIndex);
     const AudioCodecFormatInfo & info =  mAudioFormats.getReference(formatIndex);
     
     aoo_format_storage f;
@@ -6954,7 +6952,7 @@ void SonobusAudioProcessor::parameterChanged (const String &parameterID, float n
         mInputChannelGroups[0].params.panStereo[1] = newValue;
     }
     else if (parameterID == paramDefaultSendQual) {
-        mDefaultAudioFormatIndex = getSafeCodecFormat((int) newValue);
+        mDefaultAudioFormatIndex = (int) newValue;
         
         if (mChangingDefaultAudioCodecChangesAll) {
             for (int i=0; i < getNumberRemotePeers(); ++i) {

@@ -906,6 +906,7 @@ private:
     void updateSafetyMuting(RemotePeer * peer);
 
     void setupSourceFormat(RemotePeer * peer, aoo::isource * source, bool latencymode=false);
+    void applyPeerSourceFormat(RemotePeer* peer);
     bool formatInfoToAooFormat(const AudioCodecFormatInfo & info, int channels, aoo_format_storage & retformat);
 
     void setupSourceUserFormat(RemotePeer * peer, aoo::isource * source);
