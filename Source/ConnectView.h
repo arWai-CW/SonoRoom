@@ -106,6 +106,7 @@ protected:
     ListenerList<Listener> listeners;
 
     AooServerConnectionInfo & currConnectionInfo;
+    bool privateFormHasInvite = false;
     bool privateFormUsesPublicInvite = false;
     unsigned int connectRequestId = 0;
     bool currConnected = false;

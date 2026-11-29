@@ -804,7 +804,9 @@ void ConnectView::visibilityChanged ()
     } else {
         // force password show to off here
         mServerGroupPasswordShowButton->setToggleState(false, dontSendNotification);
-        if (mConnectTab->getCurrentContentComponent() == mServerConnectViewport.get()
+        mServerGroupPasswordEditor->setPasswordCharacter(0x2022);
+        if (!privateFormHasInvite
+            && mConnectTab->getCurrentContentComponent() == mServerConnectViewport.get()
             && processor.getCurrentJoinedGroup().isEmpty()) {
             currConnectionInfo.userName = mServerUsernameEditor->getText().trim();
             currConnectionInfo.groupName = mServerGroupEditor->getText().trim();
@@ -1093,6 +1095,7 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
         info.serverHost = host;
         info.serverPort = port;
 
+        privateFormHasInvite = false;
         connectWithInfo(info);
 
         listeners.call(&ConnectView::Listener::connectionsChanged, this);
@@ -1475,7 +1478,8 @@ void ConnectView::updateServerStatusLabel(const String & mesg, bool mainonly)
 void ConnectView::updateServerFieldsFromConnectionInfo()
 {
     privateFormUsesPublicInvite = false;
-    updatePrivateServerFields(currConnectionInfo);
+    if (!privateFormHasInvite)
+        updatePrivateServerFields(currConnectionInfo);
     mPublicServerHostEditor->setText(connectionHostText(currConnectionInfo), false);
     mPublicServerUsernameEditor->setText(currConnectionInfo.userName, false);
     if (currConnectionInfo.groupIsPublic) {
@@ -1488,6 +1492,7 @@ void ConnectView::showPastedConnection(const AooServerConnectionInfo& info)
     updatePrivateServerFields(info);
     if (info.groupIsPublic)
         mServerGroupEditor->setText(info.groupName, false);
+    privateFormHasInvite = true;
     privateFormUsesPublicInvite = info.groupIsPublic;
     updateServerStatusLabel(TRANS("Filled in Group information from clipboard! Press 'Connect to Group' to join..."), false);
 }
