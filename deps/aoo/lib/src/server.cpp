@@ -820,7 +820,7 @@ void server::handle_udp_message(const osc::ReceivedMessage &msg, int onset,
     }
 }
 
-bool client_endpoint::consume_relay_budget(int32_t size, bool outgoing){
+bool client_endpoint::consume_relay_budget(int32_t size){
     constexpr double bytes_per_second = 512 * 1024;
     constexpr double burst_bytes = bytes_per_second / 4;
     const double now = std::chrono::duration<double>(
@@ -828,12 +828,10 @@ bool client_endpoint::consume_relay_budget(int32_t size, bool outgoing){
     const double refill = (now - relay_budget_time_) * bytes_per_second;
     relay_budget_time_ = now;
     relay_input_budget_ = std::min(burst_bytes, relay_input_budget_ + refill);
-    relay_output_budget_ = std::min(burst_bytes, relay_output_budget_ + refill);
-    auto& budget = outgoing ? relay_output_budget_ : relay_input_budget_;
-    if (budget < size){
+    if (relay_input_budget_ < size){
         return false;
     }
-    budget -= size;
+    relay_input_budget_ -= size;
     return true;
 }
 
@@ -876,7 +874,7 @@ void server::handle_relay_message(const osc::ReceivedMessage& msg, const char *p
     };
 
     if (!strcmp(pattern, relay::hello) && msg.ArgumentCount() == 3){
-        if (!sender->consume_relay_budget(128, false)){
+        if (!sender->consume_relay_budget(128)){
             return;
         }
         if (!sender->relay_registered_ || !(sender->relay_address_ == addr)){
@@ -893,7 +891,7 @@ void server::handle_relay_message(const osc::ReceivedMessage& msg, const char *p
     if (!strcmp(pattern, relay::confirm) && msg.ArgumentCount() == 4){
         if (sender->relay_challenge_ && sender->relay_candidate_ == addr
             && (it++)->AsInt64() == sender->relay_challenge_
-            && sender->consume_relay_budget(128, false)){
+            && sender->consume_relay_budget(128)){
             sender->relay_address_ = addr;
             sender->relay_registered_ = true;
             sender->relay_challenge_ = 0;
@@ -911,7 +909,7 @@ void server::handle_relay_message(const osc::ReceivedMessage& msg, const char *p
     osc::osc_bundle_element_size_t size;
     (it++)->AsBlob(payload, size);
     if (size <= 0 || size > relay::max_payload
-        || !sender->consume_relay_budget((int32_t)size + 112, false)){
+        || !sender->consume_relay_budget((int32_t)size + 112)){
         return;
     }
     auto *recipient = destination ? find_client(destination) : nullptr;
@@ -924,7 +922,7 @@ void server::handle_relay_message(const osc::ReceivedMessage& msg, const char *p
         return std::find(recipient_groups.begin(), recipient_groups.end(), room)
             != recipient_groups.end();
     });
-    if (!same_room || !recipient->consume_relay_budget((int32_t)size + 112, true)){
+    if (!same_room){
         return;
     }
     char buffer[relay::max_payload + 128];

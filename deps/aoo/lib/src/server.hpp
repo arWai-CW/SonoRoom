@@ -64,10 +64,9 @@ private:
     ip_address relay_address_;
     bool relay_registered_ = false;
     double relay_input_budget_ = 0;
-    double relay_output_budget_ = 0;
     double relay_budget_time_ = 0;
 
-    bool consume_relay_budget(int32_t size, bool outgoing);
+    bool consume_relay_budget(int32_t size);
     
     SLIP sendbuffer_;
     SLIP recvbuffer_;
