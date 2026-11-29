@@ -806,7 +806,7 @@ void ConnectView::visibilityChanged ()
 {
     if (isVisible()) {
         if (mConnectTab->getCurrentContentComponent() == mPublicServerConnectViewport.get()) {
-            connectTabChanged(mConnectTab->getCurrentTabIndex());
+            refreshLobby(true);
         }
     } else {
         // force password show to off here
@@ -1373,10 +1373,10 @@ void ConnectView::updatePublicGroups()
     mPublicGroupsListBox->deselectAllRows();
 }
 
-void ConnectView::refreshLobby()
+void ConnectView::refreshLobby(bool resubscribe)
 {
     if (processor.isConnectedToServer()) {
-        if (!processor.getWatchPublicGroups())
+        if (resubscribe || !processor.getWatchPublicGroups())
             processor.setWatchPublicGroups(true);
         const auto group = processor.getCurrentJoinedGroup();
         mPublicServerStatusInfoLabel->setText(

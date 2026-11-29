@@ -88,7 +88,7 @@ public:
     void lobbyConnected();
     void lobbyDisconnected();
     void lobbyRoomJoined();
-    void refreshLobby();
+    void refreshLobby(bool resubscribe = false);
     void publicGroupWatchReply();
     bool isLobbyRoomRequest() const { return lobbyRoomRequest; }
     void resetPrivateGroupLabels();
