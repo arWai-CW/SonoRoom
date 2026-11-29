@@ -32,13 +32,13 @@ def relay_reply(packet):
 
 
 class Client:
-    def __init__(self, stack, server, name, opt_in=True):
+    def __init__(self, stack, server, name, opt_in=True, udp_ip="127.0.0.1"):
         self.server = server
         self.tcp = stack.enter_context(socket.create_connection(server, timeout=2))
         self.stream = stack.enter_context(self.tcp.makefile("rb"))
         self.pending = {}
         self.udp = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
-        self.udp.bind(("127.0.0.1", 0))
+        self.udp.bind((udp_ip, 0))
         self.udp.settimeout(0.25)
         local_ip, local_port = self.udp.getsockname()
         tags = "sssisi"
@@ -118,22 +118,13 @@ def main():
     suffix = uuid.uuid4().hex[:10]
     room = "relay-test-" + suffix
     with ExitStack() as stack:
-        left = Client(stack, server, "Left" + suffix)
+        left = Client(stack, server, "Left" + suffix, udp_ip="127.0.0.2")
         right = Client(stack, server, "Right" + suffix)
         legacy = Client(stack, server, "Old" + suffix, opt_in=False)
-        other_ip = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
-        other_ip.bind(("127.0.0.2", 0))
-        other_ip.settimeout(0.25)
-        other_ip.sendto(osc("/aoo/server/relay/hello", "hhh", *left.auth), server)
-        try:
-            other_ip.recv(2048)
-        except TimeoutError:
-            pass
-        else:
-            raise AssertionError("UDP registration accepted from a different TCP peer IP")
-        print("UDP registration requires the TCP peer IP")
+        assert left.udp.getsockname()[0] != left.tcp.getsockname()[0]
         for client in (left, right):
             client.register()
+        print("Authenticated UDP registration works from a different TCP peer IP")
         left.join(room)
         right.join(room)
         legacy.join(room)
@@ -149,6 +140,7 @@ def main():
         wrong_key = (left.auth[0], left.auth[1] ^ 1, left.auth[2])
         left.send(right, b"bad-key", wrong_key)
         unauthorized_socket = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        unauthorized_socket.bind((left.udp.getsockname()[0], 0))
         unauthorized_socket.sendto(left.datagram(right, b"wrong-address"), server)
         left.send(right, b"x" * 1201)
         right.expect_no_packet()

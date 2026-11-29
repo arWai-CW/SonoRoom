@@ -9,11 +9,12 @@ No default connection-server address has changed.
 
 Legacy clients can still use the lobby and direct audio. Both endpoints must support
 relay for a pair to fall back. The server negotiates the capability on the existing TCP
-connection, matches the UDP source IP to the TCP peer IP, verifies return
-reachability of each client's UDP address, and checks current room membership on
-each forwarded packet. The 2 MiB/s cap (128 KiB burst) applies per sender across
-all recipients; incoming streams don't share a receiver's quota. The transport
-does not add encryption to AOO.
+connection and uses session keys and a UDP challenge to verify return reachability
+at each client's UDP IP and port. The UDP IP need not match the TCP peer IP:
+carrier-grade NAT can assign different public IPs to TCP and UDP. Forwarding still
+requires the verified UDP endpoint and current shared room membership. The 2 MiB/s
+cap (128 KiB burst) applies per sender across all recipients; incoming streams don't
+share a receiver's quota. The transport does not add encryption to AOO.
 
 **Audio Settings → Automatic safe latency** is enabled by default in the standalone
 app. It avoids send formats flagged for bass dropouts and starts device-buffer
