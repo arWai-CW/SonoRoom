@@ -158,15 +158,39 @@ def main():
         third = Client(stack, server, "Third" + suffix)
         third.register()
         third.join(room)
-        packet = left.datagram(right, b"x" * 1200)
+        payload_size = 1200
+        packet_charge = payload_size + 112
+        sender_rate = 2 * 1024 * 1024
+        sender_burst = 128 * 1024
+        batch_size = 32
+        interval = 0.005
+        excess_per_batch = batch_size * packet_charge - sender_rate * interval
+        batch_count = int(4 * sender_burst / excess_per_batch) + 1
+        packet = left.datagram(right, b"x" * payload_size)
+        probes = {
+            struct.pack("!I", i) + bytes(payload_size - 4) for i in range(batch_count)
+        }
         start = time.monotonic()
-        for _ in range(1000):
-            left.udp.sendto(packet, server)
-            time.sleep(0.0001)
-        left.send(third, b"x" * 1200)
-        third.expect_no_packet()
+        for i, probe in enumerate(probes):
+            delay = start + i * interval - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            for _ in range(batch_size - 1):
+                left.udp.sendto(packet, server)
+            left.send(third, probe)
         elapsed = time.monotonic() - start
-        assert elapsed < 0.5, "burst was too slow to exercise the cap"
+        assert batch_count * batch_size * packet_charge > sender_burst + sender_rate * elapsed, (
+            "burst was too slow to exercise the cap"
+        )
+        received = set()
+        while True:
+            try:
+                received.add(third.receive(left))
+            except TimeoutError:
+                break
+        assert received < probes and received, (
+            f"expected partial delivery to the second recipient, got {len(received)}/{len(probes)}"
+        )
         left.send(third, b"after-refill")
         assert third.receive(left) == b"after-refill"
         print("Sender bandwidth cap is shared across recipients")
