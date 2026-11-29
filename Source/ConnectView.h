@@ -63,7 +63,7 @@ public:
 
     void connectTabChanged (int newCurrentTabIndex);
 
-    void connectWithInfo(const AooServerConnectionInfo & info, bool allowEmptyGroup = false, bool fromRecents = false);
+    void connectWithInfo(const AooServerConnectionInfo & info, bool allowEmptyGroup = false);
 
     bool handleSonobusURL(const URL & url, AooServerConnectionInfo& info);
 
