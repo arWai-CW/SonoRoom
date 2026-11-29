@@ -948,7 +948,7 @@ bool ConnectView::copyInfoToClipboard(bool singleURL, String * retmessage)
             url2 = url2.withParameter("p", groupPassword);
         }
 
-        if (connected && currConnectionInfo.groupIsPublic) {
+        if (connected ? currConnectionInfo.groupIsPublic : privateFormUsesPublicInvite) {
             url = url.withParameter("public", "1");
             url2 = url2.withParameter("public", "1");
         }
@@ -1017,6 +1017,9 @@ void ConnectView::textEditorEscapeKeyPressed (TextEditor& ed)
 
 void ConnectView::textEditorTextChanged (TextEditor& ed)
 {
+    if (&ed == mServerHostEditor.get() || &ed == mServerGroupEditor.get())
+        privateFormUsesPublicInvite = false;
+
     if (&ed == mPublicServerUsernameEditor.get() || &ed == mServerUsernameEditor.get()) {
         // try to set the current username, it will fail if we are connected, no big deal
         processor.setCurrentUsername(ed.getText().trim());
@@ -1086,7 +1089,7 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
         info.userName = mServerUsernameEditor->getText().trim();
         info.groupName = mServerGroupEditor->getText().trim();
         info.groupPassword = mServerGroupPasswordEditor->getText();
-        info.groupIsPublic = false;
+        info.groupIsPublic = privateFormUsesPublicInvite;
         info.serverHost = host;
         info.serverPort = port;
 
@@ -1127,17 +1130,15 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
         mServerGroupPasswordEditor->setPasswordCharacter(showPassword ? 0 : 0x2022);
     }
     else if (buttonThatWasClicked == mServerGroupRandomButton.get()) {
+        privateFormUsesPublicInvite = false;
         // randomize group name
         String rgroup = mRandomSentence->randomSentence();
         mServerGroupEditor->setText(rgroup, dontSendNotification);
     }
     else if (buttonThatWasClicked == mServerPasteButton.get()) {
-        auto privateInfo = currConnectionInfo;
-        if (attemptToPasteConnectionFromClipboard(privateInfo)) {
-            privateInfo.groupIsPublic = false;
-            updatePrivateServerFields(privateInfo);
-            updateServerStatusLabel(TRANS("Filled in Group information from clipboard! Press 'Connect to Group' to join..."), false);
-        }
+        auto invite = currConnectionInfo;
+        if (attemptToPasteConnectionFromClipboard(invite))
+            showPastedConnection(invite);
     }
     else if (buttonThatWasClicked == mServerCopyButton.get()) {
         if (copyInfoToClipboard()) {
@@ -1473,12 +1474,22 @@ void ConnectView::updateServerStatusLabel(const String & mesg, bool mainonly)
 
 void ConnectView::updateServerFieldsFromConnectionInfo()
 {
+    privateFormUsesPublicInvite = false;
     updatePrivateServerFields(currConnectionInfo);
     mPublicServerHostEditor->setText(connectionHostText(currConnectionInfo), false);
     mPublicServerUsernameEditor->setText(currConnectionInfo.userName, false);
     if (currConnectionInfo.groupIsPublic) {
         mPublicServerGroupEditor->setText(currConnectionInfo.groupName, false);
     }
+}
+
+void ConnectView::showPastedConnection(const AooServerConnectionInfo& info)
+{
+    updatePrivateServerFields(info);
+    if (info.groupIsPublic)
+        mServerGroupEditor->setText(info.groupName, false);
+    privateFormUsesPublicInvite = info.groupIsPublic;
+    updateServerStatusLabel(TRANS("Filled in Group information from clipboard! Press 'Connect to Group' to join..."), false);
 }
 
 void ConnectView::updatePrivateServerFields(const AooServerConnectionInfo& info)

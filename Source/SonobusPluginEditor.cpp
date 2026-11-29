@@ -1333,13 +1333,14 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
 #endif
 
         // look for link in clipboard        
-        if (mConnectView->attemptToPasteConnectionFromClipboard(currConnectionInfo)) {
+        auto invite = currConnectionInfo;
+        if (mConnectView->attemptToPasteConnectionFromClipboard(invite)) {
             // show connect immediately
             showConnectPopup(true);
             // switch to group page
             mConnectView->showPrivateGroupTab();
 
-            updateServerStatusLabel(TRANS("Filled in Group information from clipboard! Press 'Connect to Group' to join..."), false);
+            mConnectView->showPastedConnection(invite);
         }
         
         

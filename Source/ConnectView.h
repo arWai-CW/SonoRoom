@@ -68,6 +68,7 @@ public:
     bool handleSonobusURL(const URL & url, AooServerConnectionInfo& info);
 
     bool attemptToPasteConnectionFromClipboard(AooServerConnectionInfo& info);
+    void showPastedConnection(const AooServerConnectionInfo& info);
     bool copyInfoToClipboard(bool singleURL=false, String * retmessage = nullptr);
 
     void showActiveGroupTab();
@@ -105,6 +106,7 @@ protected:
     ListenerList<Listener> listeners;
 
     AooServerConnectionInfo & currConnectionInfo;
+    bool privateFormUsesPublicInvite = false;
     unsigned int connectRequestId = 0;
     bool currConnected = false;
 
