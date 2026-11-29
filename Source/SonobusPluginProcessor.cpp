@@ -8410,7 +8410,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                         offset += count;
                     }
                     if (!mMainSendMute.get()) {
-                        const float* channels[] { wet.getReadPointer(0), wet.getReadPointer(1) };
+                        const float* channels[] { sharedReverbBuffer.getReadPointer(0), sharedReverbBuffer.getReadPointer(1) };
                         sharedReverbSource->process(channels, numSamples, t);
                     }
                 }
