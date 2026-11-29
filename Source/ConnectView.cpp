@@ -615,12 +615,13 @@ void ConnectView::updateLayout()
 
     publicServUserBox.items.clear();
     publicServUserBox.flexDirection = FlexBox::Direction::row;
-    publicServUserBox.flexWrap = FlexBox::Wrap::wrap;
-    publicServUserBox.alignContent = FlexBox::AlignContent::flexStart;
     publicServUserBox.items.add(FlexItem(servLabelWidth, minitemheight, *mPublicServerUserStaticLabel).withMargin(2).withFlex(1).withMaxWidth(staticlabelmaxw));
     publicServUserBox.items.add(FlexItem(172, minitemheight, *mPublicServerUsernameEditor).withMargin(2).withFlex(1));
-    publicServUserBox.items.add(FlexItem(75, minitemheight, *mLobbySignInButton).withMargin(2));
-    publicServUserBox.items.add(FlexItem(100, minitemheight, *mQuickMatchButton).withMargin(2));
+
+    publicServActionsBox.items.clear();
+    publicServActionsBox.flexDirection = FlexBox::Direction::row;
+    publicServActionsBox.items.add(FlexItem(75, minitemheight, *mLobbySignInButton).withMargin(2));
+    publicServActionsBox.items.add(FlexItem(100, minitemheight, *mQuickMatchButton).withMargin(2));
 
     publicAddGroupBox.items.clear();
     publicAddGroupBox.flexDirection = FlexBox::Direction::row;
@@ -636,7 +637,8 @@ void ConnectView::updateLayout()
     publicGroupsBox.items.add(FlexItem(5, 3).withFlex(0));
     publicGroupsBox.items.add(FlexItem(100, minitemheight, publicServAddressBox).withMargin(2).withFlex(0));
     publicGroupsBox.items.add(FlexItem(5, 4).withFlex(0));
-    publicGroupsBox.items.add(FlexItem(180, minitemheight, publicServUserBox).withMargin(2).withMaxWidth(maxpubservboxwidth));
+    publicGroupsBox.items.add(FlexItem(180, minitemheight + 4, publicServUserBox).withMargin(2).withMaxWidth(maxpubservboxwidth));
+    publicGroupsBox.items.add(FlexItem(180, minitemheight + 4, publicServActionsBox).withMargin(2).withMaxWidth(maxpubservboxwidth));
     publicGroupsBox.items.add(FlexItem(100, minitemheight, *mPublicServerStatusInfoLabel).withMargin(2));
     publicGroupsBox.items.add(FlexItem(100, minitemheight, *mPublicGroupComponent).withMargin(2).withFlex(1));
     publicGroupsBox.items.add(FlexItem(180, minitemheight, publicAddGroupBox).withMargin(2).withMaxWidth(maxpubservboxwidth));
@@ -723,21 +725,7 @@ void ConnectView::resized()  {
 
 
 
-    const auto lobbyBounds = mPublicServerConnectContainer->getLocalBounds();
-    for (auto& row : publicGroupsBox.items) {
-        if (row.associatedFlexBox != &publicServUserBox) continue;
-
-        float singleLineWidth = 0;
-        float lineHeight = 0;
-        for (const auto& control : publicServUserBox.items) {
-            singleLineWidth += control.minWidth + control.margin.left + control.margin.right;
-            lineHeight = jmax(lineHeight, control.minHeight + control.margin.top + control.margin.bottom);
-        }
-        const auto rowWidth = jmin(row.maxWidth, lobbyBounds.getWidth() - row.margin.left - row.margin.right);
-        row.minHeight = rowWidth < singleLineWidth ? 2 * lineHeight : lineHeight;
-        break;
-    }
-    publicGroupsBox.performLayout(lobbyBounds);
+    publicGroupsBox.performLayout(mPublicServerConnectContainer->getLocalBounds());
     //publicGroupsBox.performLayout(mPublicServerConnectContainer->getLocalBounds().withSizeKeepingCentre(jmin(400, mPublicServerConnectContainer->getWidth()), mPublicServerConnectContainer->getHeight()));
 
     mPublicGroupsListBox->setBounds(mPublicGroupComponent->getLocalBounds().reduced(4).withTrimmedTop(10));

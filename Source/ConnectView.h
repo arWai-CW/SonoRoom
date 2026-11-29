@@ -265,6 +265,7 @@ protected:
     FlexBox publicGroupsBox;
     FlexBox publicServAddressBox;
     FlexBox publicServUserBox;
+    FlexBox publicServActionsBox;
     FlexBox publicAddGroupBox;
 
     FlexBox connectMainBox;
