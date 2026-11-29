@@ -3650,8 +3650,9 @@ void SonobusAudioProcessor::updateSharedReverbDestinations()
 
 bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin)
 {
+    const int blockSize = currSamplesPerBlock;
     if (plugin) {
-        if (getSampleRate() <= 0 || currSamplesPerBlock <= 0)
+        if (getSampleRate() <= 0 || blockSize <= 0)
             return false;
         if (plugin->getTotalNumInputChannels() != 2 || plugin->getTotalNumOutputChannels() != 2) {
             auto layout = plugin->getBusesLayout();
@@ -3666,12 +3667,13 @@ bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginIns
             if (!plugin->setBusesLayout(layout))
                 return false;
         }
-        plugin->setRateAndBufferSizeDetails(getSampleRate(), currSamplesPerBlock);
-        plugin->prepareToPlay(getSampleRate(), currSamplesPerBlock);
+        plugin->setRateAndBufferSizeDetails(getSampleRate(), blockSize);
+        plugin->prepareToPlay(getSampleRate(), blockSize);
     }
     {
         const SpinLock::ScopedLockType lock(sharedReverbPluginLock);
         sharedReverbPlugin.swap(plugin);
+        sharedReverbPluginBlockSize = blockSize;
     }
     if (plugin)
         plugin->releaseResources();
@@ -3694,6 +3696,7 @@ void SonobusAudioProcessor::setupSharedReverbAudio(double sampleRate, int blockS
         sharedReverbPlugin->releaseResources();
         sharedReverbPlugin->setRateAndBufferSizeDetails(sampleRate, blockSize);
         sharedReverbPlugin->prepareToPlay(sampleRate, blockSize);
+        sharedReverbPluginBlockSize = blockSize;
     }
 }
 
@@ -8378,7 +8381,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             sharedReverbBuffer.clear(0, numSamples);
             if (sharedReverbHosting) {
                 const SpinLock::ScopedTryLockType pluginLock(sharedReverbPluginLock);
-                if (pluginLock.isLocked() && sharedReverbPlugin) {
+                if (pluginLock.isLocked() && sharedReverbPlugin && sharedReverbPluginBlockSize > 0) {
                     const int ownChannels = jmin(sendPanChannels, sendWorkBuffer.getNumChannels());
                     if (!mMainSendMute.get()) {
                         for (int c = 0; c < ownChannels; ++c)
@@ -8396,9 +8399,13 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                         if (chans == 1)
                             sharedReverbBuffer.addFrom(1, 0, peer->workBuffer, 0, 0, numSamples);
                     }
-                    AudioBuffer<float> wet(sharedReverbBuffer.getArrayOfWritePointers(), 2, numSamples);
-                    sharedReverbMidi.clear();
-                    sharedReverbPlugin->processBlock(wet, sharedReverbMidi);
+                    for (int offset = 0; offset < numSamples;) {
+                        const int count = jmin(sharedReverbPluginBlockSize, numSamples - offset);
+                        AudioBuffer<float> wet(sharedReverbBuffer.getArrayOfWritePointers(), 2, offset, count);
+                        sharedReverbMidi.clear();
+                        sharedReverbPlugin->processBlock(wet, sharedReverbMidi);
+                        offset += count;
+                    }
                     if (!mMainSendMute.get()) {
                         const float* channels[] { wet.getReadPointer(0), wet.getReadPointer(1) };
                         sharedReverbSource->process(channels, numSamples, t);

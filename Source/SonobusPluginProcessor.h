@@ -998,6 +998,7 @@ private:
     AudioSampleBuffer sharedReverbBuffer;
     SpinLock sharedReverbPluginLock;
     std::unique_ptr<AudioPluginInstance> sharedReverbPlugin;
+    int sharedReverbPluginBlockSize = 0;
     MidiBuffer sharedReverbMidi;
     aoo::isource::pointer sharedReverbSource;
     std::vector<std::pair<EndpointState*, int32_t>> sharedReverbDestinations;
