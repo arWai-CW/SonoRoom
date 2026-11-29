@@ -1532,8 +1532,17 @@ void peer::handle_message(const osc::ReceivedMessage &msg, int onset,
     auto pattern = msg.AddressPattern() + onset;
     try {
         if (!strcmp(pattern, AOONET_MSG_PING)){
+            if (relay_id_ && msg.ArgumentCount() > 0){
+                if (msg.ArgumentsBegin()->AsInt64() == token_){
+                    char buf[64];
+                    osc::OutboundPacketStream reply(buf, sizeof(buf));
+                    reply << osc::BeginMessage(AOONET_MSG_PEER_PING) << osc::EndMessage;
+                    client_->send_message_udp(reply.Data(), (int32_t)reply.Size(), addr);
+                }
+                return;
+            }
             if (!address_.load()){
-                // this is the first ping!
+                // For relay-capable peers, only an empty ping confirms the peer heard us.
                 if (addr == public_address_){
                     address_.store(&public_address_);
                 } else if (addr == local_address_){
