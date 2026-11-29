@@ -27,7 +27,7 @@ jobs:
       - name: Sign and package
         run: |
           app=build/SonoBus_artefacts/Release/Standalone/SonoRoom.app
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/SonoRoom"
+          lipo "$app/Contents/MacOS/SonoRoom" -verify_arch arm64 x86_64
           codesign --force --deep -s - "$app"
           codesign --verify --deep --strict "$app"
           mkdir dist
