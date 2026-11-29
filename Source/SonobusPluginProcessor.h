@@ -956,6 +956,7 @@ private:
 
     void handleLatInfo(const juce::var & obj);
     juce::var getAllLatInfo();
+    float estimateIncomingLatencyMs(const RemotePeer& peer, float bufferTimeMs) const;
     void sendReqLatInfoToAll();
 
     void moveOldMisplacedFiles();

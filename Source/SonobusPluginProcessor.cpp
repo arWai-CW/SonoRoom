@@ -3083,13 +3083,9 @@ void SonobusAudioProcessor::commitLatencyMatch(float latency)
     for (int i=0;  i < mRemotePeers.size(); ++i) {
         auto * peer = mRemotePeers.getUnchecked(i);
 
-        float pingms= peer->smoothPingTime.xbar;
-        const auto absizeMs = 1e3*currSamplesPerBlock/getSampleRate();
-        float basebuftimeMs = jmax((double) (peer->netBufAutoBaseline > 0.0 ? peer->netBufAutoBaseline : peer->buffertimeMs), absizeMs);
-        auto halfping = pingms*0.5f;
-        auto recvcodecLat = peer->recvFormat.codec == CodecOpus ? 2.5f : 0.0f; // Opus adds codec latency
-
-        auto baseline = /*absizeMs + */ recvcodecLat +  peer->remoteInLatMs + halfping + basebuftimeMs;
+        const auto basebuftimeMs = jmax(getMinimumRemotePeerBufferTime(),
+                                      peer->netBufAutoBaseline > 0.0f ? peer->netBufAutoBaseline : peer->buffertimeMs);
+        const auto baseline = estimateIncomingLatencyMs(*peer, basebuftimeMs);
 
         if (baseline < latency) {
             // we can add some padding
@@ -5712,6 +5708,17 @@ void  SonobusAudioProcessor::resetRemotePeerPacketStats(int index)
 }
 
 
+float SonobusAudioProcessor::estimateIncomingLatencyMs(const RemotePeer& peer, float bufferTimeMs) const
+{
+    const auto blockMs = static_cast<float>(1e3 * currSamplesPerBlock / getSampleRate());
+    const auto baseMs = peer.smoothPingTime.xbar * 0.5f + jmax(bufferTimeMs, blockMs);
+    if (!peer.hasRemoteInfo)
+        return baseMs + 2 * blockMs;
+
+    const auto codecMs = peer.recvFormat.codec == CodecOpus ? 2.5f : 0.0f;
+    return baseMs + blockMs + deviceOutputLatencyMs.get() + codecMs + peer.remoteInLatMs;
+}
+
 bool SonobusAudioProcessor::getRemotePeerLatencyInfo(int index, LatencyInfo & retinfo) const
 {
     const ScopedReadLock sl (mCoreLock);        
@@ -5792,10 +5799,9 @@ bool SonobusAudioProcessor::getRemotePeerLatencyInfo(int index, LatencyInfo & re
             if (sendformatIndex < 0 || sendformatIndex >= mAudioFormats.size()) sendformatIndex = 4; //emergency default
             const AudioCodecFormatInfo & sendformatinfo =  mAudioFormats.getReference(sendformatIndex);
             auto sendcodecLat = sendformatinfo.codec == CodecOpus ? 2.5f : 0.0f; // Opus adds codec latency
-            auto recvcodecLat = remote->recvFormat.codec == CodecOpus ? 2.5f : 0.0f; // Opus adds codec latency
 
             // new style
-            retinfo.incomingMs = absizeMs + deviceOutputLatencyMs.get() + recvcodecLat + remote->remoteInLatMs + halfping + buftimeMs;
+            retinfo.incomingMs = estimateIncomingLatencyMs(*remote, remote->buffertimeMs);
             retinfo.outgoingMs = absizeMs + deviceInputLatencyMs.get() + sendcodecLat + remote->remoteOutLatMs + halfping + remote->remoteJitterBufMs;
             retinfo.jitterMs =  2 * remote->fillRatioSlow.s2xx * buftimeMs; // can't find a good estimate for this yet
 
@@ -5832,7 +5838,7 @@ bool SonobusAudioProcessor::getRemotePeerLatencyInfo(int index, LatencyInfo & re
             // reflect actual truth
             float buftimeMs = jmax((double)remote->buffertimeMs, 1000.0f * currSamplesPerBlock / getSampleRate());
 
-            retinfo.incomingMs = 2e3*currSamplesPerBlock/getSampleRate() + retinfo.pingMs*0.5f + buftimeMs;
+            retinfo.incomingMs = estimateIncomingLatencyMs(*remote, remote->buffertimeMs);
             retinfo.outgoingMs = /* unknwon_remote_output_latency + */  retinfo.totalRoundtripMs - retinfo.incomingMs;
             retinfo.jitterMs =  2 * remote->fillRatioSlow.s2xx * buftimeMs; // can't find a good estimate for this yet
             retinfo.legacy = true;
