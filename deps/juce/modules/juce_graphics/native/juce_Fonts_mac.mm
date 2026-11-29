@@ -727,12 +727,14 @@ public:
 
                 const CoreTextTypeLayout::Advances advances (run, length);
                 const CoreTextTypeLayout::Glyphs glyphs (run, (size_t) length);
+                auto runFont = (CTFontRef) CFDictionaryGetValue (CTRunGetAttributes (run), kCTFontAttributeName);
+                const auto fallbackIndex = getFallbackFontIndex (runFont);
 
                 for (int j = 0; j < length; ++j)
                 {
                     x += (float) advances.advances[j].width;
                     xOffsets.add (x * unitsToHeightScaleFactor);
-                    resultGlyphs.add (glyphs.glyphs[j]);
+                    resultGlyphs.add ((fallbackIndex << 16) | glyphs.glyphs[j]);
                 }
             }
         }
@@ -742,7 +744,9 @@ public:
     {
         jassert (path.isEmpty());  // we might need to apply a transform to the path, so this must be empty
 
-        if (auto pathRef = CFUniquePtr<CGPathRef> (CTFontCreatePathForGlyph (ctFontRef.get(), (CGGlyph) glyphNumber, &renderingTransform)))
+        const auto glyphFont = getFontForGlyph (glyphNumber);
+        const auto glyphTransform = glyphFont == ctFontRef.get() ? &renderingTransform : nullptr;
+        if (auto pathRef = CFUniquePtr<CGPathRef> (CTFontCreatePathForGlyph (glyphFont, (CGGlyph) glyphNumber, glyphTransform)))
         {
             CGPathApply (pathRef.get(), &path, pathApplier);
 
@@ -753,6 +757,16 @@ public:
         }
 
         return false;
+    }
+
+    CTFontRef getFontForGlyph (int glyphNumber) const
+    {
+        const auto index = (glyphNumber >> 16) - 1;
+        if (index < 0)
+            return ctFontRef.get();
+
+        const ScopedLock lock (fallbackFontsLock);
+        return fallbackFonts[(size_t) index].get();
     }
 
     //==============================================================================
@@ -769,6 +783,26 @@ private:
     CFUniquePtr<CFDictionaryRef> attributedStringAtts;
     float ascent = 0, unitsToHeightScaleFactor = 0;
     AffineTransform pathTransform;
+    mutable CriticalSection fallbackFontsLock;
+    std::vector<CFUniquePtr<CTFontRef>> fallbackFonts;
+
+    int getFallbackFontIndex (CTFontRef font)
+    {
+        if (font == nullptr || CFEqual (font, ctFontRef.get()))
+            return 0;
+
+        const ScopedLock lock (fallbackFontsLock);
+        for (size_t i = 0; i < fallbackFonts.size(); ++i)
+            if (CFEqual (fallbackFonts[i].get(), font))
+                return (int) i + 1;
+
+        if (fallbackFonts.size() == 0x7fff)
+            return 0;
+
+        CFRetain (font);
+        fallbackFonts.emplace_back (font);
+        return (int) fallbackFonts.size();
+    }
 
     static void pathApplier (void* info, const CGPathElement* element)
     {
