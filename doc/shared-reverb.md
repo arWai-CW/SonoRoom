@@ -21,5 +21,6 @@ and releases it when they stop hosting or leave. The return travels on a
 separate stereo Opus stream via each peer's existing direct or relayed
 connection. It is mixed into local playback, never back into the send bus.
 
-Run the room-ownership protocol test against a local server with
-`python3 scripts/test_shared_reverb.py 10998`.
+Build the headless signaling server from the shared-reverb revision using
+[the aooserver build and smoke-test instructions](tokyo-relay.md#building-the-headless-server).
+Run the relay and room-ownership tests against the new binary before deploying it.
