@@ -65,7 +65,12 @@ jobs:
           path: dist
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          body: Download SonoRoom for macOS from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases).
+          body: |
+            Download SonoRoom for macOS from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases).
+            This preview is not notarized. If macOS blocks it, click **Done** and try one of these options after copying SonoRoom to Applications:
+
+            1. Open Terminal, run `xattr -dr com.apple.quarantine "/Applications/SonoRoom.app"`, then open the app again. This removes quarantine only from SonoRoom.
+            2. Alternatively, go to **System Settings → Privacy & Security → Open Anyway**, authenticate if prompted (an administrator password may be required), then confirm **Open**.
           append_body: true
           files: |
             dist/SonoRoom-mac.zip

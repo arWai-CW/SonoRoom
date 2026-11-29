@@ -363,7 +363,7 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
     mMainGroupLabel->setJustificationType(Justification::centredLeft);
     mMainGroupLabel->setFont(16);
     mMainGroupLabel->setEnabled(false);
-    mMainGroupLabel->setTitle(TRANS("Group Name"));
+    mMainGroupLabel->setTitle(TRANS("Room Name"));
 
 
     mMainUserLabel = std::make_unique<Label>("user", "");
@@ -3921,6 +3921,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     else if (currConnectionInfo.groupName.isEmpty()) {
                         // we've connected but have not specified group, assume we want to see public groups
                         processor.setWatchPublicGroups(true);
+                        if (!retryingNickname)
+                            statstr = TRANS("Signed in. Select a room or use Quick Match.");
                     }
                     
                     mConnectView->updateServerFieldsFromConnectionInfo();
@@ -3965,7 +3967,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
         else if (ev.type == ClientEvent::GroupJoinEvent) {
             String statstr;
             if (ev.success) {
-                statstr = TRANS("Joined Group: ") + ev.group;
+                statstr = TRANS("Joined Room: ") + ev.group;
                 if (currConnectionInfo.groupName == ev.group) {
                     currConnectionInfo.timestamp = Time::getCurrentTime().toMilliseconds();
                     processor.addRecentServerConnectionInfo(currConnectionInfo);
