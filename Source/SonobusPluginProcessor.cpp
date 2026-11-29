@@ -3688,7 +3688,6 @@ void SonobusAudioProcessor::setupSharedReverbSource(double sampleRate, int block
 
 void SonobusAudioProcessor::setupSharedReverbAudio(double sampleRate, int blockSize)
 {
-    sharedReverbBuffer.setSize(2, blockSize);
     setupSharedReverbSource(sampleRate, blockSize);
     const SpinLock::ScopedLockType lock(sharedReverbPluginLock);
     if (sharedReverbPlugin) {
@@ -8372,7 +8371,9 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             }
         }
 
-        if (numSamples <= sharedReverbBuffer.getNumSamples() && sharedReverbHost.isNotEmpty()) {
+        if (numSamples > 0 && sharedReverbHost.isNotEmpty()) {
+            if (sharedReverbBuffer.getNumSamples() < numSamples)
+                sharedReverbBuffer.setSize(2, numSamples, false, false, true);
             sharedReverbBuffer.clear(0, numSamples);
             if (sharedReverbHosting) {
                 const SpinLock::ScopedTryLockType pluginLock(sharedReverbPluginLock);
