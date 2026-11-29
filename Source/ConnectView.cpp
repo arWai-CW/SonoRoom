@@ -1477,9 +1477,10 @@ void ConnectView::updateServerStatusLabel(const String & mesg, bool mainonly)
 
 void ConnectView::updateServerFieldsFromConnectionInfo()
 {
-    privateFormUsesPublicInvite = false;
-    if (!privateFormHasInvite)
+    if (!privateFormHasInvite) {
+        privateFormUsesPublicInvite = false;
         updatePrivateServerFields(currConnectionInfo);
+    }
     mPublicServerHostEditor->setText(connectionHostText(currConnectionInfo), false);
     mPublicServerUsernameEditor->setText(currConnectionInfo.userName, false);
     if (currConnectionInfo.groupIsPublic) {
