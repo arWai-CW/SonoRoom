@@ -275,6 +275,7 @@ protected:
     FlexBox remoteBox;
 
     FlexBox publicGroupsBox;
+    bool compactLobbyLayout = false;
     FlexBox publicServAddressBox;
     FlexBox publicServUserBox;
     FlexBox publicServActionsBox;

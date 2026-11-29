@@ -633,41 +633,45 @@ void ConnectView::updateLayout()
     // public groups stuff
 
     int staticlabelmaxw = 180;
+    const int lobbyRowHeight = compactLobbyLayout ? 24 : minitemheight;
+    const int lobbyHostHeight = compactLobbyLayout ? lobbyRowHeight : minpassheight;
 
     publicServAddressBox.items.clear();
     publicServAddressBox.flexDirection = FlexBox::Direction::row;
-    publicServAddressBox.items.add(FlexItem(servLabelWidth, minitemheight, *mPublicServerHostStaticLabel).withMargin(2).withFlex(1).withMaxWidth(staticlabelmaxw));
-    publicServAddressBox.items.add(FlexItem(150, minpassheight, *mPublicServerHostEditor).withMargin(2).withFlex(1).withMaxWidth(220));
+    publicServAddressBox.items.add(FlexItem(servLabelWidth, lobbyRowHeight, *mPublicServerHostStaticLabel).withMargin(2).withFlex(1).withMaxWidth(staticlabelmaxw));
+    publicServAddressBox.items.add(FlexItem(150, lobbyHostHeight, *mPublicServerHostEditor).withMargin(2).withFlex(1).withMaxWidth(220));
 
     publicServUserBox.items.clear();
     publicServUserBox.flexDirection = FlexBox::Direction::row;
-    publicServUserBox.items.add(FlexItem(servLabelWidth, minitemheight, *mPublicServerUserStaticLabel).withMargin(2).withFlex(1).withMaxWidth(staticlabelmaxw));
-    publicServUserBox.items.add(FlexItem(172, minitemheight, *mPublicServerUsernameEditor).withMargin(2).withFlex(1));
+    publicServUserBox.items.add(FlexItem(servLabelWidth, lobbyRowHeight, *mPublicServerUserStaticLabel).withMargin(2).withFlex(1).withMaxWidth(staticlabelmaxw));
+    publicServUserBox.items.add(FlexItem(172, lobbyRowHeight, *mPublicServerUsernameEditor).withMargin(2).withFlex(1));
 
     publicServActionsBox.items.clear();
     publicServActionsBox.flexDirection = FlexBox::Direction::row;
-    publicServActionsBox.items.add(FlexItem(75, minitemheight, *mLobbySignInButton).withMargin(2));
-    publicServActionsBox.items.add(FlexItem(100, minitemheight, *mQuickMatchButton).withMargin(2));
+    publicServActionsBox.items.add(FlexItem(75, lobbyRowHeight, *mLobbySignInButton).withMargin(2));
+    publicServActionsBox.items.add(FlexItem(100, lobbyRowHeight, *mQuickMatchButton).withMargin(2));
 
     publicAddGroupBox.items.clear();
     publicAddGroupBox.flexDirection = FlexBox::Direction::row;
-    publicAddGroupBox.items.add(FlexItem(90, minitemheight, *mPublicServerGroupEditor).withMargin(2).withFlex(1));
-    publicAddGroupBox.items.add(FlexItem(90, minitemheight, *mLobbyRoomPasswordEditor).withMargin(2).withFlex(1));
-    publicAddGroupBox.items.add(FlexItem(100, minitemheight, *mPublicServerAddGroupButton).withMargin(2));
+    publicAddGroupBox.items.add(FlexItem(90, lobbyRowHeight, *mPublicServerGroupEditor).withMargin(2).withFlex(1));
+    publicAddGroupBox.items.add(FlexItem(90, lobbyRowHeight, *mLobbyRoomPasswordEditor).withMargin(2).withFlex(1));
+    publicAddGroupBox.items.add(FlexItem(100, lobbyRowHeight, *mPublicServerAddGroupButton).withMargin(2));
 
 
     int maxpubservboxwidth = 600;
 
     publicGroupsBox.items.clear();
     publicGroupsBox.flexDirection = FlexBox::Direction::column;
-    publicGroupsBox.items.add(FlexItem(5, 3).withFlex(0));
-    publicGroupsBox.items.add(FlexItem(100, minitemheight, publicServAddressBox).withMargin(2).withFlex(0));
-    publicGroupsBox.items.add(FlexItem(5, 4).withFlex(0));
-    publicGroupsBox.items.add(FlexItem(180, minitemheight + 4, publicServUserBox).withMargin(2).withMaxWidth(maxpubservboxwidth));
-    publicGroupsBox.items.add(FlexItem(180, minitemheight + 4, publicServActionsBox).withMargin(2).withMaxWidth(maxpubservboxwidth));
-    publicGroupsBox.items.add(FlexItem(100, minitemheight, *mPublicServerStatusInfoLabel).withMargin(2));
-    publicGroupsBox.items.add(FlexItem(100, minitemheight, *mPublicGroupComponent).withMargin(2).withFlex(1));
-    publicGroupsBox.items.add(FlexItem(180, minitemheight, publicAddGroupBox).withMargin(2).withMaxWidth(maxpubservboxwidth));
+    if (!compactLobbyLayout)
+        publicGroupsBox.items.add(FlexItem(5, 3).withFlex(0));
+    publicGroupsBox.items.add(FlexItem(100, lobbyRowHeight, publicServAddressBox).withMargin(2).withFlex(0));
+    if (!compactLobbyLayout)
+        publicGroupsBox.items.add(FlexItem(5, 4).withFlex(0));
+    publicGroupsBox.items.add(FlexItem(180, lobbyRowHeight + 4, publicServUserBox).withMargin(2).withMaxWidth(maxpubservboxwidth));
+    publicGroupsBox.items.add(FlexItem(180, lobbyRowHeight + 4, publicServActionsBox).withMargin(2).withMaxWidth(maxpubservboxwidth));
+    publicGroupsBox.items.add(FlexItem(100, compactLobbyLayout ? 20 : minitemheight, *mPublicServerStatusInfoLabel).withMargin(2));
+    publicGroupsBox.items.add(FlexItem(100, lobbyRowHeight, *mPublicGroupComponent).withMargin(2).withFlex(1));
+    publicGroupsBox.items.add(FlexItem(180, lobbyRowHeight, publicAddGroupBox).withMargin(2).withMaxWidth(maxpubservboxwidth));
 
     // recents
     clearRecentsBox.items.clear();
@@ -706,7 +710,11 @@ void ConnectView::updateLayout()
 
 void ConnectView::resized()  {
 
-
+    const bool useCompactLobbyLayout = getHeight() < 390;
+    if (compactLobbyLayout != useCompactLobbyLayout) {
+        compactLobbyLayout = useCompactLobbyLayout;
+        updateLayout();
+    }
 
     mConnectComponentBg->setRectangle (getLocalBounds().toFloat());
 
