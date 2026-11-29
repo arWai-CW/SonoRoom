@@ -1577,12 +1577,14 @@ void SonobusAudioProcessorEditor::configLevelSlider(Slider * slider)
 //////////////////
 // these client listener callbacks will be from a different thread
 
-void SonobusAudioProcessorEditor::aooClientConnected(SonobusAudioProcessor *comp, bool success, const String & errmesg) 
+void SonobusAudioProcessorEditor::aooClientConnected(SonobusAudioProcessor *comp, bool success, const String & errmesg, bool reconnecting)
 {
     DBG("Client connect success: " <<  (int) success << "  mesg: " << errmesg);
     {
         const ScopedLock sl (clientStateLock);        
-        clientEvents.add(ClientEvent(ClientEvent::ConnectEvent, success, errmesg));
+        ClientEvent event(ClientEvent::ConnectEvent, success, errmesg);
+        event.reconnecting = reconnecting;
+        clientEvents.add(event);
     }
     triggerAsyncUpdate();
 }
@@ -3881,7 +3883,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     ? TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername()
                     : TRANS("Connected to server");
             } else {
-                if (String(ev.message).contains("access denied")) {
+                if (!ev.reconnecting && String(ev.message).contains("access denied")) {
                     currConnectionInfo.userName = generateNewUsername(currConnectionInfo);
                     retryingNickname = true;
                     DBG("Trying again with name: " << currConnectionInfo.userName);
@@ -3897,6 +3899,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             if (!ev.success) {
                 retryingNickname = false;
                 mConnectView->lobbyDisconnected();
+                if (ev.reconnecting)
+                    showConnectPopup(true);
             }
             
             // we might already have autojoined a group, only attempt if we haven't
@@ -3905,13 +3909,13 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 // now attempt to join group
                 if (ev.success) {
                     
-                    if (currConnectionInfo.groupName.isNotEmpty()) {
+                    if (!ev.reconnecting && currConnectionInfo.groupName.isNotEmpty()) {
                         
                         processor.setWatchPublicGroups(mConnectView->isLobbyRoomRequest());
                         
                         processor.joinServerGroup(currConnectionInfo.groupName, currConnectionInfo.groupPassword, currConnectionInfo.groupIsPublic);
                     }
-                    else {
+                    else if (currConnectionInfo.groupName.isEmpty()) {
                         // we've connected but have not specified group, assume we want to see public groups
                         processor.setWatchPublicGroups(true);
                     }
@@ -3991,7 +3995,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 }
             } else {
 
-                if (processor.getCurrentJoinedGroup().isEmpty()) {
+                if (processor.getCurrentJoinedGroup().isEmpty() || processor.getCurrentJoinedGroup() == ev.group) {
                     if (ev.message == "permission denied")
                         statstr = TRANS("Room name is already in use. Try a different name.");
                     else if (ev.message == "wrong password")
@@ -3999,6 +4003,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     else
                         statstr = TRANS("Failed to join group: ") + ev.message;
 
+                    showConnectPopup(true);
                     if (ev.message == "wrong password")
                         mConnectView->groupJoinFailed();
                     

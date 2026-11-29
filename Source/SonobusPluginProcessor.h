@@ -298,6 +298,7 @@ public:
     int getUseSpecificUdpPort() const { return mUseSpecificUdpPort; }
     
     bool connectToServer(const String & host, int port, const String & username, const String & passwd="");
+    bool reconnectToSavedRoom(const AooServerConnectionInfo & info);
     bool isConnectedToServer() const;
     bool disconnectFromServer();
     double getElapsedConnectedTime() const { return mSessionConnectionStamp > 0 ? (Time::getMillisecondCounterHiRes() - mSessionConnectionStamp) * 1e-3 : 0.0; }
@@ -665,7 +666,7 @@ public:
     class ClientListener {
     public:
         virtual ~ClientListener() {}
-        virtual void aooClientConnected(SonobusAudioProcessor *comp, bool success, const String & errmesg="") {}
+        virtual void aooClientConnected(SonobusAudioProcessor *comp, bool success, const String & errmesg, bool reconnecting) {}
         virtual void aooClientDisconnected(SonobusAudioProcessor *comp, bool success, const String & errmesg="") {}
         virtual void aooClientLoginResult(SonobusAudioProcessor *comp, bool success, const String & errmesg="") {}
         virtual void aooClientGroupJoined(SonobusAudioProcessor *comp, bool success, const String & group,  const String & errmesg="") {}
@@ -945,6 +946,8 @@ private:
     void moveOldMisplacedFiles();
     
     bool reconnectToMostRecent();
+    bool sendServerConnect(const String & host, int port, const String & username, const String & passwd);
+    bool sendServerGroupJoin(const String & group, const String & password, bool isPublic);
 
     
     ListenerList<ClientListener> clientListeners;

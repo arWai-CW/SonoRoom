@@ -1251,17 +1251,17 @@ void ConnectView::showAdvancedMenu()
 
 }
 
-void ConnectView::connectWithInfo(const AooServerConnectionInfo & info, bool allowEmptyGroup)
+void ConnectView::connectWithInfo(const AooServerConnectionInfo & info, bool allowEmptyGroup, bool fromRecents)
 {
     if (&info != &currConnectionInfo) {
         quickMatchPending = false;
         lobbyRoomRequest = false;
     }
-    if (info.userName.length() > AooServerConnectionInfo::maxNicknameLength) {
+    if (!fromRecents && info.userName.length() > AooServerConnectionInfo::maxNicknameLength) {
         updateServerStatusLabel(TRANS("Use a nickname of at most 64 characters."), false);
         return;
     }
-    if (info.groupName.length() > AooServerConnectionInfo::maxRoomNameLength) {
+    if (!fromRecents && info.groupName.length() > AooServerConnectionInfo::maxRoomNameLength) {
         updateServerStatusLabel(TRANS("Use a room name of at most 128 characters."), false);
         return;
     }
@@ -1326,9 +1326,12 @@ void ConnectView::connectWithInfo(const AooServerConnectionInfo & info, bool all
 
         SafePointer<ConnectView> self(this);
         const auto requestId = ++connectRequestId;
-        Timer::callAfterDelay(100, [self, requestId, info] {
+        Timer::callAfterDelay(100, [self, requestId, info, fromRecents] {
             if (self == nullptr || self->connectRequestId != requestId) return;
-            self->processor.connectToServer(info.serverHost, info.serverPort, info.userName, info.userPassword);
+            if (fromRecents)
+                self->processor.reconnectToSavedRoom(info);
+            else
+                self->processor.connectToServer(info.serverHost, info.serverPort, info.userName, info.userPassword);
             self->listeners.call(&ConnectView::Listener::connectionsChanged, self.getComponent());
         });
 
@@ -1723,7 +1726,7 @@ void ConnectView::RecentsListModel::listBoxItemClicked (int rowNumber, const Mou
         parent->updateRecents();
     }
     else {
-        parent->connectWithInfo(recents.getReference(rowNumber));
+        parent->connectWithInfo(recents.getReference(rowNumber), false, true);
     }
 }
 
@@ -1746,7 +1749,7 @@ void ConnectView::RecentsListModel::returnKeyPressed (int rowNumber)
     DBG("return key pressed: " << rowNumber);
 
     if (rowNumber < recents.size()) {
-        parent->connectWithInfo(recents.getReference(rowNumber));
+        parent->connectWithInfo(recents.getReference(rowNumber), false, true);
     }
 }
 

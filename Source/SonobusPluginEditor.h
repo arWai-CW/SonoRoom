@@ -130,7 +130,7 @@ public:
     void fileDragExit (const StringArray& files) override;
 
     // client listener
-    void aooClientConnected(SonobusAudioProcessor *comp, bool success, const String & errmesg="") override;
+    void aooClientConnected(SonobusAudioProcessor *comp, bool success, const String & errmesg, bool reconnecting) override;
     void aooClientDisconnected(SonobusAudioProcessor *comp, bool success, const String & errmesg="") override;
     void aooClientLoginResult(SonobusAudioProcessor *comp, bool success, const String & errmesg="") override;
     void aooClientGroupJoined(SonobusAudioProcessor *comp, bool success, const String & group,  const String & errmesg="") override;
@@ -495,6 +495,7 @@ private:
 
         Type type = None;
         bool success = false;
+        bool reconnecting = false;
         String message;
         String user;
         String group;
