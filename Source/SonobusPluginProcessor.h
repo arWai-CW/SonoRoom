@@ -325,7 +325,11 @@ public:
     void clearRecentServerConnectionInfos();
 
     bool setCurrentUsername(const String & name);
-    String getCurrentUsername() const { return mCurrentUsername; }
+    String getCurrentUsername() const
+    {
+        const ScopedLock lock (mCurrentUsernameLock);
+        return mCurrentUsername;
+    }
 
     // peer stuff
     
@@ -1112,6 +1116,7 @@ private:
     double mSessionConnectionStamp = 0.0;
     std::atomic<bool> mWatchPublicGroups { false };
     std::atomic<bool> mPublicGroupSnapshotReady { false };
+    mutable CriticalSection mCurrentUsernameLock;
     String mCurrentUsername;
 
     double mPrevSampleRate = 0.0;

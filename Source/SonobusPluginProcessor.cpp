@@ -309,6 +309,7 @@ struct SonobusAudioProcessor::RemotePeer {
     float _lastgain = 0.0f;
     bool connected = false;
     String userName;
+    CriticalSection advertisedNicknameLock;
     String advertisedNickname;
     String groupName;
     int64_t dataPacketsReceived = 0;
@@ -1119,6 +1120,7 @@ bool SonobusAudioProcessor::setCurrentUsername(const String & name)
 {
     if (mIsConnectedToServer) return false;
 
+    const ScopedLock lock (mCurrentUsernameLock);
     mCurrentUsername = name;
     return true;
 }
@@ -1143,7 +1145,10 @@ bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, con
     mServerEndpoint->port = port;
     mServerEndpoint->peer.reset();
 
-    mCurrentUsername = username;
+    {
+        const ScopedLock lock (mCurrentUsernameLock);
+        mCurrentUsername = username;
+    }
 
     int32_t retval = mAooClient->connect(host.toRawUTF8(), port, username.toRawUTF8(), passwd.toRawUTF8());
     
@@ -2953,7 +2958,7 @@ juce::var SonobusAudioProcessor::getAllLatInfo()
         getRemotePeerLatencyInfo(i, latinfo);
 
         item->setProperty("srcname", peer->userName);
-        item->setProperty("destname", mCurrentUsername);
+        item->setProperty("destname", getCurrentUsername());
         item->setProperty("latms", latinfo.incomingMs);
 
         infolist.append(item.get());
@@ -2970,7 +2975,7 @@ void SonobusAudioProcessor::sendBlockedInfoMessage(EndpointState *endpoint, bool
     try {
 
         outmsg << osc::BeginMessage(SONOBUS_FULLMSG_BLOCKEDINFO)
-        << mCurrentUsername.toRawUTF8()
+        << getCurrentUsername().toRawUTF8()
         << blocked
         << osc::EndMessage;
 
@@ -3019,7 +3024,7 @@ void SonobusAudioProcessor::sendLatencyMatchToAll(float latency)
     try {
 
         msg << osc::BeginMessage(SONOBUS_FULLMSG_SUGGESTLAT)
-        << mCurrentUsername.toRawUTF8()
+        << getCurrentUsername().toRawUTF8()
         << latency
         << osc::EndMessage;
 
@@ -3154,8 +3159,13 @@ void SonobusAudioProcessor::handleRemotePeerInfoUpdate(RemotePeer * peer, const 
 
     DBG("peerinfo: Handle remote peerinfo update ");
 
-    if (infodata.hasProperty("nickname"))
-        peer->advertisedNickname = infodata.getProperty("nickname", "").toString().substring(0, AooServerConnectionInfo::maxNicknameLength);
+    bool nicknameChanged = false;
+    if (peer->userName.isEmpty() && infodata.hasProperty("nickname")) {
+        const auto nickname = infodata.getProperty("nickname", "").toString().substring(0, AooServerConnectionInfo::maxNicknameLength);
+        const ScopedLock lock (peer->advertisedNicknameLock);
+        nicknameChanged = peer->advertisedNickname != nickname;
+        peer->advertisedNickname = nickname;
+    }
     if (infodata.hasProperty("jitbuf")) {
         float jitbufms = infodata.getProperty("jitbuf", 0.0f);
         DBG("peerinfo: Got remote jitter buffer: " << jitbufms);
@@ -3183,6 +3193,8 @@ void SonobusAudioProcessor::handleRemotePeerInfoUpdate(RemotePeer * peer, const 
     }
 
     peer->hasRemoteInfo = true;
+    if (nicknameChanged)
+        clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerChangedState, this, "nickname");
 
 }
 
@@ -4510,6 +4522,8 @@ int SonobusAudioProcessor::connectRemotePeer(const String & host, int port, cons
 
         sendRemotePeerInfoUpdate(-1, remote);
         sendBlockedInfoMessage(remote->endpoint, false);
+        if (groupname.isEmpty())
+            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerChangedState, this, "direct");
         
     } else {
         DBG("Error inviting remote peer at " << host << ":" << port << " - ourId " << remote->ourId);
@@ -4934,6 +4948,7 @@ String SonobusAudioProcessor::getRemotePeerDisplayName(int index) const
         auto* peer = mRemotePeers.getUnchecked(index);
         if (peer->userName.isNotEmpty())
             return peer->userName;
+        const ScopedLock lock (peer->advertisedNicknameLock);
         if (peer->advertisedNickname.isNotEmpty())
             return peer->advertisedNickname;
         return peer->endpoint->ipaddr + ":" + String(peer->endpoint->port);
@@ -8598,7 +8613,7 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     extraTree.setProperty(lastSoundboardWidthKey, var((int)mLastSoundboardWidth), nullptr);
     extraTree.setProperty(lastSoundboardShownKey, mLastSoundboardShown, nullptr);
     extraTree.setProperty(linkMonitoringDelayTimesKey, mLinkMonitoringDelayTimes, nullptr);
-    extraTree.setProperty(lastUsernameKey, mCurrentUsername, nullptr);
+    extraTree.setProperty(lastUsernameKey, getCurrentUsername(), nullptr);
     extraTree.setProperty(langOverrideCodeKey, mLangOverrideCode, nullptr);
     extraTree.setProperty(useUnivFontKey, mUseUniversalFont, nullptr);
     extraTree.setProperty(lastWindowWidthKey, var((int)mPluginWindowWidth), nullptr);
@@ -8763,7 +8778,10 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
             setLastChatShown(extraTree.getProperty(lastChatShownKey, mLastChatShown));
             setLastSoundboardWidth((int)extraTree.getProperty(lastSoundboardWidthKey, (int)mLastSoundboardWidth));
             setLastSoundboardShown(extraTree.getProperty(lastSoundboardShownKey, mLastSoundboardShown));
-            mCurrentUsername = extraTree.getProperty(lastUsernameKey, mCurrentUsername);
+            {
+                const ScopedLock lock (mCurrentUsernameLock);
+                mCurrentUsername = extraTree.getProperty(lastUsernameKey, mCurrentUsername);
+            }
             mLangOverrideCode = extraTree.getProperty(langOverrideCodeKey, mLangOverrideCode);
             mUseUniversalFont = extraTree.getProperty(useUnivFontKey, mUseUniversalFont);
             setChatFontSizeOffset((int) extraTree.getProperty(chatFontSizeOffsetKey, (int)mChatFontSizeOffset));

@@ -3597,7 +3597,7 @@ void SonobusAudioProcessorEditor::updateState(bool rebuildInputChannels)
     }
     else {
         String directPeer;
-        if (!currConnected) {
+        if (!processor.isRetryingServerConnection()) {
             for (int i = 0; i < processor.getNumberRemotePeers(); ++i) {
                 if (processor.getRemotePeerConnected(i)) {
                     directPeer = processor.getRemotePeerDisplayName(i);
@@ -3608,6 +3608,7 @@ void SonobusAudioProcessorEditor::updateState(bool rebuildInputChannels)
         mConnectButton->setButtonText(directPeer.isEmpty()
             ? (processor.isRetryingServerConnection() ? TRANS("Reconnecting...") : TRANS("Connect..."))
             : TRANS("Direct: ") + directPeer);
+        mConnectButton->setTextJustification(Justification::centred);
         mConnectButton->setToggleState(false, dontSendNotification);
         
         mPeerContainer->resetPendingUsers();
