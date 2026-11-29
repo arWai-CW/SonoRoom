@@ -100,6 +100,7 @@ protected:
     ListenerList<Listener> listeners;
 
     std::unique_ptr<AudioDeviceSelectorComponent> mAudioDeviceSelector;
+    std::unique_ptr<Label> mAudioBufferGuide;
     std::unique_ptr<Viewport> mAudioOptionsViewport;
     std::unique_ptr<Viewport> mOtherOptionsViewport;
     std::unique_ptr<Viewport> mRecordOptionsViewport;
@@ -121,6 +122,7 @@ protected:
     std::unique_ptr<SonoChoiceButton> mOptionsFormatChoiceDefaultChoice;
     std::unique_ptr<Label>  mOptionsAutosizeStaticLabel;
     std::unique_ptr<Label>  mOptionsFormatChoiceStaticLabel;
+    std::unique_ptr<Label> mLowLatencyGuide;
 
     std::unique_ptr<ToggleButton> mOptionsUseSpecificUdpPortButton;
     std::unique_ptr<TextEditor>  mOptionsUdpPortEditor;

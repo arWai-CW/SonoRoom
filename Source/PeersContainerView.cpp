@@ -470,6 +470,7 @@ PeerViewInfo * PeersContainerView::createPeerViewInfo()
     pvf->bufferTimeSlider     = std::make_unique<Slider>(Slider::LinearBar,  Slider::TextBoxBelow);
     pvf->bufferTimeSlider->setName("buffer");
     pvf->bufferTimeSlider->setTitle(TRANS("Jitter Buffer"));
+    pvf->bufferTimeSlider->setTooltip(TRANS("Auto is recommended. Near-zero Manual jitter can cause audio dropouts, especially with very small audio-device buffers."));
     pvf->bufferTimeSlider->setRange(0, 5000, 1);
     pvf->bufferTimeSlider->setTextValueSuffix(" ms");
     //pvf->bufferTimeSlider->getProperties().set ("noFill", true);
@@ -490,6 +491,7 @@ PeerViewInfo * PeersContainerView::createPeerViewInfo()
     pvf->autosizeButton->addItem(TRANS("Auto Up"), SonobusAudioProcessor::AutoNetBufferModeAutoIncreaseOnly);
     pvf->autosizeButton->addItem(TRANS("Auto"), SonobusAudioProcessor::AutoNetBufferModeAutoFull);
     pvf->autosizeButton->addItem(TRANS("Initial Auto"), SonobusAudioProcessor::AutoNetBufferModeInitAuto);    
+    pvf->autosizeButton->setTooltip(TRANS("Auto adapts to changes in the connection. Initial Auto stops adapting once it settles; switch back to Auto if packets start dropping."));
     pvf->autosizeButton->addListener(this);
     
     pvf->bufferMinButton = std::make_unique<SonoDrawableButton>("", DrawableButton::ButtonStyle::ImageFitted);
@@ -555,7 +557,7 @@ PeerViewInfo * PeersContainerView::createPeerViewInfo()
         }
         pvf->formatChoiceButton->addItem(name, i);
     }
-    pvf->formatChoiceButton->addItem("(*) " + TRANS("not recommended"), -2, true, true);
+    pvf->formatChoiceButton->addItem("(*) " + TRANS("Not recommended for bass"), -2, true, true);
 
     pvf->staticFormatChoiceLabel = std::make_unique<Label>("sendfmtst", TRANS("Send Quality"));
     pvf->staticFormatChoiceLabel->setAccessible(false);
@@ -567,8 +569,14 @@ PeerViewInfo * PeersContainerView::createPeerViewInfo()
     pvf->remoteSendFormatChoiceButton->setTitle(TRANS("Preferred Receive Quality"));
     pvf->remoteSendFormatChoiceButton->addItem(TRANS("No Preference"), -1);
     for (int i=0; i < numformats; ++i) {
-        pvf->remoteSendFormatChoiceButton->addItem(processor.getAudioCodeFormatName(i), i);
+        SonobusAudioProcessor::AudioCodecFormatInfo finfo;
+        processor.getAudioCodeFormatInfo(i, finfo);
+        auto name = finfo.name;
+        if (finfo.codec == SonobusAudioProcessor::AudioCodecFormatCodec::CodecOpus && finfo.bitrate < 96000)
+            name += " (*)";
+        pvf->remoteSendFormatChoiceButton->addItem(name, i);
     }
+    pvf->remoteSendFormatChoiceButton->addItem("(*) " + TRANS("Not recommended for bass"), -2, true, true);
 
     pvf->staticRemoteSendFormatChoiceLabel = std::make_unique<Label>("recvfmtst", TRANS("Preferred Recv Quality"));
     configLabel(pvf->staticRemoteSendFormatChoiceLabel.get(), LabelTypeRegular);
@@ -1722,7 +1730,13 @@ void PeersContainerView::updatePeerViews(int specific)
             }
 
             if (dropped > pvf->lastDropped) {
-                
+                if (pvf->lastDroppedChangedTimestampMs == 0 || nowstampms - pvf->lastDroppedChangedTimestampMs >= 5000) {
+                    auto name = processor.getRemotePeerUserName(i);
+                    auto message = name.isEmpty() ? TRANS("Audio packets dropped.")
+                                                  : TRANS("Audio packets dropped from ") + name + ".";
+                    showPopTip(message + " " + TRANS("This can cause gaps. Try Auto jitter and a 128-sample device buffer if supported."),
+                               5000, pvf, 300);
+                }
                 pvf->lastDroppedChangedTimestampMs = nowstampms;
             }
 
@@ -1731,7 +1745,8 @@ void PeersContainerView::updatePeerViews(int specific)
                 recvtext += String::formatted(" | %d resent", resent);
             }
 
-            if (nowstampms < pvf->lastDroppedChangedTimestampMs + 1500) {
+            if (pvf->lastDroppedChangedTimestampMs > 0 && nowstampms - pvf->lastDroppedChangedTimestampMs < 5000) {
+                recvtext = TRANS("Audio packets dropped") + String::formatted(" | %lld", (long long) dropped);
                 pvf->recvActualBitrateLabel->setColour(Label::textColourId, droppedTextColor);
             }
             else {
@@ -1741,7 +1756,10 @@ void PeersContainerView::updatePeerViews(int specific)
             pvf->lastDropped = dropped;
         }
         else if (recvallow) {
-            recvtext += TRANS("Other side is muted");    
+            const bool waitingForServer = !processor.isConnectedToServer()
+                                        && processor.getRemotePeerUserName(i).isNotEmpty();
+            recvtext = waitingForServer ? TRANS("Reconnecting - no audio received")
+                                        : TRANS("No audio received");
             pvf->recvActualBitrateLabel->setColour(Label::textColourId, mutedTextColor);
         }
         else {
@@ -1985,6 +2003,9 @@ void PeersContainerView::choiceButtonSelected(SonoChoiceButton *comp, int index,
         }        
         else if (pvf->autosizeButton.get() == comp) {
             processor.setRemotePeerAutoresizeBufferMode(i, (SonobusAudioProcessor::AutoNetBufferMode) ident);
+            if (ident == SonobusAudioProcessor::AutoNetBufferModeOff && processor.getRemotePeerBufferTime(i) < 5.0f)
+                showPopTip(TRANS("Very low Manual jitter can cause audio dropouts. Use Auto, or raise the jitter buffer."),
+                           7500, pvf->bufferTimeSlider.get(), 280);
             break;
         }        
     }
@@ -2422,6 +2443,10 @@ void PeersContainerView::sliderValueChanged (Slider* slider)
            float buftime = pvf->bufferTimeSlider->getValue();
            processor.setRemotePeerBufferTime(i, buftime);
            pvf->bufferTimeSlider->setValue(buftime, dontSendNotification);
+           bool initialAutoCompleted = false;
+           if (buftime < 5.0f && processor.getRemotePeerAutoresizeBufferMode(i, initialAutoCompleted) == SonobusAudioProcessor::AutoNetBufferModeOff)
+               showPopTip(TRANS("Very low Manual jitter can cause audio dropouts. Use Auto, or raise the jitter buffer."),
+                          7500, pvf->bufferTimeSlider.get(), 280);
            break;
        }
    }

@@ -61,7 +61,7 @@ struct ChannelGroupParams
     CompressorParams compressorParams;
 
     // gate/expander
-    CompressorParams expanderParams;
+    CompressorParams expanderParams { false, -60.0f, 2.0f, 1.0f, 200.0f };
 
     // EQ (stereo only)
     ParametricEqParams eqParams;

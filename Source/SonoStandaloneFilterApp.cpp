@@ -135,7 +135,7 @@ public:
 
         AudioDeviceManager::AudioDeviceSetup setupOptions;
         setupOptions.sampleRate = 48000;
-#if JUCE_MAC
+#if ! (JUCE_IOS || JUCE_ANDROID)
         setupOptions.bufferSize = 128;
 #elif JUCE_ANDROID
         setupOptions.bufferSize = 192;
@@ -187,7 +187,7 @@ public:
 
         AudioDeviceManager::AudioDeviceSetup setupOptions;
         setupOptions.sampleRate = 48000;
-#if JUCE_MAC
+#if ! (JUCE_IOS || JUCE_ANDROID)
         setupOptions.bufferSize = 128;
 #elif JUCE_ANDROID
         setupOptions.bufferSize = 192;
