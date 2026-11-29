@@ -1006,6 +1006,7 @@ private:
     bool sharedReverbHosting = false;
     void setSharedReverbStatus(const String& room, const String& host);
     void updateSharedReverbDestinations();
+    void setupSharedReverbSource(double sampleRate, int blockSize);
     void setupSharedReverbAudio(double sampleRate, int blockSize);
     AudioSampleBuffer inputRevBuffer;
     AudioSampleBuffer silentBuffer; // only ever has one channel

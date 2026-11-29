@@ -933,6 +933,8 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
     sharedReverbSource.reset(aoo::isource::create(sharedWetSourceId));
     sharedReverbSource->set_packetsize(600);
     sharedReverbSource->set_respect_codec_change_requests(false);
+    if (getSampleRate() > 0 && currSamplesPerBlock > 0)
+        setupSharedReverbSource(getSampleRate(), currSamplesPerBlock);
 
 
 
@@ -3676,13 +3678,18 @@ bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginIns
     return true;
 }
 
-void SonobusAudioProcessor::setupSharedReverbAudio(double sampleRate, int blockSize)
+void SonobusAudioProcessor::setupSharedReverbSource(double sampleRate, int blockSize)
 {
-    sharedReverbBuffer.setSize(2, blockSize);
     aoo_format_storage format;
     if (formatInfoToAooFormat(AudioCodecFormatInfo(96000, 5, 0), 2, format))
         sharedReverbSource->set_format(format.header);
     sharedReverbSource->setup(sampleRate, blockSize, 2);
+}
+
+void SonobusAudioProcessor::setupSharedReverbAudio(double sampleRate, int blockSize)
+{
+    sharedReverbBuffer.setSize(2, blockSize);
+    setupSharedReverbSource(sampleRate, blockSize);
     const SpinLock::ScopedLockType lock(sharedReverbPluginLock);
     if (sharedReverbPlugin) {
         sharedReverbPlugin->releaseResources();
