@@ -448,8 +448,8 @@ public:
     void setRemotePeerRecvActive(int index, bool active);
     bool getRemotePeerRecvActive(int index) const;
 
-    void setRemotePeerSendAllow(int index, bool allow, bool cached=false);
-    bool getRemotePeerSendAllow(int index, bool cached=false) const;
+    void setRemotePeerSendAllow(int index, bool allow);
+    bool getRemotePeerSendAllow(int index) const;
 
     void setRemotePeerRecvAllow(int index, bool allow, bool cached=false);
     bool getRemotePeerRecvAllow(int index, bool cached=false) const;
@@ -864,6 +864,7 @@ private:
         float netbuf = 10.0f;
         int   netbufauto;
         int   sendFormat = 4;
+        bool sendAllowed = true;
 
         float mainGain = 1.0f;
         SonoAudio::ChannelGroupParams channelGroupParams[MAX_CHANGROUPS];

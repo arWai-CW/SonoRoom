@@ -292,7 +292,7 @@ struct SonobusAudioProcessor::RemotePeer {
     bool sendAllow = true;
     bool recvAllow = true;
     bool recvAllowCache = false; // used for recvmute all state
-    bool sendAllowCache = false; // used for sendmute all state
+    bool sendAllowCache = true;
     bool soloed = false;
     bool invitedPeer = false;
     int  formatIndex = -1; // default
@@ -3539,7 +3539,7 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int
                     if (peer) {
                         // we already have a peer for this, interesting
                         DBG("Already had remote peer for " <<   es->ipaddr << ":" << es->port << "  ourId: " << peer->ourId);
-                    } else if (!mIsConnectedToServer) {
+                    } else if (!mIsConnectedToServer && !isRetryingServerConnection()) {
                         peer = doAddRemotePeerIfNecessary(es);
                     }
                     else {
@@ -4254,7 +4254,6 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                     const ScopedWriteLock peersLock (mCoreLock);
                     for (auto* peer : mRemotePeers)
                         peer->awaitingRoomRoster = peer->groupName.isNotEmpty();
-                    mAnythingSoloed = hasActiveSolo();
                 }
                 const ScopedLock sl (mClientLock);
                 mCurrentJoinedGroup.clear();
@@ -4375,7 +4374,6 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                         if (peer->groupName == CharPointer_UTF8(e->group) && peer->userName == CharPointer_UTF8(e->user))
                             peer->awaitingRoomRoster = false;
                     }
-                    mAnythingSoloed = hasActiveSolo();
                 }
                 
                 clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerPendingJoin, this, CharPointer_UTF8 (e->group), CharPointer_UTF8 (e->user));
@@ -4552,7 +4550,7 @@ int SonobusAudioProcessor::connectRemotePeer(const String & host, int port, cons
         remote->connected = true;
         remote->invitedPeer = reciprocate;
         //remote->recvActive = reciprocate;
-        if (!mMainSendMute.get()) {
+        if (remote->sendAllow && !mMainSendMute.get()) {
             remote->sendActive = true;
             remote->oursource->start();
             updateRemotePeerUserFormat(-1, remote);
@@ -5529,31 +5527,26 @@ bool SonobusAudioProcessor::getRemotePeerRecvActive(int index) const
     return false;        
 }
 
-void SonobusAudioProcessor::setRemotePeerSendAllow(int index, bool allow, bool cached)
+void SonobusAudioProcessor::setRemotePeerSendAllow(int index, bool allow)
 {
-    const ScopedReadLock sl (mCoreLock);        
+    const ScopedWriteLock sl (mCoreLock);
     if (index < mRemotePeers.size() && index >= 0) {
         RemotePeer * remote = mRemotePeers.getUnchecked(index);
-        if (cached) {
-            remote->sendAllowCache = allow;
-        } else {
-            remote->sendAllow = allow;
-            
-            
-            if (!allow) {
-                //remote->oursource->remove_all();
-                setRemotePeerSendActive(index, allow);
-            }
+        remote->sendAllowCache = allow;
+        remote->sendAllow = allow && !mMainSendMute.get();
+        if (!remote->sendAllow) {
+            remote->sendActive = false;
+            remote->oursource->stop();
         }
     }
 }
 
-bool SonobusAudioProcessor::getRemotePeerSendAllow(int index, bool cached) const
+bool SonobusAudioProcessor::getRemotePeerSendAllow(int index) const
 {
     const ScopedReadLock sl (mCoreLock);        
     if (index < mRemotePeers.size()) {
         RemotePeer * remote = mRemotePeers.getUnchecked(index);
-        return cached ? remote->sendAllowCache : remote->sendAllow;
+        return remote->sendAllow;
     }
     return false;        
 }
@@ -5604,7 +5597,7 @@ bool SonobusAudioProcessor::hasActiveSolo() const
     const ScopedReadLock sl (mCoreLock);
     return mMainMonitorSolo.get()
         || std::any_of(mRemotePeers.begin(), mRemotePeers.end(), [](const RemotePeer* peer) {
-            return peer->soloed && !peer->awaitingRoomRoster;
+            return peer->soloed;
         });
 }
 
@@ -5946,10 +5939,12 @@ void SonobusAudioProcessor::setRemotePeerSendActive(int index, bool active)
     const ScopedReadLock sl (mCoreLock);        
     if (index < mRemotePeers.size()) {
         RemotePeer * remote = mRemotePeers.getUnchecked(index);
-        remote->sendActive = active;
         if (active) {
-            remote->sendAllow = true; // implied
-            remote->sendAllowCache = true; // implied
+            remote->sendAllowCache = true;
+            remote->sendAllow = !mMainSendMute.get();
+        }
+        remote->sendActive = active && remote->sendAllow;
+        if (remote->sendActive) {
             remote->oursource->start();
         } else {
             remote->oursource->stop();            
@@ -6136,6 +6131,7 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
 
         retpeer->gain = mDefUserLevel.get();
 
+        retpeer->sendAllow = !mMainSendMute.get();
         findAndLoadCacheForPeer(retpeer);
 
         retpeer->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
@@ -6208,9 +6204,6 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         retpeer->recvMeterSource.resize (outchannels, meterRmsWindow);
         retpeer->sendMeterSource.resize (retpeer->sendChannels, meterRmsWindow);
 
-        retpeer->sendAllow = !mMainSendMute.get();
-        retpeer->sendAllowCache = true; // cache is allowed for new ones, so when it is unmuted it actually does
-        
         retpeer->recvAllow = !mMainRecvMute.get();
         retpeer->recvAllowCache = true;
         
@@ -6271,6 +6264,7 @@ void SonobusAudioProcessor::commitCacheForPeer(RemotePeer * retpeer)
     newcache.netbufauto = retpeer->autosizeBufferMode;
     newcache.name = retpeer->userName;
     newcache.sendFormat = retpeer->formatIndex;
+    newcache.sendAllowed = retpeer->sendAllowCache;
     newcache.numChanGroups = retpeer->numChanGroups;
     newcache.mainGain = retpeer->gain;
     newcache.numMultiChanGroups = retpeer->lastMultiNumChanGroups;
@@ -6323,6 +6317,12 @@ bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer * retpeer)
     }
     else {
         DBG("Found exact peer match: " << retpeer->userName);
+        if (!found->second.sendAllowed) {
+            retpeer->sendAllowCache = false;
+            retpeer->sendAllow = false;
+            retpeer->sendActive = false;
+            retpeer->oursource->stop();
+        }
     }
     
     if (found != mPeerStateCacheMap.end()) {
@@ -6805,43 +6805,16 @@ void SonobusAudioProcessor::parameterChanged (const String &parameterID, float n
         mAnythingSoloed = hasActiveSolo();
     }
     else if (parameterID == paramMainSendMute) {
-        // allow or disallow sending to all peers
-
+        const ScopedWriteLock sl (mCoreLock);
         mMainSendMute = newValue > 0;
-                       
-        for (int i=0; i < getNumberRemotePeers(); ++i) {
-            bool connected  = getRemotePeerConnected(i);
-            bool isGroupPeer = getRemotePeerUserName(i).isNotEmpty();
-            
-            if (!connected && !isGroupPeer) {
-                /*
-                 String hostname;
-                 int port = 0;
-                 processor.getRemotePeerAddressInfo(i, hostname, port);
-                 processor.connectRemotePeer(hostname, port);
-                 */
-            }
-            else
-            {
-                if (!mMainSendMute.get()) {
-                    // turns on allow and starts sending
-                    // actually restores from cached values
-                    bool cached = getRemotePeerSendAllow(i, true);
-
-                    if (cached) {
-                        setRemotePeerSendActive(i, cached);
-                    } else {
-                        setRemotePeerSendAllow(i, cached);                        
-                    }
-                } else {
-                    // turns off sending and allow
-
-                    // set cached value
-                    bool curr = getRemotePeerSendAllow(i);
-                    setRemotePeerSendAllow(i, curr, true); // set cached only
-
-                    setRemotePeerSendAllow(i, false);
-                }
+        for (auto* remote : mRemotePeers) {
+            remote->sendAllow = remote->sendAllowCache && !mMainSendMute.get();
+            if (!remote->sendAllow) {
+                remote->sendActive = false;
+                remote->oursource->stop();
+            } else if (remote->connected || remote->groupName.isNotEmpty()) {
+                remote->sendActive = true;
+                remote->oursource->start();
             }
         }
     }
@@ -7974,8 +7947,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             bool forceSilent = false;
 
             // we get the stuff, but ignore it (either muted or others soloed)
-            const bool soloed = remote->soloed && !remote->awaitingRoomRoster;
-            if (!remote->recvActive || (anysoloed && !soloed) || remote->resetSafetyMuted) {
+            if (!remote->recvActive || (anysoloed && !remote->soloed) || remote->resetSafetyMuted) {
 
                 usegain = 0.0f;
                 forceSilent = true;
