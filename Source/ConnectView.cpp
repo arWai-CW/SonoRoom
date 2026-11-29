@@ -854,7 +854,7 @@ bool ConnectView::readLobbyConnectionInfo(AooServerConnectionInfo& info)
         mPublicServerStatusInfoLabel->setText(TRANS("Enter a nickname first."), dontSendNotification);
         return false;
     }
-    if (info.userName.length() > AooServerConnectionInfo::maxNicknameLength) {
+    if (info.userName.length() > AooServerConnectionInfo::maxNicknameLength && !hasLobbySession(info)) {
         mPublicServerStatusInfoLabel->setText(TRANS("Use a nickname of at most 64 characters."), dontSendNotification);
         return false;
     }
