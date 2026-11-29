@@ -8092,6 +8092,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     bool hearlatencytest = mHearLatencyTest.get();
 
     bool anysoloed = mMainMonitorSolo.get();
+    float sharedWetLevel = 0.0f;
 
 
     // push data for going out
@@ -8413,9 +8414,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                     }
                 }
             }
-            const float level = sharedReverbLevel.get();
-            for (int c = 0; c < jmin(2, mainBusOutputChannels); ++c)
-                tempBuffer.addFrom(c, 0, sharedReverbBuffer, c, 0, numSamples, level);
+            sharedWetLevel = sharedReverbLevel.get();
         }
         
         // end scoped lock
@@ -8494,6 +8493,10 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     for (int channel = 0; channel < totalOutputChannels; ++channel) {
 
         buffer.addFrom(channel, 0, tempBuffer, channel, 0, numSamples);
+    }
+    if (sharedWetLevel != 0.0f) {
+        for (int channel = 0; channel < jmin(2, mainBusOutputChannels); ++channel)
+            buffer.addFrom(channel, 0, sharedReverbBuffer, channel, 0, numSamples, sharedWetLevel);
     }
     
     
@@ -8722,6 +8725,15 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 }
 
                 if (activeMixWriter.load() != nullptr) {
+                    if (sharedWetLevel != 0.0f) {
+                        for (int channel = 0; channel < jmin(2, jmin(mainBusOutputChannels, totalRecordingChannels)); ++channel) {
+                            if (rampit)
+                                workBuffer.addFromWithRamp(channel, 0, sharedReverbBuffer.getReadPointer(channel), numSamples,
+                                                           sharedWetLevel * mLastWet, sharedWetLevel * wetnow);
+                            else
+                                workBuffer.addFrom(channel, 0, sharedReverbBuffer, channel, 0, numSamples, sharedWetLevel * wetnow);
+                        }
+                    }
                     // write out full mix
                     activeMixWriter.load()->write (workBuffer.getArrayOfReadPointers(), numSamples);
                 }
