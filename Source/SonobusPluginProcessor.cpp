@@ -237,6 +237,8 @@ private:
 
 #define LATENCY_ID_OFFSET 20000
 #define ECHO_ID_OFFSET    40000
+static constexpr int sharedWetSinkOffset = 1000000000;
+static constexpr int sharedWetSourceId = 2000000000;
 
 enum {
     RemoteNetTypeUnknown = 0,
@@ -268,6 +270,7 @@ struct SonobusAudioProcessor::RemotePeer {
         latencysource.reset(aoo::isource::create(ourId + LATENCY_ID_OFFSET));
         echosink.reset(aoo::isink::create(ourId + ECHO_ID_OFFSET));
         echosource.reset(aoo::isource::create(ourId + ECHO_ID_OFFSET));
+        sharedWetSink.reset(aoo::isink::create(ourId + sharedWetSinkOffset));
     }
 
     EndpointState * endpoint = 0;
@@ -281,6 +284,8 @@ struct SonobusAudioProcessor::RemotePeer {
     aoo::isource::pointer latencysource;
     aoo::isink::pointer echosink;
     aoo::isource::pointer echosource;
+    aoo::isink::pointer sharedWetSink;
+    Atomic<bool> supportsSharedReverb { false };
     bool activeLatencyTest = false;
     std::unique_ptr<MTDM> latencyProcessor;
     std::unique_ptr<LatencyMeasurer> latencyMeasurer;
@@ -925,6 +930,9 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
     //mAooSink.reset(aoo::isink::create(1));
 
     mAooDummySource.reset(aoo::isource::create(0));
+    sharedReverbSource.reset(aoo::isource::create(sharedWetSourceId));
+    sharedReverbSource->set_packetsize(600);
+    sharedReverbSource->set_respect_codec_change_requests(false);
 
 
 
@@ -2356,10 +2364,30 @@ void SonobusAudioProcessor::doReceiveData()
     
     // parse packet for AOO events
     
-    int32_t type, id, dummyid;
+    int32_t type, id = AOO_ID_NONE, dummyid;
     if ((aoo_parse_pattern(buf, nbytes, &type, &id) > 0)
         || (aoonet_parse_pattern(buf, nbytes, &type) > 0))
     {
+        if ((type == AOO_TYPE_SINK && id >= sharedWetSinkOffset)
+            || (type == AOO_TYPE_SOURCE && id == sharedWetSourceId)) {
+            const ScopedReadLock lock(mCoreLock);
+            for (auto* peer : mRemotePeers) {
+                if (peer->endpoint != endpoint || peer->groupName != sharedReverbRoom)
+                    continue;
+                if (type == AOO_TYPE_SINK && peer->ourId + sharedWetSinkOffset == id
+                    && sharedReverbHost.isNotEmpty() && peer->userName == sharedReverbHost
+                    && !sharedReverbHosting && peer->recvAllow) {
+                    peer->sharedWetSink->handle_message(buf, nbytes, endpoint, endpoint_send);
+                    break;
+                }
+                if (type == AOO_TYPE_SOURCE && sharedReverbHosting && peer->sendAllow
+                    && peer->supportsSharedReverb.get()) {
+                    sharedReverbSource->handle_message(buf, nbytes, endpoint, endpoint_send);
+                    break;
+                }
+            }
+            return;
+        }
         {
             
             if (type == AOO_TYPE_SINK){
@@ -3203,6 +3231,7 @@ void SonobusAudioProcessor::suggestNewGroupToPeers(const String & group, const S
 
 void SonobusAudioProcessor::handleRemotePeerInfoUpdate(RemotePeer * peer, const juce::var & infodata)
 {
+    peer->supportsSharedReverb = (bool)infodata.getProperty("sharedReverb", false);
     // core read lock already held
 
     // infodata should contain useful info
@@ -3258,6 +3287,7 @@ void SonobusAudioProcessor::sendRemotePeerInfoUpdate(int index, RemotePeer * top
     info->setProperty("outlat", blockMs + deviceOutputLatencyMs.get());
     info->setProperty("nickname", getCurrentUsername().substring(0, AooServerConnectionInfo::maxNicknameLength));
     info->setProperty("rec", isRecordingToFile());
+    info->setProperty("sharedReverb", true);
 
     // nettype TODO
 
@@ -3316,18 +3346,24 @@ void SonobusAudioProcessor::doSendData()
     int32_t didsomething = 1;
 
     auto nowtimems = Time::getMillisecondCounterHiRes();
+    updateSharedReverbDestinations();
 
     while (didsomething) {
         //mAooSource->send();
         didsomething = 0;
         
         didsomething |= mAooDummySource->send();
+        if (sharedReverbHosting)
+            didsomething |= sharedReverbSource->send();
         
         if (mAooClient) {
             mAooClient->send();
         }
         
         for (auto & remote : mRemotePeers) {
+            if (!sharedReverbHosting && remote->groupName == sharedReverbRoom
+                && sharedReverbHost.isNotEmpty() && remote->userName == sharedReverbHost)
+                didsomething |= remote->sharedWetSink->send();
             if (remote->oursource) {
                 didsomething |= remote->oursource->send();
                 
@@ -3539,6 +3575,116 @@ void SonobusAudioProcessor::setRemoteSendSink(RemotePeer& peer, EndpointState* e
     peer.remoteSinkId = id;
     peer.oursource->add_sink(endpoint, id, endpoint_send);
     peer.oursource->set_sinkoption(endpoint, id, aoo_opt_protocol_flags, &flags, sizeof(flags));
+}
+
+bool SonobusAudioProcessor::isSharedReverbAvailable() const
+{
+    const ScopedReadLock lock(mCoreLock);
+    return sharedReverbAvailable;
+}
+
+String SonobusAudioProcessor::getSharedReverbHost() const
+{
+    const ScopedReadLock lock(mCoreLock);
+    return sharedReverbHost;
+}
+
+void SonobusAudioProcessor::requestSharedReverb(bool enable)
+{
+    const auto room = getCurrentJoinedGroup();
+    if (mAooClient && room.isNotEmpty() && isSharedReverbAvailable())
+        mAooClient->group_reverb(room.toRawUTF8(), enable ? 1 : 2);
+}
+
+void SonobusAudioProcessor::setSharedReverbStatus(const String& room, const String& host)
+{
+    const bool hosting = host.isNotEmpty() && host == getCurrentUsername();
+    const ScopedWriteLock lock(mCoreLock);
+    if (room != sharedReverbRoom || host != sharedReverbHost) {
+        for (auto* peer : mRemotePeers)
+            peer->sharedWetSink->reset();
+        sharedReverbSource->remove_all();
+        sharedReverbDestinations.clear();
+        if (hosting)
+            sharedReverbSource->start();
+        else
+            sharedReverbSource->stop();
+        const SpinLock::ScopedLockType pluginLock(sharedReverbPluginLock);
+        if (sharedReverbPlugin)
+            sharedReverbPlugin->reset();
+    }
+    sharedReverbRoom = room;
+    sharedReverbHost = host;
+    sharedReverbAvailable = room.isNotEmpty();
+    sharedReverbHosting = hosting;
+    notifySendThread();
+}
+
+void SonobusAudioProcessor::updateSharedReverbDestinations()
+{
+    auto& destinations = sharedReverbDestinations;
+    const auto eligible = [&](const RemotePeer* peer) {
+        return sharedReverbHosting && peer->groupName == sharedReverbRoom && peer->connected
+            && peer->sendAllow && !mMainSendMute.get() && peer->supportsSharedReverb.get()
+            && peer->remoteSinkId >= 0 && peer->remoteSinkId < sharedWetSinkOffset;
+    };
+    destinations.erase(std::remove_if(destinations.begin(), destinations.end(), [&](const auto& item) {
+        for (auto* peer : mRemotePeers)
+            if (eligible(peer) && peer->endpoint == item.first && peer->remoteSinkId + sharedWetSinkOffset == item.second)
+                return false;
+        sharedReverbSource->remove_sink(item.first, item.second);
+        return true;
+    }), destinations.end());
+    for (auto* peer : mRemotePeers) {
+        if (eligible(peer)) {
+            const auto item = std::make_pair(peer->endpoint, peer->remoteSinkId + sharedWetSinkOffset);
+            if (std::find(destinations.begin(), destinations.end(), item) == destinations.end()) {
+                sharedReverbSource->add_sink(item.first, item.second, endpoint_send);
+                destinations.push_back(item);
+            }
+        }
+    }
+}
+
+bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin)
+{
+    if (plugin) {
+        auto layout = plugin->getBusesLayout();
+        if (layout.inputBuses.isEmpty() || layout.outputBuses.isEmpty())
+            return false;
+        for (auto& bus : layout.inputBuses)
+            bus = AudioChannelSet::disabled();
+        for (auto& bus : layout.outputBuses)
+            bus = AudioChannelSet::disabled();
+        layout.inputBuses.getReference(0) = AudioChannelSet::stereo();
+        layout.outputBuses.getReference(0) = AudioChannelSet::stereo();
+        if (!plugin->setBusesLayout(layout))
+            return false;
+        plugin->setRateAndBufferSizeDetails(getSampleRate(), currSamplesPerBlock);
+        plugin->prepareToPlay(getSampleRate(), currSamplesPerBlock);
+    }
+    {
+        const SpinLock::ScopedLockType lock(sharedReverbPluginLock);
+        sharedReverbPlugin.swap(plugin);
+    }
+    if (plugin)
+        plugin->releaseResources();
+    return true;
+}
+
+void SonobusAudioProcessor::setupSharedReverbAudio(double sampleRate, int blockSize)
+{
+    sharedReverbBuffer.setSize(2, blockSize);
+    aoo_format_storage format;
+    if (formatInfoToAooFormat(AudioCodecFormatInfo(96000, 5, 0), 2, format))
+        sharedReverbSource->set_format(format.header);
+    sharedReverbSource->setup(sampleRate, blockSize, 2);
+    const SpinLock::ScopedLockType lock(sharedReverbPluginLock);
+    if (sharedReverbPlugin) {
+        sharedReverbPlugin->releaseResources();
+        sharedReverbPlugin->setRateAndBufferSizeDetails(sampleRate, blockSize);
+        sharedReverbPlugin->prepareToPlay(sampleRate, blockSize);
+    }
 }
 
 int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int32_t n, int32_t sourceId)
@@ -4288,6 +4434,7 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
         }
         case AOONET_CLIENT_DISCONNECT_EVENT:
         {
+            setSharedReverbStatus({}, {});
             aoonet_client_group_event *e = (aoonet_client_group_event *)events[i];
             if (e->result == 0){
                 DBG("Disconnected from server - " << String::fromUTF8(e->errormsg));
@@ -4339,6 +4486,7 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                 }
                 const ScopedLock sl (mClientLock);        
                 mCurrentJoinedGroup = CharPointer_UTF8 (e->name);
+                mAooClient->group_reverb(e->name, 0);
 
                 mSessionConnectionStamp = Time::getMillisecondCounterHiRes();
 
@@ -4353,6 +4501,7 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
         {
             aoonet_client_group_event *e = (aoonet_client_group_event *)events[i];
             if (e->result > 0){
+                setSharedReverbStatus({}, {});
 
                 DBG("Group leave - " << e->name);
 
@@ -4373,6 +4522,14 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
 
             clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientGroupLeft, this, e->result > 0, CharPointer_UTF8 (e->name), String::fromUTF8(e->errormsg));
 
+            break;
+        }
+        case AOONET_CLIENT_GROUP_REVERB_EVENT:
+        {
+            const auto* e = (const aoonet_client_peer_event *)events[i];
+            const auto room = String::fromUTF8(e->group);
+            if (room == getCurrentJoinedGroup())
+                setSharedReverbStatus(room, String::fromUTF8(e->user));
             break;
         }
         case AOONET_CLIENT_GROUP_PUBLIC_WATCH_EVENT:
@@ -6213,6 +6370,8 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         retpeer->blockedUs = false;
         
         retpeer->oursink->setup(getSampleRate(), currSamplesPerBlock, getMainBusNumOutputChannels());
+        retpeer->sharedWetSink->setup(getSampleRate(), currSamplesPerBlock, 2);
+        retpeer->sharedWetSink->set_buffersize(jmax(20, (int)retpeer->buffertimeMs));
         retpeer->oursink->set_buffersize(retpeer->buffertimeMs);
 
         int32_t flags = AOO_PROTOCOL_FLAG_COMPACT_DATA;
@@ -7049,6 +7208,7 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     DBG("  numinbuses: " << getBusCount(true) << "  numoutbuses: " << getBusCount(false));
 
     const ScopedReadLock sl (mCoreLock);        
+    setupSharedReverbAudio(sampleRate, samplesPerBlock);
     
     mMetronome->setSampleRate(sampleRate);
     mMainReverb->setSampleRate(sampleRate);
@@ -7258,6 +7418,7 @@ void SonobusAudioProcessor::setupSourceFormatsForAll()
             const ScopedWriteLock sl (s->sinkLock);
             int sinkchan = jmax(outchannels, s->recvChannels);
             s->oursink->setup(sampleRate, currSamplesPerBlock, sinkchan);
+            s->sharedWetSink->setup(sampleRate, currSamplesPerBlock, 2);
         }
 
         if (s->latencysource) {
@@ -8198,6 +8359,51 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
                 remote->recvPanLast[i] = pan;
             }
+        }
+
+        if (numSamples <= sharedReverbBuffer.getNumSamples() && sharedReverbHost.isNotEmpty()) {
+            sharedReverbBuffer.clear(0, numSamples);
+            if (sharedReverbHosting) {
+                const SpinLock::ScopedTryLockType pluginLock(sharedReverbPluginLock);
+                if (pluginLock.isLocked() && sharedReverbPlugin) {
+                    const int ownChannels = jmin(sendPanChannels, sendWorkBuffer.getNumChannels());
+                    if (!mMainSendMute.get()) {
+                        for (int c = 0; c < ownChannels; ++c)
+                            sharedReverbBuffer.addFrom(c % 2, 0, sendWorkBuffer, c, 0, numSamples);
+                        if (ownChannels == 1)
+                            sharedReverbBuffer.copyFrom(1, 0, sharedReverbBuffer, 0, 0, numSamples);
+                    }
+                    for (auto* peer : mRemotePeers) {
+                        if (peer->groupName != sharedReverbRoom || !peer->recvAllow || !peer->recvActive
+                            || mMainRecvMute.get())
+                            continue;
+                        const int chans = jmin(peer->recvChannels, peer->workBuffer.getNumChannels());
+                        for (int c = 0; c < chans; ++c)
+                            sharedReverbBuffer.addFrom(c % 2, 0, peer->workBuffer, c, 0, numSamples);
+                        if (chans == 1)
+                            sharedReverbBuffer.addFrom(1, 0, peer->workBuffer, 0, 0, numSamples);
+                    }
+                    AudioBuffer<float> wet(sharedReverbBuffer.getArrayOfWritePointers(), 2, numSamples);
+                    sharedReverbMidi.clear();
+                    sharedReverbPlugin->processBlock(wet, sharedReverbMidi);
+                    if (!mMainSendMute.get()) {
+                        const float* channels[] { wet.getReadPointer(0), wet.getReadPointer(1) };
+                        sharedReverbSource->process(channels, numSamples, t);
+                    }
+                }
+            } else {
+                for (auto* peer : mRemotePeers) {
+                    if (peer->groupName == sharedReverbRoom && peer->userName == sharedReverbHost
+                        && peer->recvAllow && !mMainRecvMute.get()) {
+                        float* channels[] { sharedReverbBuffer.getWritePointer(0), sharedReverbBuffer.getWritePointer(1) };
+                        peer->sharedWetSink->process(channels, numSamples, t);
+                        break;
+                    }
+                }
+            }
+            const float level = sharedReverbLevel.get();
+            for (int c = 0; c < jmin(2, mainBusOutputChannels); ++c)
+                tempBuffer.addFrom(c, 0, sharedReverbBuffer, c, 0, numSamples, level);
         }
         
         // end scoped lock

@@ -802,6 +802,19 @@ void client::do_group_leave(const std::string &group){
     send_server_message_tcp(msg.Data(), (int32_t) msg.Size());
 }
 
+void client::group_reverb(const char *group, int operation){
+    push_command(std::make_unique<group_reverb_cmd>(group, operation));
+    signal();
+}
+
+void client::do_group_reverb(const std::string& group, int operation){
+    char buf[AOO_MAXPACKETSIZE];
+    osc::OutboundPacketStream msg(buf, sizeof(buf));
+    msg << osc::BeginMessage("/aoo/server/group/reverb") << group.c_str()
+        << (int32_t)operation << osc::EndMessage;
+    send_server_message_tcp(msg.Data(), (int32_t)msg.Size());
+}
+
 void client::do_group_watch_public(bool watch){
     char buf[AOO_MAXPACKETSIZE];
     osc::OutboundPacketStream msg(buf, sizeof(buf));
@@ -1093,6 +1106,12 @@ void client::handle_server_message_tcp(const osc::ReceivedMessage& msg){
             handle_group_join(msg);
         } else if (!strcmp(pattern, AOONET_MSG_GROUP_LEAVE)){
             handle_group_leave(msg);
+        } else if (!strcmp(pattern, "/group/reverb")){
+            auto it = msg.ArgumentsBegin();
+            const auto* group = (it++)->AsString();
+            const auto* host = (it++)->AsString();
+            push_event(std::make_unique<peer_event>(AOONET_CLIENT_GROUP_REVERB_EVENT,
+                                                   group, host, nullptr, 0));
         } else if (!strcmp(pattern, AOONET_MSG_GROUP_PUBLIC)){
             auto it = msg.ArgumentsBegin();
             const bool watching = (it++)->AsBool();

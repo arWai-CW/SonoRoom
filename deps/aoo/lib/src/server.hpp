@@ -81,6 +81,7 @@ private:
     void handle_group_join(const osc::ReceivedMessage& msg);
 
     void handle_group_leave(const osc::ReceivedMessage& msg);
+    void handle_group_reverb(const osc::ReceivedMessage& msg);
 
     void handle_group_public(const osc::ReceivedMessage& msg);
 };
@@ -94,6 +95,7 @@ struct user {
     const std::string password;
     client_endpoint *endpoint = nullptr;
     bool watch_public_groups = false;
+    bool watch_reverb = false;
     
     bool is_active() const { return endpoint != nullptr; }
 
@@ -118,6 +120,7 @@ struct group {
     const std::string name;
     const std::string password;
     const bool is_public;
+    std::string reverb_host;
 
     bool add_user(std::shared_ptr<user> usr);
 
@@ -189,6 +192,7 @@ public:
     void on_user_joined_group(user& usr, group& grp);
 
     void on_user_left_group(user& usr, group& grp);
+    void send_group_reverb(group& grp, user* recipient = nullptr);
 
     void on_user_wants_public_groups(user& usr);
 

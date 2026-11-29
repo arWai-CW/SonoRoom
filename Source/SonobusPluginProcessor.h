@@ -315,6 +315,12 @@ public:
     bool joinServerGroup(const String & group, const String & groupsecret = "", bool isPublic=false);
     bool leaveServerGroup(const String & group);
     String getCurrentJoinedGroup() const ;
+    bool isSharedReverbAvailable() const;
+    String getSharedReverbHost() const;
+    void requestSharedReverb(bool enable);
+    bool setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin);
+    AudioPluginInstance* getSharedReverbPlugin() const { return sharedReverbPlugin.get(); }
+    Atomic<float> sharedReverbLevel { 0.5f };
     bool setWatchPublicGroups(bool flag);
     bool getWatchPublicGroups() const { return mWatchPublicGroups; }
     bool hasPublicGroupSnapshot() const { return mPublicGroupSnapshotReady.load(); }
@@ -989,6 +995,18 @@ private:
     AudioSampleBuffer fileBuffer;
     AudioSampleBuffer metBuffer;
     AudioSampleBuffer mainFxBuffer;
+    AudioSampleBuffer sharedReverbBuffer;
+    SpinLock sharedReverbPluginLock;
+    std::unique_ptr<AudioPluginInstance> sharedReverbPlugin;
+    MidiBuffer sharedReverbMidi;
+    aoo::isource::pointer sharedReverbSource;
+    std::vector<std::pair<EndpointState*, int32_t>> sharedReverbDestinations;
+    String sharedReverbRoom, sharedReverbHost;
+    bool sharedReverbAvailable = false;
+    bool sharedReverbHosting = false;
+    void setSharedReverbStatus(const String& room, const String& host);
+    void updateSharedReverbDestinations();
+    void setupSharedReverbAudio(double sampleRate, int blockSize);
     AudioSampleBuffer inputRevBuffer;
     AudioSampleBuffer silentBuffer; // only ever has one channel
     int mTempBufferSamples = 0;

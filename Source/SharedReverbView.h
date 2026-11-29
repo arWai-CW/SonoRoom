@@ -1,0 +1,202 @@
+#pragma once
+
+#include "SonobusPluginProcessor.h"
+
+class SharedReverbWindow final : public juce::DocumentWindow
+{
+public:
+    explicit SharedReverbWindow(const juce::String& title)
+        : DocumentWindow(title, juce::Colours::darkgrey, closeButton)
+    {
+        setUsingNativeTitleBar(true);
+    }
+
+    void closeButtonPressed() override { setVisible(false); }
+};
+
+class SharedReverbView final : public juce::Component, private juce::Timer
+{
+public:
+    explicit SharedReverbView(SonobusAudioProcessor& p) : processor(p)
+    {
+        formats.addDefaultFormats();
+        scan.setButtonText(TRANS("Scan installed plugins"));
+        edit.setButtonText(TRANS("Open plugin editor"));
+        enable.setButtonText(TRANS("Start hosting"));
+        wetOnly.setButtonText(TRANS("Plugin is set to 100% wet"));
+        level.setRange(0.0, 1.0, 0.01);
+        level.setTextValueSuffix(TRANS(" wet level"));
+        level.setValue(processor.sharedReverbLevel.get(), juce::dontSendNotification);
+        level.setTextBoxStyle(juce::Slider::TextBoxRight, false, 105, 24);
+        mute.setButtonText(TRANS("Hear shared reverb"));
+        mute.setToggleState(level.getValue() > 0.0, juce::dontSendNotification);
+        mute.onClick = [this] {
+            if (!mute.getToggleState()) {
+                previousLevel = (float)level.getValue();
+                level.setValue(0.0);
+            } else if (level.getValue() == 0.0) {
+                level.setValue(previousLevel > 0.0f ? previousLevel : 0.5f);
+            }
+        };
+        level.onValueChange = [this] {
+            processor.sharedReverbLevel = (float)level.getValue();
+            mute.setToggleState(level.getValue() > 0.0, juce::dontSendNotification);
+        };
+        choices.setTextWhenNothingSelected(TRANS("Choose a reverb plugin"));
+        choices.onChange = [this] { loadSelection(); };
+        scan.onClick = [this] { beginScan(); };
+        edit.onClick = [this] { openEditor(); };
+        enable.onClick = [this] {
+            auto host = processor.getSharedReverbHost();
+            processor.requestSharedReverb(host.isEmpty() && wetOnly.getToggleState());
+        };
+        if (auto* plugin = processor.getSharedReverbPlugin())
+            choices.setTextWhenNothingSelected(plugin->getName());
+        for (auto* control : std::initializer_list<juce::Component*>{
+                &status, &scan, &choices, &edit, &wetOnly, &enable, &mute, &level, &detail})
+            addAndMakeVisible(control);
+        setSize(420, 276);
+        updateControls();
+        startTimerHz(8);
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(12);
+        status.setBounds(area.removeFromTop(30));
+        auto pluginRow = area.removeFromTop(32);
+        scan.setBounds(pluginRow.removeFromLeft(166).reduced(2));
+        choices.setBounds(pluginRow.reduced(2));
+        auto editorRow = area.removeFromTop(34);
+        edit.setBounds(editorRow.removeFromLeft(166).reduced(2));
+        wetOnly.setBounds(editorRow.reduced(2));
+        enable.setBounds(area.removeFromTop(32).reduced(2));
+        mute.setBounds(area.removeFromTop(32));
+        level.setBounds(area.removeFromTop(34));
+        detail.setBounds(area.removeFromTop(38));
+    }
+
+private:
+    void timerCallback() override
+    {
+        updateControls();
+        if (!scanning)
+            return;
+        if (!scanner && nextFormat < formats.getNumFormats()) {
+            auto* format = formats.getFormat(nextFormat++);
+            scanner = std::make_unique<juce::PluginDirectoryScanner>(
+                known, *format, format->getDefaultLocationsToSearch(), true, scanGuard);
+        }
+        juce::String name;
+        if (scanner && scanner->scanNextFile(true, name)) {
+            detail.setText(TRANS("Scanning: ") + name, juce::dontSendNotification);
+            return;
+        }
+        scanner.reset();
+        if (nextFormat < formats.getNumFormats())
+            return;
+        scanning = false;
+        descriptions = known.getTypes();
+        choices.clear(juce::dontSendNotification);
+        int id = 0;
+        for (const auto& desc : descriptions) {
+            ++id;
+            if (!desc.isInstrument)
+                choices.addItem(desc.name + " (" + desc.pluginFormatName + ")", id);
+        }
+        detail.setText(choices.getNumItems() == 0 ? TRANS("No compatible plugins found.") : juce::String(),
+                       juce::dontSendNotification);
+    }
+
+    void beginScan()
+    {
+        scanGuard = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                        .getChildFile("SonoRoom").getChildFile("shared-reverb-scan.txt");
+        scanGuard.getParentDirectory().createDirectory();
+        juce::PluginDirectoryScanner::applyBlacklistingsFromDeadMansPedal(known, scanGuard);
+        scanning = true;
+        nextFormat = 0;
+        updateControls();
+    }
+
+    void loadSelection()
+    {
+        const auto id = choices.getSelectedId();
+        if (id <= 0 || id > descriptions.size())
+            return;
+        editor.reset();
+        wetOnly.setToggleState(false, juce::dontSendNotification);
+        loading = true;
+        updateControls();
+        auto safe = juce::Component::SafePointer<SharedReverbView>(this);
+        formats.createPluginInstanceAsync(descriptions.getReference(id - 1), processor.getSampleRate(),
+            processor.getCurrSamplesPerBlock(),
+            [safe](std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String& error) {
+                if (!safe)
+                    return;
+                safe->loading = false;
+                const bool ok = instance && safe->processor.setSharedReverbPlugin(std::move(instance));
+                safe->detail.setText(ok ? TRANS("Set the plugin's output to 100% wet.")
+                                        : error.isNotEmpty() ? error : TRANS("This slot requires a stereo effect."),
+                                     juce::dontSendNotification);
+                safe->updateControls();
+            });
+    }
+
+    void openEditor()
+    {
+        if (editor) {
+            editor->setVisible(true);
+            editor->toFront(true);
+        } else if (auto* plugin = processor.getSharedReverbPlugin()) {
+            auto* content = plugin->hasEditor() ? plugin->createEditorIfNeeded() : nullptr;
+            if (!content)
+                content = new juce::GenericAudioProcessorEditor(*plugin);
+            editor = std::make_unique<SharedReverbWindow>(plugin->getName());
+            editor->setContentOwned(content, true);
+            editor->centreWithSize(editor->getWidth(), editor->getHeight());
+            editor->setVisible(true);
+        }
+    }
+
+    void updateControls()
+    {
+        const auto host = processor.getSharedReverbHost();
+        const bool hosting = host.isNotEmpty() && host == processor.getCurrentUsername();
+        const bool available = processor.isSharedReverbAvailable();
+        const bool free = host.isEmpty();
+        const bool havePlugin = processor.getSharedReverbPlugin() != nullptr;
+        status.setText(!available ? TRANS("Join a room on a shared-reverb-capable server.")
+                                  : free ? TRANS("Shared reverb is available")
+                                         : TRANS("Shared reverb host: ") + host,
+                       juce::dontSendNotification);
+        enable.setButtonText(hosting ? TRANS("Stop hosting") : TRANS("Start hosting"));
+        enable.setEnabled(hosting || (available && free && havePlugin && !loading && wetOnly.getToggleState()));
+        scan.setEnabled(free && !scanning && !loading);
+        choices.setEnabled(free && !scanning && !loading);
+        edit.setEnabled((free || hosting) && havePlugin && !loading);
+        wetOnly.setEnabled(free && havePlugin && !loading);
+        if (scanning && !free && !hosting) {
+            scanner.reset();
+            scanning = false;
+        }
+        if (!free && !hosting)
+            editor.reset();
+    }
+
+    SonobusAudioProcessor& processor;
+    juce::Label status, detail;
+    juce::TextButton scan, edit, enable;
+    juce::ToggleButton wetOnly, mute;
+    juce::Slider level;
+    juce::ComboBox choices;
+    juce::AudioPluginFormatManager formats;
+    juce::KnownPluginList known;
+    juce::Array<juce::PluginDescription> descriptions;
+    juce::File scanGuard;
+    std::unique_ptr<juce::PluginDirectoryScanner> scanner;
+    std::unique_ptr<SharedReverbWindow> editor;
+    int nextFormat = 0;
+    bool scanning = false, loading = false;
+    float previousLevel = 0.5f;
+};

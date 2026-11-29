@@ -445,6 +445,10 @@ void server::on_user_joined_group(user& usr, group& grp){
 }
 
 void server::on_user_left_group(user& usr, group& grp){
+    if (grp.reverb_host == usr.name){
+        grp.reverb_host.clear();
+        send_group_reverb(grp);
+    }
     // notify group members
     for (auto& peer : grp.users()){
         if (peer.get() != &usr){
@@ -467,6 +471,17 @@ void server::on_user_left_group(user& usr, group& grp){
     auto e = std::make_unique<group_event>(AOONET_SERVER_GROUP_LEAVE_EVENT,
                                            grp.name.c_str(), usr.name.c_str());
     push_event(std::move(e));
+}
+
+void server::send_group_reverb(group& grp, user* recipient){
+    char buf[AOO_MAXPACKETSIZE];
+    osc::OutboundPacketStream msg(buf, sizeof(buf));
+    msg << osc::BeginMessage("/aoo/client/group/reverb")
+        << grp.name.c_str() << grp.reverb_host.c_str() << osc::EndMessage;
+    for (auto& peer : grp.users()){
+        if (peer->watch_reverb && peer->is_active() && (!recipient || peer.get() == recipient))
+            peer->endpoint->send_message(msg.Data(), (int32_t)msg.Size());
+    }
 }
 
 void server::on_user_wants_public_groups(user& usr){
@@ -1262,6 +1277,8 @@ void client_endpoint::handle_message(const osc::ReceivedMessage &msg){
             handle_group_join(msg);
         } else if (!strcmp(pattern, AOONET_MSG_GROUP_LEAVE)){
             handle_group_leave(msg);
+        } else if (!strcmp(pattern, "/group/reverb")){
+            handle_group_reverb(msg);
         } else if (!strcmp(pattern, AOONET_MSG_GROUP_PUBLIC)){
             handle_group_public(msg);
         } else {
@@ -1416,6 +1433,28 @@ void client_endpoint::handle_group_leave(const osc::ReceivedMessage& msg){
           << name.c_str() << result << errmsg.c_str() << osc::EndMessage;
 
     send_message(reply.Data(), (int32_t)reply.Size());
+}
+
+void client_endpoint::handle_group_reverb(const osc::ReceivedMessage& msg){
+    auto it = msg.ArgumentsBegin();
+    const std::string name = (it++)->AsString();
+    const auto operation = (it++)->AsInt32();
+    if (!user_)
+        return;
+    auto grp = server_->find_group(name);
+    if (!grp || std::find(user_->groups().begin(), user_->groups().end(), grp) == user_->groups().end())
+        return;
+
+    user_->watch_reverb = true;
+    if (operation == 1 && grp->reverb_host.empty()){
+        grp->reverb_host = user_->name;
+        server_->send_group_reverb(*grp);
+    } else if (operation == 2 && grp->reverb_host == user_->name){
+        grp->reverb_host.clear();
+        server_->send_group_reverb(*grp);
+    } else {
+        server_->send_group_reverb(*grp, user_.get());
+    }
 }
 
 void client_endpoint::handle_group_public(const osc::ReceivedMessage& msg)

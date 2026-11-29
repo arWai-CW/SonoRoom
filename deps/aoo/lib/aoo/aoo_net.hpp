@@ -122,6 +122,7 @@ public:
 
     // register interest in public groups
     virtual int32_t group_watch_public(bool watch) = 0;
+    virtual void group_reverb(const char *group, int operation) = 0;
 
     // handle messages from peers (threadsafe, but not reentrant)
     // 'addr' should be sockaddr *

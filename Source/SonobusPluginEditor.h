@@ -22,6 +22,7 @@
 #include "ChannelGroupsView.h"
 #include "PeersContainerView.h"
 #include "OptionsView.h"
+#include "SharedReverbView.h"
 #include "ReverbView.h"
 #include "VDONinjaView.h"
 
@@ -660,6 +661,8 @@ private:
     FlexBox metSendSyncBox;
 
     FlexBox effectsBox;
+    TextButton mSharedReverbButton;
+    std::unique_ptr<SharedReverbWindow> mSharedReverbWindow;
     FlexBox reverbBox;
     FlexBox reverbKnobBox;
     FlexBox reverbCheckBox;
