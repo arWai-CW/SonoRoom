@@ -144,6 +144,13 @@ public:
     String loadSetupFilename;
     String cmdlineArgUrl;
 
+    static File getCrashBackupFile(const File& settingsFile)
+    {
+        return settingsFile.getSiblingFile("POSSIBLY_BAD_"
+                                          + Time::getCurrentTime().formatted("%Y-%m-%d_%H.%M.%S")
+                                          + "_" + Uuid().toString());
+    }
+
     virtual StandalonePluginHolder* createHeadlessPlugin ()
     {
 #ifdef JucePlugin_PreferredChannelConfigurations
@@ -165,8 +172,7 @@ public:
         File crashSentinelFile = settingsFile.getSiblingFile(crashSentinelName);
         if (crashSentinelFile.existsAsFile()) {
             DBG("CRASH SENTINEL STILL EXISTS, moving old settings away!");
-            File oldfile = settingsFile.getSiblingFile(String("POSSIBLY_BAD_") + Time::getCurrentTime().formatted("%Y-%m-%d_%H.%M.%S"));
-            settingsFile.moveFileTo(oldfile);
+            settingsFile.moveFileTo(getCrashBackupFile(settingsFile));
             Timer::callAfterDelay (800, []()
                                    {
                 AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon,
@@ -217,8 +223,7 @@ public:
         File crashSentinelFile = settingsFile.getSiblingFile(crashSentinelName);
         if (crashSentinelFile.existsAsFile()) {
             DBG("CRASH SENTINEL STILL EXISTS, moving old settings away!");
-            File oldfile = settingsFile.getSiblingFile(String("POSSIBLY_BAD_") + Time::getCurrentTime().formatted("%Y-%m-%d_%H.%M.%S"));
-            settingsFile.moveFileTo(oldfile);
+            settingsFile.moveFileTo(getCrashBackupFile(settingsFile));
             Timer::callAfterDelay (800, []()
             {
                 AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon,
