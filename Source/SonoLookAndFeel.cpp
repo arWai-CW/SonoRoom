@@ -180,6 +180,9 @@ Typeface::Ptr SonoLookAndFeel::getTypefaceForFont (const Font& font)
     DBG("get typeface for font " << font.getTypefaceName() << " with defaultsansser: " << Font::getDefaultSansSerifFontName());
     if (font.getTypefaceName() == Font::getDefaultSansSerifFontName())
     {
+#if JUCE_LINUX
+        return Typeface::createSystemTypefaceFor (BinaryData::GoNotoKurrentRegular_ttf, BinaryData::GoNotoKurrentRegular_ttfSize);
+#endif
         // if on android and language is japanese/chinese/korean, use DroidSansFallback
         String lang = SystemStats::getUserLanguage();
         if (languageCode.isNotEmpty()) {

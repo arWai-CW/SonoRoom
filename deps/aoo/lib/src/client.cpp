@@ -992,7 +992,12 @@ void client::handle_server_message_tcp(const osc::ReceivedMessage& msg){
         } else if (!strcmp(pattern, AOONET_MSG_GROUP_LEAVE)){
             handle_group_leave(msg);
         } else if (!strcmp(pattern, AOONET_MSG_GROUP_PUBLIC)){
-            //
+            auto it = msg.ArgumentsBegin();
+            const bool watching = (it++)->AsBool();
+            ++it;
+            const char *err = (it++)->AsString();
+            if (watching)
+                push_event(std::make_unique<group_event>(AOONET_CLIENT_GROUP_PUBLIC_WATCH_EVENT, "", *err == '\0', err));
         } else if (!strcmp(pattern, AOONET_MSG_GROUP_PUBLIC_ADD)){
             handle_public_group_add(msg);
         } else if (!strcmp(pattern, AOONET_MSG_GROUP_PUBLIC_DEL)){

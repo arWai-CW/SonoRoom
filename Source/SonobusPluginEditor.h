@@ -137,6 +137,7 @@ public:
     void aooClientGroupLeft(SonobusAudioProcessor *comp, bool success, const String & group, const String & errmesg="") override;
     void aooClientPublicGroupModified(SonobusAudioProcessor *comp, const String & group, int count, const String & errmesg="") override;
     void aooClientPublicGroupDeleted(SonobusAudioProcessor *comp, const String & group,  const String & errmesg="") override;
+    void aooClientPublicGroupWatchReply(SonobusAudioProcessor *comp) override;
     void aooClientPeerJoined(SonobusAudioProcessor *comp, const String & group, const String & user) override;
     void aooClientPeerPendingJoin(SonobusAudioProcessor *comp, const String & group, const String & user) override;
     void aooClientPeerJoinFailed(SonobusAudioProcessor *comp, const String & group, const String & user) override;
@@ -214,6 +215,7 @@ private:
 
     
     String generateNewUsername(const AooServerConnectionInfo & info);
+    bool retryingNickname = false;
 
 
 
@@ -472,6 +474,7 @@ private:
             PeerBlockedJoinEvent,
             PublicGroupModifiedEvent,
             PublicGroupDeletedEvent,
+            PublicGroupWatchReplyEvent,
             PeerRequestedLatencyMatchEvent,
             PeerBlockedInfoChangedEvent,
             PeerSuggestedNewGroupEvent,

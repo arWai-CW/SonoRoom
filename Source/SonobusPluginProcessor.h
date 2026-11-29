@@ -38,6 +38,9 @@ class Metronome;
 struct AooServerConnectionInfo
 {
     AooServerConnectionInfo() {}
+
+    static constexpr int maxNicknameLength = 64;
+    static constexpr int maxRoomNameLength = 128;
     
     ValueTree getValueTree() const;
     void setFromValueTree(const ValueTree & val);
@@ -307,6 +310,7 @@ public:
     String getCurrentJoinedGroup() const ;
     bool setWatchPublicGroups(bool flag);
     bool getWatchPublicGroups() const { return mWatchPublicGroups; }
+    bool hasPublicGroupSnapshot() const { return mPublicGroupSnapshotReady.load(); }
 
     int getPublicGroupInfos(Array<AooPublicGroupInfo> & retarray);
 
@@ -668,6 +672,7 @@ public:
         virtual void aooClientGroupLeft(SonobusAudioProcessor *comp, bool success, const String & group, const String & errmesg="") {}
         virtual void aooClientPublicGroupModified(SonobusAudioProcessor *comp, const String & group, int count, const String & errmesg="") {}
         virtual void aooClientPublicGroupDeleted(SonobusAudioProcessor *comp, const String & group,  const String & errmesg="") {}
+        virtual void aooClientPublicGroupWatchReply(SonobusAudioProcessor *comp) {}
         virtual void aooClientPeerPendingJoin(SonobusAudioProcessor *comp, const String & group, const String & user) {}
         virtual void aooClientPeerJoined(SonobusAudioProcessor *comp, const String & group, const String & user) {}
         virtual void aooClientPeerJoinFailed(SonobusAudioProcessor *comp, const String & group, const String & user) {}
@@ -1090,7 +1095,8 @@ private:
     bool mIsConnectedToServer = false;
     String mCurrentJoinedGroup;
     double mSessionConnectionStamp = 0.0;
-    bool mWatchPublicGroups = false;
+    std::atomic<bool> mWatchPublicGroups { false };
+    std::atomic<bool> mPublicGroupSnapshotReady { false };
     String mCurrentUsername;
 
     double mPrevSampleRate = 0.0;
