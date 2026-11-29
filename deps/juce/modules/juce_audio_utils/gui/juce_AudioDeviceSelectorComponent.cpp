@@ -634,7 +634,9 @@ private:
         if (box != nullptr)
         {
             auto* currentDevice = setup.manager->getCurrentAudioDevice();
-            auto index = type.getIndexOfDevice (currentDevice, isInput);
+            const auto config = setup.manager->getAudioDeviceSetup();
+            const auto& deviceName = isInput ? config.inputDeviceName : config.outputDeviceName;
+            auto index = deviceName.isEmpty() ? -1 : type.getIndexOfDevice (currentDevice, isInput);
 
             box->setSelectedId (index < 0 ? index : index + 1, dontSendNotification);
 

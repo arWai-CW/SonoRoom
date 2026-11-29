@@ -90,8 +90,6 @@ public:
         options.folderName          = "";
        #endif
 
-        appProperties.setStorageParameters (options);
-
 #if JUCE_LINUX
         // we moved linux settings location in 1.3.19, one time change
         File oldsettings("~/.config/SonoBus.settings");
@@ -103,6 +101,25 @@ public:
             }
         }
 #endif
+
+#if ! (JUCE_IOS || JUCE_ANDROID)
+        const auto lockPrefix = "SonoRoom-settings-" + String::toHexString(options.getDefaultFile().getFullPathName().hashCode64()) + "-";
+        String instanceSuffix;
+        for (int slot = 1; slot <= 32; ++slot) {
+            auto lock = std::make_unique<InterProcessLock>(lockPrefix + String(slot));
+            if (lock->enter(0)) {
+                instanceSettingsLock = std::move(lock);
+                if (slot > 1)
+                    instanceSuffix = "-" + String(slot);
+                break;
+            }
+        }
+        if (!instanceSettingsLock)
+            instanceSuffix = "-" + Uuid().toString();
+        options.applicationName += instanceSuffix;
+        crashSentinelName += instanceSuffix;
+#endif
+        appProperties.setStorageParameters (options);
     }
 
     ~SonobusStandaloneFilterApp()
@@ -145,7 +162,7 @@ public:
 #endif
 
         File settingsFile = appProperties.getStorageParameters().getDefaultFile();
-        File crashSentinelFile = settingsFile.getSiblingFile("SENTINEL");
+        File crashSentinelFile = settingsFile.getSiblingFile(crashSentinelName);
         if (crashSentinelFile.existsAsFile()) {
             DBG("CRASH SENTINEL STILL EXISTS, moving old settings away!");
             File oldfile = settingsFile.getSiblingFile(String("POSSIBLY_BAD_") + Time::getCurrentTime().formatted("%Y-%m-%d_%H.%M.%S"));
@@ -197,7 +214,7 @@ public:
 #endif
 
         File settingsFile = appProperties.getStorageParameters().getDefaultFile();
-        File crashSentinelFile = settingsFile.getSiblingFile("SENTINEL");
+        File crashSentinelFile = settingsFile.getSiblingFile(crashSentinelName);
         if (crashSentinelFile.existsAsFile()) {
             DBG("CRASH SENTINEL STILL EXISTS, moving old settings away!");
             File oldfile = settingsFile.getSiblingFile(String("POSSIBLY_BAD_") + Time::getCurrentTime().formatted("%Y-%m-%d_%H.%M.%S"));
@@ -876,6 +893,8 @@ protected:
     OpenGLContext openGLContext;
 #endif
 
+    std::unique_ptr<InterProcessLock> instanceSettingsLock;
+    String crashSentinelName = "SENTINEL";
     ApplicationProperties appProperties;
     std::unique_ptr<StandaloneFilterWindow> mainWindow;
 

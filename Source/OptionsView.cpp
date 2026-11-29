@@ -557,6 +557,15 @@ void OptionsView::timerCallback(int timerid)
         return;
 
     if (auto* manager = getAudioDeviceManager()) {
+        auto* device = manager->getCurrentAudioDevice();
+        const bool audioUnavailable = device == nullptr || !device->isOpen();
+        const auto guide = audioUnavailable
+            ? TRANS("No audio device is open. Plug in an interface or select a built-in device below. On macOS, check System Settings > Privacy & Security > Microphone for input access.")
+            : TRANS("Try 48 kHz and 128 samples if supported. Very small device buffers can cause dropouts even with Auto jitter. Larger buffers aren't always better.");
+        if (mAudioBufferGuide->getText() != guide) {
+            mAudioBufferGuide->setText(guide, dontSendNotification);
+            resized();
+        }
         if (auto* type = manager->getCurrentDeviceTypeObject()) {
             auto inputs = type->getDeviceNames(true);
             auto outputs = type->getDeviceNames(false);
@@ -976,8 +985,10 @@ void OptionsView::resized()  {
     if (mAudioBufferGuide) {
         const bool audioTab = mSettingsTab->getCurrentContentComponent() == mAudioOptionsViewport.get();
         mAudioBufferGuide->setVisible(audioTab);
-        if (audioTab)
-            mAudioBufferGuide->setBounds(bounds.removeFromTop(50).reduced(6, 0));
+        if (audioTab) {
+            auto* device = getAudioDeviceManager()->getCurrentAudioDevice();
+            mAudioBufferGuide->setBounds(bounds.removeFromTop(device && device->isOpen() ? 50 : 76).reduced(6, 0));
+        }
     }
     mainBox.performLayout(bounds);
 

@@ -70,7 +70,7 @@ publicGroupsListModel(this)
     mRecentsGroup->setTextLabelPosition(Justification::centred);
 
     mConnectTab->addTab(TRANS("RECENTS"), Colour::fromFloatRGBA(0.1, 0.1, 0.1, 1.0), mRecentsContainer.get(), false);
-    mConnectTab->addTab(TRANS("PRIVATE GROUP"), Colour::fromFloatRGBA(0.1, 0.1, 0.1, 1.0), mServerConnectViewport.get(), false);
+    mConnectTab->addTab(TRANS("PRIVATE ROOM"), Colour::fromFloatRGBA(0.1, 0.1, 0.1, 1.0), mServerConnectViewport.get(), false);
     mConnectTab->addTab(TRANS("LOBBY"), Colour::fromFloatRGBA(0.1, 0.1, 0.1, 1.0), mPublicServerConnectContainer.get(), false);
     //mConnectTab->addTab(TRANS("DIRECT"), Colour::fromFloatRGBA(0.1, 0.1, 0.1, 1.0), mDirectConnectContainer.get(), false);
 
@@ -131,7 +131,7 @@ publicGroupsListModel(this)
 
 
     mServerConnectButton = std::make_unique<TextButton>("serverconnect");
-    mServerConnectButton->setButtonText(TRANS("Connect to Group"));
+    mServerConnectButton->setButtonText(TRANS("Join Room"));
     mServerConnectButton->addListener(this);
     mServerConnectButton->setColour(TextButton::buttonColourId, Colour::fromFloatRGBA(0.1, 0.4, 0.6, 0.6));
     mServerConnectButton->setWantsKeyboardFocus(true);
@@ -143,7 +143,7 @@ publicGroupsListModel(this)
 
     mServerUsernameEditor = std::make_unique<TextEditor>("srvaddredit");
     mServerUsernameEditor->setInputRestrictions(AooServerConnectionInfo::maxNicknameLength);
-    mServerUsernameEditor->setTitle(TRANS("Your Displayed Name:"));
+    mServerUsernameEditor->setTitle(TRANS("Nickname:"));
     mServerUsernameEditor->setFont(Font(16 * SonoLookAndFeel::getFontScale()));
     mServerUsernameEditor->setText(processor.getCurrentUsername(), false);
     configEditor(mServerUsernameEditor.get());
@@ -154,14 +154,14 @@ publicGroupsListModel(this)
     configEditor(mServerUserPasswordEditor.get());
 
 
-    mServerUserStaticLabel = std::make_unique<Label>("serveruserst", TRANS("Your Displayed Name:"));
+    mServerUserStaticLabel = std::make_unique<Label>("serveruserst", TRANS("Nickname:"));
     configServerLabel(mServerUserStaticLabel.get());
     mServerUserStaticLabel->setMinimumHorizontalScale(0.7);
 
     mServerUserPassStaticLabel = std::make_unique<Label>("serveruserpassst", TRANS("Password:"));
     configServerLabel(mServerUserPassStaticLabel.get());
 
-    mServerGroupStaticLabel = std::make_unique<Label>("servergroupst", TRANS("Group Name:"));
+    mServerGroupStaticLabel = std::make_unique<Label>("servergroupst", TRANS("Room Name:"));
     configServerLabel(mServerGroupStaticLabel.get());
     mServerGroupStaticLabel->setMinimumHorizontalScale(0.8);
 
@@ -174,13 +174,13 @@ publicGroupsListModel(this)
 
     mServerGroupEditor = std::make_unique<TextEditor>("groupedit");
     mServerGroupEditor->setInputRestrictions(AooServerConnectionInfo::maxRoomNameLength);
-    mServerGroupEditor->setTitle(TRANS("Group Name:"));
+    mServerGroupEditor->setTitle(TRANS("Room Name:"));
     mServerGroupEditor->setFont(Font(16 * SonoLookAndFeel::getFontScale()));
     mServerGroupEditor->setText(!currConnectionInfo.groupIsPublic ? currConnectionInfo.groupName : "", false);
     configEditor(mServerGroupEditor.get());
 
     mServerGroupPasswordEditor = std::make_unique<TextEditor>("grouppass"); // 0x25cf
-    mServerGroupPasswordEditor->setTitle(TRANS("Optional Group Password"));
+    mServerGroupPasswordEditor->setTitle(TRANS("Optional Room Password"));
     mServerGroupPasswordEditor->setFont(Font(14 * SonoLookAndFeel::getFontScale()));
     mServerGroupPasswordEditor->setTextToShowWhenEmpty(TRANS("optional"), Colour(0x44ffffff));
     mServerGroupPasswordEditor->setText(currConnectionInfo.groupPassword, false);
@@ -198,10 +198,10 @@ publicGroupsListModel(this)
     
     mServerGroupRandomButton = std::make_unique<SonoDrawableButton>("randgroup", DrawableButton::ButtonStyle::ImageFitted);
     std::unique_ptr<Drawable> randimg(Drawable::createFromImageData(BinaryData::dice_icon_128_png, BinaryData::dice_icon_128_pngSize));
-    mServerGroupRandomButton->setTitle(TRANS("Randomize Group Name"));
+    mServerGroupRandomButton->setTitle(TRANS("Randomize Room Name"));
     mServerGroupRandomButton->setImages(randimg.get());
     mServerGroupRandomButton->addListener(this);
-    mServerGroupRandomButton->setTooltip(TRANS("Generate a random group name"));
+    mServerGroupRandomButton->setTooltip(TRANS("Generate a random room name"));
 
     mServerCopyButton = std::make_unique<SonoDrawableButton>("copy", DrawableButton::ButtonStyle::ImageFitted);
     std::unique_ptr<Drawable> copyimg(Drawable::createFromImageData(BinaryData::copy_icon_svg, BinaryData::copy_icon_svgSize));
@@ -274,7 +274,7 @@ publicGroupsListModel(this)
     mPublicGroupsListBox->setColour (ListBox::outlineColourId, Colour::fromFloatRGBA(0.7, 0.7, 0.7, 0.0));
     mPublicGroupsListBox->setColour (ListBox::backgroundColourId, Colour::fromFloatRGBA(0.1, 0.12, 0.1, 0.0f));
     mPublicGroupsListBox->setColour (ListBox::textColourId, Colours::whitesmoke.withAlpha(0.8f));
-    mPublicGroupsListBox->setTitle(TRANS("Public Groups List"));
+    mPublicGroupsListBox->setTitle(TRANS("Public Rooms List"));
     mPublicGroupsListBox->setOutlineThickness (1);
 #if JUCE_IOS || JUCE_ANDROID
     mPublicGroupsListBox->getViewport()->setScrollOnDragEnabled(true);
@@ -329,7 +329,8 @@ publicGroupsListModel(this)
     mQuickMatchButton->addListener(this);
 
     mPublicServerAddGroupButton = std::make_unique<TextButton>("addgroup");
-    mPublicServerAddGroupButton->setButtonText(TRANS("Create Room"));
+    mPublicServerAddGroupButton->setButtonText(TRANS("Create / Join"));
+    mPublicServerAddGroupButton->setTooltip(TRANS("Create or join a room by name. Enter the password for a private room."));
     mPublicServerAddGroupButton->addListener(this);
     mPublicServerAddGroupButton->setColour(TextButton::buttonColourId, Colour::fromFloatRGBA(0.1, 0.4, 0.6, 0.6));
     mPublicServerAddGroupButton->setWantsKeyboardFocus(true);
@@ -1292,13 +1293,13 @@ void ConnectView::connectWithInfo(const AooServerConnectionInfo & info, bool all
 
     if (currConnectionInfo.groupName.isEmpty() && !allowEmptyGroup) {
         if (info.groupIsPublic) {
-            mPublicServerStatusInfoLabel->setText(TRANS("You need to specify a group name!"), dontSendNotification);
+            mPublicServerStatusInfoLabel->setText(TRANS("Enter a room name first."), dontSendNotification);
             mPublicServerGroupEditor->setColour(TextEditor::backgroundColourId, Colour(0xff880000));
             mPublicServerGroupEditor->repaint();
             mPublicServerStatusInfoLabel->setVisible(true);
         }
         else {
-            mServerStatusLabel->setText(TRANS("You need to specify a group name!"), dontSendNotification);
+            mServerStatusLabel->setText(TRANS("Enter a room name first."), dontSendNotification);
             mServerGroupEditor->setColour(TextEditor::backgroundColourId, Colour(0xff880000));
             mServerGroupEditor->repaint();
             mServerInfoLabel->setVisible(false);
@@ -1401,7 +1402,7 @@ void ConnectView::refreshLobby(bool resubscribe)
         const auto group = processor.getCurrentJoinedGroup();
         mPublicServerStatusInfoLabel->setText(
             group.isEmpty() ? TRANS("Signed in. Select a room or use Quick Match.")
-                            : TRANS("Joined Group: ") + group, dontSendNotification);
+                            : TRANS("Joined Room: ") + group, dontSendNotification);
     } else {
         mPublicServerStatusInfoLabel->setText(TRANS("Sign in with a nickname to see public rooms."), dontSendNotification);
     }
@@ -1439,7 +1440,7 @@ void ConnectView::resetPrivateGroupLabels()
 {
     if (!mServerInfoLabel) return;
 
-    mServerInfoLabel->setText(TRANS("All who join the same Group will be able to connect with each other."), dontSendNotification);
+    mServerInfoLabel->setText(TRANS("Anyone in the same room can connect with each other."), dontSendNotification);
     mServerInfoLabel->setVisible(true);
     mServerStatusLabel->setVisible(false);
 }
@@ -1580,7 +1581,7 @@ void ConnectView::showPastedConnection(const AooServerConnectionInfo& info)
         mServerGroupEditor->setText(info.groupName, false);
     privateFormHasInvite = true;
     privateFormUsesPublicInvite = info.groupIsPublic;
-    updateServerStatusLabel(TRANS("Filled in Group information from clipboard! Press 'Connect to Group' to join..."), false);
+    updateServerStatusLabel(TRANS("Room information filled in from clipboard. Press 'Join Room' to join."), false);
 }
 
 void ConnectView::updatePrivateServerFields(const AooServerConnectionInfo& info)
