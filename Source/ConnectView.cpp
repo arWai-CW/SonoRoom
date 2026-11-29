@@ -805,7 +805,7 @@ bool ConnectView::getServerGroupAndPasswordText(String & retgroup, String & retp
 void ConnectView::visibilityChanged ()
 {
     if (isVisible()) {
-        if (mConnectTab->getCurrentContentComponent() == mPublicServerConnectViewport.get()) {
+        if (mConnectTab->getCurrentContentComponent() == mPublicServerConnectContainer.get()) {
             refreshLobby(true);
         }
     } else {
