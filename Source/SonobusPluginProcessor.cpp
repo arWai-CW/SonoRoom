@@ -3689,9 +3689,8 @@ void SonobusAudioProcessor::setupSharedReverbSource(double sampleRate, int block
     sharedReverbSource->setup(sampleRate, blockSize, 2);
 }
 
-void SonobusAudioProcessor::setupSharedReverbAudio(double sampleRate, int blockSize)
+void SonobusAudioProcessor::prepareSharedReverbPlugin(double sampleRate, int blockSize)
 {
-    setupSharedReverbSource(sampleRate, blockSize);
     const SpinLock::ScopedLockType lock(sharedReverbPluginLock);
     if (sharedReverbPlugin) {
         sharedReverbPlugin->releaseResources();
@@ -7223,7 +7222,7 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     DBG("  numinbuses: " << getBusCount(true) << "  numoutbuses: " << getBusCount(false));
 
     const ScopedReadLock sl (mCoreLock);        
-    setupSharedReverbAudio(sampleRate, samplesPerBlock);
+    prepareSharedReverbPlugin(sampleRate, samplesPerBlock);
     
     mMetronome->setSampleRate(sampleRate);
     mMainReverb->setSampleRate(sampleRate);
@@ -7406,6 +7405,10 @@ void SonobusAudioProcessor::setupSourceFormatsForAll()
     //const ScopedLock slformat (mSourceFormatLock);
 
     double sampleRate = getSampleRate();
+    {
+        const SpinLock::ScopedLockType lock(sharedReverbPluginLock);
+        setupSharedReverbSource(sampleRate, currSamplesPerBlock);
+    }
     int inchannels = mActiveSendChannels; // getTotalNumInputChannels(); // getMainBusNumInputChannels();
     int outchannels = getMainBusNumOutputChannels();
 
