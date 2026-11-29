@@ -991,8 +991,11 @@ public:
     }
 
     //==============================================================================
-    void scanForDevices() override
+    void scanForDevices()
     {
+        if (hasScanned)
+            return;
+
         hasScanned = true;
         inputNames.clear();
         inputIds.clear();
