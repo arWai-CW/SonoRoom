@@ -3365,12 +3365,13 @@ static int32_t gHandleClientEvents(void * user, const aoo_event ** events, int32
 
 void SonobusAudioProcessor::handleEvents()
 {
-    const ScopedReadLock sl (mCoreLock);        
     int32_t dummy = 0;
-    
-    if (mAooServer /*&& mAooServer->events_available()*/) {
-        ProcessorIdPair pp(this, dummy);
-        mAooServer->handle_events(gHandleServerEvents, &pp);
+    {
+        const ScopedReadLock sl (mCoreLock);
+        if (mAooServer) {
+            ProcessorIdPair pp(this, dummy);
+            mAooServer->handle_events(gHandleServerEvents, &pp);
+        }
     }
 
     if (mAooClient && mAooClient->events_available()) {
@@ -3378,13 +3379,14 @@ void SonobusAudioProcessor::handleEvents()
         mAooClient->handle_events(gHandleClientEvents, &pp);
     }
 
-    
     if (mAooDummySource->events_available() > 0) {
+        const ScopedWriteLock sl (mCoreLock);
         mAooDummySource->get_id(dummy);
         ProcessorIdPair pp(this, dummy);
         mAooDummySource->handle_events(gHandleSourceEvents, &pp);
     }
 
+    const ScopedReadLock sl (mCoreLock);
     for (auto & remote : mRemotePeers) {
         if (remote->oursource) {
             remote->oursource->get_id(dummy);
@@ -3477,6 +3479,15 @@ void SonobusAudioProcessor::handlePingEvent(EndpointState * endpoint, uint64_t t
 }
 
 
+void SonobusAudioProcessor::setRemoteSendSink(RemotePeer& peer, EndpointState* endpoint, int32_t id, int32_t flags)
+{
+    if (peer.remoteSinkId != AOO_ID_NONE && peer.remoteSinkId != id)
+        peer.oursource->remove_sink(endpoint, peer.remoteSinkId);
+    peer.remoteSinkId = id;
+    peer.oursource->add_sink(endpoint, id, endpoint_send);
+    peer.oursource->set_sinkoption(endpoint, id, aoo_opt_protocol_flags, &flags, sizeof(flags));
+}
+
 int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int32_t n, int32_t sourceId)
 {
     for (int i = 0; i < n; ++i){
@@ -3544,11 +3555,7 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int
 
                     const ScopedReadLock sl (mCoreLock);        
 
-                    peer->remoteSinkId = e->id;
-
-                    // add their sink
-                    peer->oursource->add_sink(es, peer->remoteSinkId, endpoint_send);
-                    peer->oursource->set_sinkoption(es, peer->remoteSinkId, aoo_opt_protocol_flags, &e->flags, sizeof(int32_t));
+                    setRemoteSendSink(*peer, es, e->id, e->flags);
 
                     if (peer->sendAllow) {
                         peer->oursource->start();
@@ -3564,6 +3571,8 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int
                     // should have a source waiting for us with the same id
 
                     DBG("Inviting them back to our sink");
+                    if (peer->remoteSourceId != AOO_ID_NONE && peer->remoteSourceId != e->id)
+                        peer->oursink->uninvite_source(es, peer->remoteSourceId, endpoint_send);
                     peer->remoteSourceId = peer->remoteSinkId;
                     peer->oursink->invite_source(es, peer->remoteSourceId, endpoint_send);
 
@@ -3578,10 +3587,7 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int
                     RemotePeer * peer = findRemotePeer(es, sourceId);
                     if (peer) {
                         
-                        peer->remoteSinkId = e->id;
-
-                        peer->oursource->add_sink(es, peer->remoteSinkId, endpoint_send);
-                        peer->oursource->set_sinkoption(es, peer->remoteSinkId, aoo_opt_protocol_flags, &e->flags, sizeof(int32_t));
+                        setRemoteSendSink(*peer, es, e->id, e->flags);
                         
                         if (peer->sendAllow) {
                             peer->oursource->start();
@@ -3745,6 +3751,8 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                 }
                 else {
                     DBG("Added source " << es->ipaddr << ":" << es->port << "  " <<  e->id  << " to our " << sinkId);
+                    if (peer->remoteSourceId != AOO_ID_NONE && peer->remoteSourceId != e->id)
+                        peer->oursink->uninvite_source(es, peer->remoteSourceId, endpoint_send);
                     peer->remoteSourceId = e->id;
                     
                     peer->oursink->uninvite_source(es, 0, endpoint_send); // get rid of existing bogus one
@@ -4246,6 +4254,7 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                     const ScopedWriteLock peersLock (mCoreLock);
                     for (auto* peer : mRemotePeers)
                         peer->awaitingRoomRoster = peer->groupName.isNotEmpty();
+                    mAnythingSoloed = hasActiveSolo();
                 }
                 const ScopedLock sl (mClientLock);
                 mCurrentJoinedGroup.clear();
@@ -4366,6 +4375,7 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                         if (peer->groupName == CharPointer_UTF8(e->group) && peer->userName == CharPointer_UTF8(e->user))
                             peer->awaitingRoomRoster = false;
                     }
+                    mAnythingSoloed = hasActiveSolo();
                 }
                 
                 clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerPendingJoin, this, CharPointer_UTF8 (e->group), CharPointer_UTF8 (e->user));
@@ -4705,9 +4715,8 @@ void SonobusAudioProcessor::adjustRemoteSendMatrix(int index, bool removed)
 
 bool SonobusAudioProcessor::removeAllRemotePeers()
 {
-    const ScopedReadLock sl (mCoreLock);
-
     OwnedArray<RemotePeer> removed;
+    const ScopedWriteLock sl (mCoreLock);
 
     for (int index = 0; index < mRemotePeers.size(); ++index) {  
         auto remote = mRemotePeers.getUnchecked(index);
@@ -4722,10 +4731,8 @@ bool SonobusAudioProcessor::removeAllRemotePeers()
     }
 
 
-    {
-        const ScopedWriteLock slw (mCoreLock);
-        mRemotePeers.clearQuick(false); // not deleting objects here
-    }
+    mRemotePeers.clearQuick(false);
+    mAnythingSoloed = mMainMonitorSolo.get();
     
     // reset matrix
     for (int i=0; i < MAX_PEERS; ++i) {
@@ -4742,13 +4749,13 @@ bool SonobusAudioProcessor::removeAllRemotePeers()
 
 bool SonobusAudioProcessor::removeRemotePeer(int index, bool sendblock)
 {
-    RemotePeer * remote = 0;
+    std::unique_ptr<RemotePeer> removed;
     bool ret = false;
     {
-        const ScopedReadLock sl (mCoreLock);
+        const ScopedWriteLock sl (mCoreLock);
 
         if (index < mRemotePeers.size()) {            
-            remote = mRemotePeers.getUnchecked(index);
+            auto* remote = mRemotePeers.getUnchecked(index);
 
             commitCacheForPeer(remote);
             
@@ -4762,12 +4769,8 @@ bool SonobusAudioProcessor::removeRemotePeer(int index, bool sendblock)
             
             adjustRemoteSendMatrix(index, true);
             
-            std::unique_ptr<RemotePeer> removed(remote);
-
-            {
-                const ScopedWriteLock slw (mCoreLock);
-                mRemotePeers.remove(index, false); // not deleting in scoped write lock
-            }
+            removed.reset(mRemotePeers.removeAndReturn(index));
+            mAnythingSoloed = hasActiveSolo();
 
         }
     }
@@ -5586,22 +5589,23 @@ bool SonobusAudioProcessor::getRemotePeerRecvAllow(int index, bool cached) const
 
 void SonobusAudioProcessor::setRemotePeerSoloed(int index, bool soloed)
 {
-    const ScopedReadLock sl (mCoreLock);        
+    const ScopedWriteLock sl (mCoreLock);
     if (index < mRemotePeers.size()) {
         RemotePeer * remote = mRemotePeers.getUnchecked(index);
         
         remote->soloed = soloed;            
     }
     
-    bool anysoloed = mMainMonitorSolo.get();
-    for (auto & remote : mRemotePeers) 
-    {
-        if (remote->soloed) {
-            anysoloed = true;
-            break;
-        }
-    }
-    mAnythingSoloed = anysoloed;
+    mAnythingSoloed = hasActiveSolo();
+}
+
+bool SonobusAudioProcessor::hasActiveSolo() const
+{
+    const ScopedReadLock sl (mCoreLock);
+    return mMainMonitorSolo.get()
+        || std::any_of(mRemotePeers.begin(), mRemotePeers.end(), [](const RemotePeer* peer) {
+            return peer->soloed && !peer->awaitingRoomRoster;
+        });
 }
 
 bool SonobusAudioProcessor::getRemotePeerSoloed(int index) const
@@ -6080,7 +6084,7 @@ SonobusAudioProcessor::RemotePeer *  SonobusAudioProcessor::findRemotePeerByLate
 
 SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId, const String & username, const String & groupname)
 {
-    const ScopedReadLock sl (mCoreLock);
+    const ScopedWriteLock sl (mCoreLock);
 
     RemotePeer * retpeer = nullptr;
     bool doadd = true;
@@ -6220,10 +6224,7 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
 
 
         // now add it, once initialized
-        {
-            const ScopedWriteLock slw (mCoreLock);
-            mRemotePeers.add(retpeer);
-        }
+        mRemotePeers.add(retpeer);
 
         //updateRemotePeerUserFormat(mRemotePeers.size()-1);
 
@@ -6801,15 +6802,7 @@ void SonobusAudioProcessor::parameterChanged (const String &parameterID, float n
     }
     else if (parameterID == paramMainMonitorSolo) {
         mMainMonitorSolo = newValue > 0;
-
-        bool anysoloed = mMainMonitorSolo.get();
-        for (int i=0; i < getNumberRemotePeers(); ++i) {
-            if (getRemotePeerSoloed(i)) {
-                anysoloed = true;
-                break;
-            }
-        }
-        mAnythingSoloed = anysoloed;
+        mAnythingSoloed = hasActiveSolo();
     }
     else if (parameterID == paramMainSendMute) {
         // allow or disallow sending to all peers
@@ -7883,13 +7876,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         
         //mAooSource->process( buffer.getArrayOfReadPointers(), numSamples, t);
         
-        for (auto & remote : mRemotePeers) 
-        {
-            if (remote->soloed) {
-                anysoloed = true;
-                break;
-            }
-        }
+        anysoloed = hasActiveSolo();
         
         tempBuffer.clear(0, numSamples);
         
@@ -7987,7 +7974,8 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             bool forceSilent = false;
 
             // we get the stuff, but ignore it (either muted or others soloed)
-            if (!remote->recvActive || (anysoloed && !remote->soloed) || remote->resetSafetyMuted) {
+            const bool soloed = remote->soloed && !remote->awaitingRoomRoster;
+            if (!remote->recvActive || (anysoloed && !soloed) || remote->resetSafetyMuted) {
 
                 usegain = 0.0f;
                 forceSilent = true;
