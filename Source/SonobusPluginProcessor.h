@@ -378,6 +378,7 @@ public:
     void setRemotePeerUserName(int index, const String & name);
     String getRemotePeerUserName(int index) const;
     String getRemotePeerDisplayName(int index) const;
+    bool isRemotePeerAwaitingRoomRoster(int index) const;
 
 
     int getRemotePeerChannelGroupCount(int index) const;
@@ -914,7 +915,6 @@ private:
     RemotePeer *  doAddRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId=AOO_ID_NONE, const String & username={}, const String & groupname={});
     bool doRemoveRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId);
     
-    bool removeAllRemotePeersWithEndpoint(EndpointState * endpoint);
 
     void adjustRemoteSendMatrix(int index, bool removed);
 

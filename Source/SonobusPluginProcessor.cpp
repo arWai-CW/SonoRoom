@@ -312,6 +312,7 @@ struct SonobusAudioProcessor::RemotePeer {
     CriticalSection advertisedNicknameLock;
     String advertisedNickname;
     String groupName;
+    bool awaitingRoomRoster = false;
     int64_t dataPacketsReceived = 0;
     int64_t dataPacketsSent = 0;
     int64_t dataPacketsDropped = 0;
@@ -4246,11 +4247,9 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
 
             if (e->result == 0) {
                 {
-                    const ScopedReadLock peersLock (mCoreLock);
-                    for (int index = mRemotePeers.size() - 1; index >= 0; --index) {
-                        if (mRemotePeers.getUnchecked(index)->groupName.isNotEmpty())
-                            removeRemotePeer(index, false);
-                    }
+                    const ScopedWriteLock peersLock (mCoreLock);
+                    for (auto* peer : mRemotePeers)
+                        peer->awaitingRoomRoster = peer->groupName.isNotEmpty();
                 }
                 const ScopedLock sl (mClientLock);
                 mCurrentJoinedGroup.clear();
@@ -4274,6 +4273,14 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
             aoonet_client_group_event *e = (aoonet_client_group_event *)events[i];
             if (e->result > 0){
                 DBG("Joined group - " << e->name);
+                // The server sends existing members' PREJOIN notifications before the join reply.
+                {
+                    const ScopedWriteLock peersLock (mCoreLock);
+                    for (int index = mRemotePeers.size() - 1; index >= 0; --index) {
+                        if (mRemotePeers.getUnchecked(index)->awaitingRoomRoster)
+                            removeRemotePeer(index, false);
+                    }
+                }
                 const ScopedLock sl (mClientLock);        
                 mCurrentJoinedGroup = CharPointer_UTF8 (e->name);
 
@@ -4357,6 +4364,13 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
             
             if (e->result > 0){
                 DBG("Peer attempting to join group " <<  e->group << " - user " << e->user);
+                {
+                    const ScopedWriteLock peersLock (mCoreLock);
+                    for (auto* peer : mRemotePeers) {
+                        if (peer->groupName == CharPointer_UTF8(e->group) && peer->userName == CharPointer_UTF8(e->user))
+                            peer->awaitingRoomRoster = false;
+                    }
+                }
                 
                 clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerPendingJoin, this, CharPointer_UTF8 (e->group), CharPointer_UTF8 (e->user));
                 
@@ -4428,10 +4442,13 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
 
                 DBG("Peer leave group " <<  e->group << " - user " << e->user);
 
-                EndpointState * endpoint = findOrAddRawEndpoint(e->address);
-                if (endpoint) {
-                    
-                    removeAllRemotePeersWithEndpoint(endpoint);
+                {
+                    const ScopedWriteLock peersLock (mCoreLock);
+                    for (int index = mRemotePeers.size() - 1; index >= 0; --index) {
+                        const auto* peer = mRemotePeers.getUnchecked(index);
+                        if (peer->groupName == CharPointer_UTF8(e->group) && peer->userName == CharPointer_UTF8(e->user))
+                            removeRemotePeer(index, false);
+                    }
                 }
                 
                 //aoo_node_remove_peer(x->x_node, gensym(e->group), gensym(e->user));
@@ -4467,9 +4484,24 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
         return 0;
     }
     
-    RemotePeer * remote = doAddRemotePeerIfNecessary(endpoint, AOO_ID_NONE, username, groupname); // get new one
-
-    remote->recvAllow = !mMainRecvMute.get();
+    const ScopedWriteLock peersLock (mCoreLock);
+    RemotePeer* remote = nullptr;
+    for (int index = 0; index < mRemotePeers.size(); ++index) {
+        auto* peer = mRemotePeers.getUnchecked(index);
+        if (peer->groupName == groupname && peer->userName == username) {
+            remote = peer;
+            if (remote->endpoint != endpoint) {
+                disconnectRemotePeer(index);
+                remote->endpoint = endpoint;
+                remote->remoteSinkId = AOO_ID_NONE;
+                remote->remoteSourceId = AOO_ID_NONE;
+                remote->haveSentFirstPeerInfo = false;
+            }
+            break;
+        }
+    }
+    if (remote == nullptr)
+        remote = doAddRemotePeerIfNecessary(endpoint, AOO_ID_NONE, username, groupname);
     
     // special - use 0 
     bool ret = remote->oursink->invite_source(endpoint, 0, endpoint_send) == 1;
@@ -4479,7 +4511,7 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
         remote->connected = true;
         remote->invitedPeer = reciprocate;
         //remote->recvActive = reciprocate;
-        if (!mMainSendMute.get()) {
+        if (remote->sendAllow && !mMainSendMute.get()) {
             remote->sendActive = true;
             remote->oursource->start();
             updateRemotePeerUserFormat(-1, remote);
@@ -4954,6 +4986,13 @@ String SonobusAudioProcessor::getRemotePeerDisplayName(int index) const
         return peer->endpoint->ipaddr + ":" + String(peer->endpoint->port);
     }
     return {};
+}
+
+bool SonobusAudioProcessor::isRemotePeerAwaitingRoomRoster(int index) const
+{
+    const ScopedReadLock sl (mCoreLock);
+    return isPositiveAndBelow(index, mRemotePeers.size())
+        && mRemotePeers.getUnchecked(index)->awaitingRoomRoster;
 }
 
 bool SonobusAudioProcessor::isRemotePeerUserInGroup(const String & name) const
@@ -6307,43 +6346,6 @@ bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer * retpeer)
 }
 
 
-bool SonobusAudioProcessor::removeAllRemotePeersWithEndpoint(EndpointState * endpoint)
-{
-    const ScopedReadLock sl (mCoreLock);
-
-    bool didremove = false;
-
-    OwnedArray<RemotePeer> removed;
-
-    // go from end, so deletions don't mess it up
-    for (int i = mRemotePeers.size()-1; i >= 0;  --i) {
-        auto * s = mRemotePeers.getUnchecked(i);
-        if (s->endpoint == endpoint) {
-            
-            if (s->connected) {
-                disconnectRemotePeer(i);
-            }
-            
-            adjustRemoteSendMatrix(i, true);
-
-            commitCacheForPeer(s);
-
-            didremove = true;
-
-            {
-                const ScopedWriteLock slw (mCoreLock);
-
-                removed.add(mRemotePeers.removeAndReturn(i));
-            }
-        }
-    }
-
-    // remote peers will be deleted when removed list goes out of scope
-
-    return didremove;
-}
-
-
 bool SonobusAudioProcessor::doRemoveRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId)
 {
     const ScopedReadLock sl (mCoreLock);
@@ -7146,12 +7148,15 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     if (lrintf(mPrevSampleRate) != lrintf(sampleRate) || blocksizechanged) {
 
 
-        for (int i = 0; i < mRemotePeers.size(); ++i) {
-            auto* peer = mRemotePeers.getUnchecked(i);
-            if (peer->buffertimeMs < getMinimumRemotePeerBufferTime()
-                || peer->autosizeBufferMode == AutoNetBufferModeInitAuto)
-                setRemotePeerBufferTime(i, peer->autosizeBufferMode == AutoNetBufferModeInitAuto
-                                             ? getMinimumRemotePeerBufferTime() : peer->buffertimeMs);
+        {
+            const ScopedReadLock peersLock (mCoreLock);
+            for (int i = 0; i < mRemotePeers.size(); ++i) {
+                auto* peer = mRemotePeers.getUnchecked(i);
+                if (peer->buffertimeMs < getMinimumRemotePeerBufferTime()
+                    || peer->autosizeBufferMode == AutoNetBufferModeInitAuto)
+                    setRemotePeerBufferTime(i, peer->autosizeBufferMode == AutoNetBufferModeInitAuto
+                                                 ? getMinimumRemotePeerBufferTime() : peer->buffertimeMs);
+            }
         }
 
         // reset all incoming by toggling muting

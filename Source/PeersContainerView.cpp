@@ -1719,7 +1719,11 @@ void PeersContainerView::updatePeerViews(int specific)
         SonobusAudioProcessor::AudioCodecFormatInfo recvfinfo;
         processor.getRemotePeerReceiveAudioCodecFormat(i, recvfinfo);
 
-        if (recvactive) {
+        if (processor.isRemotePeerAwaitingRoomRoster(i)) {
+            recvtext = TRANS("Waiting for room membership");
+            pvf->recvActualBitrateLabel->setColour(Label::textColourId, mutedTextColor);
+        }
+        else if (recvactive) {
             //recvtext << String(juce::CharPointer_UTF8 ("\xe2\x86\x93 ")) // down arrow
             recvtext << chcnt << "ch "
             << recvfinfo.name

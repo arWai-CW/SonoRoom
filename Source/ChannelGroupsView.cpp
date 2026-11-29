@@ -2980,6 +2980,8 @@ void ChannelGroupsView::updatePeerModeChannelViews(int specific)
 
     bool connected = processor.getRemotePeerConnected(mPeerIndex);
     String username = processor.getRemotePeerDisplayName(mPeerIndex);
+    if (processor.isRemotePeerAwaitingRoomRoster(mPeerIndex))
+        username = TRANS("Reconnecting") + " - " + username;
     bool effectsActive = false;
     for (int group = 0; group < changroups; ++group)
         effectsActive |= processor.getRemotePeerEffectsActive(mPeerIndex, group);
