@@ -937,8 +937,8 @@ bool ConnectView::copyInfoToClipboard(bool singleURL, String * retmessage)
 {
     String message = TRANS("Share this link with others to connect with SonoBus:") + " \n";
 
-    const bool connected = processor.isConnectedToServer();
-    String hostport = connected ? connectionHostText(currConnectionInfo) : mServerHostEditor->getText();
+    const bool joined = processor.isConnectedToServer() && processor.getCurrentJoinedGroup().isNotEmpty();
+    String hostport = joined ? connectionHostText(currConnectionInfo) : mServerHostEditor->getText();
     if (hostport.isEmpty()) {
         hostport = DEFAULT_SERVER_HOST;
     }
@@ -946,14 +946,11 @@ bool ConnectView::copyInfoToClipboard(bool singleURL, String * retmessage)
     String groupName;
     String groupPassword;
 
-    if (!connected) {
-        if (mConnectTab->getCurrentContentComponent() == mServerConnectViewport.get()) {
-            groupName = mServerGroupEditor->getText().trim();
-            groupPassword = mServerGroupPasswordEditor->getText();
-        }
-    } else {
+    if (joined) {
         groupName = currConnectionInfo.groupName;
         groupPassword = currConnectionInfo.groupPassword;
+    } else if (!getServerGroupAndPasswordText(groupName, groupPassword)) {
+        return false;
     }
 
     String urlstr1;
@@ -973,7 +970,7 @@ bool ConnectView::copyInfoToClipboard(bool singleURL, String * retmessage)
             url2 = url2.withParameter("p", groupPassword);
         }
 
-        if (connected ? currConnectionInfo.groupIsPublic : privateFormUsesPublicInvite) {
+        if (joined ? currConnectionInfo.groupIsPublic : privateFormUsesPublicInvite) {
             url = url.withParameter("public", "1");
             url2 = url2.withParameter("public", "1");
         }
