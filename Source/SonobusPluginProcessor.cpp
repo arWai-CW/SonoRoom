@@ -3649,17 +3649,21 @@ void SonobusAudioProcessor::updateSharedReverbDestinations()
 bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin)
 {
     if (plugin) {
-        auto layout = plugin->getBusesLayout();
-        if (layout.inputBuses.isEmpty() || layout.outputBuses.isEmpty())
+        if (getSampleRate() <= 0 || currSamplesPerBlock <= 0)
             return false;
-        for (auto& bus : layout.inputBuses)
-            bus = AudioChannelSet::disabled();
-        for (auto& bus : layout.outputBuses)
-            bus = AudioChannelSet::disabled();
-        layout.inputBuses.getReference(0) = AudioChannelSet::stereo();
-        layout.outputBuses.getReference(0) = AudioChannelSet::stereo();
-        if (!plugin->setBusesLayout(layout))
-            return false;
+        if (plugin->getTotalNumInputChannels() != 2 || plugin->getTotalNumOutputChannels() != 2) {
+            auto layout = plugin->getBusesLayout();
+            if (layout.inputBuses.isEmpty() || layout.outputBuses.isEmpty())
+                return false;
+            for (auto& bus : layout.inputBuses)
+                bus = AudioChannelSet::disabled();
+            for (auto& bus : layout.outputBuses)
+                bus = AudioChannelSet::disabled();
+            layout.inputBuses.getReference(0) = AudioChannelSet::stereo();
+            layout.outputBuses.getReference(0) = AudioChannelSet::stereo();
+            if (!plugin->setBusesLayout(layout))
+                return false;
+        }
         plugin->setRateAndBufferSizeDetails(getSampleRate(), currSamplesPerBlock);
         plugin->prepareToPlay(getSampleRate(), currSamplesPerBlock);
     }
