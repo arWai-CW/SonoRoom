@@ -360,10 +360,11 @@ void PeersContainerView::resized()
 
 }
 
-void PeersContainerView::showPopTip(const String & message, int timeoutMs, Component * target, int maxwidth)
+void PeersContainerView::showPopTip(const String & message, int timeoutMs, Component * target, int maxwidth, bool takeKeyboardFocus)
 {
     popTip.reset(new BubbleMessageComponent());
     popTip->setAllowedPlacement(BubbleComponent::above);
+    popTip->setWantsKeyboardFocus(takeKeyboardFocus);
     
     if (target) {
         if (auto * parent = target->findParentComponentOfClass<AudioProcessorEditor>()) {
@@ -389,10 +390,10 @@ void PeersContainerView::showPopTip(const String & message, int timeoutMs, Compo
     }
     popTip->toFront(false);
     // TODO make sure it is read for accessibility
-    popTip->setWantsKeyboardFocus(true);
     popTip->setTitle(message);
     popTip->setAccessible(true);
-    popTip->grabKeyboardFocus();
+    if (takeKeyboardFocus)
+        popTip->grabKeyboardFocus();
     //AccessibilityHandler::postAnnouncement(message, AccessibilityHandler::AnnouncementPriority::medium);
 }
 
@@ -1735,7 +1736,7 @@ void PeersContainerView::updatePeerViews(int specific)
                     auto message = name.isEmpty() ? TRANS("Audio packets dropped.")
                                                   : TRANS("Audio packets dropped from ") + name + ".";
                     showPopTip(message + " " + TRANS("This can cause gaps. Try Auto jitter and a 128-sample device buffer if supported."),
-                               5000, pvf, 300);
+                               5000, pvf, 300, false);
                 }
                 pvf->lastDroppedChangedTimestampMs = nowstampms;
             }
