@@ -245,14 +245,17 @@ protected:
         ConnectView * parent;
 
         void groupSelected(int rowsel);
+        void joinRoom(const AooPublicGroupInfo& room);
 
         Image groupImage;
 
         Array<AooPublicGroupInfo> groups;
+        Array<AooPublicGroupInfo> visibleGroups;
     };
     PublicGroupsListModel publicGroupsListModel;
 
     std::unique_ptr<ListBox> mPublicGroupsListBox;
+    std::unique_ptr<TextEditor> mPublicRoomSearchEditor;
 
 
     // layout boxes

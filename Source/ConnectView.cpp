@@ -5,6 +5,8 @@
 
 #include "RandomSentenceGenerator.h"
 
+#include <algorithm>
+
 using namespace SonoAudio;
 
 class SonobusConnectTabbedComponent : public TabbedComponent
@@ -312,6 +314,11 @@ publicGroupsListModel(this)
     mPublicGroupComponent->setColour(GroupComponent::outlineColourId, Colour::fromFloatRGBA(0.8, 0.8, 0.8, 0.1));
     mPublicGroupComponent->setTextLabelPosition(Justification::centred);
 
+    mPublicRoomSearchEditor = std::make_unique<TextEditor>("publicroomsearch");
+    mPublicRoomSearchEditor->setTitle(TRANS("Search public rooms"));
+    mPublicRoomSearchEditor->setTextToShowWhenEmpty(TRANS("Search public rooms"), Colour(0x99ffffff));
+    configEditor(mPublicRoomSearchEditor.get());
+
     mLobbySignInButton = std::make_unique<TextButton>(TRANS("Sign In"));
     mLobbySignInButton->addListener(this);
 
@@ -373,6 +380,7 @@ publicGroupsListModel(this)
     mRecentsContainer->addAndMakeVisible(mClearRecentsButton.get());
 
     mPublicServerConnectContainer->addAndMakeVisible(mPublicGroupComponent.get());
+    mPublicGroupComponent->addAndMakeVisible(mPublicRoomSearchEditor.get());
     mPublicGroupComponent->addAndMakeVisible(mPublicGroupsListBox.get());
 
     mPublicServerConnectContainer->addAndMakeVisible(mPublicServerHostEditor.get());
@@ -746,7 +754,9 @@ void ConnectView::resized()  {
     publicGroupsBox.performLayout(mPublicServerConnectContainer->getLocalBounds());
     //publicGroupsBox.performLayout(mPublicServerConnectContainer->getLocalBounds().withSizeKeepingCentre(jmin(400, mPublicServerConnectContainer->getWidth()), mPublicServerConnectContainer->getHeight()));
 
-    mPublicGroupsListBox->setBounds(mPublicGroupComponent->getLocalBounds().reduced(4).withTrimmedTop(10));
+    auto publicRoomBounds = mPublicGroupComponent->getLocalBounds().reduced(4).withTrimmedTop(10);
+    mPublicRoomSearchEditor->setBounds(publicRoomBounds.removeFromTop(28));
+    mPublicGroupsListBox->setBounds(publicRoomBounds.withTrimmedTop(2));
 
 
     if (mConnectTab->getNumTabs() < 3) {
@@ -1039,6 +1049,9 @@ void ConnectView::textEditorEscapeKeyPressed (TextEditor& ed)
 
 void ConnectView::textEditorTextChanged (TextEditor& ed)
 {
+    if (&ed == mPublicRoomSearchEditor.get())
+        updatePublicGroups();
+
     if (&ed == mServerHostEditor.get() || &ed == mServerGroupEditor.get())
         privateFormUsesPublicInvite = false;
 
@@ -1760,20 +1773,41 @@ ConnectView::PublicGroupsListModel::PublicGroupsListModel(ConnectView * parent_)
 
 void ConnectView::PublicGroupsListModel::updateState()
 {
-    groups.clear();
     parent->processor.getPublicGroupInfos(groups);
+    std::sort(groups.begin(), groups.end(), [](const auto& lhs, const auto& rhs) {
+        if (lhs.activeCount != rhs.activeCount)
+            return lhs.activeCount > rhs.activeCount;
+        const auto byName = lhs.groupName.compareIgnoreCase(rhs.groupName);
+        return byName != 0 ? byName < 0 : lhs.groupName.compare(rhs.groupName) < 0;
+    });
+
+    const auto query = parent->mPublicRoomSearchEditor->getText().trim();
+    visibleGroups.clearQuick();
+    for (const auto& room : groups) {
+        if (query.isEmpty() || room.groupName.containsIgnoreCase(query))
+            visibleGroups.add(room);
+    }
 }
 
 int ConnectView::PublicGroupsListModel::getNumRows()
 {
-    return groups.size();
+    return visibleGroups.size();
+}
+
+static String roomCapacityText(const AooPublicGroupInfo& room)
+{
+    String text;
+    text << room.activeCount << " / " << MAX_PEERS;
+    if (room.activeCount >= MAX_PEERS)
+        text << "  " << TRANS("Full");
+    return text;
 }
 
 void ConnectView::PublicGroupsListModel::paintListBoxItem (int rowNumber, Graphics &g, int width, int height, bool rowIsSelected)
 {
-    if (rowNumber >= groups.size()) return;
+    if (!isPositiveAndBelow(rowNumber, visibleGroups.size())) return;
 
-    AooPublicGroupInfo & info = groups.getReference(rowNumber);
+    const auto& info = visibleGroups.getReference(rowNumber);
 
     bool iscurr = parent->processor.isConnectedToServer() && info.groupName == parent->processor.getCurrentJoinedGroup();
 
@@ -1798,18 +1832,15 @@ void ConnectView::PublicGroupsListModel::paintListBoxItem (int rowNumber, Graphi
 
     g.setFont (parent->recentsNameFont);
     g.setColour (parent->findColour(nameTextColourId).withAlpha(0.8f));
-    String usertext;
-    usertext << info.activeCount << (info.activeCount == 1 ? TRANS(" member") : TRANS(" members"));
-    g.drawFittedText(usertext, memberBounds, Justification::centredRight, 1);
+    g.drawFittedText(roomCapacityText(info), memberBounds, Justification::centredRight, 1);
 
 }
 
 String ConnectView::PublicGroupsListModel::getNameForRow (int rowNumber)
 {
-    if (rowNumber >= 0 && rowNumber < groups.size()) {
-        const auto& room = groups.getReference(rowNumber);
-        return room.groupName + ", " + String(room.activeCount)
-            + (room.activeCount == 1 ? TRANS(" member") : TRANS(" members"));
+    if (isPositiveAndBelow(rowNumber, visibleGroups.size())) {
+        const auto& room = visibleGroups.getReference(rowNumber);
+        return room.groupName + ", " + roomCapacityText(room);
     }
     return ListBoxModel::getNameForRow(rowNumber);
 }
@@ -1828,11 +1859,16 @@ void ConnectView::PublicGroupsListModel::listBoxItemClicked (int rowNumber, cons
 
 void ConnectView::PublicGroupsListModel::groupSelected(int rowNumber)
 {
-    if (rowNumber >= groups.size() || rowNumber < 0) {
-        DBG("Clicked out of bounds row!");
+    if (isPositiveAndBelow(rowNumber, visibleGroups.size()))
+        joinRoom(visibleGroups.getReference(rowNumber));
+}
+
+void ConnectView::PublicGroupsListModel::joinRoom(const AooPublicGroupInfo& room)
+{
+    if (room.activeCount >= MAX_PEERS) {
+        parent->mPublicServerStatusInfoLabel->setText(TRANS("This room is full. Choose another room."), dontSendNotification);
         return;
     }
-
     AooServerConnectionInfo info;
     if (!parent->readLobbyConnectionInfo(info)) return;
     if (!parent->hasLobbySession(info) || !parent->processor.getWatchPublicGroups()) {
@@ -1840,27 +1876,21 @@ void ConnectView::PublicGroupsListModel::groupSelected(int rowNumber)
         return;
     }
 
-    info.groupName = groups.getReference(rowNumber).groupName;
+    info.groupName = room.groupName;
     info.groupIsPublic = true;
     parent->joinLobbyRoom(info);
 }
 
 bool ConnectView::PublicGroupsListModel::quickMatch()
 {
-    int bestRow = -1;
-    int bestCount = 0;
     const auto currentRoom = parent->processor.getCurrentJoinedGroup();
-    for (int row = 0; row < groups.size(); ++row) {
-        const auto& room = groups.getReference(row);
-        if (room.groupName != currentRoom && room.activeCount < MAX_PEERS && room.activeCount > bestCount) {
-            bestRow = row;
-            bestCount = room.activeCount;
+    for (const auto& room : groups) {
+        if (room.groupName != currentRoom && room.activeCount > 0 && room.activeCount < MAX_PEERS) {
+            joinRoom(room);
+            return true;
         }
     }
-    if (bestRow < 0) return false;
-
-    groupSelected(bestRow);
-    return true;
+    return false;
 }
 
 

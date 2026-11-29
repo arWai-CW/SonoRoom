@@ -3921,6 +3921,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     else if (currConnectionInfo.groupName.isEmpty()) {
                         // we've connected but have not specified group, assume we want to see public groups
                         processor.setWatchPublicGroups(true);
+                        if (!retryingNickname)
+                            statstr = TRANS("Signed in. Select a room or use Quick Match.");
                     }
                     
                     mConnectView->updateServerFieldsFromConnectionInfo();
