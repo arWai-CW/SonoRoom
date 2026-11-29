@@ -130,6 +130,9 @@ public:
     // send outgoing messages to peers (threadsafe, but not reentrant)
     virtual int32_t send() = 0;
 
+    virtual int32_t send_relay(int64_t id, const char *data, int32_t size) = 0;
+    virtual int64_t unwrap_relay(char *data, int32_t& size, void *addr) = 0;
+
     // get number of pending events (always thread safe)
     virtual int32_t events_available() = 0;
 

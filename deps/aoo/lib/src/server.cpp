@@ -3,9 +3,11 @@
  * WARRANTIES, see the file, "LICENSE.txt," in this distribution.  */
 
 #include "server.hpp"
+#include "relay_protocol.hpp"
 
 #include <functional>
 #include <algorithm>
+#include <chrono>
 #include <random>
 
 #define AOONET_MSG_CLIENT_PING \
@@ -53,6 +55,11 @@ namespace aoo {
 namespace net {
 
 char * copy_string(const char * s);
+
+static int64_t relay_nonce(){
+    static thread_local std::random_device random;
+    return std::uniform_int_distribution<int64_t>(1)(random);
+}
 
 } // net
 } // aoo
@@ -410,8 +417,11 @@ void server::on_user_joined_group(user& usr, group& grp){
                     << grp.name.c_str() << u.name.c_str()
                     << e->public_address.name().c_str() << e->public_address.port()
                     << e->local_address.name().c_str() << e->local_address.port()
-                    << e->token
-                    << osc::EndMessage;
+                    << e->token;
+                if (dest->relay_id_ && e->relay_id_){
+                    msg << e->relay_id_;
+                }
+                msg << osc::EndMessage;
 
                 dest->send_message(msg.Data(), (int32_t) msg.Size());
             };
@@ -798,6 +808,9 @@ void server::handle_udp_message(const osc::ReceivedMessage &msg, int onset,
                   << addr.name().c_str() << addr.port() << osc::EndMessage;
 
             send_udp_message(reply.Data(), (int32_t) reply.Size(), addr);
+        } else if (!strcmp(pattern, relay::hello) || !strcmp(pattern, relay::confirm)
+                   || !strcmp(pattern, relay::data)){
+            handle_relay_message(msg, pattern, addr);
         } else {
             LOG_ERROR("aoo_server: unknown message " << pattern);
         }
@@ -805,6 +818,115 @@ void server::handle_udp_message(const osc::ReceivedMessage &msg, int onset,
         LOG_ERROR("aoo_server: exception on handling " << pattern
                   << " message: " << e.what());
     }
+}
+
+bool client_endpoint::consume_relay_budget(int32_t size, bool outgoing){
+    constexpr double bytes_per_second = 512 * 1024;
+    constexpr double burst_bytes = bytes_per_second / 4;
+    const double now = std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const double refill = (now - relay_budget_time_) * bytes_per_second;
+    relay_budget_time_ = now;
+    relay_input_budget_ = std::min(burst_bytes, relay_input_budget_ + refill);
+    relay_output_budget_ = std::min(burst_bytes, relay_output_budget_ + refill);
+    auto& budget = outgoing ? relay_output_budget_ : relay_input_budget_;
+    if (budget < size){
+        return false;
+    }
+    budget -= size;
+    return true;
+}
+
+void server::handle_relay_message(const osc::ReceivedMessage& msg, const char *pattern,
+                                  const ip_address& addr){
+    if (msg.ArgumentCount() < 3){
+        return;
+    }
+    auto it = msg.ArgumentsBegin();
+    const auto id = (it++)->AsInt64();
+    const auto key1 = (it++)->AsInt64();
+    const auto key2 = (it++)->AsInt64();
+    if (!id){
+        return;
+    }
+    auto find_client = [&](int64_t relay_id) -> client_endpoint * {
+        for (auto& client : clients_){
+            if (client->relay_id_ == relay_id && client->is_active()){
+                return client.get();
+            }
+        }
+        return nullptr;
+    };
+    auto *sender = find_client(id);
+    if (!sender || sender->relay_key_1_ != key1 || sender->relay_key_2_ != key2){
+        return;
+    }
+
+    auto send_control = [&](const char *tag, int64_t nonce){
+        char buffer[128];
+        osc::OutboundPacketStream reply(buffer, sizeof(buffer));
+        reply << osc::BeginMessage(tag) << key1 << key2 << nonce << osc::EndMessage;
+        send_udp_message(reply.Data(), (int32_t)reply.Size(), addr);
+    };
+
+    if (!strcmp(pattern, relay::hello) && msg.ArgumentCount() == 3){
+        if (!sender->consume_relay_budget(128, false)){
+            return;
+        }
+        if (!sender->relay_registered_ || !(sender->relay_address_ == addr)){
+            if (sender->relay_challenge_ == 0 || !(sender->relay_candidate_ == addr)){
+                sender->relay_candidate_ = addr;
+                sender->relay_challenge_ = relay_nonce();
+            }
+            send_control(relay::client_challenge, sender->relay_challenge_);
+        } else {
+            send_control(relay::client_ready, 0);
+        }
+        return;
+    }
+    if (!strcmp(pattern, relay::confirm) && msg.ArgumentCount() == 4){
+        if (sender->relay_challenge_ && sender->relay_candidate_ == addr
+            && (it++)->AsInt64() == sender->relay_challenge_
+            && sender->consume_relay_budget(128, false)){
+            sender->relay_address_ = addr;
+            sender->relay_registered_ = true;
+            sender->relay_challenge_ = 0;
+            send_control(relay::client_ready, 0);
+        }
+        return;
+    }
+    if (strcmp(pattern, relay::data) || msg.ArgumentCount() != 5
+        || !sender->relay_registered_ || !(sender->relay_address_ == addr)){
+        return;
+    }
+
+    const auto destination = (it++)->AsInt64();
+    const void *payload;
+    osc::osc_bundle_element_size_t size;
+    (it++)->AsBlob(payload, size);
+    if (size <= 0 || size > relay::max_payload
+        || !sender->consume_relay_budget((int32_t)size + 112, false)){
+        return;
+    }
+    auto *recipient = destination ? find_client(destination) : nullptr;
+    if (!recipient || recipient == sender || !recipient->relay_registered_){
+        return;
+    }
+    const auto& groups = sender->user_->groups();
+    const auto& recipient_groups = recipient->user_->groups();
+    const auto same_room = std::any_of(groups.begin(), groups.end(), [&](const auto& room){
+        return std::find(recipient_groups.begin(), recipient_groups.end(), room)
+            != recipient_groups.end();
+    });
+    if (!same_room || !recipient->consume_relay_budget((int32_t)size + 112, true)){
+        return;
+    }
+    char buffer[relay::max_payload + 128];
+    osc::OutboundPacketStream reply(buffer, sizeof(buffer));
+    reply << osc::BeginMessage(relay::client_data)
+          << recipient->relay_key_1_ << recipient->relay_key_2_ << id
+          << osc::Blob(payload, size) << osc::EndMessage;
+    send_udp_message(reply.Data(), (int32_t)reply.Size(), recipient->relay_address_);
 }
 
 void server::signal(){
@@ -1166,6 +1288,8 @@ void client_endpoint::handle_login(const osc::ReceivedMessage& msg)
     std::string local_ip = (it++)->AsString();
     int32_t local_port = (it++)->AsInt32();
     int64_t ctoken = msg.ArgumentCount() > 6 ? (it++)->AsInt64() : 0;
+    const bool wants_relay = msg.ArgumentCount() > 7 && it->IsInt32()
+                             && (it++)->AsInt32() == relay::version;
     
     if (ctoken) {
         token = ctoken;
@@ -1179,6 +1303,11 @@ void client_endpoint::handle_login(const osc::ReceivedMessage& msg)
             public_address = ip_address(public_ip, public_port);
             local_address = ip_address(local_ip, local_port);
             user_->endpoint = this;
+            if (wants_relay){
+                relay_id_ = relay_nonce();
+                relay_key_1_ = relay_nonce();
+                relay_key_2_ = relay_nonce();
+            }
 
             LOG_VERBOSE("aoo_server: login: "
                         << "username: " << username << ", password: " << password
@@ -1199,7 +1328,11 @@ void client_endpoint::handle_login(const osc::ReceivedMessage& msg)
     char buf[AOO_MAXPACKETSIZE];
     osc::OutboundPacketStream reply(buf, sizeof(buf));
     reply << osc::BeginMessage(AOONET_MSG_CLIENT_LOGIN)
-          << result << errmsg.c_str() << osc::EndMessage;
+          << result << errmsg.c_str();
+    if (result > 0 && wants_relay){
+        reply << relay::version << relay_id_ << relay_key_1_ << relay_key_2_;
+    }
+    reply << osc::EndMessage;
 
     send_message(reply.Data(), (int32_t)reply.Size());
 }

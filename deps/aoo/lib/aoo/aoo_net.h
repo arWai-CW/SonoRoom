@@ -159,6 +159,7 @@ typedef struct aoonet_client_peer_event
     const char *user;
     void *address;
     int32_t length;
+    int64_t relay_id;
 } aoonet_client_peer_event;
 
 

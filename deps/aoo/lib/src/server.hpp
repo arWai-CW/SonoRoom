@@ -33,6 +33,7 @@ using group_list = std::vector<std::shared_ptr<group>>;
 
 class client_endpoint {
     server *server_;
+    friend class server;
 public:
     client_endpoint(server &s, int sock, const ip_address& addr);
     ~client_endpoint();
@@ -55,6 +56,18 @@ public:
 private:
     std::shared_ptr<user> user_;
     ip_address addr_;
+    int64_t relay_id_ = 0;
+    int64_t relay_key_1_ = 0;
+    int64_t relay_key_2_ = 0;
+    int64_t relay_challenge_ = 0;
+    ip_address relay_candidate_;
+    ip_address relay_address_;
+    bool relay_registered_ = false;
+    double relay_input_budget_ = 0;
+    double relay_output_budget_ = 0;
+    double relay_budget_time_ = 0;
+
+    bool consume_relay_budget(int32_t size, bool outgoing);
     
     SLIP sendbuffer_;
     SLIP recvbuffer_;
@@ -168,6 +181,7 @@ public:
 
     int32_t get_group_count() const override;
     int32_t get_user_count() const override;
+
     
     void on_user_joined(user& usr);
 
@@ -220,6 +234,9 @@ private:
 
     void handle_udp_message(const osc::ReceivedMessage& msg, int onset,
                             const ip_address& addr);
+
+    void handle_relay_message(const osc::ReceivedMessage& msg, const char *pattern,
+                              const ip_address& addr);
 
     void signal();
 
