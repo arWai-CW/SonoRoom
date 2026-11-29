@@ -1333,13 +1333,14 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
 #endif
 
         // look for link in clipboard        
-        if (mConnectView->attemptToPasteConnectionFromClipboard()) {
+        auto invite = currConnectionInfo;
+        if (mConnectView->attemptToPasteConnectionFromClipboard(invite)) {
             // show connect immediately
             showConnectPopup(true);
             // switch to group page
             mConnectView->showPrivateGroupTab();
 
-            updateServerStatusLabel(TRANS("Filled in Group information from clipboard! Press 'Connect to Group' to join..."), false);
+            mConnectView->showPastedConnection(invite);
         }
         
         
@@ -2821,7 +2822,7 @@ void SonobusAudioProcessorEditor::handleURL(const String & urlstr)
     URL url(urlstr);
     if (url.isWellFormed()) {
         if (!currConnected || currGroup.isEmpty()) {
-            if (mConnectView->handleSonobusURL(url)) {
+            if (mConnectView->handleSonobusURL(url, currConnectionInfo)) {
 
                 // connect immediately
                 connectWithInfo(currConnectionInfo);
@@ -6040,4 +6041,3 @@ void SonobusAudioProcessorEditor::SonobusMenuBarModel::menuItemSelected (int men
     }
 #endif
 }
-

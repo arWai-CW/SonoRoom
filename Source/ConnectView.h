@@ -65,9 +65,10 @@ public:
 
     void connectWithInfo(const AooServerConnectionInfo & info, bool allowEmptyGroup = false);
 
-    bool handleSonobusURL(const URL & url);
+    bool handleSonobusURL(const URL & url, AooServerConnectionInfo& info);
 
-    bool attemptToPasteConnectionFromClipboard();
+    bool attemptToPasteConnectionFromClipboard(AooServerConnectionInfo& info);
+    void showPastedConnection(const AooServerConnectionInfo& info);
     bool copyInfoToClipboard(bool singleURL=false, String * retmessage = nullptr);
 
     void showActiveGroupTab();
@@ -93,6 +94,10 @@ protected:
     void configServerLabel(Label *label);
 
     void publicGroupLogin();
+    bool readLobbyConnectionInfo(AooServerConnectionInfo& info);
+    bool hasLobbySession(const AooServerConnectionInfo& info) const;
+    void joinLobbyRoom(AooServerConnectionInfo info);
+    void updatePrivateServerFields(const AooServerConnectionInfo& info);
     void showAdvancedMenu();
 
 
@@ -101,6 +106,9 @@ protected:
     ListenerList<Listener> listeners;
 
     AooServerConnectionInfo & currConnectionInfo;
+    bool privateFormHasInvite = false;
+    bool privateFormUsesPublicInvite = false;
+    unsigned int connectRequestId = 0;
     bool currConnected = false;
 
     bool firstTimeConnectShow = true;
@@ -126,9 +134,11 @@ protected:
     std::unique_ptr<Label> mPublicServerStatusInfoLabel;
     std::unique_ptr<Label> mPublicServerUserStaticLabel;
     std::unique_ptr<GroupComponent> mPublicGroupComponent;
-    std::unique_ptr<Label> mPublicServerInfoStaticLabel;
+    std::unique_ptr<TextButton> mLobbySignInButton;
+    std::unique_ptr<TextButton> mQuickMatchButton;
     std::unique_ptr<TextButton> mPublicServerAddGroupButton;
     std::unique_ptr<TextEditor> mPublicServerGroupEditor;
+    std::unique_ptr<TextEditor> mLobbyRoomPasswordEditor;
 
 
     std::unique_ptr<Label> mServerUserStaticLabel;
@@ -220,6 +230,7 @@ protected:
         void returnKeyPressed (int) override;
 
         void updateState();
+        bool quickMatch();
 
     protected:
         ConnectView * parent;
@@ -227,9 +238,6 @@ protected:
         void groupSelected(int rowsel);
 
         Image groupImage;
-        Image personImage;
-
-        int cachedWidth = 0;
 
         Array<AooPublicGroupInfo> groups;
     };
@@ -257,6 +265,7 @@ protected:
     FlexBox publicGroupsBox;
     FlexBox publicServAddressBox;
     FlexBox publicServUserBox;
+    FlexBox publicServActionsBox;
     FlexBox publicAddGroupBox;
 
     FlexBox connectMainBox;
