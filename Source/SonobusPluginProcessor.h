@@ -11,7 +11,9 @@
 #include "aoo/aoo_net.hpp"
 
 #include <map>
+#include <set>
 #include <string>
+#include <tuple>
 
 #include "MVerb.h"
 
@@ -864,7 +866,6 @@ private:
         float netbuf = 10.0f;
         int   netbufauto;
         int   sendFormat = 4;
-        bool sendAllowed = true;
 
         float mainGain = 1.0f;
         SonoAudio::ChannelGroupParams channelGroupParams[MAX_CHANGROUPS];
@@ -1097,6 +1098,9 @@ private:
     PeerDisplayMode mPeerDisplayMode = PeerDisplayModeFull;
     
     PeerStateCacheMap mPeerStateCacheMap;
+    using RoomPeerKey = std::tuple<String, int, String, String>;
+    std::set<RoomPeerKey> mSendDisabledRoomPeers;
+    RoomPeerKey getRoomPeerKey(const RemotePeer& peer) const;
     
     // top level meter sources
     foleys::LevelMeterSource inputMeterSource;

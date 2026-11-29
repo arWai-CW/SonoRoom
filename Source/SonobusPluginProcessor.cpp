@@ -1136,15 +1136,15 @@ bool SonobusAudioProcessor::connectToServer(const String & host, int port, const
 
 bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, const String & username, const String & passwd)
 {
-    // disconnect from everything else, unless we are recovering from server loss
-    if (!mRecoveringFromServerLoss.get()) {
-        removeAllRemotePeers();
+    {
+        const ScopedWriteLock sl (mCoreLock);
+        if (!mRecoveringFromServerLoss.get() || mServerEndpoint->ipaddr != host || mServerEndpoint->port != port)
+            removeAllRemotePeers();
+
+        mServerEndpoint->ipaddr = host;
+        mServerEndpoint->port = port;
+        mServerEndpoint->peer.reset();
     }
-    
-    
-    mServerEndpoint->ipaddr = host;
-    mServerEndpoint->port = port;
-    mServerEndpoint->peer.reset();
 
     {
         const ScopedLock lock (mCurrentUsernameLock);
@@ -4304,8 +4304,10 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
 
                 DBG("Group leave - " << e->name);
 
-                const ScopedLock sl (mClientLock);        
-                mCurrentJoinedGroup.clear();
+                {
+                    const ScopedLock sl (mClientLock);
+                    mCurrentJoinedGroup.clear();
+                }
 
                 // assume they are all part of the group, XXX
                 removeAllRemotePeers();
@@ -4730,6 +4732,7 @@ bool SonobusAudioProcessor::removeAllRemotePeers()
 
 
     mRemotePeers.clearQuick(false);
+    mSendDisabledRoomPeers.clear();
     mAnythingSoloed = mMainMonitorSolo.get();
     
     // reset matrix
@@ -5597,7 +5600,7 @@ bool SonobusAudioProcessor::hasActiveSolo() const
     const ScopedReadLock sl (mCoreLock);
     return mMainMonitorSolo.get()
         || std::any_of(mRemotePeers.begin(), mRemotePeers.end(), [](const RemotePeer* peer) {
-            return peer->soloed;
+            return peer->soloed && (peer->recvActive || !peer->awaitingRoomRoster);
         });
 }
 
@@ -6085,7 +6088,8 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
     bool doadd = true;
 
     for (auto s : mRemotePeers) {
-        if (s->endpoint == endpoint /*&& s->ourId == ourId */) {
+        if (s->endpoint == endpoint
+            && (username.isEmpty() || s->userName.isEmpty() || (s->userName == username && s->groupName == groupname))) {
             doadd = false;
             retpeer = s;
             break;
@@ -6264,7 +6268,12 @@ void SonobusAudioProcessor::commitCacheForPeer(RemotePeer * retpeer)
     newcache.netbufauto = retpeer->autosizeBufferMode;
     newcache.name = retpeer->userName;
     newcache.sendFormat = retpeer->formatIndex;
-    newcache.sendAllowed = retpeer->sendAllowCache;
+    if (retpeer->groupName.isNotEmpty()) {
+        if (retpeer->sendAllowCache)
+            mSendDisabledRoomPeers.erase(getRoomPeerKey(*retpeer));
+        else
+            mSendDisabledRoomPeers.insert(getRoomPeerKey(*retpeer));
+    }
     newcache.numChanGroups = retpeer->numChanGroups;
     newcache.mainGain = retpeer->gain;
     newcache.numMultiChanGroups = retpeer->lastMultiNumChanGroups;
@@ -6295,6 +6304,13 @@ bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer * retpeer)
         return false;
     }
     
+    if (retpeer->groupName.isNotEmpty() && mSendDisabledRoomPeers.count(getRoomPeerKey(*retpeer)) != 0) {
+        retpeer->sendAllowCache = false;
+        retpeer->sendAllow = false;
+        retpeer->sendActive = false;
+        retpeer->oursource->stop();
+    }
+
     // look for current peer by user name in peer cache and apply settings
     PeerStateCacheMap::iterator found  = mPeerStateCacheMap.find(retpeer->userName);
     if (found == mPeerStateCacheMap.end()) {
@@ -6317,12 +6333,6 @@ bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer * retpeer)
     }
     else {
         DBG("Found exact peer match: " << retpeer->userName);
-        if (!found->second.sendAllowed) {
-            retpeer->sendAllowCache = false;
-            retpeer->sendAllow = false;
-            retpeer->sendActive = false;
-            retpeer->oursource->stop();
-        }
     }
     
     if (found != mPeerStateCacheMap.end()) {
@@ -6352,6 +6362,11 @@ bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer * retpeer)
     return false;
 }
 
+
+SonobusAudioProcessor::RoomPeerKey SonobusAudioProcessor::getRoomPeerKey(const RemotePeer& peer) const
+{
+    return {mServerEndpoint->ipaddr, mServerEndpoint->port, peer.groupName, peer.userName};
+}
 
 bool SonobusAudioProcessor::doRemoveRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId)
 {
