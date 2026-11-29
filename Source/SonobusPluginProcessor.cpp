@@ -309,6 +309,7 @@ struct SonobusAudioProcessor::RemotePeer {
     float _lastgain = 0.0f;
     bool connected = false;
     String userName;
+    String advertisedNickname;
     String groupName;
     int64_t dataPacketsReceived = 0;
     int64_t dataPacketsSent = 0;
@@ -1133,7 +1134,7 @@ bool SonobusAudioProcessor::connectToServer(const String & host, int port, const
 bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, const String & username, const String & passwd)
 {
     // disconnect from everything else, unless we are recovering from server loss
-    if (!mRecoveringFromServerLoss) {
+    if (!mRecoveringFromServerLoss.get()) {
         removeAllRemotePeers();
     }
     
@@ -1164,6 +1165,8 @@ bool SonobusAudioProcessor::disconnectFromServer()
 {
     if (!mAooClient) return false;
  
+    mRecoveringFromServerLoss = false;
+    mReconnectTimer.stopTimer();
     mAooClient->disconnect();
     
     // disconnect from everything else!
@@ -1318,7 +1321,7 @@ String SonobusAudioProcessor::getCurrentJoinedGroup() const {
 void SonobusAudioProcessor::AudioCodecFormatInfo::computeName()
 {
     if (codec == SonobusAudioProcessor::CodecOpus) {
-        name = String::formatted("%d kbps/ch", bitrate/1000);
+        name = String::formatted("Opus %d kbps/ch", bitrate/1000);
     }
     else {
         if (bitdepth == 2) {
@@ -3151,6 +3154,8 @@ void SonobusAudioProcessor::handleRemotePeerInfoUpdate(RemotePeer * peer, const 
 
     DBG("peerinfo: Handle remote peerinfo update ");
 
+    if (infodata.hasProperty("nickname"))
+        peer->advertisedNickname = infodata.getProperty("nickname", "").toString().substring(0, AooServerConnectionInfo::maxNicknameLength);
     if (infodata.hasProperty("jitbuf")) {
         float jitbufms = infodata.getProperty("jitbuf", 0.0f);
         DBG("peerinfo: Got remote jitter buffer: " << jitbufms);
@@ -3186,9 +3191,10 @@ void SonobusAudioProcessor::sendRemotePeerInfoUpdate(int index, RemotePeer * top
     // send our info to this remote peer
     DynamicObject::Ptr info = new DynamicObject(); // this will delete itself
 
-    // not great, better than nothing - TODO make this accurate
-    info->setProperty("inlat", 1e3 * currSamplesPerBlock / getSampleRate());
-    info->setProperty("outlat", 1e3 * currSamplesPerBlock / getSampleRate());
+    const auto blockMs = 1e3 * currSamplesPerBlock / getSampleRate();
+    info->setProperty("inlat", blockMs + deviceInputLatencyMs.get());
+    info->setProperty("outlat", blockMs + deviceOutputLatencyMs.get());
+    info->setProperty("nickname", getCurrentUsername().substring(0, AooServerConnectionInfo::maxNicknameLength));
     info->setProperty("rec", isRecordingToFile());
 
     // nettype TODO
@@ -3916,9 +3922,7 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                     const float dropratethresh = peer->autosizeBufferMode == AutoNetBufferModeInitAuto ? 1.0f : mAutoresizeDropRateThresh;
                     const float adjustlimit = 0.5f; // don't adjust more often than once every 0.5 seconds
 
-                    bool autoinitdone = peer->autosizeBufferMode == AutoNetBufferModeInitAuto && peer->autoNetbufInitCompleted;
-                    
-                    if (peer->lastDroptime > 0 && !autoinitdone) {
+                    if (peer->lastDroptime > 0) {
                         double deltatime = (nowtime - peer->lastDroptime) * 1e-3;  
                         if (deltatime > adjustlimit) {
                             //float droprate =  (peer->dataPacketsDropped - peer->lastDropCount) / deltatime;
@@ -4074,7 +4078,7 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                                 float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
                                 peer->buffertimeMs -= adjms;
 
-                                peer->buffertimeMs = std::max(peer->buffertimeMs, peer->netBufAutoBaseline);
+                                peer->buffertimeMs = jmax(peer->buffertimeMs, peer->netBufAutoBaseline, getMinimumRemotePeerBufferTime());
 
                                 peer->totalEstLatency = peer->smoothPingTime.xbar + 2*peer->buffertimeMs + (1e3*currSamplesPerBlock/getSampleRate());
                                 peer->oursink->set_buffersize(peer->buffertimeMs);
@@ -4208,7 +4212,8 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                 mRecoveringFromServerLoss = false;
             }
             
-            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientConnected, this, e->result > 0, String::fromUTF8(e->errormsg), reconnecting);
+            if (e->result > 0 || !reconnecting || !isRetryingServerConnection())
+                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientConnected, this, e->result > 0, String::fromUTF8(e->errormsg), reconnecting);
             
             break;
         }
@@ -4227,8 +4232,17 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
 
             mPendingReconnect = false;
 
-            // don't remove all peers?
-            //removeAllRemotePeers();
+            if (e->result == 0) {
+                {
+                    const ScopedReadLock peersLock (mCoreLock);
+                    for (int index = mRemotePeers.size() - 1; index >= 0; --index) {
+                        if (mRemotePeers.getUnchecked(index)->groupName.isNotEmpty())
+                            removeRemotePeer(index, false);
+                    }
+                }
+                const ScopedLock sl (mClientLock);
+                mCurrentJoinedGroup.clear();
+            }
             
             mIsConnectedToServer = false;
             mSessionConnectionStamp = 0.0;
@@ -4913,6 +4927,20 @@ String SonobusAudioProcessor::getRemotePeerUserName(int index) const
     return "";
 }
 
+String SonobusAudioProcessor::getRemotePeerDisplayName(int index) const
+{
+    const ScopedReadLock sl (mCoreLock);
+    if (isPositiveAndBelow(index, mRemotePeers.size())) {
+        auto* peer = mRemotePeers.getUnchecked(index);
+        if (peer->userName.isNotEmpty())
+            return peer->userName;
+        if (peer->advertisedNickname.isNotEmpty())
+            return peer->advertisedNickname;
+        return peer->endpoint->ipaddr + ":" + String(peer->endpoint->port);
+    }
+    return {};
+}
+
 bool SonobusAudioProcessor::isRemotePeerUserInGroup(const String & name) const
 {
     const ScopedReadLock sl (mCoreLock);
@@ -5299,23 +5327,29 @@ void SonobusAudioProcessor::changeListenerCallback (ChangeBroadcaster* source)
     }
 }
 
+float SonobusAudioProcessor::getMinimumRemotePeerBufferTime() const
+{
+    const auto rate = getSampleRate();
+    return rate > 0.0 ? static_cast<float>(std::ceil(jmax(5.0, 2000.0 * currSamplesPerBlock / rate))) : 5.0f;
+}
+
 void SonobusAudioProcessor::setRemotePeerBufferTime(int index, float bufferMs)
 {
     const ScopedReadLock sl (mCoreLock);        
     if (index >= 0 && index < mRemotePeers.size()) {
         RemotePeer * remote = mRemotePeers.getUnchecked(index);
-        remote->buffertimeMs = bufferMs;
+        remote->buffertimeMs = jmax(getMinimumRemotePeerBufferTime(), bufferMs);
         remote->totalEstLatency = remote->smoothPingTime.xbar + 2*remote->buffertimeMs + (1e3*currSamplesPerBlock/getSampleRate());
         remote->oursink->set_buffersize(remote->buffertimeMs); // ms
         remote->echosink->set_buffersize(remote->buffertimeMs);
         remote->latencysink->set_buffersize(remote->buffertimeMs);
         remote->fillRatioSlow.reset();
         remote->fillRatio.reset();
-        remote->netBufAutoBaseline = (1e3*currSamplesPerBlock/getSampleRate()); // at least a process block
+        remote->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
         remote->latencyDirty = true;
         remote->autoNetbufInitCompleted = false;
         remote->lastDroptime = Time::getMillisecondCounterHiRes();
-        remote->resetSafetyMuted = bufferMs == 0.0f;
+        remote->resetSafetyMuted = false;
         remote->latencyMatched = false;
 
         //if (remote->autosizeBufferMode == AutoNetBufferModeOff) {
@@ -5357,9 +5391,9 @@ void SonobusAudioProcessor::setRemotePeerAutoresizeBufferMode(int index, Sonobus
         remote->autosizeBufferMode = flag;
         
         if (flag == AutoNetBufferModeAutoFull) {
-            remote->netBufAutoBaseline = (1e3*currSamplesPerBlock/getSampleRate()); // at least a process block
+            remote->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
         } else if (flag == AutoNetBufferModeInitAuto) {
-            setRemotePeerBufferTime(index, 0.0f); // reset to zero and start it over
+            setRemotePeerBufferTime(index, getMinimumRemotePeerBufferTime());
         }
 
         // clear drop count
@@ -5707,12 +5741,12 @@ bool SonobusAudioProcessor::getRemotePeerLatencyInfo(int index, LatencyInfo & re
             auto recvcodecLat = remote->recvFormat.codec == CodecOpus ? 2.5f : 0.0f; // Opus adds codec latency
 
             // new style
-            retinfo.incomingMs = /*absizeMs + */ recvcodecLat +  remote->remoteInLatMs + halfping + buftimeMs;
-            retinfo.outgoingMs = /*absizeMs + */ sendcodecLat +  remote->remoteOutLatMs  +  halfping  + remote->remoteJitterBufMs;
+            retinfo.incomingMs = absizeMs + deviceOutputLatencyMs.get() + recvcodecLat + remote->remoteInLatMs + halfping + buftimeMs;
+            retinfo.outgoingMs = absizeMs + deviceInputLatencyMs.get() + sendcodecLat + remote->remoteOutLatMs + halfping + remote->remoteJitterBufMs;
             retinfo.jitterMs =  2 * remote->fillRatioSlow.s2xx * buftimeMs; // can't find a good estimate for this yet
 
             retinfo.isreal = true;
-            retinfo.estimated = false;
+            retinfo.estimated = true;
             retinfo.legacy = false;
             retinfo.totalRoundtripMs =  retinfo.incomingMs + retinfo.outgoingMs;
         }
@@ -6040,9 +6074,10 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
 
         findAndLoadCacheForPeer(retpeer);
 
-        if (retpeer->autosizeBufferMode == AutoNetBufferModeInitAuto) {
-            retpeer->buffertimeMs = 0;
-        }
+        retpeer->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
+        retpeer->buffertimeMs = retpeer->autosizeBufferMode == AutoNetBufferModeInitAuto
+            ? retpeer->netBufAutoBaseline
+            : jmax(retpeer->buffertimeMs, retpeer->netBufAutoBaseline);
 
         retpeer->resetSafetyMuted = retpeer->buffertimeMs < 3.0f;
         retpeer->blockedUs = false;
@@ -7096,15 +7131,12 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     if (lrintf(mPrevSampleRate) != lrintf(sampleRate) || blocksizechanged) {
 
 
-        // reset all initial auto if blocksize changed
-        if (blocksizechanged) {
-            for (int i = 0; i < mRemotePeers.size(); ++i) {
-                bool initCompleted;
-                if (getRemotePeerAutoresizeBufferMode(i, initCompleted) == SonobusAudioProcessor::AutoNetBufferModeInitAuto) {
-                    float buftime = 0.0;
-                    setRemotePeerBufferTime(i, buftime);
-                }
-            }
+        for (int i = 0; i < mRemotePeers.size(); ++i) {
+            auto* peer = mRemotePeers.getUnchecked(i);
+            if (peer->buffertimeMs < getMinimumRemotePeerBufferTime()
+                || peer->autosizeBufferMode == AutoNetBufferModeInitAuto)
+                setRemotePeerBufferTime(i, peer->autosizeBufferMode == AutoNetBufferModeInitAuto
+                                             ? getMinimumRemotePeerBufferTime() : peer->buffertimeMs);
         }
 
         // reset all incoming by toggling muting
@@ -7164,7 +7196,7 @@ void SonobusAudioProcessor::setupSourceFormatsForAll()
             float sendbufsize = jmax(10.0, SENDBUFSIZE_SCALAR * 1000.0f * currSamplesPerBlock / getSampleRate());
             s->echosource->set_buffersize(sendbufsize);
 
-            s->netBufAutoBaseline = (1e3*currSamplesPerBlock/getSampleRate()); // at least a process block
+            s->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
 
             {
                 const ScopedWriteLock sl (s->sinkLock);
@@ -8863,7 +8895,10 @@ void SonobusAudioProcessor::resetDefaultPluginSettings()
 void SonobusAudioProcessor::ServerReconnectTimer::timerCallback()
 {
     if (!processor.isConnectedToServer() && !processor.mPendingReconnect) {
-        processor.reconnectToMostRecent();
+        if (!processor.reconnectToMostRecent()) {
+            processor.mRecoveringFromServerLoss = false;
+            stopTimer();
+        }
     }
     else if (processor.isConnectedToServer()){
         processor.mRecoveringFromServerLoss = false;

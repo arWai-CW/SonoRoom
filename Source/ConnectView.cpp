@@ -111,13 +111,8 @@ publicGroupsListModel(this)
     mConnectCloseButton->addListener(this);
     mConnectCloseButton->setColour(DrawableButton::backgroundColourId, Colours::transparentBlack);
 
-    mConnectMenuButton = std::make_unique<SonoDrawableButton>("menu", DrawableButton::ButtonStyle::ImageFitted);
-    std::unique_ptr<Drawable> dotimg(Drawable::createFromImageData(BinaryData::dots_icon_png, BinaryData::dots_icon_pngSize));
-    mConnectMenuButton->setTitle(TRANS("Menu"));
-    mConnectMenuButton->setImages(dotimg.get());
+    mConnectMenuButton = std::make_unique<TextButton>(TRANS("Raw Address"));
     mConnectMenuButton->addListener(this);
-    mConnectMenuButton->setColour(DrawableButton::backgroundColourId, Colours::transparentBlack);
-    mConnectMenuButton->setAlpha(0.7f);
 
     mDirectConnectButton = std::make_unique<TextButton>("directconnect");
     mDirectConnectButton->setButtonText(TRANS("Direct Connect"));
@@ -679,7 +674,7 @@ void ConnectView::updateLayout()
     connectTitleBox.flexDirection = FlexBox::Direction::row;
     connectTitleBox.items.add(FlexItem(50, minitemheight, *mConnectCloseButton).withMargin(2));
     connectTitleBox.items.add(FlexItem(80, minitemheight, *mConnectTitle).withMargin(2).withFlex(1));
-    connectTitleBox.items.add(FlexItem(50, minitemheight, *mConnectMenuButton).withMargin(2));
+    connectTitleBox.items.add(FlexItem(106, minitemheight, *mConnectMenuButton).withMargin(2));
 
     connectHorizBox.items.clear();
     connectHorizBox.flexDirection = FlexBox::Direction::row;
@@ -1204,51 +1199,26 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
 
 void ConnectView::showAdvancedMenu()
 {
-    // jlc
-    Array<GenericItemChooserItem> items;
-    items.add(GenericItemChooserItem(TRANS("Connect to Raw Address...")));
-
     Component* dw = mConnectMenuButton->findParentComponentOfClass<AudioProcessorEditor>();
     if (!dw) dw = mConnectMenuButton->findParentComponentOfClass<Component>();
+    if (!dw) return;
     Rectangle<int> bounds =  dw->getLocalArea(nullptr, mConnectMenuButton->getScreenBounds());
+    auto wrap = std::make_unique<Viewport>();
 
-    SafePointer<ConnectView> safeThis(this);
-
-    auto callback = [safeThis,dw,bounds](GenericItemChooser* chooser,int index) mutable {
-        if (!safeThis) return;
-        auto wrap = std::make_unique<Viewport>();
-
-        int defWidth = 320;
+    const int defWidth = jmin(320, dw->getWidth() - wrap->getScrollBarThickness() - 10);
 #if JUCE_IOS || JUCE_ANDROID
-        int defHeight = 300;
+    const int defHeight = 300;
 #else
-        int defHeight = 250;
+    const int defHeight = 250;
 #endif
-
-        int extrawidth = 0;
-        if (defHeight > dw->getHeight() - 24) {
-            extrawidth = wrap->getScrollBarThickness() + 1;
-        }
-
-        wrap->setSize(jmin(defWidth + extrawidth, dw->getWidth() - 10), jmin(defHeight, dw->getHeight() - 24));
-
-        safeThis->mDirectConnectContainer->setBounds(Rectangle<int>(0,0,defWidth,defHeight));
-
-        wrap->setViewedComponent(safeThis->mDirectConnectContainer.get(), false);
-        safeThis->mDirectConnectContainer->setVisible(true);
-
-        safeThis->remoteBox.performLayout(safeThis->mDirectConnectContainer->getLocalBounds().withSizeKeepingCentre(jmin(400, safeThis->mDirectConnectContainer->getWidth()), safeThis->mDirectConnectContainer->getHeight()));
-
-        // show direct connect container
-        safeThis->directConnectCalloutBox = & CallOutBox::launchAsynchronously (std::move(wrap), bounds , dw, false);
-        if (CallOutBox * box = dynamic_cast<CallOutBox*>(safeThis->directConnectCalloutBox.get())) {
-            box->setDismissalMouseClicksAreAlwaysConsumed(true);
-        }
-
-    };
-
-    GenericItemChooser::launchPopupChooser(items, bounds, dw, callback, -1, dw ? dw->getHeight()-30 : 0);
-
+    wrap->setSize(defWidth + wrap->getScrollBarThickness(), jmin(defHeight, dw->getHeight() - 24));
+    mDirectConnectContainer->setSize(defWidth, defHeight);
+    wrap->setViewedComponent(mDirectConnectContainer.get(), false);
+    mDirectConnectContainer->setVisible(true);
+    remoteBox.performLayout(mDirectConnectContainer->getLocalBounds());
+    auto& box = CallOutBox::launchAsynchronously(std::move(wrap), bounds, dw, false);
+    directConnectCalloutBox = &box;
+    box.setDismissalMouseClicksAreAlwaysConsumed(true);
 }
 
 void ConnectView::connectWithInfo(const AooServerConnectionInfo & info, bool allowEmptyGroup)

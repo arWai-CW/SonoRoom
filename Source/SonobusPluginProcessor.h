@@ -165,6 +165,10 @@ public:
         AudioCodecFormatInfo(int bitdepth_) : codec(CodecPCM), bitdepth(bitdepth_), min_preferred_blocksize(16)  { computeName(); }
         AudioCodecFormatInfo(int bitrate_, int complexity_, int signaltype, int minblocksize=120) :  codec(CodecOpus), bitrate(bitrate_), complexity(complexity_), signal_type(signaltype), min_preferred_blocksize(minblocksize) { computeName(); }
         void computeName();
+        bool hasBassDropoutRisk() const
+        {
+            return codec == CodecOpus ? bitrate < 96000 : bitdepth == 4;
+        }
         
         String name;
         AudioCodecFormatCodec codec;
@@ -299,6 +303,7 @@ public:
     
     bool connectToServer(const String & host, int port, const String & username, const String & passwd="");
     bool isConnectedToServer() const;
+    bool isRetryingServerConnection() const { return mRecoveringFromServerLoss.get(); }
     bool disconnectFromServer();
     double getElapsedConnectedTime() const { return mSessionConnectionStamp > 0 ? (Time::getMillisecondCounterHiRes() - mSessionConnectionStamp) * 1e-3 : 0.0; }
 
@@ -368,6 +373,7 @@ public:
     
     void setRemotePeerUserName(int index, const String & name);
     String getRemotePeerUserName(int index) const;
+    String getRemotePeerDisplayName(int index) const;
 
 
     int getRemotePeerChannelGroupCount(int index) const;
@@ -412,6 +418,12 @@ public:
 
 
     void setRemotePeerBufferTime(int index, float bufferMs);
+    float getMinimumRemotePeerBufferTime() const;
+    void setDeviceLatencyMs(float inputMs, float outputMs)
+    {
+        deviceInputLatencyMs = inputMs;
+        deviceOutputLatencyMs = outputMs;
+    }
     float getRemotePeerBufferTime(int index) const;
 
     void setRemotePeerAutoresizeBufferMode(int index, AutoNetBufferMode flag);
@@ -1134,7 +1146,9 @@ private:
     
     AooServerConnectionInfo mPendingReconnectInfo;
     bool mPendingReconnect = false;
-    bool mRecoveringFromServerLoss = false;
+    Atomic<bool> mRecoveringFromServerLoss { false };
+    Atomic<float> deviceInputLatencyMs { 0.0f };
+    Atomic<float> deviceOutputLatencyMs { 0.0f };
     
     class ServerReconnectTimer : public Timer
     {

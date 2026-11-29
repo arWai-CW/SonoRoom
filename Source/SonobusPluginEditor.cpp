@@ -344,6 +344,8 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
     String lastusername = processor.getCurrentUsername().trim();
     if (lastusername.isNotEmpty()) {
         currConnectionInfo.userName = lastusername;
+    } else {
+        processor.setCurrentUsername(currConnectionInfo.userName);
     }
 
     mTitleLabel = std::make_unique<Label>("title", TRANS("SonoRoom"));
@@ -3594,7 +3596,18 @@ void SonobusAudioProcessorEditor::updateState(bool rebuildInputChannels)
         mConnectButton->setToggleState(true, dontSendNotification);
     }
     else {
-        mConnectButton->setButtonText(TRANS("Connect..."));
+        String directPeer;
+        if (!currConnected) {
+            for (int i = 0; i < processor.getNumberRemotePeers(); ++i) {
+                if (processor.getRemotePeerConnected(i)) {
+                    directPeer = processor.getRemotePeerDisplayName(i);
+                    break;
+                }
+            }
+        }
+        mConnectButton->setButtonText(directPeer.isEmpty()
+            ? (processor.isRetryingServerConnection() ? TRANS("Reconnecting...") : TRANS("Connect..."))
+            : TRANS("Direct: ") + directPeer);
         mConnectButton->setToggleState(false, dontSendNotification);
         
         mPeerContainer->resetPendingUsers();
@@ -3948,6 +3961,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             if (ev.success) {
                 statstr = TRANS("Disconnected from server");
             } else {
+                if (processor.isRetryingServerConnection())
+                    statstr = TRANS("Disconnected from server. Reconnecting...");
                 //statstr = TRANS("Disconnect failed: ") + ev.message;
             }
 

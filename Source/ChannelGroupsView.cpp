@@ -2979,7 +2979,12 @@ void ChannelGroupsView::updatePeerModeChannelViews(int specific)
     // deal with main strip
 
     bool connected = processor.getRemotePeerConnected(mPeerIndex);
-    String username = processor.getRemotePeerUserName(mPeerIndex);
+    String username = processor.getRemotePeerDisplayName(mPeerIndex);
+    bool effectsActive = false;
+    for (int group = 0; group < changroups; ++group)
+        effectsActive |= processor.getRemotePeerEffectsActive(mPeerIndex, group);
+    if (effectsActive)
+        username += " [" + TRANS("FX") + "]";
 
     mMainChannelView->nameLabel->setText(username, dontSendNotification);
     if (username.length() > 32) {

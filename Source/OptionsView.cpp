@@ -112,7 +112,7 @@ OptionsView::OptionsView(SonobusAudioProcessor& proc, std::function<AudioDeviceM
     mBufferTimeSlider->setColour(Slider::trackColourId, Colour::fromFloatRGBA(0.1, 0.4, 0.6, 0.3));
     mBufferTimeSlider->setWantsKeyboardFocus(true);
 
-    mBufferTimeSlider->setTooltip(TRANS("This controls controls the default jitter buffer size to start with. When using the Auto modes, it is recommended to keep the value at the minimum so it starts from the lowest possible value. Generally you will only want to set this higher if you are using a Manual mode default which is not recommended."));
+    mBufferTimeSlider->setTooltip(TRANS("Requested starting jitter buffer. The live receive buffer starts at no less than 5 ms or two audio-device blocks, whichever is longer. Auto adjusts it during playback."));
 
     mBufferTimeAttachment     = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (processor.getValueTreeState(), SonobusAudioProcessor::paramDefaultNetbufMs, *mBufferTimeSlider);
 
@@ -134,14 +134,14 @@ OptionsView::OptionsView(SonobusAudioProcessor& proc, std::function<AudioDeviceM
         SonobusAudioProcessor::AudioCodecFormatInfo finfo;
         processor.getAudioCodeFormatInfo(i, finfo);
         auto name = finfo.name;
-        if (finfo.codec == SonobusAudioProcessor::AudioCodecFormatCodec::CodecOpus && finfo.bitrate < 96000) {
+        if (finfo.hasBassDropoutRisk()) {
             name += String(" (*)");
         }
         mOptionsFormatChoiceDefaultChoice->addItem(name, i+1);
     }
-    mOptionsFormatChoiceDefaultChoice->addItem("(*) " + TRANS("Not recommended for bass"), -2, true, true);
+    mOptionsFormatChoiceDefaultChoice->addItem("(*) " + TRANS("Bass dropouts reported. Try Opus 96 or PCM 16 bit."), -2, true, true);
 
-    mOptionsFormatChoiceDefaultChoice->setTooltip(TRANS("Start with Opus at 96 kbps/ch. Lower rates are not recommended for bass. PCM 16 bit is uncompressed and may reduce codec delay on a connection with enough bandwidth."));
+    mOptionsFormatChoiceDefaultChoice->setTooltip(TRANS("Start with Opus at 96 kbps/ch. Bass dropouts have been reported at lower rates and with PCM 32 bit float. Try Opus 96 or PCM 16 bit on a stable connection."));
 
     mLowLatencyGuide = std::make_unique<Label>("", TRANS("Low latency and clear bass: Start at 48 kHz, 128 samples in Audio settings, with Auto jitter and Opus 96 kbps/ch below. Very small device buffers or near-zero Manual jitter may cause audio dropouts."));
     configLabel(mLowLatencyGuide.get(), true);
