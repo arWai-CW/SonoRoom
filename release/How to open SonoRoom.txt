@@ -1,0 +1,16 @@
+How to open SonoRoom on macOS
+=============================
+
+This preview is not notarized by Apple. Only follow these steps if you
+downloaded the app from https://github.com/arWai-CW/SonoRoom/releases.
+
+1. Drag SonoRoom.app to Applications and open it there. If macOS offers
+   only Move to Trash and Done, click Done.
+2. In System Settings > Privacy & Security, scroll down to Security.
+   Click Open Anyway next to the SonoRoom message, then confirm Open.
+3. If Open Anyway is unavailable, open Terminal and run this command:
+
+   xattr -dr com.apple.quarantine "/Applications/SonoRoom.app"
+
+   Then open SonoRoom from Applications. This removes quarantine for
+   this app only; it does not turn off Gatekeeper.

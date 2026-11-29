@@ -2010,12 +2010,7 @@ void SonobusAudioProcessorEditor::buttonClicked (Button* buttonThatWasClicked)
             mConnectButton->setTextJustification(Justification::centredTop);
             mConnectionTimeLabel->setEnabled(true);
 
-            if (processor.getWatchPublicGroups()) {
-                processor.leaveServerGroup(processor.getCurrentJoinedGroup());
-            }
-            else {
-                processor.disconnectFromServer();
-            }
+            processor.leaveServerGroup(processor.getCurrentJoinedGroup());
             updateState();
         }
         else {
@@ -3589,7 +3584,7 @@ void SonobusAudioProcessorEditor::updateState(bool rebuildInputChannels)
     currGroup = processor.getCurrentJoinedGroup();
 
     if (currConnected && currGroup.isNotEmpty()) {
-        mConnectButton->setButtonText(TRANS("Disconnect"));
+        mConnectButton->setButtonText(TRANS("Leave Room"));
         mConnectButton->setTextJustification(Justification::centredTop);
         mConnectButton->setToggleState(true, dontSendNotification);
     }
@@ -5587,8 +5582,8 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
             }
             break;
         case SonobusCommands::Disconnect:
-            info.setInfo (TRANS("Disconnect"),
-                          TRANS("Disconnect"),
+            info.setInfo (TRANS("Leave Room"),
+                          TRANS("Leave Room"),
                           TRANS("Popup"), 0);
             info.setActive(currConnected && currGroup.isNotEmpty());
             if (useKeybindings) {
