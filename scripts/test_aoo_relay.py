@@ -121,6 +121,17 @@ def main():
         left = Client(stack, server, "Left" + suffix)
         right = Client(stack, server, "Right" + suffix)
         legacy = Client(stack, server, "Old" + suffix, opt_in=False)
+        other_ip = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        other_ip.bind(("127.0.0.2", 0))
+        other_ip.settimeout(0.25)
+        other_ip.sendto(osc("/aoo/server/relay/hello", "hhh", *left.auth), server)
+        try:
+            other_ip.recv(2048)
+        except TimeoutError:
+            pass
+        else:
+            raise AssertionError("UDP registration accepted from a different TCP peer IP")
+        print("UDP registration requires the TCP peer IP")
         for client in (left, right):
             client.register()
         left.join(room)

@@ -861,6 +861,12 @@ void server::handle_relay_message(const osc::ReceivedMessage& msg, const char *p
     if (!sender || sender->relay_key_1_ != key1 || sender->relay_key_2_ != key2){
         return;
     }
+    const auto& tcp_addr = sender->addr_.address;
+    if (addr.address.ss_family != AF_INET || tcp_addr.ss_family != AF_INET
+        || reinterpret_cast<const sockaddr_in *>(&addr.address)->sin_addr.s_addr
+           != reinterpret_cast<const sockaddr_in *>(&tcp_addr)->sin_addr.s_addr){
+        return;
+    }
 
     auto send_control = [&](const char *tag, int64_t nonce){
         char buffer[128];
