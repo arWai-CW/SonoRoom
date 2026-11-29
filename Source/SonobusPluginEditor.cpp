@@ -911,7 +911,7 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
     mSendChannelsChoice->addItem(TRANS("Send Multichannel"), 0);
     mSendChannelsChoice->setLookAndFeel(&smallLNF);
 
-    mSendChannelsChoice->setTooltip(TRANS("This controls how many channels of audio you send out to other connected users. Mono and Stereo send 1 or 2 channels respectively mixed from all of your inputs that you set up in the Input Mixer. If you choose Send Multichannel, it will send all of the inputs you specify in the Input Mixer separately to everyone connected, where they can mix all the channels themselves."));
+    mSendChannelsChoice->setTooltip(TRANS("Mono and Stereo mix the inputs from your Input Mixer. Inputs with opposite polarity can cancel in Mono. Use one input, check polarity, or choose Send Stereo. Multichannel sends the inputs separately so listeners can mix them."));
 
 
     mSendChannelsLabel = std::make_unique<Label>("sendch", TRANS("# Send Channels"));
@@ -1784,6 +1784,9 @@ void SonobusAudioProcessorEditor::choiceButtonSelected(SonoChoiceButton *comp, i
         float fval = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramSendChannels)->convertTo0to1(ident);
         processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramSendChannels)->setValueNotifyingHost(fval);
         updateLayout();
+        if (ident == 1 && processor.getTotalNumInputChannels() > 1)
+            showPopTip(TRANS("Opposite-polarity inputs can cancel in Mono. Use one input, check polarity, or choose Send Stereo."),
+                       7500, mSendChannelsChoice.get(), 300);
     }
 }
 

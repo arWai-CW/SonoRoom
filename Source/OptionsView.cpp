@@ -11,6 +11,8 @@
 
 using namespace SonoAudio;
 
+static constexpr int AudioDeviceRefreshTimerId = 1;
+
 class SonobusOptionsTabbedComponent : public TabbedComponent
 {
 public:
@@ -93,7 +95,7 @@ OptionsView::OptionsView(SonobusAudioProcessor& proc, std::function<AudioDeviceM
     mRecOptionsComponent = std::make_unique<Component>();
     mOptionsComponent = std::make_unique<Component>();
 
-    mSettingsTab = std::make_unique<TabbedComponent>(TabbedButtonBar::Orientation::TabsAtTop);
+    mSettingsTab = std::make_unique<SonobusOptionsTabbedComponent>(TabbedButtonBar::Orientation::TabsAtTop, *this);
     mSettingsTab->setTabBarDepth(36);
     mSettingsTab->setOutline(0);
     mSettingsTab->getTabbedButtonBar().setMinimumTabScaleFactor(0.1f);
@@ -137,9 +139,13 @@ OptionsView::OptionsView(SonobusAudioProcessor& proc, std::function<AudioDeviceM
         }
         mOptionsFormatChoiceDefaultChoice->addItem(name, i+1);
     }
-    mOptionsFormatChoiceDefaultChoice->addItem("(*) " + TRANS("not recommended"), -2, true, true);
+    mOptionsFormatChoiceDefaultChoice->addItem("(*) " + TRANS("Not recommended for bass"), -2, true, true);
 
-    mOptionsFormatChoiceDefaultChoice->setTooltip(TRANS("The default send quality will be used when you first connect with someone. The values specified with a kbps/ch are Opus compressed audio and use less network bandwidth at the expense of a little latency. It is not recommended to use less than 96 kpbs/ch, as that will increase latency more. The PCM 16bit (and above) use uncompressed audio data and will use the most network bandwidth, but have the least latency and CPU load. If you are connecting with a known small group who all have network service that can support it, using PCM 16 bit is recommended for the lowest latency. Otherwise 96 kbps/ch is a good default."));
+    mOptionsFormatChoiceDefaultChoice->setTooltip(TRANS("Start with Opus at 96 kbps/ch. Lower rates are not recommended for bass. PCM 16 bit is uncompressed and may reduce codec delay on a connection with enough bandwidth."));
+
+    mLowLatencyGuide = std::make_unique<Label>("", TRANS("Low latency and clear bass: Start at 48 kHz, 128 samples in Audio settings, with Auto jitter and Opus 96 kbps/ch below. Very small device buffers or near-zero Manual jitter may cause audio dropouts."));
+    configLabel(mLowLatencyGuide.get(), true);
+    mLowLatencyGuide->setJustificationType(Justification::centredLeft);
 
 
     mOptionsAutosizeStaticLabel = std::make_unique<Label>("", TRANS("Default Jitter Buffer"));
@@ -365,6 +371,7 @@ OptionsView::OptionsView(SonobusAudioProcessor& proc, std::function<AudioDeviceM
     mOptionsComponent->addAndMakeVisible(mOptionsAutosizeDefaultChoice.get());
     mOptionsComponent->addAndMakeVisible(mOptionsFormatChoiceDefaultChoice.get());
     mOptionsComponent->addAndMakeVisible(mOptionsFormatChoiceStaticLabel.get());
+    mOptionsComponent->addAndMakeVisible(mLowLatencyGuide.get());
     //mOptionsComponent->addAndMakeVisible(mOptionsHearLatencyButton.get());
     mOptionsComponent->addAndMakeVisible(mOptionsUdpPortEditor.get());
     mOptionsComponent->addAndMakeVisible(mOptionsUseSpecificUdpPortButton.get());
@@ -481,6 +488,10 @@ OptionsView::OptionsView(SonobusAudioProcessor& proc, std::function<AudioDeviceM
             mAudioOptionsViewport = std::make_unique<Viewport>();
             mAudioOptionsViewport->setViewedComponent(mAudioDeviceSelector.get(), false);
 
+            mAudioBufferGuide = std::make_unique<Label>("", TRANS("Try 48 kHz and 128 samples if supported. Very small device buffers can cause dropouts even with Auto jitter. Larger buffers aren't always better."));
+            configLabel(mAudioBufferGuide.get(), true);
+            mAudioBufferGuide->setJustificationType(Justification::centredLeft);
+            addChildComponent(*mAudioBufferGuide);
 
         }
 
@@ -518,9 +529,14 @@ OptionsView::OptionsView(SonobusAudioProcessor& proc, std::function<AudioDeviceM
     }
 
     updateLayout();
+    if (mAudioDeviceSelector)
+        startTimer(AudioDeviceRefreshTimerId, 1000);
 }
 
-OptionsView::~OptionsView() {}
+OptionsView::~OptionsView()
+{
+    stopTimer(AudioDeviceRefreshTimerId);
+}
 
 juce::Rectangle<int> OptionsView::getMinimumContentBounds() const {
     int defWidth = 200;
@@ -536,7 +552,19 @@ juce::Rectangle<int> OptionsView::getPreferredContentBounds() const
 
 void OptionsView::timerCallback(int timerid)
 {
+    if (timerid != AudioDeviceRefreshTimerId || !isShowing()
+        || mSettingsTab->getCurrentContentComponent() != mAudioOptionsViewport.get())
+        return;
 
+    if (auto* manager = getAudioDeviceManager()) {
+        if (auto* type = manager->getCurrentDeviceTypeObject()) {
+            auto inputs = type->getDeviceNames(true);
+            auto outputs = type->getDeviceNames(false);
+            type->scanForDevices();
+            if (inputs != type->getDeviceNames(true) || outputs != type->getDeviceNames(false))
+                manager->sendChangeMessage();
+        }
+    }
 }
 
 void OptionsView::grabInitialFocus()
@@ -818,6 +846,7 @@ void OptionsView::updateLayout()
     optionsBox.items.add(FlexItem(4, 4));
     optionsBox.items.add(FlexItem(100, minitemheight, optionsLanguageBox).withMargin(2).withFlex(0));
     optionsBox.items.add(FlexItem(4, 4));
+    optionsBox.items.add(FlexItem(100, 72, *mLowLatencyGuide).withMargin(2).withFlex(0));
     optionsBox.items.add(FlexItem(100, minitemheight, optionsSendQualBox).withMargin(2).withFlex(0));
     optionsBox.items.add(FlexItem(100, minitemheight - 10, optionsChangeAllQualBox).withMargin(1).withFlex(0));
     optionsBox.items.add(FlexItem(4, 4));
@@ -943,7 +972,14 @@ void OptionsView::updateLayout()
 
 void OptionsView::resized()  {
 
-    mainBox.performLayout(getLocalBounds().reduced(2, 2));
+    auto bounds = getLocalBounds().reduced(2, 2);
+    if (mAudioBufferGuide) {
+        const bool audioTab = mSettingsTab->getCurrentContentComponent() == mAudioOptionsViewport.get();
+        mAudioBufferGuide->setVisible(audioTab);
+        if (audioTab)
+            mAudioBufferGuide->setBounds(bounds.removeFromTop(50).reduced(6, 0));
+    }
+    mainBox.performLayout(bounds);
 
     auto innerbounds = mSettingsTab->getLocalBounds();
 
@@ -989,7 +1025,8 @@ void OptionsView::showRecordingTab()
 
 void OptionsView::optionsTabChanged (int newCurrentTabIndex)
 {
-
+    if (mAudioBufferGuide && mSettingsTab->getWidth() > 0)
+        resized();
 }
 
 void OptionsView::showWarnings()
@@ -1388,4 +1425,3 @@ void OptionsView::paint(Graphics & g)
     g.drawRoundedRectangle(bounds.toFloat(), 6.0f, 0.5f);
 */
 }
-

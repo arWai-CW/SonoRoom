@@ -273,7 +273,7 @@ protected:
 
     PendingPeerViewInfo * createPendingPeerViewInfo();
     
-    void showPopTip(const String & message, int timeoutMs, Component * target, int maxwidth);
+    void showPopTip(const String & message, int timeoutMs, Component * target, int maxwidth, bool takeKeyboardFocus = true);
     void showSendOptions(int index, bool flag, Component * fromView=nullptr);
     void showRecvOptions(int index, bool flag, Component * fromView=nullptr);
 
