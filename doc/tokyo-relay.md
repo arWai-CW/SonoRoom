@@ -11,7 +11,7 @@ Legacy clients can still use the lobby and direct audio. Both endpoints must sup
 relay for a pair to fall back. The server negotiates the capability on the existing TCP
 connection, matches the UDP source IP to the TCP peer IP, verifies return
 reachability of each client's UDP address, and checks current room membership on
-each forwarded packet. The 512 KiB/s cap (128 KiB burst) applies per sender across
+each forwarded packet. The 2 MiB/s cap (128 KiB burst) applies per sender across
 all recipients; incoming streams don't share a receiver's quota. The transport
 does not add encryption to AOO.
 

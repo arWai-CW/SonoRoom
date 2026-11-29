@@ -160,9 +160,9 @@ def main():
         third.join(room)
         packet = left.datagram(right, b"x" * 1200)
         start = time.monotonic()
-        for _ in range(320):
+        for _ in range(1000):
             left.udp.sendto(packet, server)
-            time.sleep(0.00025)
+            time.sleep(0.0001)
         left.send(third, b"x" * 1200)
         third.expect_no_packet()
         elapsed = time.monotonic() - start

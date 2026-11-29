@@ -821,8 +821,8 @@ void server::handle_udp_message(const osc::ReceivedMessage &msg, int onset,
 }
 
 bool client_endpoint::consume_relay_budget(int32_t size){
-    constexpr double bytes_per_second = 512 * 1024;
-    constexpr double burst_bytes = bytes_per_second / 4;
+    constexpr double bytes_per_second = 2 * 1024 * 1024;
+    constexpr double burst_bytes = 128 * 1024;
     const double now = std::chrono::duration<double>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
     const double refill = (now - relay_budget_time_) * bytes_per_second;
