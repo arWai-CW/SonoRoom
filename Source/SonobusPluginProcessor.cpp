@@ -8459,9 +8459,9 @@ ValueTree AooServerConnectionInfo::getValueTree() const
 
 void AooServerConnectionInfo::setFromValueTree(const ValueTree & item)
 {    
-    userName = item.getProperty("userName", userName);
+    userName = item.getProperty("userName", userName).toString().substring(0, maxNicknameLength);
     userPassword = item.getProperty("userPassword", userPassword);
-    groupName = item.getProperty("groupName", groupName);
+    groupName = item.getProperty("groupName", groupName).toString().substring(0, maxRoomNameLength);
     groupPassword = item.getProperty("groupPassword", groupPassword);
     serverHost = item.getProperty("serverHost", serverHost);
     serverPort = item.getProperty("serverPort", serverPort);
@@ -8722,7 +8722,8 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
             setLastChatShown(extraTree.getProperty(lastChatShownKey, mLastChatShown));
             setLastSoundboardWidth((int)extraTree.getProperty(lastSoundboardWidthKey, (int)mLastSoundboardWidth));
             setLastSoundboardShown(extraTree.getProperty(lastSoundboardShownKey, mLastSoundboardShown));
-            mCurrentUsername = extraTree.getProperty(lastUsernameKey, mCurrentUsername);
+            mCurrentUsername = extraTree.getProperty(lastUsernameKey, mCurrentUsername).toString()
+                                   .substring(0, AooServerConnectionInfo::maxNicknameLength);
             mLangOverrideCode = extraTree.getProperty(langOverrideCodeKey, mLangOverrideCode);
             mUseUniversalFont = extraTree.getProperty(useUnivFontKey, mUseUniversalFont);
             setChatFontSizeOffset((int) extraTree.getProperty(chatFontSizeOffsetKey, (int)mChatFontSizeOffset));
@@ -8875,8 +8876,9 @@ bool SonobusAudioProcessor::reconnectToMostRecent()
             DBG("Reconnecting to server and group: " << info.groupName);
             mPendingReconnectInfo = info;
             mPendingReconnect = true;
-            connectToServer(info.serverHost, info.serverPort, info.userName, info.userPassword);
-            return true;
+            if (connectToServer(info.serverHost, info.serverPort, info.userName, info.userPassword))
+                return true;
+            mPendingReconnect = false;
         }
     }
 
