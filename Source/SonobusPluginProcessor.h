@@ -11,7 +11,9 @@
 #include "aoo/aoo_net.hpp"
 
 #include <map>
+#include <set>
 #include <string>
+#include <tuple>
 
 #include "MVerb.h"
 
@@ -165,6 +167,10 @@ public:
         AudioCodecFormatInfo(int bitdepth_) : codec(CodecPCM), bitdepth(bitdepth_), min_preferred_blocksize(16)  { computeName(); }
         AudioCodecFormatInfo(int bitrate_, int complexity_, int signaltype, int minblocksize=120) :  codec(CodecOpus), bitrate(bitrate_), complexity(complexity_), signal_type(signaltype), min_preferred_blocksize(minblocksize) { computeName(); }
         void computeName();
+        bool hasBassDropoutRisk() const
+        {
+            return codec == CodecOpus ? bitrate < 96000 : bitdepth == 4;
+        }
         
         String name;
         AudioCodecFormatCodec codec;
@@ -299,6 +305,7 @@ public:
     
     bool connectToServer(const String & host, int port, const String & username, const String & passwd="");
     bool isConnectedToServer() const;
+    bool isRetryingServerConnection() const { return mRecoveringFromServerLoss.get(); }
     bool disconnectFromServer();
     double getElapsedConnectedTime() const { return mSessionConnectionStamp > 0 ? (Time::getMillisecondCounterHiRes() - mSessionConnectionStamp) * 1e-3 : 0.0; }
 
@@ -320,7 +327,11 @@ public:
     void clearRecentServerConnectionInfos();
 
     bool setCurrentUsername(const String & name);
-    String getCurrentUsername() const { return mCurrentUsername; }
+    String getCurrentUsername() const
+    {
+        const ScopedLock lock (mCurrentUsernameLock);
+        return mCurrentUsername;
+    }
 
     // peer stuff
     
@@ -368,6 +379,8 @@ public:
     
     void setRemotePeerUserName(int index, const String & name);
     String getRemotePeerUserName(int index) const;
+    String getRemotePeerDisplayName(int index) const;
+    bool isRemotePeerAwaitingRoomRoster(int index) const;
 
 
     int getRemotePeerChannelGroupCount(int index) const;
@@ -412,6 +425,12 @@ public:
 
 
     void setRemotePeerBufferTime(int index, float bufferMs);
+    float getMinimumRemotePeerBufferTime() const;
+    void setDeviceLatencyMs(float inputMs, float outputMs)
+    {
+        deviceInputLatencyMs = inputMs;
+        deviceOutputLatencyMs = outputMs;
+    }
     float getRemotePeerBufferTime(int index) const;
 
     void setRemotePeerAutoresizeBufferMode(int index, AutoNetBufferMode flag);
@@ -431,8 +450,8 @@ public:
     void setRemotePeerRecvActive(int index, bool active);
     bool getRemotePeerRecvActive(int index) const;
 
-    void setRemotePeerSendAllow(int index, bool allow, bool cached=false);
-    bool getRemotePeerSendAllow(int index, bool cached=false) const;
+    void setRemotePeerSendAllow(int index, bool allow);
+    bool getRemotePeerSendAllow(int index) const;
 
     void setRemotePeerRecvAllow(int index, bool allow, bool cached=false);
     bool getRemotePeerRecvAllow(int index, bool cached=false) const;
@@ -897,8 +916,9 @@ private:
     RemotePeer *  findRemotePeerByRemoteSinkId(EndpointState * endpoint, int32_t sinkId);
     RemotePeer *  doAddRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId=AOO_ID_NONE, const String & username={}, const String & groupname={});
     bool doRemoveRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId);
+    void setRemoteSendSink(RemotePeer& peer, EndpointState* endpoint, int32_t id, int32_t flags);
+    bool hasActiveSolo() const;
     
-    bool removeAllRemotePeersWithEndpoint(EndpointState * endpoint);
 
     void adjustRemoteSendMatrix(int index, bool removed);
 
@@ -940,6 +960,7 @@ private:
 
     void handleLatInfo(const juce::var & obj);
     juce::var getAllLatInfo();
+    float estimateIncomingLatencyMs(const RemotePeer& peer, float bufferTimeMs) const;
     void sendReqLatInfoToAll();
 
     void moveOldMisplacedFiles();
@@ -1077,6 +1098,9 @@ private:
     PeerDisplayMode mPeerDisplayMode = PeerDisplayModeFull;
     
     PeerStateCacheMap mPeerStateCacheMap;
+    using RoomPeerKey = std::tuple<String, int, String, String>;
+    std::set<RoomPeerKey> mSendDisabledRoomPeers;
+    RoomPeerKey getRoomPeerKey(const RemotePeer& peer) const;
     
     // top level meter sources
     foleys::LevelMeterSource inputMeterSource;
@@ -1100,6 +1124,7 @@ private:
     double mSessionConnectionStamp = 0.0;
     std::atomic<bool> mWatchPublicGroups { false };
     std::atomic<bool> mPublicGroupSnapshotReady { false };
+    mutable CriticalSection mCurrentUsernameLock;
     String mCurrentUsername;
 
     double mPrevSampleRate = 0.0;
@@ -1134,7 +1159,9 @@ private:
     
     AooServerConnectionInfo mPendingReconnectInfo;
     bool mPendingReconnect = false;
-    bool mRecoveringFromServerLoss = false;
+    Atomic<bool> mRecoveringFromServerLoss { false };
+    Atomic<float> deviceInputLatencyMs { 0.0f };
+    Atomic<float> deviceOutputLatencyMs { 0.0f };
     
     class ServerReconnectTimer : public Timer
     {

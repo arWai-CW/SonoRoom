@@ -749,6 +749,12 @@ private:
         emptyBuffer.setSize (device->getActiveInputChannels().countNumberOfSetBits(), device->getCurrentBufferSizeSamples());
         emptyBuffer.clear();
 
+        if (auto* sonoProcessor = dynamic_cast<SonobusAudioProcessor*>(processor.get())) {
+            const auto rate = device->getCurrentSampleRate();
+            if (rate > 0.0)
+                sonoProcessor->setDeviceLatencyMs(1000.0 * jmax(0, device->getInputLatencyInSamples()) / rate,
+                                                  1000.0 * jmax(0, device->getOutputLatencyInSamples()) / rate);
+        }
         player.audioDeviceAboutToStart (device);
         player.setMidiOutput (deviceManager.getDefaultMidiOutput());
         
