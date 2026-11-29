@@ -131,10 +131,10 @@ public:
 #endif
         setupAudioDevices (enableAudioInput, preferredDefaultDeviceName, options.get());
         reloadPluginState();
+        updateSafeLatencyCodec();
         startPlaying();
 
-       if (autoOpenMidiDevices)
-           startTimer (500);
+        startTimer (500);
     }
 
     virtual ~StandalonePluginHolder()
@@ -354,6 +354,7 @@ public:
             settings->setValue ("shouldOverrideSampleRate", (bool) shouldOverrideSampleRate.getValue());
             settings->setValue ("shouldCheckForNewVersion", (bool) shouldCheckForNewVersion.getValue());
             settings->setValue ("allowBluetoothInput", (bool) allowBluetoothInput.getValue());
+            settings->setValue ("automaticSafeLatency", automaticSafeLatency);
 
             auto recentSetupXml = std::make_unique<XmlElement>("PATHLIST");
             for (auto fname : recentSetupFiles) {
@@ -395,6 +396,7 @@ public:
             shouldOverrideSampleRate.setValue (settings->getBoolValue ("shouldOverrideSampleRate", (bool) shouldOverrideSampleRate.getValue()));
             shouldCheckForNewVersion.setValue (settings->getBoolValue ("shouldCheckForNewVersion", (bool) shouldCheckForNewVersion.getValue()));
             allowBluetoothInput.setValue (settings->getBoolValue ("allowBluetoothInput", (bool) allowBluetoothInput.getValue()));
+            automaticSafeLatency = settings->getBoolValue ("automaticSafeLatency", true);
 
             auto setupfiles = settings->getXmlValue("recentSetupFiles");
             if (setupfiles) {
@@ -565,6 +567,82 @@ public:
     StringArray lastMidiDevices;
 
 private:
+    bool automaticSafeLatency = true;
+    AudioDeviceManager::AudioDeviceSetup observedSetup;
+    uint32 deviceBufferCheckStarted = 0;
+    uint32 deviceBufferProbeDelay = 1000;
+    int observedXRuns = 0;
+    bool bufferNeedsIncrease = false;
+
+    void updateSafeLatencyCodec()
+    {
+        if (auto* sono = dynamic_cast<SonobusAudioProcessor*>(processor.get()))
+            sono->setAutomaticSafeCodec(automaticSafeLatency);
+    }
+
+    void updateDeviceBuffer()
+    {
+        auto* sono = dynamic_cast<SonobusAudioProcessor*>(processor.get());
+        auto* device = deviceManager.getCurrentAudioDevice();
+        if (!automaticSafeLatency || !sono || !device || !device->isPlaying())
+            return;
+
+        const auto setup = deviceManager.getAudioDeviceSetup();
+        const auto now = Time::getMillisecondCounter();
+        const auto xruns = deviceManager.getXRunCount();
+        if (setup != observedSetup || !deviceBufferCheckStarted || xruns < observedXRuns)
+        {
+            observedSetup = setup;
+            deviceBufferCheckStarted = now;
+            observedXRuns = xruns;
+            bufferNeedsIncrease = false;
+            return;
+        }
+        if (xruns > observedXRuns)
+        {
+            observedXRuns = xruns;
+            bufferNeedsIncrease = true;
+        }
+        if (sono->isConnectedToServer() || sono->getNumberRemotePeers() > 0 || sono->isRecordingToFile())
+            return;
+
+        auto sizes = device->getAvailableBufferSizes();
+        sizes.sort();
+        const int current = device->getCurrentBufferSizeSamples();
+        int desired = current;
+        if (bufferNeedsIncrease && now - deviceBufferCheckStarted >= 2000)
+        {
+            for (auto size : sizes)
+                if (size > current)
+                {
+                    desired = size;
+                    break;
+                }
+        }
+        else if (!bufferNeedsIncrease && now - deviceBufferCheckStarted >= deviceBufferProbeDelay)
+        {
+            for (auto size : sizes)
+                if (size >= 128 && size < current)
+                {
+                    desired = size;
+                    if (deviceBufferProbeDelay == 1000)
+                        break;
+                }
+        }
+        if (desired == current)
+            return;
+
+        auto target = setup;
+        target.bufferSize = desired;
+        const auto error = deviceManager.setAudioDeviceSetup(target, true);
+        if (error.isNotEmpty())
+            deviceManager.setAudioDeviceSetup(setup, true);
+        deviceBufferCheckStarted = now;
+        observedSetup = deviceManager.getAudioDeviceSetup();
+        observedXRuns = deviceManager.getXRunCount();
+        bufferNeedsIncrease = false;
+        deviceBufferProbeDelay = desired > current || error.isNotEmpty() ? 120000 : 30000;
+    }
     
     /*  This class can be used to ensure that audio callbacks use buffers with a
         predictable maximum size.
@@ -679,6 +757,16 @@ private:
             shouldMuteButton.getToggleStateValue().referTo (owner.shouldMuteInput);
 
             addAndMakeVisible (deviceSelector);
+            automaticLatencyButton.setButtonText(TRANS("Automatic safe latency"));
+            automaticLatencyButton.setToggleState(owner.automaticSafeLatency, dontSendNotification);
+            automaticLatencyButton.setTooltip(TRANS("Tunes the audio-device buffer while idle and avoids send codecs known to cause bass dropouts. Peer jitter uses its own Auto or Manual setting."));
+            automaticLatencyButton.onClick = [this] {
+                owner.automaticSafeLatency = automaticLatencyButton.getToggleState();
+                owner.deviceBufferCheckStarted = 0;
+                owner.deviceBufferProbeDelay = 1000;
+                owner.updateSafeLatencyCodec();
+            };
+            addAndMakeVisible(automaticLatencyButton);
 
             if (owner.getProcessorHasPotentialFeedbackLoop())
             {
@@ -697,6 +785,7 @@ private:
         void resized() override
         {
             auto r = getLocalBounds();
+            automaticLatencyButton.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).reduced(8, 0));
 
             if (owner.getProcessorHasPotentialFeedbackLoop())
             {
@@ -719,6 +808,7 @@ private:
         AudioDeviceSelectorComponent deviceSelector;
         Label shouldMuteLabel;
         ToggleButton shouldMuteButton;
+        ToggleButton automaticLatencyButton;
 
         //==============================================================================
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SettingsComponent)
@@ -799,6 +889,9 @@ private:
 
     void timerCallback() override
     {
+        updateDeviceBuffer();
+        if (!autoOpenMidiDevices)
+            return;
         auto newMidiDevices = MidiInput::getDevices();
 
         if (newMidiDevices != lastMidiDevices)

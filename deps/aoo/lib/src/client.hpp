@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <mutex>
+
 #include "aoo/aoo_net.hpp"
 #include "aoo/aoo_utils.hpp"
 
@@ -28,7 +30,7 @@ class client;
 class peer {
 public:
     peer(client& client, const std::string& group, const std::string& user,
-         const ip_address& public_addr, const ip_address& local_addr, int64_t token=0);
+         const ip_address& public_addr, const ip_address& local_addr, int64_t token, int64_t relay_id);
 
     ~peer();
 
@@ -37,6 +39,10 @@ public:
     bool match(const std::string& group, const std::string& user);
 
     bool match_token(int64_t token) const;
+
+    int64_t relay_id() const { return relay_id_; }
+    bool is_relayed() const { return relayed_; }
+    void handle_relay_ping(char value);
     
     void set_public_address(const ip_address & addr);
     
@@ -71,6 +77,8 @@ private:
     ip_address public_address_;
     ip_address local_address_;
     int64_t token_;
+    int64_t relay_id_;
+    bool relayed_ = false;
     std::atomic<ip_address *> address_{nullptr};
     time_tag start_time_;
     double last_pingtime_ = 0;
@@ -133,6 +141,9 @@ public:
 
     int32_t send() override;
 
+    int32_t send_relay(int64_t id, const char *data, int32_t size) override;
+    int64_t unwrap_relay(char *data, int32_t& size, void *addr) override;
+
     int32_t events_available() override;
 
     int32_t handle_events(aoo_eventhandler fn, void *user) override;
@@ -188,6 +199,15 @@ private:
     double last_udp_ping_time_ = 0;
     double first_udp_ping_time_ = 0;
     int64_t token_ = 0;
+    std::mutex relay_mutex_;
+    ip_address relay_server_;
+    int64_t relay_id_ = 0;
+    int64_t relay_key_1_ = 0;
+    int64_t relay_key_2_ = 0;
+    bool relay_ready_ = false;
+    double last_relay_hello_ = 0;
+
+    void send_relay_control(const char *tag, int64_t challenge = 0);
     
     // commands
     lockfree::queue<std::unique_ptr<icommand>> commands_;
@@ -267,7 +287,7 @@ public:
     {
         peer_event(int32_t type,
                    const char *group, const char *user,
-                   const void *address, int32_t length);
+                   const void *address, int32_t length, int64_t relay_id = 0);
         ~peer_event();
     };
 

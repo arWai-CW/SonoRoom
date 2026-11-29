@@ -12,6 +12,7 @@
 #include "aoo/aoo_net.h"
 #include "aoo/aoo_pcm.h"
 #include "aoo/aoo_opus.h"
+#include "../deps/aoo/lib/src/relay_protocol.hpp"
 
 #include "oscpack/osc/OscOutboundPacketStream.h"
 #include "oscpack/osc/OscReceivedElements.h"
@@ -205,6 +206,8 @@ struct SonobusAudioProcessor::EndpointState {
     std::unique_ptr<DatagramSocket::RemoteAddrInfo> peer;
     String ipaddr;
     int port = 0;
+    int64_t relayId = 0;
+    aoo::net::iclient* relayClient = nullptr;
     
     
     struct sockaddr * getRawAddr() {
@@ -321,6 +324,7 @@ struct SonobusAudioProcessor::RemotePeer {
     double resetDroptime = 0;
     int64_t lastDropCount = 0;
     double lastNetBufDecrTime = 0;
+    double netBufProbeCooldown = 10.0;
     float netBufAutoBaseline = 0.0f;
     bool autoNetbufInitCompleted = false;
     bool latencyMatched = false;
@@ -378,7 +382,9 @@ static int32_t endpoint_send(void *e, const char *data, int32_t size)
 {
     SonobusAudioProcessor::EndpointState * endpoint = static_cast<SonobusAudioProcessor::EndpointState*>(e);
     int result = -1;
-    if (endpoint->peer) {
+    if (endpoint->relayClient) {
+        result = endpoint->relayClient->send_relay(endpoint->relayId, data, size);
+    } else if (endpoint->peer) {
         result = endpoint->owner->write(*(endpoint->peer), data, size);
     } else {
         result = endpoint->owner->write(endpoint->ipaddr, endpoint->port, data, size);
@@ -1368,7 +1374,7 @@ void SonobusAudioProcessor::initFormats()
     mDefaultAudioFormatIndex = 4; // 96kpbs/ch Opus
 }
 
-int SonobusAudioProcessor::findFormatIndex(SonobusAudioProcessor::AudioCodecFormatCodec codec, int bitrate, int bitdepth)
+int SonobusAudioProcessor::findFormatIndex(SonobusAudioProcessor::AudioCodecFormatCodec codec, int bitrate, int bitdepth) const
 {
     for (int i=0; i < mAudioFormats.size(); ++i) {
         const auto & format = mAudioFormats.getReference(i);
@@ -1413,6 +1419,30 @@ void SonobusAudioProcessor::setDefaultAudioCodecFormat(int formatIndex)
     
 }
 
+int SonobusAudioProcessor::getSafeCodecFormat(int formatIndex) const
+{
+    if (!isPositiveAndBelow(formatIndex, mAudioFormats.size())
+        || (automaticSafeCodec.get() && mAudioFormats.getReference(formatIndex).hasBassDropoutRisk()))
+        return findFormatIndex(CodecOpus, 96000, 0);
+    return formatIndex;
+}
+
+void SonobusAudioProcessor::setAutomaticSafeCodec(bool enabled)
+{
+    const ScopedReadLock lock(mCoreLock);
+    if (automaticSafeCodec.exchange(enabled) == enabled)
+        return;
+    for (auto* peer : mRemotePeers) {
+        peer->oursource->set_respect_codec_change_requests(!enabled);
+        peer->latencysource->set_respect_codec_change_requests(!enabled);
+        peer->echosource->set_respect_codec_change_requests(!enabled);
+        const int preferred = peer->formatIndex < 0 ? mDefaultAudioFormatIndex : peer->formatIndex;
+        if (isPositiveAndBelow(preferred, mAudioFormats.size())
+            && mAudioFormats.getReference(preferred).hasBassDropoutRisk())
+            applyPeerSourceFormat(peer);
+    }
+}
+
 
 void SonobusAudioProcessor::setDefaultAutoresizeBufferMode(AutoNetBufferMode flag)
 {
@@ -1424,15 +1454,16 @@ void SonobusAudioProcessor::setDefaultAutoresizeBufferMode(AutoNetBufferMode fla
 
 void SonobusAudioProcessor::setRemotePeerAudioCodecFormat(int index, int formatIndex)
 {
-    if (formatIndex >= mAudioFormats.size() || index >= mRemotePeers.size()) return;
-    
-    const AudioCodecFormatInfo & info = mAudioFormats.getReference(formatIndex);
-
+    if (!isPositiveAndBelow(formatIndex, mAudioFormats.size()) || index >= mRemotePeers.size()) return;
     const ScopedReadLock sl (mCoreLock);        
  
     auto remote = mRemotePeers.getUnchecked(index);
     remote->formatIndex = formatIndex;
-    
+    applyPeerSourceFormat(remote);
+}
+
+void SonobusAudioProcessor::applyPeerSourceFormat(RemotePeer* remote)
+{
     if (remote->oursource) {
         setupSourceFormat(remote, remote->oursource.get());
         remote->oursource->setup(getSampleRate(), currSamplesPerBlock, remote->sendChannels);
@@ -1453,7 +1484,7 @@ int SonobusAudioProcessor::getRemotePeerAudioCodecFormat(int index) const
     
     const ScopedReadLock sl (mCoreLock);        
     auto remote = mRemotePeers.getUnchecked(index);
-    return remote->formatIndex;
+    return getSafeCodecFormat(remote->formatIndex < 0 ? mDefaultAudioFormatIndex : remote->formatIndex);
 }
 
 bool SonobusAudioProcessor::getRemotePeerReceiveAudioCodecFormat(int index, AudioCodecFormatInfo & retinfo) const
@@ -1541,7 +1572,7 @@ void SonobusAudioProcessor::setRemotePeerSendPacketsize(int index, int psize)
     DBG("Setting packet size to " << psize);
     
     auto remote = mRemotePeers.getUnchecked(index);
-    remote->packetsize = psize;
+    remote->packetsize = remote->endpoint->relayId ? jmin(psize, aoo::net::relay::max_payload) : psize;
     
     if (remote->oursource) {
         //setupSourceFormat(remote, remote->oursource.get());
@@ -2211,7 +2242,7 @@ foleys::LevelMeterSource * SonobusAudioProcessor::getRemotePeerSendMeterSource(i
 
 
 
-SonobusAudioProcessor::EndpointState * SonobusAudioProcessor::findOrAddRawEndpoint(void * rawaddr)
+SonobusAudioProcessor::EndpointState * SonobusAudioProcessor::findOrAddRawEndpoint(void * rawaddr, int64_t relayId)
 {
     String ipaddr;
     int port = 0 ;
@@ -2223,18 +2254,18 @@ SonobusAudioProcessor::EndpointState * SonobusAudioProcessor::findOrAddRawEndpoi
     } else {
         ipaddr = hostip;
         port = ntohs(get_in_port((struct sockaddr *)rawaddr));        
-        return findOrAddEndpoint(ipaddr, port);    
+        return findOrAddEndpoint(ipaddr, port, relayId);
     }    
 }
 
-SonobusAudioProcessor::EndpointState * SonobusAudioProcessor::findOrAddEndpoint(const String & host, int port)
+SonobusAudioProcessor::EndpointState * SonobusAudioProcessor::findOrAddEndpoint(const String & host, int port, int64_t relayId)
 {
     const ScopedLock sl (mEndpointsLock);        
     
     EndpointState * endpoint = 0;
     
     for (auto ep : mEndpoints) {
-        if (ep->ipaddr == host && ep->port == port) {
+        if (relayId ? ep->relayId == relayId : !ep->relayId && ep->ipaddr == host && ep->port == port) {
             endpoint = ep;
             break;
         }
@@ -2244,7 +2275,11 @@ SonobusAudioProcessor::EndpointState * SonobusAudioProcessor::findOrAddEndpoint(
         // add it as new
         endpoint = mEndpoints.add(new EndpointState(host, port));
         endpoint->owner = mUdpSocket.get();
-        endpoint->peer = std::make_unique<DatagramSocket::RemoteAddrInfo>(host, port);
+        endpoint->relayId = relayId;
+        if (relayId)
+            endpoint->relayClient = mAooClient.get();
+        else
+            endpoint->peer = std::make_unique<DatagramSocket::RemoteAddrInfo>(host, port);
         DBG("Added new endpoint for " << host << ":" << port);
     }
     return endpoint;
@@ -2298,6 +2333,24 @@ void SonobusAudioProcessor::doReceiveData()
     
     // find endpoint from sender info
     EndpointState * endpoint = findOrAddEndpoint(senderIP, senderPort);
+    constexpr char relayPrefix[] = "/aoo/client/relay/";
+    if (mAooClient && nbytes >= sizeof(relayPrefix) && !memcmp(buf, relayPrefix, sizeof(relayPrefix) - 1)) {
+        int32_t payloadSize = nbytes;
+        const auto relayId = mAooClient->unwrap_relay(buf, payloadSize, endpoint->getRawAddr());
+        if (!relayId)
+            return;
+        const ScopedLock lock(mEndpointsLock);
+        endpoint = nullptr;
+        for (auto* candidate : mEndpoints) {
+            if (candidate->relayId == relayId) {
+                endpoint = candidate;
+                break;
+            }
+        }
+        if (!endpoint)
+            return;
+        nbytes = payloadSize;
+    }
     
     endpoint->recvBytes += nbytes + UDP_OVERHEAD_BYTES;
     
@@ -2389,7 +2442,7 @@ void SonobusAudioProcessor::doReceiveData()
 
                 //DBG("Got AOO_CLIENT or PEER data");
 
-                if (mAooClient) {
+                if (mAooClient && !endpoint->relayId) {
                     mAooClient->handle_message(buf, nbytes, endpoint->getRawAddr());
                 }
                 
@@ -3695,7 +3748,7 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int
             EndpointState * es = (EndpointState *)e->endpoint;
             RemotePeer * peer = findRemotePeerByRemoteSinkId(es, e->id);
             
-            if (peer) {
+            if (peer && !automaticSafeCodec.get()) {
                 // now we need to set our latency and echo source to match our main source's format
                 aoo_format_storage fmt;
                 if (peer->oursource->get_format(fmt) > 0) {
@@ -3965,8 +4018,7 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
 
                                     const float timesincedecrthresh = 2.0;
                                     if (peer->lastNetBufDecrTime > 0 && (nowtime - peer->lastNetBufDecrTime)*1e-3 < timesincedecrthresh ) {
-                                        peer->netBufAutoBaseline = peer->buffertimeMs;
-                                        DBG("Got drop within short time thresh, setting minimum baseline for future decr to " << peer->netBufAutoBaseline);
+                                        peer->netBufProbeCooldown = jmin(120.0, 2.0 * peer->netBufProbeCooldown);
                                     }
                                 }
 
@@ -4083,7 +4135,7 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                     // possibly adjust net buffer down, if it has been longer than threshold since last drop
                     double nowtime = Time::getMillisecondCounterHiRes();
                     const float nodropsthresh = 10.0; // no drops in 10 seconds
-                    const float adjustlimit = 10; // don't adjust more often than once every 10 seconds
+                    const auto adjustlimit = peer->netBufProbeCooldown;
 
                     if (peer->lastNetBufDecrTime > 0 && peer->buffertimeMs > peer->netBufAutoBaseline && !peer->latencyMatched) {
                         double deltatime = (nowtime - peer->lastNetBufDecrTime) * 1e-3;
@@ -4393,7 +4445,7 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
             if (e->result > 0){
                 DBG("Peer joined group " <<  e->group << " - user " << e->user);
 
-                EndpointState * endpoint = findOrAddRawEndpoint(e->address);
+                EndpointState * endpoint = findOrAddRawEndpoint(e->address, e->relay_id);
                 if (endpoint) {
                  
                     // check if blocked
@@ -4408,7 +4460,8 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                     }
                     else {
                         if (mAutoconnectGroupPeers) {
-                            connectRemotePeerRaw(e->address, CharPointer_UTF8 (e->user), CharPointer_UTF8 (e->group), !mMainRecvMute.get());
+                            connectRemotePeerRaw(e->address, CharPointer_UTF8 (e->user), CharPointer_UTF8 (e->group),
+                                                 !mMainRecvMute.get(), e->relay_id);
                         }
                         
                         //aoo_node_add_peer(x->x_node, gensym(e->group), gensym(e->user),
@@ -4481,9 +4534,10 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
 }
 
 
-int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & username, const String & groupname, bool reciprocate)
+int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & username, const String & groupname,
+                                                bool reciprocate, int64_t relayId)
 {
-    EndpointState * endpoint = findOrAddRawEndpoint(sockaddr);
+    EndpointState * endpoint = findOrAddRawEndpoint(sockaddr, relayId);
     
     if (!endpoint) {
         DBG("Error getting endpoint from raw address");
@@ -4508,6 +4562,12 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
     }
     if (remote == nullptr)
         remote = doAddRemotePeerIfNecessary(endpoint, AOO_ID_NONE, username, groupname);
+    if (relayId && remote->packetsize > aoo::net::relay::max_payload) {
+        remote->packetsize = aoo::net::relay::max_payload;
+        remote->oursource->set_packetsize(remote->packetsize);
+        remote->echosource->set_packetsize(remote->packetsize);
+        remote->latencysource->set_packetsize(remote->packetsize);
+    }
     
     // special - use 0 
     bool ret = remote->oursink->invite_source(endpoint, 0, endpoint_send) == 1;
@@ -4971,6 +5031,12 @@ String SonobusAudioProcessor::getRemotePeerUserName(int index) const
         return remote->userName;
     }
     return "";
+}
+
+bool SonobusAudioProcessor::getRemotePeerRelayed(int index) const
+{
+    const ScopedReadLock sl (mCoreLock);
+    return isPositiveAndBelow(index, mRemotePeers.size()) && mRemotePeers.getUnchecked(index)->endpoint->relayId != 0;
 }
 
 String SonobusAudioProcessor::getRemotePeerDisplayName(int index) const
@@ -5795,8 +5861,7 @@ bool SonobusAudioProcessor::getRemotePeerLatencyInfo(int index, LatencyInfo & re
             float buftimeMs = jmax((double)remote->buffertimeMs, 1000.0f * currSamplesPerBlock / getSampleRate());
             auto halfping = retinfo.pingMs*0.5f;
             auto absizeMs = 1e3*currSamplesPerBlock/getSampleRate();
-            int sendformatIndex = remote->formatIndex;
-            if (sendformatIndex < 0 || sendformatIndex >= mAudioFormats.size()) sendformatIndex = 4; //emergency default
+            const int sendformatIndex = getSafeCodecFormat(remote->formatIndex < 0 ? mDefaultAudioFormatIndex : remote->formatIndex);
             const AudioCodecFormatInfo & sendformatinfo =  mAudioFormats.getReference(sendformatIndex);
             auto sendcodecLat = sendformatinfo.codec == CodecOpus ? 2.5f : 0.0f; // Opus adds codec latency
 
@@ -6139,7 +6204,8 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         findAndLoadCacheForPeer(retpeer);
 
         retpeer->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
-        retpeer->buffertimeMs = retpeer->autosizeBufferMode == AutoNetBufferModeInitAuto
+        retpeer->buffertimeMs = (retpeer->autosizeBufferMode == AutoNetBufferModeInitAuto
+                             || retpeer->autosizeBufferMode == AutoNetBufferModeAutoFull)
             ? retpeer->netBufAutoBaseline
             : jmax(retpeer->buffertimeMs, retpeer->netBufAutoBaseline);
 
@@ -6190,9 +6256,9 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         retpeer->latencysource->set_ping_interval(2000);
         retpeer->echosource->set_ping_interval(2000);
 
-        retpeer->oursource->set_respect_codec_change_requests(1);
-        retpeer->latencysource->set_respect_codec_change_requests(1);
-        retpeer->echosource->set_respect_codec_change_requests(1);
+        retpeer->oursource->set_respect_codec_change_requests(!automaticSafeCodec.get());
+        retpeer->latencysource->set_respect_codec_change_requests(!automaticSafeCodec.get());
+        retpeer->echosource->set_respect_codec_change_requests(!automaticSafeCodec.get());
         
         //retpeer->latencyProcessor.reset(new MTDM(getSampleRate()));
         retpeer->latencyMeasurer.reset(new LatencyMeasurer());
@@ -6446,8 +6512,7 @@ bool SonobusAudioProcessor::formatInfoToAooFormat(const AudioCodecFormatInfo & i
 void SonobusAudioProcessor::setupSourceFormat(SonobusAudioProcessor::RemotePeer * peer, aoo::isource * source, bool latencymode)
 {
     // have choice and parameters
-    int formatIndex = (!peer || peer->formatIndex < 0) ? mDefaultAudioFormatIndex : peer->formatIndex;
-    if (formatIndex < 0 || formatIndex >= mAudioFormats.size()) formatIndex = 4; //emergency default
+    const int formatIndex = getSafeCodecFormat((!peer || peer->formatIndex < 0) ? mDefaultAudioFormatIndex : peer->formatIndex);
     const AudioCodecFormatInfo & info =  mAudioFormats.getReference(formatIndex);
     
     aoo_format_storage f;

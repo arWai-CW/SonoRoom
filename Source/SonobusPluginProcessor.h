@@ -335,8 +335,8 @@ public:
 
     // peer stuff
     
-    EndpointState * findOrAddEndpoint(const String & host, int port);
-    EndpointState * findOrAddRawEndpoint(void * rawaddr);
+    EndpointState * findOrAddEndpoint(const String & host, int port, int64_t relayId = 0);
+    EndpointState * findOrAddRawEndpoint(void * rawaddr, int64_t relayId = 0);
 
     int getUdpLocalPort() const { return mUdpLocalPort; }
     IPAddress getLocalIPAddress() const { return mLocalIPAddress; }
@@ -379,6 +379,7 @@ public:
     
     void setRemotePeerUserName(int index, const String & name);
     String getRemotePeerUserName(int index) const;
+    bool getRemotePeerRelayed(int index) const;
     String getRemotePeerDisplayName(int index) const;
     bool isRemotePeerAwaitingRoomRoster(int index) const;
 
@@ -578,6 +579,7 @@ public:
 
     void setDefaultAudioCodecFormat(int formatIndex);
     int getDefaultAudioCodecFormat() const { return mDefaultAudioFormatIndex; }
+    void setAutomaticSafeCodec(bool enabled);
 
     void setChangingDefaultAudioCodecSetsExisting(bool flag) { mChangingDefaultAudioCodecChangesAll = flag; }
     bool getChangingDefaultAudioCodecSetsExisting() const { return mChangingDefaultAudioCodecChangesAll;}
@@ -904,6 +906,7 @@ private:
     void updateSafetyMuting(RemotePeer * peer);
 
     void setupSourceFormat(RemotePeer * peer, aoo::isource * source, bool latencymode=false);
+    void applyPeerSourceFormat(RemotePeer* peer);
     bool formatInfoToAooFormat(const AudioCodecFormatInfo & info, int channels, aoo_format_storage & retformat);
 
     void setupSourceUserFormat(RemotePeer * peer, aoo::isource * source);
@@ -943,9 +946,10 @@ private:
     void restoreLayoutFormatForPeer(RemotePeer * remote, bool resetmulti=false);
 
 
-    int connectRemotePeerRaw(void * sockaddr, const String & username = "", const String & groupname = "", bool reciprocate=true);
+    int connectRemotePeerRaw(void * sockaddr, const String & username = "", const String & groupname = "",
+                             bool reciprocate = true, int64_t relayId = 0);
 
-    int findFormatIndex(AudioCodecFormatCodec codec, int bitrate, int bitdepth);
+    int findFormatIndex(AudioCodecFormatCodec codec, int bitrate, int bitdepth) const;
 
     void ensureBuffers(int samples);
 
@@ -1185,6 +1189,8 @@ private:
     
     Array<AudioCodecFormatInfo> mAudioFormats;
     int mDefaultAudioFormatIndex = 4;
+    Atomic<bool> automaticSafeCodec { false };
+    int getSafeCodecFormat(int formatIndex) const;
     
     RangedAudioParameter * mDefaultAudioFormatParam;
 

@@ -3,6 +3,7 @@
  * WARRANTIES, see the file, "LICENSE.txt," in this distribution.  */
 
 #include "client.hpp"
+#include "relay_protocol.hpp"
 
 #include <cstring>
 #include <functional>
@@ -386,7 +387,7 @@ int32_t aoo::net::client::handle_message(const char *data, int32_t n, void *addr
             }
             bool success = false;
             {
-                shared_lock lock(peerlock_);
+                unique_lock lock(peerlock_);
                 // NOTE: we have to loop over *all* peers because there can
                 // be more than 1 peer on a given IP endpoint, because a single
                 // user can join multiple groups.
@@ -435,6 +436,93 @@ int32_t aoo::net::client::handle_message(const char *data, int32_t n, void *addr
     return 0;
 }
 
+void aoo::net::client::send_relay_control(const char *tag, int64_t challenge){
+    char buffer[128];
+    osc::OutboundPacketStream packet(buffer, sizeof(buffer));
+    packet << osc::BeginMessage(tag) << relay_id_ << relay_key_1_ << relay_key_2_;
+    if (challenge){
+        packet << challenge;
+    }
+    packet << osc::EndMessage;
+    send_message_udp(packet.Data(), (int32_t)packet.Size(), relay_server_);
+}
+
+int32_t aoo::net::client::send_relay(int64_t id, const char *data, int32_t size){
+    if (!id || size <= 0 || size > relay::max_payload){
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(relay_mutex_);
+    if (!relay_ready_){
+        return 0;
+    }
+    char buffer[relay::max_payload + 128];
+    osc::OutboundPacketStream packet(buffer, sizeof(buffer));
+    packet << osc::BeginMessage(relay::server_data)
+           << relay_id_ << relay_key_1_ << relay_key_2_ << id
+           << osc::Blob(data, size) << osc::EndMessage;
+    send_message_udp(packet.Data(), (int32_t)packet.Size(), relay_server_);
+    return size;
+}
+
+int64_t aoo::net::client::unwrap_relay(char *data, int32_t& size, void *addr){
+    constexpr char prefix[] = "/aoo/client/relay/";
+    if (size < sizeof(prefix) || memcmp(data, prefix, sizeof(prefix) - 1)){
+        return 0;
+    }
+    const auto received = size;
+    size = 0;
+    try {
+        osc::ReceivedMessage msg(osc::ReceivedPacket(data, received));
+        auto it = msg.ArgumentsBegin();
+        const auto tag = msg.AddressPattern();
+        int64_t id;
+        const void *payload;
+        osc::osc_bundle_element_size_t payload_size;
+        {
+            std::lock_guard<std::mutex> lock(relay_mutex_);
+            ip_address address((struct sockaddr *)addr, sizeof(sockaddr_in));
+            if (!relay_id_ || !(address == relay_server_) || msg.ArgumentCount() < 3
+                || (it++)->AsInt64() != relay_key_1_ || (it++)->AsInt64() != relay_key_2_){
+                return 0;
+            }
+            if (!strcmp(tag, relay::client_challenge) && msg.ArgumentCount() == 3){
+                const auto challenge = (it++)->AsInt64();
+                if (challenge){
+                    send_relay_control(relay::server_confirm, challenge);
+                }
+                return 0;
+            }
+            if (!strcmp(tag, relay::client_ready) && msg.ArgumentCount() == 3){
+                relay_ready_ = true;
+                return 0;
+            }
+            if (strcmp(tag, relay::client_data) || msg.ArgumentCount() != 4
+                || !relay_ready_){
+                return 0;
+            }
+            id = (it++)->AsInt64();
+            (it++)->AsBlob(payload, payload_size);
+        }
+        if (id <= 0 || payload_size <= 0 || payload_size > relay::max_payload){
+            return 0;
+        }
+        unique_lock lock(peerlock_);
+        for (auto& peer : peers_){
+            if (peer->relay_id() == id){
+                if (payload_size == 1){
+                    peer->handle_relay_ping(*static_cast<const char *>(payload));
+                } else if (peer->is_relayed()){
+                    memmove(data, payload, payload_size);
+                    size = payload_size;
+                    return id;
+                }
+            }
+        }
+    } catch (const osc::Exception&){
+    }
+    return 0;
+}
+
 int32_t aoonet_client_send(aoonet_client *client){
     return client->send();
 }
@@ -470,6 +558,13 @@ int32_t aoo::net::client::send(){
                 last_udp_ping_time_ = elapsed_time;
             }
         } else if (state == client_state::connected){
+            {
+                std::lock_guard<std::mutex> lock(relay_mutex_);
+                if (relay_id_ && elapsed_time - last_relay_hello_ >= (relay_ready_ ? 5.0 : 0.5)){
+                    send_relay_control(relay::server_hello);
+                    last_relay_hello_ = elapsed_time;
+                }
+            }
             // send regular pings
             if (delta >= ping_interval()){
                 char buf[64];
@@ -572,6 +667,12 @@ void client::do_disconnect(command_reason reason, int error){
     {
         unique_lock lock(peerlock_);
         peers_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(relay_mutex_);
+        relay_id_ = 0;
+        relay_ready_ = false;
+        last_relay_hello_ = 0;
     }
 
     // event
@@ -677,6 +778,7 @@ void client::do_login(){
         << public_addr_.name().c_str() << public_addr_.port()
         << local_addr_.name().c_str() << local_addr_.port()
         << token_
+        << relay::version
         << osc::EndMessage;
 
     send_server_message_tcp(msg.Data(), (int32_t) msg.Size());
@@ -1020,6 +1122,16 @@ void client::handle_login(const osc::ReceivedMessage& msg){
         auto it = msg.ArgumentsBegin();
         int32_t status = (it++)->AsInt32();
         if (status > 0){
+            if (msg.ArgumentCount() == 6){
+                ++it;
+                if ((it++)->AsInt32() == relay::version){
+                    std::lock_guard<std::mutex> lock(relay_mutex_);
+                    relay_server_ = remote_addr_;
+                    relay_id_ = (it++)->AsInt64();
+                    relay_key_1_ = (it++)->AsInt64();
+                    relay_key_2_ = (it++)->AsInt64();
+                }
+            }
             // connected!
             state_ = client_state::connected;
             LOG_VERBOSE("aoo_client: successfully logged in");
@@ -1134,6 +1246,7 @@ void client::handle_peer_add(const osc::ReceivedMessage& msg){
     std::string local_ip = (it++)->AsString();
     int32_t local_port = (it++)->AsInt32();
     int64_t token = msg.ArgumentCount() > 6 ? (it++)->AsInt64() : 0;
+    int64_t relay_id = msg.ArgumentCount() > 7 ? (it++)->AsInt64() : 0;
     
     ip_address public_addr(public_ip, public_port);
     ip_address local_addr(local_ip, local_port);
@@ -1148,7 +1261,7 @@ void client::handle_peer_add(const osc::ReceivedMessage& msg){
         }
     }
     peers_.push_back(std::make_unique<peer>(*this, group, user,
-                                            public_addr, local_addr, token));
+                                            public_addr, local_addr, token, relay_id));
 
     // push prejoin event, real join event will be sent after handshake and real address is discovered
     
@@ -1260,7 +1373,7 @@ client::group_event::~group_event()
 
 client::peer_event::peer_event(int32_t type,
                                const char *group, const char *user,
-                               const void *address, int32_t length)
+                               const void *address, int32_t length, int64_t relay_id)
 {
     peer_event_.type = type;
     peer_event_.result = 1;
@@ -1269,6 +1382,7 @@ client::peer_event::peer_event(int32_t type,
     peer_event_.user = copy_string(user);
     peer_event_.address = copy_sockaddr(address);
     peer_event_.length = length;
+    peer_event_.relay_id = relay_id;
 }
 
 client::peer_event::~peer_event()
@@ -1284,9 +1398,9 @@ client::peer_event::~peer_event()
 
 peer::peer(client& client,
            const std::string& group, const std::string& user,
-           const ip_address& public_addr, const ip_address& local_addr, int64_t token)
+           const ip_address& public_addr, const ip_address& local_addr, int64_t token, int64_t relay_id)
     : client_(&client), group_(group), user_(user),
-      public_address_(public_addr), local_address_(local_addr), token_(token)
+      public_address_(public_addr), local_address_(local_addr), token_(token), relay_id_(relay_id)
 {
     start_time_ = time_tag::now();
 
@@ -1332,6 +1446,9 @@ void peer::send(time_tag now){
     auto elapsed_time = time_tag::duration(start_time_, now);
     auto delta = elapsed_time - last_pingtime_;
 
+    if (relayed_){
+        return;
+    }
     auto real_addr = address_.load();
     if (real_addr){
         // send regular ping if it is time, or if we have never sent one (handles race condition on initial peer join)
@@ -1347,6 +1464,15 @@ void peer::send(time_tag now){
         }
     } else if (!timeout_) {
         // try to establish UDP connection with peer
+        if (relay_id_ && elapsed_time > client_->request_timeout()
+            && elapsed_time < client_->request_timeout() + 8.0){
+            if (delta >= client_->request_interval()){
+                constexpr char hello = 1;
+                client_->send_relay(relay_id_, &hello, 1);
+                last_pingtime_ = elapsed_time;
+            }
+            return;
+        }
         if (elapsed_time > client_->request_timeout()){
             // couldn't establish peer connection!
             LOG_ERROR("aoo_client: couldn't establish UDP connection to "
@@ -1380,14 +1506,43 @@ void peer::send(time_tag now){
     }
 }
 
+void peer::handle_relay_ping(char value){
+    if ((value != 1 && value != 2) || address_.load() || timeout_
+        || time_tag::duration(start_time_, time_tag::now()) <= client_->request_timeout()){
+        return;
+    }
+    if (value == 1){
+        constexpr char confirmation = 2;
+        client_->send_relay(relay_id_, &confirmation, 1);
+    }
+    if (!relayed_){
+        relayed_ = true;
+        client_->push_event(std::make_unique<client::peer_event>(
+            AOONET_CLIENT_PEER_JOIN_EVENT, group().c_str(), user().c_str(),
+            &public_address_.address, public_address_.length, relay_id_));
+    }
+}
+
 void peer::handle_message(const osc::ReceivedMessage &msg, int onset,
                           const ip_address& addr)
 {
+    if (relayed_){
+        return;
+    }
     auto pattern = msg.AddressPattern() + onset;
     try {
         if (!strcmp(pattern, AOONET_MSG_PING)){
+            if (relay_id_ && msg.ArgumentCount() > 0){
+                if (msg.ArgumentsBegin()->AsInt64() == token_){
+                    char buf[64];
+                    osc::OutboundPacketStream reply(buf, sizeof(buf));
+                    reply << osc::BeginMessage(AOONET_MSG_PEER_PING) << osc::EndMessage;
+                    client_->send_message_udp(reply.Data(), (int32_t)reply.Size(), addr);
+                }
+                return;
+            }
             if (!address_.load()){
-                // this is the first ping!
+                // For relay-capable peers, only an empty ping confirms the peer heard us.
                 if (addr == public_address_){
                     address_.store(&public_address_);
                 } else if (addr == local_address_){
