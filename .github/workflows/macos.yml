@@ -65,6 +65,8 @@ jobs:
           path: dist
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
+          body: Download SonoRoom for macOS from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases).
+          append_body: true
           files: |
             dist/SonoRoom-mac.zip
             dist/SonoRoom-mac.dmg
