@@ -21,6 +21,7 @@
 #include "LatencyMatchView.h"
 #include "SuggestNewGroupView.h"
 #include "SonoCallOutBox.h"
+#include "SharedReverbView.h"
 #include <sstream>
 
 #if JUCE_ANDROID

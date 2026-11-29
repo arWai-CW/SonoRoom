@@ -22,7 +22,6 @@
 #include "ChannelGroupsView.h"
 #include "PeersContainerView.h"
 #include "OptionsView.h"
-#include "SharedReverbView.h"
 #include "ReverbView.h"
 #include "VDONinjaView.h"
 
@@ -36,6 +35,7 @@ class ChatView;
 class SoundboardView;
 class LatencyMatchView;
 class SuggestNewGroupView;
+class SharedReverbWindow;
 
 //==============================================================================
 /**
