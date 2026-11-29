@@ -285,6 +285,7 @@ struct SonobusAudioProcessor::RemotePeer {
     aoo::isink::pointer echosink;
     aoo::isource::pointer echosource;
     aoo::isink::pointer sharedWetSink;
+    int sharedWetSinkBlockSize = 0;
     Atomic<bool> supportsSharedReverb { false };
     bool activeLatencyTest = false;
     std::unique_ptr<MTDM> latencyProcessor;
@@ -6383,7 +6384,8 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         retpeer->blockedUs = false;
         
         retpeer->oursink->setup(getSampleRate(), currSamplesPerBlock, getMainBusNumOutputChannels());
-        retpeer->sharedWetSink->setup(getSampleRate(), currSamplesPerBlock, 2);
+        retpeer->sharedWetSinkBlockSize = currSamplesPerBlock;
+        retpeer->sharedWetSink->setup(getSampleRate(), retpeer->sharedWetSinkBlockSize, 2);
         retpeer->sharedWetSink->set_buffersize(jmax(20, (int)retpeer->buffertimeMs));
         retpeer->oursink->set_buffersize(retpeer->buffertimeMs);
 
@@ -7431,7 +7433,8 @@ void SonobusAudioProcessor::setupSourceFormatsForAll()
             const ScopedWriteLock sl (s->sinkLock);
             int sinkchan = jmax(outchannels, s->recvChannels);
             s->oursink->setup(sampleRate, currSamplesPerBlock, sinkchan);
-            s->sharedWetSink->setup(sampleRate, currSamplesPerBlock, 2);
+            s->sharedWetSinkBlockSize = currSamplesPerBlock;
+            s->sharedWetSink->setup(sampleRate, s->sharedWetSinkBlockSize, 2);
         }
 
         if (s->latencysource) {
@@ -8415,8 +8418,11 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 for (auto* peer : mRemotePeers) {
                     if (peer->groupName == sharedReverbRoom && peer->userName == sharedReverbHost
                         && peer->recvAllow && !mMainRecvMute.get()) {
-                        float* channels[] { sharedReverbBuffer.getWritePointer(0), sharedReverbBuffer.getWritePointer(1) };
-                        peer->sharedWetSink->process(channels, numSamples, t);
+                        const ScopedTryReadLock sinkLock(peer->sinkLock);
+                        if (sinkLock.isLocked() && numSamples <= peer->sharedWetSinkBlockSize) {
+                            float* channels[] { sharedReverbBuffer.getWritePointer(0), sharedReverbBuffer.getWritePointer(1) };
+                            peer->sharedWetSink->process(channels, numSamples, t);
+                        }
                         break;
                     }
                 }
