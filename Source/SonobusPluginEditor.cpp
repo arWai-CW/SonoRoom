@@ -22,6 +22,7 @@
 #include "SuggestNewGroupView.h"
 #include "SonoCallOutBox.h"
 #include "SharedReverbView.h"
+#include "RoomInvite.h"
 #include <sstream>
 
 #if JUCE_ANDROID
@@ -29,7 +30,6 @@
 #include "juce_core/juce_core.h"
 #include "juce_core/native/juce_JNIHelpers_android.h"
 #endif
-
 
 enum {
     PeriodicUpdateTimerId = 0,
@@ -338,7 +338,11 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
         
         currConnectionInfo.userName = username.trim();
 
+#if JUCE_MAC || JUCE_WINDOWS || JUCE_LINUX
+        currConnectionInfo.serverHost = JUCEApplicationBase::isStandaloneApp() ? RoomInvite::server : DEFAULT_SERVER_HOST;
+#else
         currConnectionInfo.serverHost = DEFAULT_SERVER_HOST;
+#endif
         currConnectionInfo.serverPort = DEFAULT_SERVER_PORT;
     }
 
@@ -1347,7 +1351,10 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
         addAndMakeVisible(mMenuBar.get());
 #endif
 
-        // look for link in clipboard        
+#if JUCE_MAC || JUCE_WINDOWS || JUCE_LINUX
+        setupSimpleRoom();
+#else
+        // look for link in clipboard
         auto invite = currConnectionInfo;
         if (mConnectView->attemptToPasteConnectionFromClipboard(invite)) {
             // show connect immediately
@@ -1357,6 +1364,7 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
 
             mConnectView->showPastedConnection(invite);
         }
+#endif
         
         
         // check for update!
@@ -1896,6 +1904,7 @@ void SonobusAudioProcessorEditor::timerCallback(int timerid)
         bool stateUpdated = updatePeerState();
         
         updateChannelState();
+        refreshSimpleRoomParticipants();
         
         if (!stateUpdated && (currGroup != processor.getCurrentJoinedGroup()
                               || currConnected != processor.isConnectedToServer()
@@ -2091,10 +2100,12 @@ void SonobusAudioProcessorEditor::buttonClicked (Button* buttonThatWasClicked)
     else if (buttonThatWasClicked == mMainMuteButton.get()) {
         // allow or disallow sending to all peers, handled by button attachment
 
-        if (mMainMuteButton->getToggleState()) {
-            showPopTip(TRANS("Not sending your audio anywhere"), 3000, mMainMuteButton.get());
-        } else {
-            showPopTip(TRANS("Sending your audio to others"), 3000, mMainMuteButton.get());
+        if (mMainMuteButton->isShowing()) {
+            if (mMainMuteButton->getToggleState()) {
+                showPopTip(TRANS("Not sending your audio anywhere"), 3000, mMainMuteButton.get());
+            } else {
+                showPopTip(TRANS("Sending your audio to others"), 3000, mMainMuteButton.get());
+            }
         }
     }
     else if (buttonThatWasClicked == mMonDelayButton.get()) {
@@ -2841,25 +2852,6 @@ void SonobusAudioProcessorEditor::updateSliderSnap()
 }
 
 
-void SonobusAudioProcessorEditor::handleURL(const String & urlstr)
-{
-    URL url(urlstr);
-    if (url.isWellFormed()) {
-        if (!currConnected || currGroup.isEmpty()) {
-            if (mConnectView->handleSonobusURL(url, currConnectionInfo)) {
-
-                // connect immediately
-                connectWithInfo(currConnectionInfo);
-
-                //showConnectPopup(true);
-                // switch to group page
-                //mConnectTab->setCurrentTabIndex(mConnectTab->getNumTabs() > 2 ? 1 : 0);
-                //updateServerStatusLabel(TRANS("Filled in Group from link! Press 'Connect to Group' to join..."), false);
-            }
-        }
-    }
-}
-
 bool SonobusAudioProcessorEditor::loadAudioFromURL(const URL & fileurl)
 {
     bool ret = false;
@@ -3216,6 +3208,8 @@ void SonobusAudioProcessorEditor::showSuggestGroupView(bool show)
 void SonobusAudioProcessorEditor::showConnectPopup(bool flag)
 {
     if (flag) {
+        if (isSimpleRoomVisible())
+            showSimpleRoom(false);
         mConnectView->toFront(true);
 
         mConnectView->updateState();
@@ -3602,6 +3596,7 @@ void SonobusAudioProcessorEditor::updateState(bool rebuildInputChannels)
 
     currConnected = processor.isConnectedToServer();
     currGroup = processor.getCurrentJoinedGroup();
+    updateSimpleRoom();
 
     if (currConnected && currGroup.isNotEmpty()) {
         mConnectButton->setButtonText(TRANS("Leave Room"));
@@ -3929,7 +3924,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             if (!ev.success) {
                 retryingNickname = false;
                 mConnectView->lobbyDisconnected();
-                if (ev.reconnecting)
+                finishInviteJoin(statstr);
+                if (ev.reconnecting && !isSimpleRoomVisible())
                     showConnectPopup(true);
             }
             
@@ -3989,6 +3985,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
 
             mPeerContainer->resetPendingUsers();
             mConnectView->lobbyDisconnected();
+            if (!roomJoinPending && !ev.success)
+                setSimpleRoomStatus(statstr);
             updateServerStatusLabel(statstr);
             updatePeerState(true);
             updateState();
@@ -3997,14 +3995,20 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             String statstr;
             if (ev.success) {
                 statstr = TRANS("Joined Room: ") + ev.group;
+                finishInviteJoin({});
+                setSimpleRoomStatus({});
                 if (currConnectionInfo.groupName == ev.group) {
                     currConnectionInfo.timestamp = Time::getCurrentTime().toMilliseconds();
                     processor.addRecentServerConnectionInfo(currConnectionInfo);
                 }
                 mConnectView->lobbyRoomJoined();
-                if (retryingNickname)
-                    showPopTip(TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername(),
-                               6000, mConnectButton.get(), 280);
+                if (retryingNickname) {
+                    auto message = TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername();
+                    if (isSimpleRoomVisible())
+                        setSimpleRoomStatus(message);
+                    else
+                        showPopTip(message, 6000, mConnectButton.get(), 280);
+                }
                 retryingNickname = false;
 
                 //AccessibilityHandler::postAnnouncement(statstr, AccessibilityHandler::AnnouncementPriority::high);
@@ -4037,7 +4041,9 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     else
                         statstr = TRANS("Failed to join group: ") + ev.message;
 
-                    showConnectPopup(true);
+                    if (!roomJoinPending || !isSimpleRoomVisible())
+                        showConnectPopup(true);
+                    finishInviteJoin(statstr);
                     if (ev.message == "wrong password")
                         mConnectView->groupJoinFailed();
                     
@@ -4056,8 +4062,10 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             String statstr;
             if (ev.success) {
                 statstr = TRANS("Left Group: ") + ev.group;
+                setSimpleRoomStatus({});
             } else {
                 statstr = TRANS("Failed to leave group: ") + ev.message;
+                setSimpleRoomStatus(statstr);
             }
 
             //AccessibilityHandler::postAnnouncement(statstr, AccessibilityHandler::AnnouncementPriority::high);
@@ -4535,6 +4543,9 @@ void SonobusAudioProcessorEditor::resized()
         mMenuBar->setBounds(menuBounds);
     }
 
+    if (layoutSimpleRoom(mainBounds))
+        return;
+
     int chatwidth = processor.getLastChatWidth();
 
     mChatOverlay = mainBounds.getWidth() - chatwidth < 340;
@@ -4864,7 +4875,12 @@ void SonobusAudioProcessorEditor::updateLayout()
     titleBox.flexDirection = FlexBox::Direction::row;
     titleBox.items.add(FlexItem(2, 20).withMargin(1).withFlex(0));
     titleBox.items.add(FlexItem(minitemheight - 8, minitemheight - 12, *mSettingsButton).withMargin(1).withMaxWidth(44).withFlex(0));
-    titleBox.items.add(FlexItem(86, 20, *mTitleLabel).withMargin(1).withFlex(0));
+    if (roomHome) {
+        mTitleLabel->setVisible(false);
+        titleBox.items.add(FlexItem(86, minitemheight - 10, simpleViewButton).withMargin(2));
+    } else {
+        titleBox.items.add(FlexItem(86, 20, *mTitleLabel).withMargin(1).withFlex(0));
+    }
     if (iaaConnected) {
         titleBox.items.add(FlexItem(4, 4).withMargin(1).withFlex(0.0));
         titleBox.items.add(FlexItem(minitemheight, minitemheight, *mIAAHostButton).withMargin(0).withFlex(0));
@@ -5903,13 +5919,21 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
 
             break;
         case SonobusCommands::ChatToggle:
-            showChatPanel(!mChatView->isVisible());
+        case SonobusCommands::SoundboardToggle: {
+            const bool chat = info.commandID == SonobusCommands::ChatToggle;
+            const bool panelOpen = chat ? mChatView->isVisible() : mSoundboardView->isVisible();
+            if (isSimpleRoomVisible()) {
+                showSimpleRoom(false);
+                if (panelOpen)
+                    break;
+            }
+            if (chat)
+                showChatPanel(!panelOpen);
+            else
+                showSoundboardPanel(!panelOpen);
             resized();
             break;
-        case SonobusCommands::SoundboardToggle:
-            showSoundboardPanel(!mSoundboardView->isVisible());
-            resized();
-            break;
+        }
         case SonobusCommands::SaveSetupFile:
             DBG("got save setup file!");
             showSaveSettingsPreset();

@@ -3,6 +3,8 @@
 
 SonoRoom is a GPLv3 fork of [SonoBus](https://github.com/sonosaurus/sonobus) by Jesse Chappell and contributors.
 
+In the desktop app, enter your name and choose **Create room**, then use **Copy link** to invite someone. They can paste the link (`sonoroom://join/CODE`) or just the code into SonoRoom. The simple room flow uses the Tokyo server; **Advanced** opens the full SonoBus mixer and connection settings. macOS and the Linux desktop launcher register the link scheme. On Windows, paste the invitation into SonoRoom; click-to-open requires the installer to register the scheme.
+
 SonoBus is an easy to use application for streaming high-quality, low-latency peer-to-peer audio between devices over the internet or a local network.
 
 Simply choose a unique group name (with optional password), and instantly connect multiple people together to make music, remote sessions, podcasts, etc. Easily record the audio from everyone, as well as playback any audio content to the whole group.

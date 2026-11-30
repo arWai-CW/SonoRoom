@@ -772,6 +772,18 @@ void PeersContainerView::resetPendingUsers()
     mPendingUsers.clear();
 }
 
+Array<PeersContainerView::PendingPeerStatus> PeersContainerView::getPendingPeers(const String& group) const
+{
+    Array<PendingPeerStatus> result;
+    for (const auto& entry : mPendingUsers) {
+        const auto& peer = entry.second;
+        if (peer.group == group)
+            result.add(PendingPeerStatus { peer.user, peer.blocked ? PendingPeerStatus::blocked
+                : peer.failed ? PendingPeerStatus::failed : PendingPeerStatus::connecting });
+    }
+    return result;
+}
+
 void PeersContainerView::peerPendingJoin(String & group, String & user)
 {
     mPendingUsers[user] = PendingUserInfo(group, user);

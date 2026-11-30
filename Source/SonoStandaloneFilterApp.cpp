@@ -153,6 +153,7 @@ public:
     bool doHeadless = false;
     String loadSetupFilename;
     String cmdlineArgUrl;
+    String pendingOpenUrl;
 
     static File getCrashBackupFile(const File& settingsFile)
     {
@@ -546,6 +547,11 @@ public:
                                 std::cerr << "Settings file does not exist: " << loadSetupFilename << std::endl;
                             }
                         }
+
+                        if (pendingOpenUrl.isNotEmpty()) {
+                            sonoeditor->handleURL(pendingOpenUrl);
+                            pendingOpenUrl.clear();
+                        }
                     }
                 }
             }
@@ -743,19 +749,7 @@ public:
     }
     
     void urlOpened(const URL & url) override {
-        DBG("Url opened: " << url.toString(true));
-        
-        if (mainWindow.get() != nullptr) {
-            
-            if (auto * sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
-                if (sonoproc->hasEditor()) {
-                    if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->createEditorIfNeeded())) {
-                        sonoeditor->handleURL(url.toString(true));
-                        mainWindow->toFront(true);
-                    }
-                }
-            }
-        }        
+        anotherInstanceStarted(url.toString(true));
     }
     
     void anotherInstanceStarted (const String& url) override    {
@@ -784,6 +778,8 @@ public:
                     }
                 }
             }
+        } else if (url.contains("://")) {
+            pendingOpenUrl = url;
         }
     }
         
