@@ -21,6 +21,11 @@ and releases it when they stop hosting or leave. The return travels on a
 separate stereo Opus stream via each peer's existing direct or relayed
 connection. It is mixed into local playback, never back into the send bus.
 
+The host sends the same wet mix to every listener. If you stop sending to
+one player but keep sending to the host, that player can still hear your
+reverb through the host's return. To keep your audio out of the shared wet
+mix, stop sending to the host too.
+
 Build the headless signaling server from the shared-reverb revision using
 [the aooserver build and smoke-test instructions](tokyo-relay.md#building-the-headless-server).
 Run the relay and room-ownership tests against the new binary before deploying it.
