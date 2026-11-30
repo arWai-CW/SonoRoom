@@ -142,7 +142,7 @@ private:
     {
         if (!isShowing())
             return;
-        const auto peak = processor.getRemotePeerRecvPeak(index);
+        const auto peak = processor.consumeRemotePeerRecvPeak(index);
         const auto nextLevel = jlimit(0.0f, 1.0f, (Decibels::gainToDecibels(peak, -60.0f) + 60.0f) / 60.0f);
         if (level != nextLevel) {
             level = nextLevel;
