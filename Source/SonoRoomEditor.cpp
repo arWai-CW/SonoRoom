@@ -115,19 +115,57 @@ class SimplePeerMuteButton : public TextButton
     }
 };
 
+class SimplePeerMeter : public Component, private Timer
+{
+public:
+    SimplePeerMeter(SonobusAudioProcessor& owner, int peerIndex)
+        : processor(owner), index(peerIndex)
+    {
+        setAccessible(false);
+        startTimerHz(30);
+    }
+
+    ~SimplePeerMeter() override { stopTimer(); }
+
+    void paint(Graphics& g) override
+    {
+        auto bounds = getLocalBounds().toFloat().withSizeKeepingCentre((float)getWidth(), 6.0f);
+        g.setColour(simpleLavender);
+        g.fillRoundedRectangle(bounds, 3.0f);
+        g.setColour(simpleViolet);
+        g.fillRoundedRectangle(bounds.withWidth(bounds.getWidth() * level), 3.0f);
+    }
+
+private:
+    void timerCallback() override
+    {
+        if (!isShowing())
+            return;
+        const auto peak = processor.getRemotePeerRecvPeak(index);
+        const auto nextLevel = jlimit(0.0f, 1.0f, (Decibels::gainToDecibels(peak, -60.0f) + 60.0f) / 60.0f);
+        if (level != nextLevel) {
+            level = nextLevel;
+            repaint();
+        }
+    }
+
+    SonobusAudioProcessor& processor;
+    const int index;
+    float level = 0.0f;
+};
+
 class SimpleParticipantRow : public Component
 {
 public:
     static constexpr int height = 52;
 
     SimpleParticipantRow(SonobusAudioProcessor& processor, int index)
-        : meter(foleys::LevelMeter::Horizontal | foleys::LevelMeter::Minimal),
+        : meter(processor, index),
           volume(Slider::LinearHorizontal, Slider::NoTextBox)
     {
         name.setFont(Font(15.0f, Font::bold));
         name.setColour(Label::textColourId, simpleInk);
         name.setMinimumHorizontalScale(1.0f);
-        meter.setAccessible(false);
         volume.setTitle(TRANS("Participant volume"));
         volume.setRange(0.0, 2.0);
         volume.setSkewFactor(0.5);
@@ -160,11 +198,6 @@ public:
     {
         userName = processor.getRemotePeerUserName(index);
         name.setText(processor.getRemotePeerDisplayName(index), dontSendNotification);
-        const auto source = processor.getRemotePeerRecvMeterSource(index);
-        if (meterSource.get() != source) {
-            meterSource = source;
-            meter.setMeterSource(source);
-        }
         const bool muted = !processor.getRemotePeerRecvAllow(index);
         mute.setToggleState(muted, dontSendNotification);
         const auto action = muted ? TRANS("Unmute participant") : TRANS("Mute participant");
@@ -199,8 +232,7 @@ private:
 
     String userName;
     Label name;
-    foleys::LevelMeter meter;
-    WeakReference<foleys::LevelMeterSource> meterSource;
+    SimplePeerMeter meter;
     Slider volume;
     SimplePeerMuteButton mute;
 };
