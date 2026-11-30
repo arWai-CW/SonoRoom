@@ -1507,7 +1507,11 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
                 return;
             roomHome->status.setText(TRANS("Link copied."), dontSendNotification);
         };
-        roomHome->leave.onClick = [this] { buttonClicked(mConnectButton.get()); };
+        roomHome->leave.onClick = [this] {
+            processor.disconnectFromServer();
+            roomHome->status.setText({}, dontSendNotification);
+            updatePeerState(true);
+        };
         roomHome->reverb.onClick = mSharedReverbButton.onClick;
         roomHome->advanced.onClick = [this] { showSimpleRoom(false); };
         simpleViewButton.setButtonText(TRANS("Simple view"));
