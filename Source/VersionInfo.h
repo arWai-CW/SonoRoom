@@ -5,6 +5,7 @@
 
 #pragma once
 
+namespace ReleaseUpdate { enum class Failure; }
 
 //==============================================================================
 class VersionInfo
@@ -18,7 +19,7 @@ public:
     };
 
     static std::unique_ptr<VersionInfo> fetchFromUpdateServer (const String& versionString);
-    static std::unique_ptr<VersionInfo> fetchLatestFromUpdateServer();
+    static std::unique_ptr<VersionInfo> fetchLatestFromUpdateServer (ReleaseUpdate::Failure&);
     static std::unique_ptr<InputStream> createInputStreamForAsset (const Asset& asset, int& statusCode);
     static URL getReleasePage (const String& version = {});
 
@@ -31,5 +32,5 @@ public:
 private:
     VersionInfo() = default;
 
-    static std::unique_ptr<VersionInfo> fetch (const String&);
+    static std::unique_ptr<VersionInfo> fromRelease (const String& version, const String& notes, const String& digest);
 };
