@@ -74,17 +74,20 @@ namespace RoomInvite
                 for (int pos = token.indexOfIgnoreCase(prefix); pos >= 0 && pos < first;
                      pos = token.indexOfIgnoreCase(pos + 1, prefix)) {
                     int end = length;
-                    for (int opener = pos - 1; opener >= 0 && end > pos; --opener) {
-                        bool matched = false;
+                    juce::String expectedSuffix;
+                    for (int opener = pos - 1; opener >= 0; --opener) {
+                        bool found = false;
                         for (const auto& wrapper : wrappers) {
-                            if (token[opener] == wrapper[0] && token[end - 1] == wrapper[1]) {
-                                matched = true;
-                                --end;
+                            if (token[opener] == wrapper[0]) {
+                                expectedSuffix += wrapper[1];
+                                found = true;
                                 break;
                             }
                         }
-                        if (!matched)
+                        if (!found)
                             break;
+                        if (token.endsWith(expectedSuffix))
+                            end = length - expectedSuffix.length();
                     }
                     const auto candidate = token.substring(pos, end);
                     if ((candidate.startsWithIgnoreCase(scheme) && parseCode(candidate).isNotEmpty())
