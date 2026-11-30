@@ -269,6 +269,7 @@ add_library( ${BINARY_NAME}
     "../../../../Source/RunningCumulant.h"
     "../../../../Source/SampleEditView.cpp"
     "../../../../Source/SampleEditView.h"
+    "../../../../Source/SonoRoomEditor.cpp"
     "../../../../Source/SonobusPluginEditor.cpp"
     "../../../../Source/SonobusPluginEditor.h"
     "../../../../Source/SonobusPluginProcessor.cpp"

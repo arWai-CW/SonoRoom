@@ -327,6 +327,8 @@
             file="../Source/SampleEditView.cpp"/>
       <FILE id="tTFnQF" name="SampleEditView.h" compile="0" resource="0"
             file="../Source/SampleEditView.h"/>
+      <FILE id="SoRmEd" name="SonoRoomEditor.cpp" compile="1" resource="0"
+            file="../Source/SonoRoomEditor.cpp"/>
       <FILE id="Q95ttR" name="SonobusPluginEditor.cpp" compile="1" resource="0"
             file="../Source/SonobusPluginEditor.cpp"/>
       <FILE id="AILfu9" name="SonobusPluginEditor.h" compile="0" resource="0"
