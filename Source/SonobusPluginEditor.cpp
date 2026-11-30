@@ -2698,11 +2698,13 @@ bool SonobusAudioProcessorEditor::loadSettingsFromFile(const File & file)
     else {
         if (data.fromBase64Encoding (propfile.getValue ("filterState")) && data.getSize() > 0) {
             processor.setStateInformationWithOptions (data.getData(), (int) data.getSize(), false, true);
-            updateSimpleRoomServerField();
         } else {
             retval = false;
         }
     }
+
+    if (retval)
+        updateSimpleRoomServerField();
 
     auto deviceManager = getAudioDeviceManager();
 
