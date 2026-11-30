@@ -153,6 +153,7 @@ public:
     bool doHeadless = false;
     String loadSetupFilename;
     String cmdlineArgUrl;
+    String cmdlineUsername;
     String pendingOpenUrl;
 
     static File getCrashBackupFile(const File& settingsFile)
@@ -286,8 +287,6 @@ public:
 
         cmdlineConnInfo.userName = username.trim();
 
-        cmdlineConnInfo.serverHost = DEFAULT_SERVER_HOST;
-        cmdlineConnInfo.serverPort = DEFAULT_SERVER_PORT;
     }
 
     static void printCommandDescription (const ArgumentList& args, const ConsoleApplication::Command& command,
@@ -420,6 +419,7 @@ public:
     void parseConnectionArguments(ArgumentList& arglist)
     {
         cmdlineConnInfo = {};
+        cmdlineUsername.clear();
         copyInfo = false;
         doInitialConnect = false;
         setupDefaultConnInfo();
@@ -438,14 +438,14 @@ public:
 
         auto connserv = takeValue(serverSpec);
         if (connserv.isNotEmpty()) {
-            cmdlineConnInfo.serverHost =  connserv.upToFirstOccurrenceOf(":", false, true);
-            String portpart = connserv.fromFirstOccurrenceOf(":", false, false);
-            int port = portpart.getIntValue();
-            if (port > 0) {
-                cmdlineConnInfo.serverPort = port;
-            } else {
-                cmdlineConnInfo.serverPort = DEFAULT_SERVER_PORT;
+            const auto address = RoomServerAddress::parse(connserv);
+            if (!address) {
+                std::cerr << "Enter a valid server address with --connectionserver <host[:port]>." << std::endl;
+                doImmediateQuit = true;
+                return;
             }
+            cmdlineConnInfo.serverHost = address.host;
+            cmdlineConnInfo.serverPort = address.port;
             copyInfo = true;
         }
 
@@ -462,9 +462,9 @@ public:
             copyInfo = true;
         }
 
-        auto username = takeValue(userNameSpec);
-        if (username.isNotEmpty()) {
-            cmdlineConnInfo.userName = username.trim();
+        cmdlineUsername = takeValue(userNameSpec).trim();
+        if (cmdlineUsername.isNotEmpty()) {
+            cmdlineConnInfo.userName = cmdlineUsername;
             copyInfo = true;
         }
 
@@ -533,20 +533,18 @@ public:
                             appProperties.saveIfNeeded();
                         };
 
-                        if (doInitialConnect || copyInfo) {
-                            applyDesktopConnectionOptions(*sonoeditor);
-                        }
-                        else if (cmdlineArgUrl.isNotEmpty()) {
-#if JUCE_LINUX || JUCE_WINDOWS || JUCE_MAC
-                            sonoeditor->handleURL(cmdlineArgUrl);
-#endif
-                        }
-
                         if (loadSetupFilename.isNotEmpty()) {
                             if (!loadDesktopSetup(*sonoeditor)) {
                                 std::cerr << "Settings file does not exist: " << loadSetupFilename << std::endl;
                             }
                         }
+
+                        if (doInitialConnect || copyInfo)
+                            applyDesktopConnectionOptions(*sonoeditor);
+#if JUCE_LINUX || JUCE_WINDOWS || JUCE_MAC
+                        if (!doInitialConnect && cmdlineArgUrl.isNotEmpty())
+                            sonoeditor->handleURL(cmdlineArgUrl, cmdlineUsername);
+#endif
 
                         if (pendingOpenUrl.isNotEmpty()) {
                             sonoeditor->handleURL(pendingOpenUrl);
@@ -600,6 +598,18 @@ public:
 
 
                 if (doInitialConnect) {
+                    if (cmdlineConnInfo.serverHost.isEmpty()) {
+                        const auto address = RoomServerAddress::parse(sonoproc->getRoomServerAddress());
+                        if (!address) {
+                            std::cerr << "Set a server address with --connectionserver <host[:port]>." << std::endl;
+                            quit();
+                            return;
+                        }
+                        cmdlineConnInfo.serverHost = address.host;
+                        cmdlineConnInfo.serverPort = address.port;
+                    }
+                    sonoproc->setRoomServerAddress(RoomServerAddress::Address { cmdlineConnInfo.serverHost,
+                                                                               cmdlineConnInfo.serverPort }.toString());
                     DBG("CONNECTING HEADLESS INITIAL");
                     sonoproc->connectToServer(cmdlineConnInfo.serverHost, cmdlineConnInfo.serverPort, cmdlineConnInfo.userName, cmdlineConnInfo.userPassword);
 

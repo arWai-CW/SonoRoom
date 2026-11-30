@@ -859,11 +859,13 @@ void ConnectView::connectTabChanged (int newCurrentTabIndex)
 
 bool ConnectView::readLobbyConnectionInfo(AooServerConnectionInfo& info)
 {
-    const auto hostPort = mPublicServerHostEditor->getText().trim();
-    const auto host = hostPort.upToFirstOccurrenceOf(":", false, false).trim();
-    const auto port = hostPort.fromFirstOccurrenceOf(":", false, false).trim();
-    info.serverHost = hostPort.isEmpty() ? DEFAULT_SERVER_HOST : host;
-    info.serverPort = hostPort.containsChar(':') ? port.getIntValue() : DEFAULT_SERVER_PORT;
+    const auto address = RoomServerAddress::parse(mPublicServerHostEditor->getText());
+    if (!address) {
+        mPublicServerStatusInfoLabel->setText(TRANS("Enter a server address (host or host:port)."), dontSendNotification);
+        return false;
+    }
+    info.serverHost = address.host;
+    info.serverPort = address.port;
     info.userName = mPublicServerUsernameEditor->getText().trim();
     info.timestamp = 0;
 
@@ -873,11 +875,6 @@ bool ConnectView::readLobbyConnectionInfo(AooServerConnectionInfo& info)
     }
     if (info.userName.length() > AooServerConnectionInfo::maxNicknameLength && !hasLobbySession(info)) {
         mPublicServerStatusInfoLabel->setText(TRANS("Use a nickname of at most 64 characters."), dontSendNotification);
-        return false;
-    }
-    if (info.serverHost.isEmpty() || !port.containsOnly("0123456789")
-        || info.serverPort < 1 || info.serverPort > 65535) {
-        mPublicServerStatusInfoLabel->setText(TRANS("Enter a server name or host:port."), dontSendNotification);
         return false;
     }
     return true;
@@ -944,21 +941,12 @@ void ConnectView::joinLobbyRoom(AooServerConnectionInfo info)
 
 static String connectionHostText(const AooServerConnectionInfo& info)
 {
-    String host = info.serverHost;
-    if (info.serverPort != DEFAULT_SERVER_PORT)
-        host << ":" << info.serverPort;
-    return host;
+    return RoomServerAddress::Address { info.serverHost, info.serverPort }.toString();
 }
 
 bool ConnectView::copyInfoToClipboard(bool singleURL, String * retmessage)
 {
-    String message = TRANS("Share this link with others to connect with SonoBus:") + " \n";
-
     const bool joined = processor.isConnectedToServer() && processor.getCurrentJoinedGroup().isNotEmpty();
-    String hostport = joined ? connectionHostText(currConnectionInfo) : mServerHostEditor->getText();
-    if (hostport.isEmpty()) {
-        hostport = DEFAULT_SERVER_HOST;
-    }
 
     String groupName;
     String groupPassword;
@@ -970,47 +958,17 @@ bool ConnectView::copyInfoToClipboard(bool singleURL, String * retmessage)
         return false;
     }
 
-    String urlstr1;
-    urlstr1 << String("sonobus://") << hostport << String("/");
-    URL url(urlstr1);
-    URL url2("http://go.sonobus.net/sblaunch");
+    if (groupName.isEmpty())
+        return false;
 
-    if (url.isWellFormed() && groupName.isNotEmpty()) {
-
-        url2 = url2.withParameter("s", hostport);
-
-        url = url.withParameter("g", groupName);
-        url2 = url2.withParameter("g", groupName);
-
-        if (groupPassword.isNotEmpty()) {
-            url = url.withParameter("p", groupPassword);
-            url2 = url2.withParameter("p", groupPassword);
-        }
-
-        if (joined ? currConnectionInfo.groupIsPublic : privateFormUsesPublicInvite) {
-            url = url.withParameter("public", "1");
-            url2 = url2.withParameter("public", "1");
-        }
-
-        //message += url.toString(true);
-        //message += "\n\n";
-
-        //message += TRANS("Or share this link:") + "\n";
-        message += url2.toString(true);
-        message += "\n";
-
-        if (singleURL) {
-            message = url2.toString(true);
-        }
-        SystemClipboard::copyTextToClipboard(message);
-
-        if (retmessage) {
-            *retmessage = message;
-        }
-
-        return true;
-    }
-    return false;
+    const bool isPublic = joined ? currConnectionInfo.groupIsPublic : privateFormUsesPublicInvite;
+    const auto invite = !isPublic && groupPassword.isEmpty() && RoomInvite::parseCode(groupName) == groupName
+        ? RoomInvite::link(groupName) : RoomInvite::parameterLink(groupName, groupPassword, isPublic);
+    const auto message = singleURL ? invite : TRANS("Share this link with others to connect with SonoRoom:") + " \n" + invite + "\n";
+    SystemClipboard::copyTextToClipboard(message);
+    if (retmessage)
+        *retmessage = message;
+    return true;
 }
 
 
@@ -1059,8 +1017,15 @@ void ConnectView::textEditorTextChanged (TextEditor& ed)
     if (&ed == mPublicRoomSearchEditor.get())
         updatePublicGroups();
 
-    if (&ed == mServerHostEditor.get() || &ed == mServerGroupEditor.get())
+    if (&ed == mServerGroupEditor.get())
         privateFormUsesPublicInvite = false;
+
+    if (&ed == mServerHostEditor.get() || &ed == mPublicServerHostEditor.get()) {
+        const auto address = ed.getText();
+        processor.setRoomServerAddress(address.trim());
+        auto& other = &ed == mServerHostEditor.get() ? mPublicServerHostEditor : mServerHostEditor;
+        other->setText(address, false);
+    }
 
     if (&ed == mPublicServerUsernameEditor.get() || &ed == mServerUsernameEditor.get()) {
         // try to set the current username, it will fail if we are connected, no big deal
@@ -1102,29 +1067,11 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
 
     }
     else if (buttonThatWasClicked == mServerConnectButton.get()) {
-        bool wasconnected = false;
-        if (processor.isConnectedToServer()) {
-
-            //mConnectionTimeLabel->setText(TRANS("Total: ") + SonoUtility::durationToString(processor.getElapsedConnectedTime(), true), dontSendNotification);
-
-            processor.disconnectFromServer();
-            //updateState();
-            wasconnected = true;
-
-        }
-
-        String hostport = mServerHostEditor->getText();
-
-        // parse it
-        StringArray toks = StringArray::fromTokens(hostport, ":", "");
-        String host = DEFAULT_SERVER_HOST;
-        int port = DEFAULT_SERVER_PORT;
-
-        if (toks.size() >= 1) {
-            host = toks[0].trim();
-        }
-        if (toks.size() >= 2) {
-            port = toks[1].trim().getIntValue();
+        const auto address = RoomServerAddress::parse(mServerHostEditor->getText());
+        if (!address) {
+            updateServerStatusLabel(TRANS("Enter a server address (host or host:port)."), false);
+            mServerHostEditor->grabKeyboardFocus();
+            return;
         }
 
         AooServerConnectionInfo info;
@@ -1132,8 +1079,8 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
         info.groupName = mServerGroupEditor->getText().trim();
         info.groupPassword = mServerGroupPasswordEditor->getText();
         info.groupIsPublic = privateFormUsesPublicInvite;
-        info.serverHost = host;
-        info.serverPort = port;
+        info.serverHost = address.host;
+        info.serverPort = address.port;
 
         privateFormHasInvite = false;
         connectWithInfo(info);
@@ -1313,8 +1260,9 @@ void ConnectView::connectWithInfo(const AooServerConnectionInfo & info, bool all
     mServerGroupPasswordEditor->setColour(TextEditor::backgroundColourId, Colour(0xff050505));
     mServerGroupPasswordEditor->repaint();
 
-    if (currConnectionInfo.serverHost.isNotEmpty() && currConnectionInfo.serverPort != 0)
+    if (currConnectionInfo.serverHost.isNotEmpty() && currConnectionInfo.serverPort > 0 && currConnectionInfo.serverPort <= 65535)
     {
+        processor.setRoomServerAddress(connectionHostText(info));
         processor.disconnectFromServer();
         processor.setCurrentUsername(info.userName);
         updatePublicGroups();
@@ -1334,7 +1282,7 @@ void ConnectView::connectWithInfo(const AooServerConnectionInfo & info, bool all
         mPublicServerHostEditor->repaint();
     }
     else {
-        String mesg = TRANS("Server address is invalid!");
+        const auto mesg = TRANS("Enter a server address (host or host:port).");
         if (info.groupIsPublic) {
             mPublicServerStatusInfoLabel->setText(mesg, dontSendNotification);
             mPublicServerHostEditor->setColour(TextEditor::backgroundColourId, Colour(0xff880000));
@@ -1424,8 +1372,6 @@ bool ConnectView::attemptToPasteConnectionFromClipboard(AooServerConnectionInfo&
         return false;
 
     if (const auto code = RoomInvite::parseCode(link); code.isNotEmpty()) {
-        info.serverHost = RoomInvite::server;
-        info.serverPort = DEFAULT_SERVER_PORT;
         info.groupName = code;
         info.groupPassword.clear();
         info.groupIsPublic = false;
@@ -1439,8 +1385,8 @@ bool ConnectView::attemptToPasteConnectionFromClipboard(AooServerConnectionInfo&
 
 bool ConnectView::handleSonobusURL(const URL & url, AooServerConnectionInfo& info)
 {
-    // look for either  http://go.sonobus.net/sblaunch?  style url
-    // or sonobus://host:port/? style
+    if (!RoomInvite::isParameterLink(url))
+        return false;
 
     auto & pnames = url.getParameterNames();
     auto & pvals = url.getParameterValues();
@@ -1461,31 +1407,6 @@ bool ConnectView::handleSonobusURL(const URL & url, AooServerConnectionInfo& inf
             info.groupIsPublic = false;
         }
 
-    }
-
-    if (url.getScheme() == "sonobus") {
-        // use domain part as host:port
-        String hostpart = url.getDomain();
-        info.serverHost =  hostpart.upToFirstOccurrenceOf(":", false, true);
-        int port = url.getPort();
-        if (port > 0) {
-            info.serverPort = port;
-        } else {
-            info.serverPort = DEFAULT_SERVER_PORT;
-        }
-    }
-    else {
-        if ((ind = pnames.indexOf("s", true)) >= 0) {
-            String hostpart = pvals[ind];
-            info.serverHost =  hostpart.upToFirstOccurrenceOf(":", false, true);
-            String portpart = hostpart.fromFirstOccurrenceOf(":", false, false);
-            int port = portpart.getIntValue();
-            if (port > 0) {
-                info.serverPort = port;
-            } else {
-                info.serverPort = DEFAULT_SERVER_PORT;
-            }
-        }
     }
 
     return true;
@@ -1515,7 +1436,9 @@ void ConnectView::updateServerFieldsFromConnectionInfo()
         privateFormUsesPublicInvite = false;
         updatePrivateServerFields(currConnectionInfo);
     }
-    mPublicServerHostEditor->setText(connectionHostText(currConnectionInfo), false);
+    const auto address = processor.getRoomServerAddress();
+    mServerHostEditor->setText(address, false);
+    mPublicServerHostEditor->setText(address, false);
     mPublicServerUsernameEditor->setText(currConnectionInfo.userName, false);
 }
 
@@ -1526,7 +1449,13 @@ void ConnectView::showPastedConnection(const AooServerConnectionInfo& info)
         mServerGroupEditor->setText(info.groupName, false);
     privateFormHasInvite = true;
     privateFormUsesPublicInvite = info.groupIsPublic;
-    updateServerStatusLabel(TRANS("Room information filled in from clipboard. Press 'Join Room' to join."), false);
+    if (RoomServerAddress::parse(processor.getRoomServerAddress())) {
+        updateServerStatusLabel(TRANS("Room information filled in from clipboard. Press 'Join Room' to join."), false);
+    } else {
+        updateServerStatusLabel(TRANS("Enter a server address (host or host:port)."), false);
+        if (mServerHostEditor->isShowing())
+            mServerHostEditor->grabKeyboardFocus();
+    }
 }
 
 void ConnectView::setUsernameFields(const String& name)
@@ -1537,7 +1466,6 @@ void ConnectView::setUsernameFields(const String& name)
 
 void ConnectView::updatePrivateServerFields(const AooServerConnectionInfo& info)
 {
-    mServerHostEditor->setText(connectionHostText(info), false);
     mServerUsernameEditor->setText(info.userName, false);
     if (!info.groupIsPublic && info.groupName.isNotEmpty()) {
         mServerGroupEditor->setText(info.groupName, false);
@@ -1673,7 +1601,7 @@ void ConnectView::RecentsListModel::paintListBoxItem (int rowNumber, Graphics &g
 
     infostr += TRANS("on") + " " + Time(info.timestamp).toString(true, true, false) + " " ;
 
-    if (info.serverHost != DEFAULT_SERVER_HOST) {
+    if (info.serverHost.isNotEmpty()) {
         infostr += TRANS("to") + " " +  info.serverHost;
     }
 

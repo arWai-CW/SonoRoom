@@ -1,4 +1,5 @@
 #include "../Source/RoomInvite.h"
+#include "../Source/RoomServerAddress.h"
 #include <iostream>
 
 int main()
@@ -26,11 +27,12 @@ int main()
     ok &= check(RoomInvite::isParameterLink(juce::URL("sonobus://a.example:10999/?g=My%20Room")), "legacy native link");
     ok &= check(!RoomInvite::isParameterLink(juce::URL("https://example.org/sblaunch?g=Room")), "unrelated site");
     ok &= check(!RoomInvite::isParameterLink(juce::URL("https://go.sonobus.net/sblaunch?g=")), "empty legacy group");
-    const juce::URL protectedInvite(RoomInvite::parameterLink("localhost", 10999, "My Room", "p&ss", false));
+    const juce::URL protectedInvite(RoomInvite::parameterLink("My Room", "p&ss", false));
     ok &= check(protectedInvite.getScheme() == "sonoroom" && RoomInvite::isParameterLink(protectedInvite),
                 "protected room uses a native invite");
-    ok &= check(protectedInvite.getParameterValues() == juce::StringArray { "localhost:10999", "My Room", "p&ss" },
-                "native invite preserves encoded connection details");
+    ok &= check(protectedInvite.getParameterValues() == juce::StringArray { "My Room", "p&ss" }
+                && !protectedInvite.getParameterNames().contains("s"),
+                "native invite preserves room details without disclosing the address");
     ok &= check(RoomInvite::extractLink("Join us: " + protectedInvite.toString(true)) == protectedInvite.toString(true),
                 "extracts a protected native invite from clipboard text");
     const juce::String legacyLink("http://go.sonobus.net/sblaunch?s=a.example&g=My%20Room");
@@ -41,9 +43,9 @@ int main()
     const juce::String secureLink("https://go.sonobus.net/sblaunch?s=a.example&g=My%20Room");
     ok &= check(RoomInvite::extractLink(juce::String::fromUTF8("\xe9\x82\x80\xe8\xaf\xb7\xef\xbc\x9a") + secureLink) == secureLink,
                 "extracts an HTTPS invite immediately after CJK text");
-    const auto quotedInvite = RoomInvite::parameterLink("localhost", 10999, "My Room", "p&ss)", false);
+    const auto quotedInvite = RoomInvite::parameterLink("My Room", "p&ss)", false);
     const juce::URL unquotedInvite(RoomInvite::extractLink("\"" + quotedInvite + "\""));
-    ok &= check(unquotedInvite.getParameterValues() == juce::StringArray { "localhost:10999", "My Room", "p&ss)" },
+    ok &= check(unquotedInvite.getParameterValues() == juce::StringArray { "My Room", "p&ss)" },
                 "removes wrapping quotes without stripping password punctuation");
     ok &= check(RoomInvite::extractLink(juce::String::fromUTF8("\xe2\x80\x9c") + secureLink
                 + juce::String::fromUTF8("\xe2\x80\x9d")) == secureLink, "removes curly quotes");
@@ -57,5 +59,15 @@ int main()
                 "removes only the matching wrapper around a legacy link");
     ok &= check(RoomInvite::extractLink("Join us: sonoroom://join/AB234") == "sonoroom://join/AB234", "extracts native links");
     ok &= check(RoomInvite::extractLink("Please join this room").isEmpty(), "does not treat prose as a code");
+    const auto defaultAddress = RoomServerAddress::parse(" your-server.example ");
+    ok &= check(defaultAddress.host == "your-server.example" && defaultAddress.port == 10998
+                && defaultAddress.toString() == "your-server.example", "user host with default port");
+    const auto customAddress = RoomServerAddress::parse("your-server.example:10999");
+    ok &= check(customAddress.host == "your-server.example" && customAddress.port == 10999
+                && customAddress.toString() == "your-server.example:10999", "user host with custom port");
+    for (const auto* address : { "", " :10998", "your-server.example:", "your-server.example:0",
+                                "your-server.example:65536", "your-server.example:2x", "https://your-server.example",
+                                "your-server.example:9999999999999999" })
+        ok &= check(!RoomServerAddress::parse(address), "missing or invalid server must not fall back to a default");
     return ok ? 0 : 1;
 }

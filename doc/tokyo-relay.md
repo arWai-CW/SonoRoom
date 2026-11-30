@@ -5,7 +5,8 @@ If the peer handshake times out, they try a two-way handshake through the connec
 server's existing UDP port. The peer row shows **Direct** or **Relayed**. An established
 relayed link stays relayed until the peers reconnect. Users do not have to expose or
 forward a local port, but both must be able to send and receive UDP on the server port.
-No default connection-server address has changed.
+Each participant enters the same connection-server address in SonoRoom, for example
+`your-server.example`. Omit the port to use 10998. Invite links do not include the address.
 
 Legacy clients can still use the lobby and direct audio. Both endpoints must support
 relay for a pair to fall back. The server negotiates the capability on the existing TCP
