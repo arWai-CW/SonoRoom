@@ -352,7 +352,7 @@ private:
     bool roomJoinPending = false;
     void setupSimpleRoom();
     bool isSimpleRoomVisible() const;
-    bool layoutSimpleRoom(Rectangle<int> bounds);
+    bool layoutSimpleRoom(juce::Rectangle<int> bounds);
     void setSimpleRoomStatus(const String& status);
     void refreshSimpleRoomParticipants();
     void joinFromInvite(const String& text);

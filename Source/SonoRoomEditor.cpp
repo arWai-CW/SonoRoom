@@ -428,7 +428,7 @@ bool SonobusAudioProcessorEditor::isSimpleRoomVisible() const
     return roomHome && roomHome->isVisible();
 }
 
-bool SonobusAudioProcessorEditor::layoutSimpleRoom(Rectangle<int> bounds)
+bool SonobusAudioProcessorEditor::layoutSimpleRoom(juce::Rectangle<int> bounds)
 {
     if (!isSimpleRoomVisible())
         return false;
