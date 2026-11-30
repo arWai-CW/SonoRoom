@@ -5,6 +5,7 @@
 namespace RoomInvite
 {
     inline constexpr char scheme[] = "sonoroom://join/";
+    inline constexpr char parameterBase[] = "sonoroom://join";
     inline constexpr auto server = "your-server.example";
     inline constexpr char codeCharacters[] = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
@@ -36,12 +37,24 @@ namespace RoomInvite
         return scheme + code;
     }
 
-    inline bool isLegacyLink(const juce::URL& url)
+    inline juce::String parameterLink(const juce::String& host, int port, const juce::String& room,
+                                      const juce::String& password, bool isPublic)
+    {
+        auto url = juce::URL(parameterBase).withParameter("s", host + ":" + juce::String(port))
+                                           .withParameter("g", room);
+        if (password.isNotEmpty())
+            url = url.withParameter("p", password);
+        if (isPublic)
+            url = url.withParameter("public", "1");
+        return url.toString(true);
+    }
+
+    inline bool isParameterLink(const juce::URL& url)
     {
         const auto base = url.toString(false);
         auto group = url.getParameterNames().indexOf("g", true);
         return url.isWellFormed() && group >= 0 && url.getParameterValues()[group].isNotEmpty()
-            && (url.getScheme() == "sonobus"
+            && (base.equalsIgnoreCase(parameterBase) || url.getScheme() == "sonobus"
                 || base == "http://go.sonobus.net/sblaunch"
                 || base == "https://go.sonobus.net/sblaunch");
     }

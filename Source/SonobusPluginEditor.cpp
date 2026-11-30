@@ -1503,8 +1503,10 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
         roomHome->copy.onClick = [this] {
             if (roomHome->roomLink.getText().startsWithIgnoreCase(RoomInvite::scheme))
                 SystemClipboard::copyTextToClipboard(roomHome->roomLink.getText());
-            else if (!mConnectView->copyInfoToClipboard(true))
-                return;
+            else
+                SystemClipboard::copyTextToClipboard(RoomInvite::parameterLink(
+                    currConnectionInfo.serverHost, currConnectionInfo.serverPort,
+                    currGroup, currConnectionInfo.groupPassword, currConnectionInfo.groupIsPublic));
             roomHome->status.setText(TRANS("Link copied."), dontSendNotification);
         };
         roomHome->leave.onClick = [this] {
@@ -3024,7 +3026,7 @@ void SonobusAudioProcessorEditor::updateSliderSnap()
 void SonobusAudioProcessorEditor::handleURL(const String & urlstr)
 {
     const auto text = urlstr.trim().unquoted();
-    if (text.startsWithIgnoreCase("sonoroom://") || RoomInvite::isLegacyLink(URL(text))) {
+    if (text.startsWithIgnoreCase("sonoroom://") || RoomInvite::isParameterLink(URL(text))) {
         if (currConnected && currGroup.isNotEmpty()) {
             if (roomHome && roomHome->isVisible())
                 roomHome->status.setText(TRANS("Leave your current room before opening another invitation."), dontSendNotification);
@@ -3057,7 +3059,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text)
     info.groupName = RoomInvite::parseCode(text);
     const URL url(text);
     if (info.groupName.isEmpty()
-        && (!RoomInvite::isLegacyLink(url) || !mConnectView->handleSonobusURL(url, info)
+        && (!RoomInvite::isParameterLink(url) || !mConnectView->handleSonobusURL(url, info)
             || info.groupName.length() > AooServerConnectionInfo::maxRoomNameLength
             || info.serverHost.isEmpty() || info.serverPort <= 0 || info.serverPort > 65535)) {
         if (roomHome)

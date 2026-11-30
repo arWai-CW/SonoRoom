@@ -21,10 +21,15 @@ int main()
     const auto generated = RoomInvite::createCode();
     ok &= check(generated.length() == 8 && generated.containsOnly(RoomInvite::codeCharacters), "generated code");
     ok &= check(RoomInvite::parseCode(RoomInvite::link(generated)) == generated, "generated invite round trip");
-    ok &= check(RoomInvite::isLegacyLink(juce::URL("https://go.sonobus.net/sblaunch?s=a.example&g=My%20Room")), "legacy HTTPS link");
-    ok &= check(RoomInvite::isLegacyLink(juce::URL("http://go.sonobus.net/sblaunch?s=a.example&g=My%20Room")), "legacy HTTP link");
-    ok &= check(RoomInvite::isLegacyLink(juce::URL("sonobus://a.example:10999/?g=My%20Room")), "legacy native link");
-    ok &= check(!RoomInvite::isLegacyLink(juce::URL("https://example.org/sblaunch?g=Room")), "unrelated site");
-    ok &= check(!RoomInvite::isLegacyLink(juce::URL("https://go.sonobus.net/sblaunch?g=")), "empty legacy group");
+    ok &= check(RoomInvite::isParameterLink(juce::URL("https://go.sonobus.net/sblaunch?s=a.example&g=My%20Room")), "legacy HTTPS link");
+    ok &= check(RoomInvite::isParameterLink(juce::URL("http://go.sonobus.net/sblaunch?s=a.example&g=My%20Room")), "legacy HTTP link");
+    ok &= check(RoomInvite::isParameterLink(juce::URL("sonobus://a.example:10999/?g=My%20Room")), "legacy native link");
+    ok &= check(!RoomInvite::isParameterLink(juce::URL("https://example.org/sblaunch?g=Room")), "unrelated site");
+    ok &= check(!RoomInvite::isParameterLink(juce::URL("https://go.sonobus.net/sblaunch?g=")), "empty legacy group");
+    const juce::URL protectedInvite(RoomInvite::parameterLink("localhost", 10999, "My Room", "p&ss", false));
+    ok &= check(protectedInvite.getScheme() == "sonoroom" && RoomInvite::isParameterLink(protectedInvite),
+                "protected room uses a native invite");
+    ok &= check(protectedInvite.getParameterValues() == juce::StringArray { "localhost:10999", "My Room", "p&ss" },
+                "native invite preserves encoded connection details");
     return ok ? 0 : 1;
 }
