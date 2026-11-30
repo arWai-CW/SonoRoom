@@ -322,6 +322,12 @@ public:
         std::cout << std::endl;
     }
 
+    static constexpr auto serverSpec = "-c|--connectionserver";
+    static constexpr auto groupSpec = "-g|--group";
+    static constexpr auto groupPassSpec = "-p|--group-password";
+    static constexpr auto userNameSpec = "-n|--username";
+    static constexpr auto loadSetupSpec = "-l|--load-setup";
+
     void handleCommandLine()
     {
         ConsoleApplication app;
@@ -329,22 +335,17 @@ public:
         const String versionSpec("-v|--version");
         const String helpSpec("-h|--help");
 
-        const String serverSpec("-c|--connectionserver");
         const String serverSpecDesc("-c|--connectionserver <address[:port]>");
 
-        const String groupSpec("-g|--group");
         const String groupSpecDesc("-g|--group <groupname>");
 
-        const String groupPassSpec("-p|--group-password");
         const String groupPassSpecDesc("-p|--group-password <password>");
 
-        const String userNameSpec("-n|--username");
         const String userNameSpecDesc("-n|--username <username>");
 
         const String headlessSpec("-q|--headless");
         const String headlessSpecDesc("-q|--headless");
 
-        const String loadSetupSpec("-l|--load-setup");
         const String loadSetupSpecDesc("-l|--load-setup <setup-filename>");
 
         
@@ -406,9 +407,35 @@ public:
             return;
         }
 
+        doHeadless = arglist.removeOptionIfFound(headlessSpec);
+        parseConnectionArguments(arglist);
+
+        if (doHeadless && !doInitialConnect) {
+            std::cout << TRANS("Error: you need to specify a group to connect to for headless operation right now... eventually there will be an OSC interface.") << std::endl;
+            doImmediateQuit = true;
+        }
+    }
+
+    void parseConnectionArguments(ArgumentList& arglist)
+    {
+        cmdlineConnInfo = {};
+        copyInfo = false;
+        doInitialConnect = false;
         setupDefaultConnInfo();
 
-        auto connserv = arglist.removeValueForOption(serverSpec);
+        const auto takeValue = [&arglist](StringRef option) {
+            const auto index = arglist.indexOfOption(option);
+            if (index >= 0 && index + 1 < arglist.size()
+                && arglist[index].isLongOption() && !arglist[index].text.containsChar('=')
+                && !arglist[index + 1].isOption()) {
+                auto value = arglist[index + 1].text;
+                arglist.arguments.removeRange(index, 2);
+                return value;
+            }
+            return arglist.removeValueForOption(option).unquoted();
+        };
+
+        auto connserv = takeValue(serverSpec);
         if (connserv.isNotEmpty()) {
             cmdlineConnInfo.serverHost =  connserv.upToFirstOccurrenceOf(":", false, true);
             String portpart = connserv.fromFirstOccurrenceOf(":", false, false);
@@ -421,46 +448,55 @@ public:
             copyInfo = true;
         }
 
-        auto groupname = arglist.removeValueForOption(groupSpec);
+        auto groupname = takeValue(groupSpec);
         if (groupname.isNotEmpty()) {
             cmdlineConnInfo.groupName = groupname.trim();
             doInitialConnect = true;
             copyInfo = true;
         }
 
-        auto grouppass = arglist.removeValueForOption(groupPassSpec);
+        auto grouppass = takeValue(groupPassSpec);
         if (grouppass.isNotEmpty()) {
             cmdlineConnInfo.groupPassword = grouppass;
             copyInfo = true;
         }
 
-        auto username = arglist.removeValueForOption(userNameSpec);
+        auto username = takeValue(userNameSpec);
         if (username.isNotEmpty()) {
             cmdlineConnInfo.userName = username.trim();
             copyInfo = true;
         }
 
-        auto setupfile = arglist.removeValueForOption(loadSetupSpec);
-        if (setupfile.isNotEmpty()) {
-            loadSetupFilename = setupfile;
+        loadSetupFilename = takeValue(loadSetupSpec);
+        cmdlineArgUrl = arglist.size() > 0 ? arglist.arguments.getLast().text : String();
+    }
+
+    void applyDesktopConnectionOptions(SonobusAudioProcessorEditor& editor)
+    {
+        if (doInitialConnect) {
+            DBG("CONNECTING INITIAL");
+            editor.connectWithInfo(cmdlineConnInfo, false, false);
+        } else {
+            DBG("COPYING INITIAL");
+            editor.connectWithInfo(cmdlineConnInfo, false, true);
         }
+    }
 
-
-        if (arglist.removeOptionIfFound(headlessSpec)) {
-
-            doHeadless = true;
-
-            if (!doInitialConnect) {
-                std::cout << TRANS("Error: you need to specify a group to connect to for headless operation right now... eventually there will be an OSC interface.") << std::endl;
-                doImmediateQuit = true;
+    bool loadDesktopSetup(SonobusAudioProcessorEditor& editor)
+    {
+        File setupfile = File::getCurrentWorkingDirectory().getChildFile(loadSetupFilename);
+        if (!setupfile.exists()) {
+            String recentsfolder = mainWindow->pluginHolder->getLastRecentsFolder();
+            if (recentsfolder.isNotEmpty()) {
+                setupfile = File(recentsfolder).getChildFile(setupfile.getFileName());
             }
         }
+        if (!setupfile.exists())
+            return false;
 
-        // what args remain? assume it's a URL
-        if (arglist.arguments.size() > 0) {
-            cmdlineArgUrl = arglist.arguments.getLast().text;
-        }
-
+        Thread::sleep(200);
+        editor.loadSettingsFromFile(setupfile);
+        return true;
     }
 
     //==============================================================================
@@ -496,15 +532,8 @@ public:
                             appProperties.saveIfNeeded();
                         };
 
-                        // apply command line connection stuff
-
-                        if (doInitialConnect) {
-                            DBG("CONNECTING INITIAL");
-                            sonoeditor->connectWithInfo(cmdlineConnInfo, false, false);
-                        } else if (copyInfo) {
-                            // only copy info
-                            DBG("COPYING INITIAL");
-                            sonoeditor->connectWithInfo(cmdlineConnInfo, false, true);
+                        if (doInitialConnect || copyInfo) {
+                            applyDesktopConnectionOptions(*sonoeditor);
                         }
                         else if (cmdlineArgUrl.isNotEmpty()) {
 #if JUCE_LINUX || JUCE_WINDOWS || JUCE_MAC
@@ -513,19 +542,7 @@ public:
                         }
 
                         if (loadSetupFilename.isNotEmpty()) {
-                            File setupfile = File::getCurrentWorkingDirectory().getChildFile(loadSetupFilename);
-                            if (!setupfile.exists()) {
-                                // try the default location
-                                String recentsfolder = mainWindow->pluginHolder->getLastRecentsFolder();
-                                if (recentsfolder.isNotEmpty()) {
-                                    setupfile = File(recentsfolder).getChildFile(setupfile.getFileName());
-                                }
-                            }
-                            if (setupfile.exists()) {
-                                Thread::sleep(200); // just in case
-                                sonoeditor->loadSettingsFromFile(setupfile);
-                            }
-                            else {
+                            if (!loadDesktopSetup(*sonoeditor)) {
                                 std::cerr << "Settings file does not exist: " << loadSetupFilename << std::endl;
                             }
                         }
@@ -750,7 +767,21 @@ public:
             if (auto * sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
                 if (sonoproc->hasEditor()) {
                     if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->createEditorIfNeeded())) {
+                       #if JUCE_WINDOWS
+                        StringArray tokens;
+                        tokens.addTokens(url, true);
+                        ArgumentList args (getApplicationName(), tokens);
+                        parseConnectionArguments(args);
+                        if (doInitialConnect || copyInfo)
+                            applyDesktopConnectionOptions(*sonoeditor);
+                        else if (cmdlineArgUrl.isNotEmpty())
+                            sonoeditor->handleURL(cmdlineArgUrl);
+
+                        if (loadSetupFilename.isNotEmpty() && !loadDesktopSetup(*sonoeditor))
+                            std::cerr << "Settings file does not exist: " << loadSetupFilename << std::endl;
+                       #else
                         sonoeditor->handleURL(url);
+                       #endif
                         mainWindow->toFront(true);
                     }
                 }
