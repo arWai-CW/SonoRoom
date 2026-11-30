@@ -438,7 +438,7 @@ public:
         }
 
        #if JUCE_WINDOWS
-        if (! savedState && ! prefSetupOptions && preferredDefaultDeviceName.isEmpty())
+        if (! savedState)
             for (auto* type : deviceManager.getAvailableDeviceTypes())
                 if (type->getTypeName() == "ASIO" && ! type->getDeviceNames().isEmpty())
                 {
