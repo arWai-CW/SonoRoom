@@ -38,6 +38,9 @@ int main()
                 "extracts the link copied by Advanced");
     ok &= check(RoomInvite::extractLink("Share this link with others to connect with SonoBus: " + legacyLink) == legacyLink,
                 "extracts the link after single-line clipboard paste");
+    const juce::String secureLink("https://go.sonobus.net/sblaunch?s=a.example&g=My%20Room");
+    ok &= check(RoomInvite::extractLink(juce::String::fromUTF8(u8"邀请：") + secureLink) == secureLink,
+                "extracts an HTTPS invite immediately after CJK text");
     ok &= check(RoomInvite::extractLink("Join us: sonoroom://join/AB234") == "sonoroom://join/AB234", "extracts native links");
     ok &= check(RoomInvite::extractLink("Please join this room").isEmpty(), "does not treat prose as a code");
     return ok ? 0 : 1;

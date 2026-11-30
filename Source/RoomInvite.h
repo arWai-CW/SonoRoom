@@ -62,10 +62,22 @@ namespace RoomInvite
     inline juce::String extractLink(const juce::String& text)
     {
         for (const auto& token : juce::StringArray::fromTokens(text, " \t\r\n", "")) {
-            const auto candidate = token.unquoted();
-            if ((candidate.startsWithIgnoreCase(scheme) && parseCode(candidate).isNotEmpty())
-                || isParameterLink(juce::URL(candidate)))
-                return candidate;
+            int first = token.length();
+            juce::String link;
+            for (const auto* prefix : { scheme, parameterBase, "sonobus://", "https://", "http://" }) {
+                for (int pos = token.indexOfIgnoreCase(prefix); pos >= 0 && pos < first;
+                     pos = token.indexOfIgnoreCase(pos + 1, prefix)) {
+                    const auto candidate = token.substring(pos).unquoted();
+                    if ((candidate.startsWithIgnoreCase(scheme) && parseCode(candidate).isNotEmpty())
+                        || isParameterLink(juce::URL(candidate))) {
+                        first = pos;
+                        link = candidate;
+                        break;
+                    }
+                }
+            }
+            if (link.isNotEmpty())
+                return link;
         }
         return {};
     }
