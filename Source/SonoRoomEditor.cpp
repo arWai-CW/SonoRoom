@@ -3,6 +3,7 @@
 #include "SonobusPluginProcessor.h"
 #include "SonobusPluginEditor.h"
 
+#include "PeersContainerView.h"
 #include "RoomInvite.h"
 
 using namespace SonoAudio;
@@ -236,6 +237,49 @@ private:
     Slider volume;
     SimplePeerMuteButton mute;
 };
+
+class SimplePendingRow : public Component
+{
+public:
+    SimplePendingRow()
+    {
+        name.setFont(Font(15.0f, Font::bold));
+        name.setColour(Label::textColourId, simpleInk);
+        status.setColour(Label::textColourId, simpleCaption);
+        styleSimpleButton(advanced);
+        addAndMakeVisible(name);
+        addAndMakeVisible(status);
+        addAndMakeVisible(advanced);
+    }
+
+    void update(const PeersContainerView::PendingPeerStatus& peer)
+    {
+        using State = PeersContainerView::PendingPeerStatus;
+        name.setText(peer.name, dontSendNotification);
+        status.setText(peer.state == State::blocked ? TRANS("Blocked") : peer.state == State::failed
+            ? TRANS("Couldn't connect") : TRANS("Connecting..."), dontSendNotification);
+        advanced.setVisible(peer.state != State::connecting);
+    }
+
+    void resized() override
+    {
+        auto row = getLocalBounds().withTrimmedBottom(6).reduced(8, 5);
+        advanced.setBounds(row.removeFromRight(94).reduced(2, 2));
+        name.setBounds(row.removeFromTop(row.getHeight() / 2));
+        status.setBounds(row);
+    }
+
+    void paint(Graphics& g) override
+    {
+        g.setColour(Colour(0xfff7f2fc));
+        g.fillRoundedRectangle(getLocalBounds().withTrimmedBottom(6).toFloat(), 12.0f);
+    }
+
+    TextButton advanced { TRANS("Advanced") };
+
+private:
+    Label name, status;
+};
 }
 
 class SonobusAudioProcessorEditor::RoomSurface : public Component
@@ -308,38 +352,55 @@ public:
         g.fillPath(surface);
     }
 
-    void setRoom(bool joined, bool hasPeers)
+    void setRoom(bool joined)
     {
         for (auto* item : std::initializer_list<Component*> { &nameLabel, &codeLabel, &name, &code, &join, &create })
             item->setVisible(!joined);
         for (auto* item : std::initializer_list<Component*> { &roomLink, &participantTitle, &inputLabel, &copy,
                             &leave, &mute, &reverb, &meter })
             item->setVisible(joined);
-        peers.setVisible(joined && hasPeers);
-        waiting.setVisible(joined && !hasPeers);
         inRoom = joined;
     }
 
-    void updateParticipants(SonobusAudioProcessor& processor, int count)
+    void updateParticipants(SonobusAudioProcessor& processor, int count,
+                            const Array<PeersContainerView::PendingPeerStatus>& pending)
     {
-        const bool needsLayout = participantRows.size() != count;
+        const bool needsLayout = participantRows.size() != count || pendingRows.size() != pending.size();
         while (participantRows.size() > count)
             participantRows.removeLast();
         while (participantRows.size() < count)
             participantList.addAndMakeVisible(participantRows.add(new SimpleParticipantRow(processor, participantRows.size())));
         for (int i = 0; i < count; ++i)
             participantRows[i]->update(processor, i);
+
+        while (pendingRows.size() > pending.size())
+            pendingRows.removeLast();
+        while (pendingRows.size() < pending.size()) {
+            auto* row = pendingRows.add(new SimplePendingRow());
+            row->advanced.onClick = advanced.onClick;
+            participantList.addAndMakeVisible(row);
+        }
+        for (int i = 0; i < pending.size(); ++i)
+            pendingRows[i]->update(pending.getReference(i));
+
+        const int total = count + pending.size();
+        peers.setVisible(inRoom && total > 0);
+        waiting.setVisible(inRoom && total == 0);
+        participantTitle.setText(TRANS("Participants") + " (" + String(total + 1) + ")", dontSendNotification);
         if (needsLayout)
             layoutParticipants();
     }
 
     void layoutParticipants()
     {
-        participantList.setSize(peers.getMaximumVisibleWidth(), participantRows.size() * SimpleParticipantRow::height);
+        constexpr int rowHeight = SimpleParticipantRow::height;
+        participantList.setSize(peers.getMaximumVisibleWidth(), (participantRows.size() + pendingRows.size()) * rowHeight);
         const auto width = peers.getMaximumVisibleWidth();
         participantList.setSize(width, participantList.getHeight());
         for (int i = 0; i < participantRows.size(); ++i)
-            participantRows[i]->setBounds(0, i * SimpleParticipantRow::height, width, SimpleParticipantRow::height);
+            participantRows[i]->setBounds(0, i * rowHeight, width, rowHeight);
+        for (int i = 0; i < pendingRows.size(); ++i)
+            pendingRows[i]->setBounds(0, (i + participantRows.size()) * rowHeight, width, rowHeight);
     }
 
     void resized() override
@@ -409,6 +470,7 @@ public:
     foleys::LevelMeter meter;
     Component participantList;
     OwnedArray<SimpleParticipantRow> participantRows;
+    OwnedArray<SimplePendingRow> pendingRows;
     Viewport peers;
     std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> muteAttachment;
     Rectangle<int> card;
@@ -478,13 +540,9 @@ void SonobusAudioProcessorEditor::setSimpleRoomStatus(const String& status)
 
 void SonobusAudioProcessorEditor::refreshSimpleRoomParticipants()
 {
-    if (isSimpleRoomVisible() && currConnected && currGroup.isNotEmpty()) {
-        const auto count = processor.getNumberRemotePeers();
-        if (count == roomHome->participantRows.size())
-            roomHome->updateParticipants(processor, count);
-        else
-            updateSimpleRoom();
-    }
+    if (isSimpleRoomVisible() && currConnected && currGroup.isNotEmpty())
+        roomHome->updateParticipants(processor, processor.getNumberRemotePeers(),
+                                     mPeerContainer->getPendingPeers(currGroup));
 }
 
 void SonobusAudioProcessorEditor::handleURL(const String & urlstr)
@@ -580,11 +638,12 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
         return;
 
     const bool joined = currConnected && currGroup.isNotEmpty();
-    const auto count = processor.getNumberRemotePeers();
-    roomHome->updateParticipants(processor, joined && roomHome->isVisible() ? count : 0);
-    roomHome->setRoom(joined, count > 0);
+    roomHome->setRoom(joined);
+    if (joined && isSimpleRoomVisible())
+        refreshSimpleRoomParticipants();
+    else
+        roomHome->updateParticipants(processor, 0, {});
     roomHome->title.setText(joined ? TRANS("Room") + " " + currGroup : TRANS("SonoRoom"), dontSendNotification);
-    roomHome->participantTitle.setText(TRANS("Participants") + " (" + String(count + 1) + ")", dontSendNotification);
     const auto code = RoomInvite::parseCode(currGroup);
     const bool shortInvite = code == currGroup && currConnectionInfo.serverHost == RoomInvite::server
         && currConnectionInfo.serverPort == DEFAULT_SERVER_PORT && !currConnectionInfo.groupIsPublic
