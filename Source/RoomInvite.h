@@ -37,6 +37,11 @@ namespace RoomInvite
         return scheme + code;
     }
 
+    inline juce::String shareableParameterLink(const juce::URL& url)
+    {
+        return url.toString(true).replace(")", "%29");
+    }
+
     inline juce::String parameterLink(const juce::String& host, int port, const juce::String& room,
                                       const juce::String& password, bool isPublic)
     {
@@ -46,7 +51,7 @@ namespace RoomInvite
             url = url.withParameter("p", password);
         if (isPublic)
             url = url.withParameter("public", "1");
-        return url.toString(true);
+        return shareableParameterLink(url);
     }
 
     inline bool isParameterLink(const juce::URL& url)
@@ -61,13 +66,15 @@ namespace RoomInvite
 
     inline juce::String extractLink(const juce::String& text)
     {
+        const auto closers = juce::String::fromUTF8("\"')]}>\xe2\x80\x9d\xe2\x80\x99"
+                                                   "\xe3\x80\x8d\xe3\x80\x8f\xef\xbc\x89");
         for (const auto& token : juce::StringArray::fromTokens(text, " \t\r\n", "")) {
             int first = token.length();
             juce::String link;
             for (const auto* prefix : { scheme, parameterBase, "sonobus://", "https://", "http://" }) {
                 for (int pos = token.indexOfIgnoreCase(prefix); pos >= 0 && pos < first;
                      pos = token.indexOfIgnoreCase(pos + 1, prefix)) {
-                    const auto candidate = token.substring(pos).unquoted();
+                    const auto candidate = token.substring(pos).trimCharactersAtEnd(closers);
                     if ((candidate.startsWithIgnoreCase(scheme) && parseCode(candidate).isNotEmpty())
                         || isParameterLink(juce::URL(candidate))) {
                         first = pos;
