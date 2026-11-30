@@ -2269,10 +2269,12 @@ void SonobusAudioProcessorEditor::buttonClicked (Button* buttonThatWasClicked)
     else if (buttonThatWasClicked == mMainMuteButton.get()) {
         // allow or disallow sending to all peers, handled by button attachment
 
-        if (mMainMuteButton->getToggleState()) {
-            showPopTip(TRANS("Not sending your audio anywhere"), 3000, mMainMuteButton.get());
-        } else {
-            showPopTip(TRANS("Sending your audio to others"), 3000, mMainMuteButton.get());
+        if (mMainMuteButton->isShowing()) {
+            if (mMainMuteButton->getToggleState()) {
+                showPopTip(TRANS("Not sending your audio anywhere"), 3000, mMainMuteButton.get());
+            } else {
+                showPopTip(TRANS("Sending your audio to others"), 3000, mMainMuteButton.get());
+            }
         }
     }
     else if (buttonThatWasClicked == mMonDelayButton.get()) {
@@ -4278,9 +4280,13 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     processor.addRecentServerConnectionInfo(currConnectionInfo);
                 }
                 mConnectView->lobbyRoomJoined();
-                if (retryingNickname)
-                    showPopTip(TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername(),
-                               6000, mConnectButton.get(), 280);
+                if (retryingNickname) {
+                    auto message = TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername();
+                    if (roomHome && roomHome->isVisible())
+                        roomHome->status.setText(message, dontSendNotification);
+                    else
+                        showPopTip(message, 6000, mConnectButton.get(), 280);
+                }
                 retryingNickname = false;
 
                 //AccessibilityHandler::postAnnouncement(statstr, AccessibilityHandler::AnnouncementPriority::high);
