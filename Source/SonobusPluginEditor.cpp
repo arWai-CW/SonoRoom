@@ -3041,7 +3041,8 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text)
     if (roomJoinPending)
         return;
 
-    const auto name = roomHome ? roomHome->name.getText().trim() : processor.getCurrentUsername();
+    const auto name = roomHome && roomHome->isVisible()
+        ? roomHome->name.getText().trim() : processor.getCurrentUsername();
     if (name.isEmpty()) {
         if (roomHome) {
             roomHome->code.setText(text, false);
@@ -3089,6 +3090,13 @@ void SonobusAudioProcessorEditor::finishInviteJoin(const String& status)
 
 void SonobusAudioProcessorEditor::showSimpleRoom(bool show)
 {
+    if (show != roomHome->isVisible()) {
+        const auto name = processor.getCurrentUsername();
+        if (show)
+            roomHome->name.setText(name, false);
+        else
+            mConnectView->setUsernameFields(name);
+    }
     if (show)
         showConnectPopup(false);
     roomHome->setVisible(show);

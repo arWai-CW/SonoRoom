@@ -1554,6 +1554,12 @@ void ConnectView::showPastedConnection(const AooServerConnectionInfo& info)
     updateServerStatusLabel(TRANS("Room information filled in from clipboard. Press 'Join Room' to join."), false);
 }
 
+void ConnectView::setUsernameFields(const String& name)
+{
+    mServerUsernameEditor->setText(name, false);
+    mPublicServerUsernameEditor->setText(name, false);
+}
+
 void ConnectView::updatePrivateServerFields(const AooServerConnectionInfo& info)
 {
     mServerHostEditor->setText(connectionHostText(info), false);
