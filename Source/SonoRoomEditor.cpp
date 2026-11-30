@@ -591,8 +591,14 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
     if (roomJoinPending)
         return;
 
-    const auto name = usernameOverride.isNotEmpty() ? usernameOverride
-        : (roomHome && roomHome->isVisible() ? roomHome->name.getText().trim() : processor.getCurrentUsername());
+    if (roomHome && usernameOverride.isNotEmpty()) {
+        if (!isSimpleRoomVisible())
+            showSimpleRoom(true);
+        roomHome->name.setText(usernameOverride.substring(0, AooServerConnectionInfo::maxNicknameLength), false);
+    }
+
+    const auto name = roomHome && roomHome->isVisible()
+        ? roomHome->name.getText().trim() : processor.getCurrentUsername();
     if (name.isEmpty()) {
         if (roomHome) {
             roomHome->code.setText(text, false);
