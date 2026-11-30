@@ -750,7 +750,7 @@ void PeersContainerView::channelLayoutChanged(ChannelGroupsView *comp)
 
 void PeersContainerView::nameLabelClicked(ChannelGroupsView *comp)
 {
-    if (mIgnoreNameClick || simpleRoomMode) return;
+    if (mIgnoreNameClick) return;
 
     // toggle full mode
     for (int i=0; i < mPeerViews.size(); ++i) {
@@ -823,14 +823,6 @@ void PeersContainerView::setPeerDisplayMode(SonobusAudioProcessor::PeerDisplayMo
 
     rebuildPeerViews();
     listeners.call (&PeersContainerView::Listener::internalSizesChanged, this);
-}
-
-void PeersContainerView::setSimpleRoomMode(bool simple)
-{
-    if (simpleRoomMode == simple)
-        return;
-    simpleRoomMode = simple;
-    setPeerDisplayMode(simple ? SonobusAudioProcessor::PeerDisplayModeMinimal : processor.getPeerDisplayMode());
 }
 
 void PeersContainerView::rebuildPeerViews()
