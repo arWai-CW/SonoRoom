@@ -531,14 +531,12 @@ public:
                             appProperties.saveIfNeeded();
                         };
 
-                        if (doInitialConnect || copyInfo) {
+                        if (doInitialConnect || copyInfo)
                             applyDesktopConnectionOptions(*sonoeditor);
-                        }
-                        else if (cmdlineArgUrl.isNotEmpty()) {
 #if JUCE_LINUX || JUCE_WINDOWS || JUCE_MAC
+                        if (!doInitialConnect && cmdlineArgUrl.isNotEmpty())
                             sonoeditor->handleURL(cmdlineArgUrl);
 #endif
-                        }
 
                         if (loadSetupFilename.isNotEmpty()) {
                             if (!loadDesktopSetup(*sonoeditor)) {
