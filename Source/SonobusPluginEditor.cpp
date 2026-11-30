@@ -6221,13 +6221,16 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
         case SonobusCommands::ChatToggle:
         case SonobusCommands::SoundboardToggle: {
             const bool chat = info.commandID == SonobusCommands::ChatToggle;
-            const bool show = chat ? !mChatView->isShowing() : !mSoundboardView->isShowing();
-            if (roomHome && roomHome->isVisible())
+            const bool panelOpen = chat ? mChatView->isVisible() : mSoundboardView->isVisible();
+            if (roomHome && roomHome->isVisible()) {
                 showSimpleRoom(false);
+                if (panelOpen)
+                    break;
+            }
             if (chat)
-                showChatPanel(show);
+                showChatPanel(!panelOpen);
             else
-                showSoundboardPanel(show);
+                showSoundboardPanel(!panelOpen);
             resized();
             break;
         }
