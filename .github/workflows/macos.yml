@@ -94,6 +94,14 @@ jobs:
           $installDir = Join-Path $env:LOCALAPPDATA "Programs/SonoRoom"
           $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "SonoRoom.lnk"
           if (-not (Test-Path $shortcut -PathType Leaf)) { throw "Missing Start menu shortcut" }
+          $scheme = Get-Item -LiteralPath 'HKCU:\Software\Classes\sonoroom'
+          if ($scheme.GetValueNames() -cnotcontains "URL Protocol" -or $scheme.GetValue("URL Protocol") -cne "") {
+            throw "Missing or invalid sonoroom URL Protocol registration"
+          }
+          $command = (Get-Item -LiteralPath 'HKCU:\Software\Classes\sonoroom\shell\open\command').GetValue("")
+          $expectedCommand = '"{0}" "%1"' -f (Join-Path $installDir "SonoRoom.exe")
+          if ($command -ne $expectedCommand) { throw "Unexpected sonoroom URL command: $command" }
+          Write-Host "Verified per-user sonoroom URL registration"
           foreach ($file in $files) {
             if ((Get-FileHash "$installDir/$file").Hash -ne (Get-FileHash "build/windows-smoke/$file").Hash) {
               throw "Installed file differs from ZIP: $file"
@@ -108,6 +116,12 @@ jobs:
             throw "Unexpected SonoRoom --version result ($($process.ExitCode)): $output"
           }
           Write-Host $output.Trim()
+          $uninstall = Start-Process -FilePath "$installDir/unins000.exe" `
+            -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath 'HKCU:\Software\Classes\sonoroom')) {
+            throw "Uninstall did not remove the sonoroom URL registration"
+          }
+          Write-Host "Verified sonoroom URL registration removed on uninstall"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: SonoRoom-windows-x64
