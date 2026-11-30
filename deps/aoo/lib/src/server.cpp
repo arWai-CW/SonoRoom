@@ -842,7 +842,7 @@ bool client_endpoint::consume_relay_budget(int32_t size){
         std::chrono::steady_clock::now().time_since_epoch()).count();
     const double refill = (now - relay_budget_time_) * bytes_per_second;
     relay_budget_time_ = now;
-    relay_input_budget_ = std::min(burst_bytes, relay_input_budget_ + refill);
+    relay_input_budget_ = (std::min)(burst_bytes, relay_input_budget_ + refill);
     if (relay_input_budget_ < size){
         return false;
     }
