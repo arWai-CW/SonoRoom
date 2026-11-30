@@ -83,6 +83,7 @@ public:
 
     void updateServerStatusLabel(const String & mesg, bool mainonly);
     void updateServerFieldsFromConnectionInfo();
+    void setUsernameFields(const String& name);
 
     void updatePublicGroups();
     void lobbyConnected();

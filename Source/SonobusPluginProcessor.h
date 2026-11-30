@@ -660,6 +660,7 @@ public:
     // danger
     foleys::LevelMeterSource * getRemotePeerRecvMeterSource(int index);
     foleys::LevelMeterSource * getRemotePeerSendMeterSource(int index);
+    float consumeRemotePeerRecvPeak(int index);
     
     void setRemotePeerConnected(int index, bool active);
     bool getRemotePeerConnected(int index) const;

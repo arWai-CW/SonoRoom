@@ -342,6 +342,24 @@ private:
 
     std::unique_ptr<ConnectView> mConnectView;
 
+    class RoomSurface;
+    struct RoomSurfaceDeleter
+    {
+        void operator()(RoomSurface* surface) const;
+    };
+    std::unique_ptr<RoomSurface, RoomSurfaceDeleter> roomHome;
+    TextButton simpleViewButton;
+    bool roomJoinPending = false;
+    void setupSimpleRoom();
+    bool isSimpleRoomVisible() const;
+    bool layoutSimpleRoom(juce::Rectangle<int> bounds);
+    void setSimpleRoomStatus(const String& status);
+    void refreshSimpleRoomParticipants();
+    void joinFromInvite(const String& text);
+    void showSimpleRoom(bool show);
+    void updateSimpleRoom();
+    void finishInviteJoin(const String& status);
+
     std::unique_ptr<OptionsView> mOptionsView;
 
     //std::unique_ptr<TabbedComponent> mSettingsTab;

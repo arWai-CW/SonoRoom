@@ -353,6 +353,7 @@ struct SonobusAudioProcessor::RemotePeer {
     // metering
     foleys::LevelMeterSource sendMeterSource;
     foleys::LevelMeterSource recvMeterSource;
+    std::atomic<float> recvMeterPeak { 0.0f };
     bool viewExpanded = false;
     int orderPriority = -1;
 
@@ -2250,6 +2251,13 @@ foleys::LevelMeterSource * SonobusAudioProcessor::getRemotePeerSendMeterSource(i
     return &(remote->sendMeterSource);
 }
 
+float SonobusAudioProcessor::consumeRemotePeerRecvPeak(int index)
+{
+    const ScopedReadLock lock(mCoreLock);
+    if (isPositiveAndBelow(index, mRemotePeers.size()))
+        return mRemotePeers.getUnchecked(index)->recvMeterPeak.exchange(0.0f, std::memory_order_relaxed);
+    return 0.0f;
+}
 
 
 
@@ -8234,6 +8242,12 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
 
             remote->recvMeterSource.measureBlock (remote->workBuffer, 0, numSamples);
+            const auto blockPeak = remote->workBuffer.getMagnitude(0, numSamples);
+            auto pendingPeak = remote->recvMeterPeak.load(std::memory_order_relaxed);
+            while (pendingPeak < blockPeak) {
+                if (remote->recvMeterPeak.compare_exchange_weak(pendingPeak, blockPeak, std::memory_order_relaxed))
+                    break;
+            }
 
             for (auto cgi = 0; cgi < remote->numChanGroups; ++cgi) {
                 float redlev = 1.0f;

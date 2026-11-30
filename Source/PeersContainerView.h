@@ -228,6 +228,13 @@ public:
     void peerBlockedJoin(String & group, String & user, String & address, int port);
     void peerLeftGroup(String & group, String & user);
     int getPendingPeerCount() const { return (int)mPendingUsers.size(); }
+    struct PendingPeerStatus
+    {
+        enum State { connecting, failed, blocked };
+        String name;
+        State state;
+    };
+    Array<PendingPeerStatus> getPendingPeers(const String& group) const;
     
     void rebuildPeerViews();
     void updatePeerViews(int specific=-1);
