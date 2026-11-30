@@ -31,6 +31,32 @@ intercepted, please keep that in mind. All audio is sent directly between users 
 
 # Installing
 
+## Try SonoRoom on Windows
+
+Download `SonoRoom-windows-x64-setup.exe` from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases).
+Setup installs into your account's Local AppData folder and adds a Start menu
+shortcut without requiring administrator rights. Or extract
+`SonoRoom-windows-x64.zip` and open `SonoRoom.exe` without installing it.
+The preview is unsigned, so Windows may warn about an unknown publisher.
+
+SonoRoom tries an installed ASIO driver on first launch and falls back to WASAPI
+if none is usable. You can change the audio device in Settings. The shared
+reverb scanner looks in `%CommonProgramFiles%\VST3` and
+`%LOCALAPPDATA%\Programs\Common\VST3` for x64 VST3 effects. Only the host needs
+to install the reverb plugin.
+
+Installed copies can download and run a verified update after you approve it;
+portable copies open the release page instead. You can disable the launch check
+in Settings; there is no background update service.
+
+For a Windows source build, extract [Steinberg's ASIO SDK 2.3.4](https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip)
+(used under GPLv3), then build with Visual Studio 2022:
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DASIO_SDK_DIR=C:/path/to/ASIOSDK"
+cmake --build build --config Release --target SonoBus_Standalone
+```
+
 ## Try SonoRoom on Mac
 
 Download `SonoRoom-mac.dmg` or `SonoRoom-mac.zip` from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases). Open the DMG or unzip the ZIP, then move `SonoRoom.app` to Applications.

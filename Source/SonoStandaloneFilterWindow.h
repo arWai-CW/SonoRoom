@@ -125,10 +125,6 @@ public:
 
     void init (bool enableAudioInput, const String& preferredDefaultDeviceName)
     {
-#if JUCE_WINDOWS
-        // use ASIO as default.. the options will override
-        deviceManager.setCurrentAudioDeviceType("ASIO", false);
-#endif
         setupAudioDevices (enableAudioInput, preferredDefaultDeviceName, options.get());
         reloadPluginState();
         updateSafeLatencyCodec();
@@ -441,12 +437,32 @@ public:
             totalOutChannels = defaultConfig.numOuts;
         }
 
+       #if JUCE_WINDOWS
+        if (! savedState && ! prefSetupOptions && preferredDefaultDeviceName.isEmpty())
+            for (auto* type : deviceManager.getAvailableDeviceTypes())
+                if (type->getTypeName() == "ASIO" && ! type->getDeviceNames().isEmpty())
+                {
+                    deviceManager.setCurrentAudioDeviceType (type->getTypeName(), false);
+                    break;
+                }
+       #endif
+
         deviceManager.initialise (enableAudioInput ? totalInChannels : 0,
                                   totalOutChannels,
                                   savedState.get(),
                                   true,
                                   preferredDefaultDeviceName,
                                   prefSetupOptions.get());
+
+       #if JUCE_WINDOWS
+        if (deviceManager.getCurrentAudioDevice() == nullptr
+            && deviceManager.getCurrentAudioDeviceType() != "Windows Audio")
+        {
+            deviceManager.setCurrentAudioDeviceType ("Windows Audio", false);
+            deviceManager.initialise (enableAudioInput ? totalInChannels : 0,
+                                      totalOutChannels, nullptr, true);
+        }
+       #endif
 
 #if JUCE_IOS
         // get current audio device and change a setting if necessary

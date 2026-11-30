@@ -19,7 +19,14 @@ std::unique_ptr<InputStream> VersionInfo::createInputStreamForAsset (const Asset
 {
     URL downloadUrl (asset.url);
     return downloadUrl.createInputStream (URL::InputStreamOptions (URL::ParameterHandling::inAddress)
+                                              .withConnectionTimeoutMs (5000)
                                               .withStatusCode (&statusCode));
+}
+
+URL VersionInfo::getReleasePage (const String& version)
+{
+    return URL ("https://github.com/arWai-CW/SonoRoom/releases"
+                + (version.isEmpty() ? String() : "/tag/v" + version));
 }
 
 bool VersionInfo::isNewerVersionThanCurrent()
@@ -89,8 +96,15 @@ std::unique_ptr<VersionInfo> VersionInfo::fetch (const String& endpoint)
     if (const auto* entries = releaseAssets.getArray())
         for (const auto& entry : *entries)
             if (auto* asset = entry.getDynamicObject())
-                if (asset->getProperty ("name").toString() == "SonoRoom-mac.dmg")
-                    assets.push_back ({ "SonoRoom-mac.dmg", "https://github.com/arWai-CW/SonoRoom/releases/download/" + tag + "/SonoRoom-mac.dmg" });
+            {
+                const auto name = asset->getProperty ("name").toString();
+                const auto digest = asset->getProperty ("digest").toString();
+                const auto hash = digest.fromFirstOccurrenceOf ("sha256:", false, false);
+                if (name == "SonoRoom-windows-x64-setup.exe" && digest.startsWith ("sha256:")
+                    && hash.length() == 64 && hash.containsOnly ("0123456789abcdefABCDEF"))
+                    assets.push_back ({ name, "https://github.com/arWai-CW/SonoRoom/releases/download/" + tag + "/" + name,
+                                        hash.toLowerCase() });
+            }
 
     return std::unique_ptr<VersionInfo> (new VersionInfo ({ version, details->getProperty ("body").toString(), std::move (assets) }));
 }

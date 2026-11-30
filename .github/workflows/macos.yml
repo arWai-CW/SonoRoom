@@ -1,4 +1,4 @@
-name: macOS standalone
+name: Desktop standalone
 
 on:
   pull_request:
@@ -44,9 +44,79 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Download Steinberg ASIO SDK (GPLv3)
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "asiosdk.zip"
+          Invoke-WebRequest https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip -OutFile $archive
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash
+          if ($hash -ne "d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca") {
+            throw "Unexpected ASIO SDK SHA-256: $hash"
+          }
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+      - name: Build MSVC x64 Release
+        run: |
+          $sdk = Join-Path $env:RUNNER_TEMP "ASIOSDK"
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DASIO_SDK_DIR=$sdk"
+          if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed" }
+          cmake --build build --config Release --target SonoBus_Standalone --parallel 3
+      - name: Package the installer and portable ZIP
+        run: |
+          $version = (Select-String -Path build/CMakeCache.txt -Pattern "^CMAKE_PROJECT_VERSION:STATIC=(.+)$").Matches[0].Groups[1].Value
+          if (-not $version) { throw "Missing built app version" }
+          New-Item -ItemType Directory build/windows-package,dist | Out-Null
+          Copy-Item build/SonoBus_artefacts/Release/Standalone/SonoRoom.exe build/windows-package/
+          Copy-Item release/gpl-3.0.txt build/windows-package/LICENSE.txt
+          Copy-Item "$env:RUNNER_TEMP/ASIOSDK/LICENSE.txt" build/windows-package/ASIO-SDK-LICENSE.txt
+          Compress-Archive -Path build/windows-package/* -DestinationPath dist/SonoRoom-windows-x64.zip
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6/ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
+          }
+          & $iscc "/DAppVersion=$version" release/sonoroom-windows.iss
+      - name: Smoke-test the ZIP and installed app
+        run: |
+          Expand-Archive dist/SonoRoom-windows-x64.zip -DestinationPath build/windows-smoke
+          $files = @(Get-ChildItem build/windows-smoke -Name | Sort-Object)
+          if (($files -join ",") -ne "ASIO-SDK-LICENSE.txt,LICENSE.txt,SonoRoom.exe") {
+            throw "Unexpected portable ZIP contents: $files"
+          }
+          $setup = Start-Process -FilePath (Resolve-Path dist/SonoRoom-windows-x64-setup.exe) `
+            -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exited with $($setup.ExitCode)" }
+          $installDir = Join-Path $env:LOCALAPPDATA "Programs/SonoRoom"
+          $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "SonoRoom.lnk"
+          if (-not (Test-Path $shortcut -PathType Leaf)) { throw "Missing Start menu shortcut" }
+          foreach ($file in $files) {
+            if ((Get-FileHash "$installDir/$file").Hash -ne (Get-FileHash "build/windows-smoke/$file").Hash) {
+              throw "Installed file differs from ZIP: $file"
+            }
+          }
+          $version = (Select-String -Path build/CMakeCache.txt -Pattern "^CMAKE_PROJECT_VERSION:STATIC=(.+)$").Matches[0].Groups[1].Value
+          $process = Start-Process -FilePath "$installDir/SonoRoom.exe" -ArgumentList "--version" `
+            -RedirectStandardOutput build/windows-version.txt -PassThru
+          if (-not $process.WaitForExit(15000)) { $process.Kill(); throw "SonoRoom --version timed out" }
+          $output = Get-Content build/windows-version.txt -Raw
+          if ($process.ExitCode -ne 0 -or $output.Trim() -ne "SonoRoom version $version") {
+            throw "Unexpected SonoRoom --version result ($($process.ExitCode)): $output"
+          }
+          Write-Host $output.Trim()
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: SonoRoom-windows-x64
+          path: dist/
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -63,10 +133,18 @@ jobs:
         with:
           name: SonoRoom-mac-universal
           path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: SonoRoom-windows-x64
+          path: dist
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           body: |
-            Download SonoRoom for macOS from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases).
+            Download SonoRoom for Windows or macOS from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases).
+
+            Windows (x64): run the setup EXE for a per-user install without admin rights, or extract the ZIP and run `SonoRoom.exe`. This preview is not Authenticode-signed and Windows may warn about an unknown publisher. The [corresponding ASIO SDK 2.3.4 source](https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip) is available under GPLv3.
+
+            macOS:
             This preview is not notarized. If macOS blocks it, click **Done** and try one of these options after copying SonoRoom to Applications:
 
             1. Open Terminal, run `xattr -dr com.apple.quarantine "/Applications/SonoRoom.app"`, then open the app again. This removes quarantine only from SonoRoom.
@@ -75,4 +153,6 @@ jobs:
           files: |
             dist/SonoRoom-mac.zip
             dist/SonoRoom-mac.dmg
+            dist/SonoRoom-windows-x64.zip
+            dist/SonoRoom-windows-x64-setup.exe
           fail_on_unmatched_files: true
