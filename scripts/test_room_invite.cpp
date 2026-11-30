@@ -31,5 +31,12 @@ int main()
                 "protected room uses a native invite");
     ok &= check(protectedInvite.getParameterValues() == juce::StringArray { "localhost:10999", "My Room", "p&ss" },
                 "native invite preserves encoded connection details");
+    const juce::String legacyLink("http://go.sonobus.net/sblaunch?s=a.example&g=My%20Room");
+    ok &= check(RoomInvite::extractLink("Share this link with others to connect with SonoBus: \n" + legacyLink + "\n") == legacyLink,
+                "extracts the link copied by Advanced");
+    ok &= check(RoomInvite::extractLink("Share this link with others to connect with SonoBus: " + legacyLink) == legacyLink,
+                "extracts the link after single-line clipboard paste");
+    ok &= check(RoomInvite::extractLink("Join us: sonoroom://join/AB234") == "sonoroom://join/AB234", "extracts native links");
+    ok &= check(RoomInvite::extractLink("Please join this room").isEmpty(), "does not treat prose as a code");
     return ok ? 0 : 1;
 }

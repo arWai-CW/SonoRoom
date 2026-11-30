@@ -58,4 +58,15 @@ namespace RoomInvite
                 || base == "http://go.sonobus.net/sblaunch"
                 || base == "https://go.sonobus.net/sblaunch");
     }
+
+    inline juce::String extractLink(const juce::String& text)
+    {
+        for (const auto& token : juce::StringArray::fromTokens(text, " \t\r\n", "")) {
+            const auto candidate = token.unquoted();
+            if ((candidate.startsWithIgnoreCase(scheme) && parseCode(candidate).isNotEmpty())
+                || isParameterLink(juce::URL(candidate)))
+                return candidate;
+        }
+        return {};
+    }
 }

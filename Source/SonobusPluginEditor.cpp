@@ -3057,8 +3057,10 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text)
     info.serverHost = RoomInvite::server;
     info.serverPort = DEFAULT_SERVER_PORT;
     info.userName = name;
-    info.groupName = RoomInvite::parseCode(text);
-    const URL url(text);
+    const auto link = RoomInvite::extractLink(text);
+    const auto& invite = link.isNotEmpty() ? link : text;
+    info.groupName = RoomInvite::parseCode(invite);
+    const URL url(invite);
     if (info.groupName.isEmpty()
         && (!RoomInvite::isParameterLink(url) || !mConnectView->handleSonobusURL(url, info)
             || info.groupName.length() > AooServerConnectionInfo::maxRoomNameLength
@@ -3069,7 +3071,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text)
     }
 
     if (roomHome) {
-        roomHome->code.setText(text, false);
+        roomHome->code.setText(invite, false);
         roomJoinPending = true;
         roomHome->status.setText(TRANS("Joining room..."), dontSendNotification);
         roomHome->join.setEnabled(false);
