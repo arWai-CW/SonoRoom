@@ -93,6 +93,7 @@
 		AA2A2BB5E1F18ED8E1D0C64B /* CoreAudioKit.framework */ = {isa = PBXBuildFile; fileRef = D465D8F59C850566D10AEC36; };
 		AB4E3DEFD4A1AF0DD1BE092C /* common.cpp */ = {isa = PBXBuildFile; fileRef = 292C82DD44FE2E1786CB941A; };
 		AC8FBB84DA43EEE27BFF71FB /* CoreGraphics.framework */ = {isa = PBXBuildFile; fileRef = 49BCDE978C9FC150E5C25DBA; };
+		CF55E0F813057423E627C3AA /* SonoRoomEditor.cpp */ = {isa = PBXBuildFile; fileRef = 240A436B7AAE0A8CD527ECC1; };
 		AD4C8AE3BD1FED11388583AF /* SonobusPluginEditor.cpp */ = {isa = PBXBuildFile; fileRef = 1EEAF0FF54CD0435A55918AF; };
 		AE79D8D0DC9A60126440B326 /* LaunchScreen.storyboard */ = {isa = PBXBuildFile; fileRef = 5A0DA232740E2178468D6013; };
 		B10DC84ACCA68130B6BA1D6D /* sonobus_logo@2x.png */ = {isa = PBXBuildFile; fileRef = D4FBD89678E3DD575C901A5D; };
@@ -176,6 +177,7 @@
 		1B8B9C14A3E9726BC9481C1E /* MetalKit.framework */ /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		1C6ACDCE3465E2D32EEE510A /* met.svg */ /* met.svg */ = {isa = PBXFileReference; lastKnownFileType = file.svg; name = met.svg; path = ../../../images/met.svg; sourceTree = SOURCE_ROOT; };
 		1CFFF92893537289A3BDE98E /* SonoTextButton.h */ /* SonoTextButton.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = SonoTextButton.h; path = ../../../Source/SonoTextButton.h; sourceTree = SOURCE_ROOT; };
+		240A436B7AAE0A8CD527ECC1 /* SonoRoomEditor.cpp */ /* SonoRoomEditor.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SonoRoomEditor.cpp; path = ../../../Source/SonoRoomEditor.cpp; sourceTree = SOURCE_ROOT; };
 		1EEAF0FF54CD0435A55918AF /* SonobusPluginEditor.cpp */ /* SonobusPluginEditor.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = SonobusPluginEditor.cpp; path = ../../../Source/SonobusPluginEditor.cpp; sourceTree = SOURCE_ROOT; };
 		1F0675383CDD64158E7C38E4 /* juce_events */ /* juce_events */ = {isa = PBXFileReference; lastKnownFileType = folder; name = juce_events; path = ../../../deps/juce/modules/juce_events; sourceTree = SOURCE_ROOT; };
 		2059734C5719DD875F13F500 /* RunCumulantor.h */ /* RunCumulantor.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = RunCumulantor.h; path = ../../../Source/RunCumulantor.h; sourceTree = SOURCE_ROOT; };
@@ -713,6 +715,7 @@
 				124FF3856DF6738CDCB2B50C,
 				CEF6036B9B47D6F0CDE3BB2B,
 				194D0CE07BDADBCA2EB43BE6,
+				240A436B7AAE0A8CD527ECC1,
 				1EEAF0FF54CD0435A55918AF,
 				81D0A3E8B329BEB2E4F8C716,
 				DF082DCE7F909AC722C3C78E,
@@ -1214,6 +1217,7 @@
 				595CAC567063E3BACC53A590,
 				85EEA590F1A086BDAC71F462,
 				22FE4BEF4F27005B8D034C02,
+				CF55E0F813057423E627C3AA,
 				AD4C8AE3BD1FED11388583AF,
 				C0A3E5B000C3A4B41038D35C,
 				3A0C7DEFF71C63A9293D96FD,
