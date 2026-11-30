@@ -168,6 +168,7 @@ public:
         name.setColour(Label::textColourId, simpleInk);
         name.setMinimumHorizontalScale(1.0f);
         volume.setTitle(TRANS("Participant volume"));
+        volume.setWantsKeyboardFocus(true);
         volume.setRange(0.0, 2.0);
         volume.setSkewFactor(0.5);
         volume.setDoubleClickReturnValue(true, 1.0);
@@ -183,6 +184,7 @@ public:
         styleSimpleButton(mute);
         mute.setColour(TextButton::buttonOnColourId, simpleRose);
         mute.setClickingTogglesState(true);
+        mute.setWantsKeyboardFocus(true);
         mute.onClick = [this, &processor, index] {
             if (representsPeer(processor, index)) {
                 if (mute.getToggleState())
