@@ -996,12 +996,11 @@ bool ConnectView::copyInfoToClipboard(bool singleURL, String * retmessage)
         //message += "\n\n";
 
         //message += TRANS("Or share this link:") + "\n";
-        const auto shareLink = RoomInvite::shareableParameterLink(url2);
-        message += shareLink;
+        message += url2.toString(true);
         message += "\n";
 
         if (singleURL) {
-            message = shareLink;
+            message = url2.toString(true);
         }
         SystemClipboard::copyTextToClipboard(message);
 
