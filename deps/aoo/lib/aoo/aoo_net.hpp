@@ -122,6 +122,7 @@ public:
 
     // register interest in public groups
     virtual int32_t group_watch_public(bool watch) = 0;
+    virtual void group_reverb(const char *, int) {}
 
     // handle messages from peers (threadsafe, but not reentrant)
     // 'addr' should be sockaddr *
@@ -130,8 +131,8 @@ public:
     // send outgoing messages to peers (threadsafe, but not reentrant)
     virtual int32_t send() = 0;
 
-    virtual int32_t send_relay(int64_t id, const char *data, int32_t size) = 0;
-    virtual int64_t unwrap_relay(char *data, int32_t& size, void *addr) = 0;
+    virtual int32_t send_relay(int64_t, const char *, int32_t) { return 0; }
+    virtual int64_t unwrap_relay(char *, int32_t&, void *) { return 0; }
 
     // get number of pending events (always thread safe)
     virtual int32_t events_available() = 0;

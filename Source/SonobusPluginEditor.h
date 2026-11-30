@@ -35,6 +35,7 @@ class ChatView;
 class SoundboardView;
 class LatencyMatchView;
 class SuggestNewGroupView;
+class SharedReverbWindow;
 
 //==============================================================================
 /**
@@ -660,6 +661,8 @@ private:
     FlexBox metSendSyncBox;
 
     FlexBox effectsBox;
+    TextButton mSharedReverbButton;
+    std::unique_ptr<SharedReverbWindow> mSharedReverbWindow;
     FlexBox reverbBox;
     FlexBox reverbKnobBox;
     FlexBox reverbCheckBox;

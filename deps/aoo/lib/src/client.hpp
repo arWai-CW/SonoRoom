@@ -135,6 +135,7 @@ public:
     int32_t group_leave(const char *group) override;
 
     int32_t group_watch_public(bool watch) override;
+    void group_reverb(const char *group, int operation) override;
 
 
     int32_t handle_message(const char *data, int32_t n, void *addr) override;
@@ -161,6 +162,7 @@ public:
     void do_group_leave(const std::string& group);
 
     void do_group_watch_public(bool watch);
+    void do_group_reverb(const std::string& group, int operation);
 
     double ping_interval() const { return ping_interval_.load(); }
 
@@ -346,6 +348,13 @@ private:
             obj.do_group_leave(group);
         }
         std::string group;
+    };
+
+    struct group_reverb_cmd : icommand {
+        group_reverb_cmd(const char *room, int op) : group(room), operation(op) {}
+        void perform(client& obj) override { obj.do_group_reverb(group, operation); }
+        std::string group;
+        int operation;
     };
 
     struct group_watchpublic_cmd : icommand

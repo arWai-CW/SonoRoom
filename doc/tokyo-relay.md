@@ -31,21 +31,43 @@ performance.
 
 The regular [aooserver](https://github.com/essej/aooserver) console application
 has an additional IP blocklist API; keep that checkout's server changes rather than
-replacing its entire AOO directory. With a clean aooserver checkout at
-`81a4cf94cfc0b25a7efa8fdbb4d53a0ecf00f10b`, run from the SonoRoom relay branch
-(`AOO_SERVER` points to the aooserver checkout):
+replacing its entire AOO directory. The same build includes shared reverb when
+run from a SonoRoom revision that contains it. Use a fresh checkout of aooserver
+at `81a4cf94cfc0b25a7efa8fdbb4d53a0ecf00f10b`. From the SonoRoom checkout, with
+`HEAD` at the revision to deploy:
 
 ```sh
-git diff v1.7.4 HEAD -- deps/aoo/lib/src/server.cpp deps/aoo/lib/src/server.hpp \
-  | git -C "$AOO_SERVER" apply --check -
-git diff v1.7.4 HEAD -- deps/aoo/lib/src/server.cpp deps/aoo/lib/src/server.hpp \
-  | git -C "$AOO_SERVER" apply -
-cp deps/aoo/lib/src/relay_protocol.hpp "$AOO_SERVER/deps/aoo/lib/src/"
+AOO_SERVER="$HOME/src/aooserver"
+git clone https://github.com/essej/aooserver.git "$AOO_SERVER"
+git -C "$AOO_SERVER" switch --detach 81a4cf94cfc0b25a7efa8fdbb4d53a0ecf00f10b
+
+server_patch() {
+  git diff -U1 v1.7.4 HEAD -- deps/aoo/lib/src/server.cpp deps/aoo/lib/src/server.hpp \
+    deps/aoo/lib/aoo/aoo_net.hpp
+}
+server_patch | git -C "$AOO_SERVER" apply --check - &&
+server_patch | git -C "$AOO_SERVER" apply - &&
+cp deps/aoo/lib/src/relay_protocol.hpp "$AOO_SERVER/deps/aoo/lib/src/" &&
 make -C "$AOO_SERVER/Builds/LinuxMakefile" CONFIG=Release -j2
 ```
+
+Choose another empty path if the existing checkout contains deployment changes.
+Do not patch `aoo_net.h` or copy SonoRoom's client sources: their changes are for
+the app, not the headless server. The C++ client extension methods in
+`aoo_net.hpp` default to unsupported when the upstream client does not implement them.
 
 Build on the target architecture. Before replacing the running service binary, keep
 the current binary for rollback, smoke-test the new binary on a private test port,
 and check that the existing port, blocklist, service user and restart policy are
-unchanged. To test legacy signaling, relay authentication, room isolation and the cap
-on a local instance, run `python3 scripts/test_aoo_relay.py <local-port>`.
+unchanged. For example, start the new server in a separate terminal:
+
+```sh
+"$HOME/src/aooserver/Builds/LinuxMakefile/build/aooserver" -p 10999
+```
+
+Run these from the SonoRoom checkout (the second test requires shared reverb):
+
+```sh
+python3 scripts/test_aoo_relay.py 10999
+python3 scripts/test_shared_reverb.py 10999
+```

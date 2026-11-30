@@ -21,6 +21,7 @@
 #include "LatencyMatchView.h"
 #include "SuggestNewGroupView.h"
 #include "SonoCallOutBox.h"
+#include "SharedReverbView.h"
 #include <sstream>
 
 #if JUCE_ANDROID
@@ -1221,6 +1222,18 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
     mEffectsContainer->addAndMakeVisible(mReverbDampingSlider.get());
     mEffectsContainer->addAndMakeVisible(mReverbPreDelayLabel.get());
     mEffectsContainer->addAndMakeVisible(mReverbPreDelaySlider.get());
+    mSharedReverbButton.setButtonText(TRANS("Shared reverb"));
+    mSharedReverbButton.onClick = [this] {
+        showEffectsConfig(false);
+        if (!mSharedReverbWindow) {
+            mSharedReverbWindow = std::make_unique<SharedReverbWindow>(TRANS("Shared reverb"));
+            mSharedReverbWindow->setContentOwned(new SharedReverbView(processor), true);
+            mSharedReverbWindow->centreWithSize(mSharedReverbWindow->getWidth(), mSharedReverbWindow->getHeight());
+        }
+        mSharedReverbWindow->setVisible(true);
+        mSharedReverbWindow->toFront(true);
+    };
+    mEffectsContainer->addAndMakeVisible(mSharedReverbButton);
     
     
 
@@ -2956,10 +2969,10 @@ void SonobusAudioProcessorEditor::showEffectsConfig(bool flag)
         
 #if JUCE_IOS || JUCE_ANDROID
         const int defWidth = 260; 
-        const int defHeight = 154;
+        const int defHeight = 184;
 #else
         const int defWidth = 260; 
-        const int defHeight = 135;
+        const int defHeight = 165;
 #endif
         
         
@@ -4993,6 +5006,7 @@ void SonobusAudioProcessorEditor::updateLayout()
     effectsBox.items.clear();
     effectsBox.flexDirection = FlexBox::Direction::column;
     effectsBox.items.add(FlexItem(minKnobWidth, knoblabelheight + minitemheight + 10, reverbBox).withMargin(0).withFlex(1));
+    effectsBox.items.add(FlexItem(200, 28, mSharedReverbButton).withMargin(2).withFlex(0));
     
     
     toolbarBox.items.clear();
