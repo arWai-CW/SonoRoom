@@ -79,8 +79,7 @@ private:
             launched = installer.startAsProcess ("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS");
             if (launched)
             {
-                if (auto* app = JUCEApplicationBase::getInstance())
-                    app->systemRequestedQuit();
+                JUCEApplicationBase::quit();
                 return;
             }
             result = Result::fail (TRANS("Could not start the SonoRoom installer."));
@@ -144,8 +143,8 @@ void LatestVersionCheckerAndUpdater::askUserAboutNewVersion (const VersionInfo& 
     {
         const auto asset = release.assets.front();
         AlertWindow::showOkCancelBox (AlertWindow::InfoIcon, title,
-            message + "\n" + TRANS("Download and install it now? SonoRoom will close. Reopen it from the Start menu when the update finishes."),
-            TRANS("Install update"), TRANS("Later"), nullptr,
+            message + "\n" + TRANS("Download and install it now? SonoRoom will leave any room you are in and close before the update finishes. Reopen it from the Start menu afterward."),
+            TRANS("Download and quit to install"), TRANS("Later"), nullptr,
             ModalCallbackFunction::create ([asset] (int accepted) {
                 if (accepted != 0)
                     if (auto* updater = getInstanceWithoutCreating())
