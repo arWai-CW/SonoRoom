@@ -39,8 +39,17 @@ int main()
     ok &= check(RoomInvite::extractLink("Share this link with others to connect with SonoBus: " + legacyLink) == legacyLink,
                 "extracts the link after single-line clipboard paste");
     const juce::String secureLink("https://go.sonobus.net/sblaunch?s=a.example&g=My%20Room");
-    ok &= check(RoomInvite::extractLink(juce::String::fromUTF8(u8"邀请：") + secureLink) == secureLink,
+    ok &= check(RoomInvite::extractLink(juce::String::fromUTF8("\xe9\x82\x80\xe8\xaf\xb7\xef\xbc\x9a") + secureLink) == secureLink,
                 "extracts an HTTPS invite immediately after CJK text");
+    const auto quotedInvite = RoomInvite::parameterLink("localhost", 10999, "My Room", "p&ss)", false);
+    const juce::URL unquotedInvite(RoomInvite::extractLink("\"" + quotedInvite + "\""));
+    ok &= check(unquotedInvite.getParameterValues() == juce::StringArray { "localhost:10999", "My Room", "p&ss)" },
+                "removes wrapping quotes without stripping encoded password punctuation");
+    ok &= check(RoomInvite::extractLink(juce::String::fromUTF8("\xe2\x80\x9c") + secureLink
+                + juce::String::fromUTF8("\xe2\x80\x9d")) == secureLink, "removes curly quotes");
+    ok &= check(RoomInvite::extractLink(juce::String::fromUTF8("\xe3\x80\x8c") + secureLink
+                + juce::String::fromUTF8("\xe3\x80\x8d")) == secureLink, "removes corner brackets");
+    ok &= check(RoomInvite::extractLink("<(" + secureLink + ")>") == secureLink, "removes nested closing brackets");
     ok &= check(RoomInvite::extractLink("Join us: sonoroom://join/AB234") == "sonoroom://join/AB234", "extracts native links");
     ok &= check(RoomInvite::extractLink("Please join this room").isEmpty(), "does not treat prose as a code");
     return ok ? 0 : 1;
