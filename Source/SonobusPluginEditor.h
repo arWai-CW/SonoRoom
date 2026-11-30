@@ -342,6 +342,16 @@ private:
 
     std::unique_ptr<ConnectView> mConnectView;
 
+    class RoomSurface;
+    std::unique_ptr<RoomSurface> roomHome;
+    TextButton simpleViewButton;
+    bool roomJoinPending = false;
+    bool showingSimpleRoomPeers = false;
+    void joinFromInvite(const String& text);
+    void showSimpleRoom(bool show);
+    void updateSimpleRoom();
+    void finishInviteJoin(const String& status);
+
     std::unique_ptr<OptionsView> mOptionsView;
 
     //std::unique_ptr<TabbedComponent> mSettingsTab;

@@ -255,6 +255,7 @@ public:
     std::function<AudioDeviceManager*()> getAudioDeviceManager; // = []() { return 0; };
 
     void setPeerDisplayMode(SonobusAudioProcessor::PeerDisplayMode mode);
+    void setSimpleRoomMode(bool simple);
 
 
 protected:
@@ -326,6 +327,7 @@ protected:
     int mLastWidth = 0;
     bool isNarrow = false;
     bool peerModeFull = true; // default
+    bool simpleRoomMode = false;
 
     uint32 lastUpdateTimestampMs = 0;
     

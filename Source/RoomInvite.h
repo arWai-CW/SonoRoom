@@ -1,0 +1,48 @@
+#pragma once
+
+#include <juce_core/juce_core.h>
+
+namespace RoomInvite
+{
+    inline constexpr char scheme[] = "sonoroom://join/";
+    inline constexpr auto server = "161.33.129.133";
+    inline constexpr char codeCharacters[] = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+    inline juce::String parseCode(juce::String text)
+    {
+        text = text.trim().unquoted();
+        if (text.startsWithIgnoreCase(scheme))
+            text = text.substring(sizeof(scheme) - 1);
+
+        if (text.isEmpty() || text.length() > 32
+            || !text.containsOnly("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-")
+            || text.startsWithChar('-') || text.endsWithChar('-'))
+            return {};
+
+        return text.toUpperCase();
+    }
+
+    inline juce::String createCode()
+    {
+        juce::String code;
+        auto& random = juce::Random::getSystemRandom();
+        for (int i = 0; i < 8; ++i)
+            code += juce::juce_wchar(codeCharacters[random.nextInt(sizeof(codeCharacters) - 1)]);
+        return code;
+    }
+
+    inline juce::String link(const juce::String& code)
+    {
+        return scheme + code;
+    }
+
+    inline bool isLegacyLink(const juce::URL& url)
+    {
+        const auto base = url.toString(false);
+        auto group = url.getParameterNames().indexOf("g", true);
+        return url.isWellFormed() && group >= 0 && url.getParameterValues()[group].isNotEmpty()
+            && (url.getScheme() == "sonobus"
+                || base == "http://go.sonobus.net/sblaunch"
+                || base == "https://go.sonobus.net/sblaunch");
+    }
+}
