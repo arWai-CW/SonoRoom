@@ -131,7 +131,17 @@ public:
 
     const String getApplicationName() override              { return JucePlugin_Name; }
     const String getApplicationVersion() override           { return JucePlugin_VersionString; }
-    bool moreThanOneInstanceAllowed() override              { return true; }
+    bool moreThanOneInstanceAllowed() override
+    {
+       #if JUCE_WINDOWS
+        const ArgumentList args (getApplicationName(), getCommandLineParameterArray());
+        return args.containsOption ("-q|--headless")
+            || args.containsOption ("-h|--help")
+            || args.containsOption ("-v|--version");
+       #else
+        return true;
+       #endif
+    }
 
     SonoLookAndFeel  sonoLNF;
 
@@ -497,9 +507,7 @@ public:
                             sonoeditor->connectWithInfo(cmdlineConnInfo, false, true);
                         }
                         else if (cmdlineArgUrl.isNotEmpty()) {
-#if JUCE_LINUX
-                            // Linux only, as this is handled through other means on other platforms
-                            // handle the last arg as a connect URL
+#if JUCE_LINUX || JUCE_WINDOWS || JUCE_MAC
                             sonoeditor->handleURL(cmdlineArgUrl);
 #endif
                         }
