@@ -6,6 +6,8 @@
 #include "PeersContainerView.h"
 #include "RoomInvite.h"
 
+#include <cmath>
+
 using namespace SonoAudio;
 
 namespace
@@ -142,8 +144,13 @@ private:
     {
         if (!isShowing())
             return;
+        const auto nowMs = Time::getMillisecondCounterHiRes();
+        const auto decay = static_cast<float>(std::exp((lastUpdateMs - nowMs) / 300.0));
+        lastUpdateMs = nowMs;
         const auto peak = processor.consumeRemotePeerRecvPeak(index);
-        const auto nextLevel = jlimit(0.0f, 1.0f, (Decibels::gainToDecibels(peak, -60.0f) + 60.0f) / 60.0f);
+        const auto measuredLevel = jlimit(0.0f, 1.0f, (Decibels::gainToDecibels(peak, -60.0f) + 60.0f) / 60.0f);
+        const auto releasedLevel = level * decay;
+        const auto nextLevel = jmax(measuredLevel, releasedLevel < 0.005f ? 0.0f : releasedLevel);
         if (level != nextLevel) {
             level = nextLevel;
             repaint();
@@ -152,6 +159,7 @@ private:
 
     SonobusAudioProcessor& processor;
     const int index;
+    double lastUpdateMs = Time::getMillisecondCounterHiRes();
     float level = 0.0f;
 };
 
