@@ -1,0 +1,87 @@
+name: Upstream SonoBus sync
+
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: upstream-sonobus-sync
+
+jobs:
+  trial-merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Trial-merge upstream main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          git fetch --no-tags https://github.com/sonosaurus/sonobus.git refs/heads/main
+          upstream=$(git rev-parse FETCH_HEAD)
+          if git merge-base --is-ancestor "$upstream" HEAD; then
+            echo "SonoBus main is already included in SonoRoom main."
+            exit 0
+          fi
+
+          base=$(git rev-parse HEAD)
+          branch="upstream-sync/$(date -u +%F)"
+          git switch -c "$branch"
+          if git merge --no-ff -m "Merge upstream SonoBus main" "$upstream"; then
+            title="Sync upstream SonoBus main (${upstream:0:12})"
+            open_titles=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --state open \
+              --limit 100 --json title --jq '.[].title')
+            if grep -Fxq -- "$title" <<< "$open_titles"; then
+              echo "A pull request for this upstream commit is already open."
+              exit 0
+            fi
+
+            remote_branch=$(git ls-remote --heads origin "refs/heads/$branch")
+            if [[ -n "$remote_branch" ]]; then
+              git fetch --no-tags origin "refs/heads/$branch"
+              trial=$(git rev-parse 'HEAD^{tree}' HEAD^1 HEAD^2)
+              previous=$(git rev-parse 'FETCH_HEAD^{tree}' FETCH_HEAD^1 FETCH_HEAD^2 2>/dev/null || true)
+              if [[ "$trial" != "$previous" ]]; then
+                branch="$branch-$(date -u +%H%M%S)"
+                remote_branch=
+              fi
+            fi
+            if [[ -z "$remote_branch" ]]; then
+              git push origin "HEAD:refs/heads/$branch"
+            fi
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --title "$title" \
+              --body "Trial-merged sonosaurus/sonobus main at `$upstream` into SonoRoom main at `$base`. Review and test before merging."
+          else
+            conflicts=$(git -c core.quotePath=true diff --name-only --diff-filter=U)
+            if [[ -z "$conflicts" ]]; then
+              echo "Trial merge failed without conflicted files." >&2
+              exit 1
+            fi
+
+            git merge --abort
+            title="Upstream SonoBus merge conflicts (${upstream:0:12})"
+            open_titles=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+              --limit 100 --json title --jq '.[].title')
+            if grep -Fxq -- "$title" <<< "$open_titles"; then
+              echo "A conflict issue for this upstream commit is already open."
+              exit 0
+            fi
+
+            {
+              printf 'Trial-merging sonosaurus/sonobus main at `%s` into SonoRoom main at `%s` requires manual resolution.\n\nConflicted files:\n\n' "$upstream" "$base"
+              printf '%s\n' "$conflicts" | sed 's/^/    /'
+            } | gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file -
+          fi
