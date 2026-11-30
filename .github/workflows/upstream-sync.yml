@@ -62,8 +62,8 @@ jobs:
             if [[ -z "$remote_branch" ]]; then
               git push origin "HEAD:refs/heads/$branch"
             fi
-            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --title "$title" \
-              --body "Trial-merged sonosaurus/sonobus main at `$upstream` into SonoRoom main at `$base`. Review and test before merging."
+            printf 'Trial-merged sonosaurus/sonobus main at `%s` into SonoRoom main at `%s`. Review and test before merging.\n' "$upstream" "$base" |
+              gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --title "$title" --body-file -
           else
             conflicts=$(git -c core.quotePath=true diff --name-only --diff-filter=U)
             if [[ -z "$conflicts" ]]; then
