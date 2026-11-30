@@ -531,18 +531,18 @@ public:
                             appProperties.saveIfNeeded();
                         };
 
+                        if (loadSetupFilename.isNotEmpty()) {
+                            if (!loadDesktopSetup(*sonoeditor)) {
+                                std::cerr << "Settings file does not exist: " << loadSetupFilename << std::endl;
+                            }
+                        }
+
                         if (doInitialConnect || copyInfo)
                             applyDesktopConnectionOptions(*sonoeditor);
 #if JUCE_LINUX || JUCE_WINDOWS || JUCE_MAC
                         if (!doInitialConnect && cmdlineArgUrl.isNotEmpty())
                             sonoeditor->handleURL(cmdlineArgUrl);
 #endif
-
-                        if (loadSetupFilename.isNotEmpty()) {
-                            if (!loadDesktopSetup(*sonoeditor)) {
-                                std::cerr << "Settings file does not exist: " << loadSetupFilename << std::endl;
-                            }
-                        }
 
                         if (pendingOpenUrl.isNotEmpty()) {
                             sonoeditor->handleURL(pendingOpenUrl);
