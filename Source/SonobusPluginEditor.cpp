@@ -6219,13 +6219,18 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
 
             break;
         case SonobusCommands::ChatToggle:
-            showChatPanel(!mChatView->isVisible());
+        case SonobusCommands::SoundboardToggle: {
+            const bool chat = info.commandID == SonobusCommands::ChatToggle;
+            const bool show = chat ? !mChatView->isShowing() : !mSoundboardView->isShowing();
+            if (roomHome && roomHome->isVisible())
+                showSimpleRoom(false);
+            if (chat)
+                showChatPanel(show);
+            else
+                showSoundboardPanel(show);
             resized();
             break;
-        case SonobusCommands::SoundboardToggle:
-            showSoundboardPanel(!mSoundboardView->isVisible());
-            resized();
-            break;
+        }
         case SonobusCommands::SaveSetupFile:
             DBG("got save setup file!");
             showSaveSettingsPreset();
