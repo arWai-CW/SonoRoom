@@ -14,11 +14,13 @@ public:
     {
         const String name;
         const String url;
+        const String digest;
     };
 
     static std::unique_ptr<VersionInfo> fetchFromUpdateServer (const String& versionString);
     static std::unique_ptr<VersionInfo> fetchLatestFromUpdateServer();
     static std::unique_ptr<InputStream> createInputStreamForAsset (const Asset& asset, int& statusCode);
+    static URL getReleasePage (const String& version = {});
 
     bool isNewerVersionThanCurrent();
 

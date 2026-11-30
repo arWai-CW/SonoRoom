@@ -24,13 +24,10 @@ public:
 private:
     //==============================================================================
     void run() override;
-    void askUserAboutNewVersion (const String&, const String&, const VersionInfo::Asset&);
-    void askUserForLocationToDownload (const VersionInfo::Asset&);
-    void downloadAndInstall (const VersionInfo::Asset&, const File&);
+    void askUserAboutNewVersion (const VersionInfo&);
 
     //==============================================================================
     bool showAlertWindows = false;
 
     std::unique_ptr<DownloadAndInstallThread> installer;
-    std::unique_ptr<Component> dialogWindow;
 };
