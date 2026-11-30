@@ -3,7 +3,9 @@
 
 SonoRoom is a GPLv3 fork of [SonoBus](https://github.com/sonosaurus/sonobus) by Jesse Chappell and contributors.
 
-In the desktop app, enter your name and choose **Create room**, then use **Copy link** to invite someone. They can paste the link (`sonoroom://join/CODE`) or just the code into SonoRoom. The simple room flow uses the Tokyo server; **Advanced** opens the full SonoBus mixer and connection settings. macOS and the Linux desktop launcher register the link scheme. On Windows, paste the invitation into SonoRoom; click-to-open requires the installer to register the scheme.
+In the desktop app, enter your name and a **Server address** (for example, `your-server.example` or `your-server.example:10999`). SonoRoom remembers it and uses port `10998` if you omit the port. Enter it before creating or joining a room or opening the **Lobby**. There is no default server.
+
+Choose **Create room**, then use **Copy link**. Invitees can paste the link (`sonoroom://join/CODE`) or the code into SonoRoom. The link does not contain a server address: everyone must enter the same address separately. **Advanced** opens the full mixer and connection settings. macOS, the Linux desktop launcher, and the Windows installer register the link scheme.
 
 SonoBus is an easy to use application for streaming high-quality, low-latency peer-to-peer audio between devices over the internet or a local network.
 
@@ -144,8 +146,7 @@ My github forks of these that are referenced via `git-subrepo` in this repositor
 > https://github.com/essej/aoo.git   in the sono branch.
 
 
-If you want to run your own connection server instead of using the default
-one at aoo.sonobus.net, you can build the headless aooserver code at
+To run your own connection server, you can build the headless aooserver code at
 
 > https://github.com/essej/aooserver
 

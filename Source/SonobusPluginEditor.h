@@ -356,6 +356,8 @@ private:
     void setSimpleRoomStatus(const String& status);
     void refreshSimpleRoomParticipants();
     void joinFromInvite(const String& text);
+    bool readSimpleRoomServer(AooServerConnectionInfo& info);
+    void updateSimpleRoomServerField();
     void showSimpleRoom(bool show);
     void updateSimpleRoom();
     void finishInviteJoin(const String& status);

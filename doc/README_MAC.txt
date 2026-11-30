@@ -103,11 +103,11 @@ Choose a name for yourself that will be your identifier for anyone
 else who joins. If someone else is already using that name on the
 server it will automatically be made unique when you connect.
 
-You can leave the default aoo.sonobus.net as the server, or enter
-another server hostname if you are running your own group connection
-server. Note that NO AUDIO is sent through the server, it is only used
-to help the users connect to each other, all audio is sent directly
-between users (peer-to-peer).
+Enter the server address your group uses, such as your-server.example
+or your-server.example:10999. With no port specified, SonoRoom uses
+10998. There is no default server, and invite links do not include its
+address. Audio is direct when possible; servers that support relay can
+forward audio if a direct connection is unavailable.
 
 PRESS Connect to Group! If others are already in the group you should
 see them show up and you'll be able to hear other. Otherwise, you will

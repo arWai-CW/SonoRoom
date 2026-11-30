@@ -112,10 +112,9 @@ If others are already in the named group you should see them show up and you'll 
 
 You can Mute yourself altogether by pressing the microphone button in the lower left corner. When your input is muted you will see a red crossed out microphone. You can also choose who your input is muted for independently, in case you don't want to send audio to certain users, but do to others. You can also mute the output from all or individual users with the speaker button (next to the mic buttons) at the bottom of the window or in each user's area.
 
-> NOTE -- If you want to provide a password for the group, enter one as well, but they aren’t required (the first one into the group sets the password, anyone else who connects just has to match it). Once connected, you can tap on the group/user name below the connect button, and a link like this:
->  [http://go.sonobus.net/sblaunch?s=aoo.sonobus.net&g=GroupName](http://go.sonobus.net/sblaunch?s=aoo.sonobus.net&g=GroupName), will be copied to your clipboard that you can share with others to make it even easier for them to connect.
-> 
->You can leave the default aoo.sonobus.net as the server, or enter another server hostname if you are running your own group connection server. Note that NO AUDIO is sent through the server, it is only used to help the users connect to each other, all audio is sent directly between users (peer-to-peer).
+> Passwords are optional: the first one into the group sets the password, and anyone else joining must match it. Invite links share room details, not the server address.
+>
+> Everyone must enter the address for the same server, such as `your-server.example` or `your-server.example:10999`. There is no default server, and omitting the port uses `10998`. Audio is direct when possible; servers that support relay can forward audio if a direct connection is unavailable.
 
 #### Public Groups
 
@@ -123,7 +122,7 @@ In the Connect window select the **Public Groups** tab.
 
 The Public Groups tab lets you browse existing active public groups or create new ones that will be visible to anyone else using the same connection server. The names of currently active public groups are listed there, along with the current number of active users in each group. To join an existing group, just select it in the list.
 
-Remember that all audio is only sent peer-to-peer, the connection server only facilitates the group member management. Currently, the default aoo.sonobus.net server is likely going to be the only working choice, but you can also run your own (see https://github.com/essej/aooserver).
+Public rooms are specific to the server you enter. To run your own connection server, see https://github.com/essej/aooserver.
 
 To create your own group, enter a good name and press the Create Group button. For now you will want to create public group names that include your geographic region so you can attract others in the same region, to minimize latency in the group. You may also want to include genre information in the name as well.
 
@@ -416,7 +415,6 @@ https://www.ianhowellcountertenor.com/soundjack-real-time-online-music
 SonoBus was developed by Jesse Chappell, Sonosaurus LLC, but building on the shoulders of many other open source software libraries (see source code for details).
 
 Documentation was written by Jesse Chappell, Michael Eskin, and Tony Becker.
-
 
 
 
