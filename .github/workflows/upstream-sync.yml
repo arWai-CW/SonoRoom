@@ -73,15 +73,17 @@ jobs:
 
             git merge --abort
             title="Upstream SonoBus merge conflicts (${upstream:0:12})"
-            open_titles=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
-              --limit 100 --json title --jq '.[].title')
-            if grep -Fxq -- "$title" <<< "$open_titles"; then
-              echo "A conflict issue for this upstream commit is already open."
-              exit 0
-            fi
+            issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+              --limit 100 --json number,title |
+              jq -r --arg title "$title" 'first(.[] | select(.title == $title) | .number) // empty')
 
-            {
+            conflict_body() {
               printf 'Trial-merging sonosaurus/sonobus main at `%s` into SonoRoom main at `%s` requires manual resolution.\n\nConflicted files:\n\n' "$upstream" "$base"
               printf '%s\n' "$conflicts" | sed 's/^/    /'
-            } | gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file -
+            }
+            if [[ -n "$issue" ]]; then
+              conflict_body | gh issue edit "$issue" --repo "$GITHUB_REPOSITORY" --body-file -
+            else
+              conflict_body | gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file -
+            fi
           fi
