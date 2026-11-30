@@ -4,15 +4,55 @@
 
 #include "JuceHeader.h"
 #include "VersionInfo.h"
+#include "ReleaseUpdate.h"
+
+namespace
+{
+    ReleaseUpdate::Response requestRelease (const String& url, bool api, int redirects)
+    {
+        ReleaseUpdate::Response response;
+        auto stream = URL (url).createInputStream (URL::InputStreamOptions (URL::ParameterHandling::inAddress)
+            .withExtraHeaders (api ? "User-Agent: SonoRoom\r\nAccept: application/vnd.github+json\r\n"
+                                   : "User-Agent: SonoRoom\r\n")
+            .withConnectionTimeoutMs (5000)
+            .withNumRedirectsToFollow (redirects)
+            .withStatusCode (&response.status)
+            .withResponseHeaders (&response.headers));
+
+        if (stream != nullptr)
+        {
+            if (api && response.status == 200)
+                response.body = stream->readEntireStreamAsString();
+            else if (response.status == 403 || (response.status == 200 && redirects > 0))
+            {
+                MemoryBlock bytes;
+                const auto limit = response.status == 403 ? 1024 : 129;
+                const auto size = stream->readIntoMemoryBlock (bytes, limit);
+                if (size > 0 && (response.status == 403 || size < (size_t) limit))
+                    response.body = String::fromUTF8 (static_cast<const char*> (bytes.getData()), (int) size);
+            }
+        }
+
+        return response;
+    }
+}
 
 std::unique_ptr<VersionInfo> VersionInfo::fetchFromUpdateServer (const String& versionString)
 {
-    return fetch ("tags/v" + versionString);
+    const auto release = ReleaseUpdate::parseApi (requestRelease (String (ReleaseUpdate::api) + "tags/v" + versionString, true, 5));
+    return fromRelease (release.version, release.notes, release.digest);
 }
 
-std::unique_ptr<VersionInfo> VersionInfo::fetchLatestFromUpdateServer()
+std::unique_ptr<VersionInfo> VersionInfo::fetchLatestFromUpdateServer (ReleaseUpdate::Failure& failure)
 {
-    return fetch ("latest");
+   #if JUCE_WINDOWS
+    constexpr bool needsInstaller = true;
+   #else
+    constexpr bool needsInstaller = false;
+   #endif
+    const auto result = ReleaseUpdate::latest (requestRelease, needsInstaller);
+    failure = result.failure;
+    return fromRelease (result.release.version, result.release.notes, result.release.digest);
 }
 
 std::unique_ptr<InputStream> VersionInfo::createInputStreamForAsset (const Asset& asset, int& statusCode)
@@ -25,7 +65,7 @@ std::unique_ptr<InputStream> VersionInfo::createInputStreamForAsset (const Asset
 
 URL VersionInfo::getReleasePage (const String& version)
 {
-    return URL ("https://github.com/arWai-CW/SonoRoom/releases"
+    return URL (String (ReleaseUpdate::page)
                 + (version.isEmpty() ? String() : "/tag/v" + version));
 }
 
@@ -62,49 +102,13 @@ bool VersionInfo::isNewerVersionThanCurrent()
     return currentTokens[0].getIntValue() < thisTokens[0].getIntValue();
 }
 
-std::unique_ptr<VersionInfo> VersionInfo::fetch (const String& endpoint)
+std::unique_ptr<VersionInfo> VersionInfo::fromRelease (const String& version, const String& notes, const String& digest)
 {
-    const URL releaseUrl ("https://api.github.com/repos/arWai-CW/SonoRoom/releases/" + endpoint);
-    int statusCode = 0;
-    auto stream = releaseUrl.createInputStream (URL::InputStreamOptions (URL::ParameterHandling::inAddress)
-                                                   .withExtraHeaders ("User-Agent: SonoRoom\r\nAccept: application/vnd.github+json\r\n")
-                                                   .withConnectionTimeoutMs (5000)
-                                                   .withStatusCode (&statusCode));
-    if (stream == nullptr || statusCode != 200)
+    if (version.isEmpty())
         return nullptr;
-
-    const auto release = JSON::parse (stream->readEntireStreamAsString());
-    auto* details = release.getDynamicObject();
-    if (details == nullptr)
-        return nullptr;
-
-    const auto tag = details->getProperty ("tag_name").toString();
-    if (! tag.startsWithChar ('v'))
-        return nullptr;
-
-    const auto version = tag.substring (1);
-    const auto parts = StringArray::fromTokens (version, ".", {});
-    if (parts.size() != 3)
-        return nullptr;
-
-    for (const auto& part : parts)
-        if (part.isEmpty() || ! part.containsOnly ("0123456789"))
-            return nullptr;
 
     std::vector<Asset> assets;
-    const auto releaseAssets = details->getProperty ("assets");
-    if (const auto* entries = releaseAssets.getArray())
-        for (const auto& entry : *entries)
-            if (auto* asset = entry.getDynamicObject())
-            {
-                const auto name = asset->getProperty ("name").toString();
-                const auto digest = asset->getProperty ("digest").toString();
-                const auto hash = digest.fromFirstOccurrenceOf ("sha256:", false, false);
-                if (name == "SonoRoom-windows-x64-setup.exe" && digest.startsWith ("sha256:")
-                    && hash.length() == 64 && hash.containsOnly ("0123456789abcdefABCDEF"))
-                    assets.push_back ({ name, "https://github.com/arWai-CW/SonoRoom/releases/download/" + tag + "/" + name,
-                                        hash.toLowerCase() });
-            }
-
-    return std::unique_ptr<VersionInfo> (new VersionInfo ({ version, details->getProperty ("body").toString(), std::move (assets) }));
+    if (digest.isNotEmpty())
+        assets.push_back ({ ReleaseUpdate::installerName, ReleaseUpdate::assetUrl (version, ReleaseUpdate::installerName), digest });
+    return std::unique_ptr<VersionInfo> (new VersionInfo ({ version, notes, std::move (assets) }));
 }

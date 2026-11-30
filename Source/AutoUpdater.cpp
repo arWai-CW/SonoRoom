@@ -3,6 +3,7 @@
 
 #include "JuceHeader.h"
 #include "AutoUpdater.h"
+#include "ReleaseUpdate.h"
 #include <array>
 
 class DownloadAndInstallThread final : private ThreadWithProgressWindow
@@ -114,13 +115,26 @@ void LatestVersionCheckerAndUpdater::checkForNewVersion (bool showAlerts)
 
 void LatestVersionCheckerAndUpdater::run()
 {
-    auto info = VersionInfo::fetchLatestFromUpdateServer();
+    ReleaseUpdate::Failure failure = ReleaseUpdate::Failure::none;
+    auto info = VersionInfo::fetchLatestFromUpdateServer (failure);
     if (info == nullptr || ! info->isNewerVersionThanCurrent())
     {
         if (showAlertWindows)
-            AlertWindow::showMessageBoxAsync (AlertWindow::InfoIcon, TRANS("SonoRoom Updates"),
-                info != nullptr ? TRANS("Your SonoRoom version is up to date.")
-                                : TRANS("Could not check for updates.") + "\n" + VersionInfo::getReleasePage().toString (false));
+        {
+            auto message = TRANS("Your SonoRoom version is up to date.");
+            if (info == nullptr)
+            {
+                if (failure == ReleaseUpdate::Failure::rateLimited)
+                    message = TRANS("GitHub is rate limiting update checks. Try again later or open the release page.");
+                else if (failure == ReleaseUpdate::Failure::offline)
+                    message = TRANS("Could not reach GitHub. Check your internet connection and try again.");
+                else
+                    message = TRANS("Could not read the latest release information from GitHub.");
+                message += "\n" + VersionInfo::getReleasePage().toString (false);
+            }
+
+            AlertWindow::showMessageBoxAsync (AlertWindow::InfoIcon, TRANS("SonoRoom Updates"), message);
+        }
         return;
     }
 

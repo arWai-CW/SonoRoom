@@ -647,11 +647,16 @@ sono_add_custom_plugin_target(SonoBus SonoRoom "${FormatsToBuild}" FALSE  "NBus"
 # add VSTi target
 sono_add_custom_plugin_target(SonoBusInst "SonoBusInstrument" "VST3" TRUE  "IBus")
 
-option(SONOROOM_BUILD_TESTS "Build SonoRoom room invitation tests" OFF)
+option(SONOROOM_BUILD_TESTS "Build SonoRoom tests" OFF)
 if(SONOROOM_BUILD_TESTS)
     enable_testing()
     add_executable(room_invite_test scripts/test_room_invite.cpp)
     target_compile_definitions(room_invite_test PRIVATE JUCE_USE_CURL=0)
     target_link_libraries(room_invite_test PRIVATE juce::juce_core)
     add_test(NAME room_invite COMMAND room_invite_test)
+
+    add_executable(release_update_test scripts/test_release_update.cpp)
+    target_compile_definitions(release_update_test PRIVATE JUCE_USE_CURL=0)
+    target_link_libraries(release_update_test PRIVATE juce::juce_core)
+    add_test(NAME release_update COMMAND release_update_test)
 endif()
