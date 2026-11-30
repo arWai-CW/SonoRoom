@@ -4,6 +4,7 @@
 #include "ConnectView.h"
 
 #include "RandomSentenceGenerator.h"
+#include "RoomInvite.h"
 
 #include <algorithm>
 
@@ -1418,48 +1419,22 @@ void ConnectView::resetPrivateGroupLabels()
 
 bool ConnectView::attemptToPasteConnectionFromClipboard(AooServerConnectionInfo& info)
 {
-    auto clip = SystemClipboard::getTextFromClipboard();
+    const auto link = RoomInvite::extractLink(SystemClipboard::getTextFromClipboard());
+    if (link.isEmpty())
+        return false;
 
-    if (clip.isNotEmpty()) {
-        // look for sonobus URL anywhere in it
-        String urlpart = clip.fromFirstOccurrenceOf("sonobus://", true, true);
-        if (urlpart.isNotEmpty()) {
-            // find the end (whitespace) and strip it out
-            urlpart = urlpart.upToFirstOccurrenceOf("\n", false, true).trim();
-            urlpart = urlpart.upToFirstOccurrenceOf(" ", false, true).trim();
-            URL url(urlpart);
-
-            if (url.isWellFormed()) {
-                DBG("Got good sonobus URL: " << urlpart);
-
-                // clear clipboard
-                SystemClipboard::copyTextToClipboard("");
-
-                return handleSonobusURL(url, info);
-            }
-        }
-        else {
-            // look for go.sonobus.net/sblaunch  url
-            urlpart = clip.fromFirstOccurrenceOf("http://go.sonobus.net/sblaunch?", true, false);
-            if (urlpart.isEmpty()) urlpart = clip.fromFirstOccurrenceOf("https://go.sonobus.net/sblaunch?", true, false);
-
-            if (urlpart.isNotEmpty()) {
-                urlpart = urlpart.upToFirstOccurrenceOf("\n", false, true).trim();
-                urlpart = urlpart.upToFirstOccurrenceOf(" ", false, true).trim();
-                URL url(urlpart);
-
-                if (url.isWellFormed()) {
-                    DBG("Got good http sonobus URL: " << urlpart);
-
-                    SystemClipboard::copyTextToClipboard("");
-
-                    return handleSonobusURL(url, info);
-                }
-            }
-        }
+    if (const auto code = RoomInvite::parseCode(link); code.isNotEmpty()) {
+        info.serverHost = RoomInvite::server;
+        info.serverPort = DEFAULT_SERVER_PORT;
+        info.groupName = code;
+        info.groupPassword.clear();
+        info.groupIsPublic = false;
+    } else if (!handleSonobusURL(URL(link), info)) {
+        return false;
     }
 
-    return false;
+    SystemClipboard::copyTextToClipboard("");
+    return true;
 }
 
 bool ConnectView::handleSonobusURL(const URL & url, AooServerConnectionInfo& info)
