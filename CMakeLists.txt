@@ -123,6 +123,14 @@ set (MacPList "<plist version=\"1.0\">
 <array>
      <dict>
          <key>CFBundleURLName</key>
+         <string>com.arwai.sonoroom</string>
+         <key>CFBundleURLSchemes</key>
+         <array>
+              <string>sonoroom</string>
+         </array>
+      </dict>
+     <dict>
+         <key>CFBundleURLName</key>
          <string>net.sonobus</string>
          <key>CFBundleURLSchemes</key>
          <array>
@@ -633,3 +641,12 @@ sono_add_custom_plugin_target(SonoBus SonoRoom "${FormatsToBuild}" FALSE  "NBus"
 
 # add VSTi target
 sono_add_custom_plugin_target(SonoBusInst "SonoBusInstrument" "VST3" TRUE  "IBus")
+
+option(SONOROOM_BUILD_TESTS "Build SonoRoom room invitation tests" OFF)
+if(SONOROOM_BUILD_TESTS)
+    enable_testing()
+    add_executable(room_invite_test scripts/test_room_invite.cpp)
+    target_compile_definitions(room_invite_test PRIVATE JUCE_USE_CURL=0)
+    target_link_libraries(room_invite_test PRIVATE juce::juce_core)
+    add_test(NAME room_invite COMMAND room_invite_test)
+endif()

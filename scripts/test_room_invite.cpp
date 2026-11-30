@@ -1,0 +1,30 @@
+#include "../Source/RoomInvite.h"
+#include <iostream>
+
+int main()
+{
+    const auto check = [](bool condition, const char* label) {
+        if (!condition)
+            std::cerr << label << '\n';
+        return condition;
+    };
+
+    bool ok = true;
+    ok &= check(RoomInvite::parseCode("  ab-234  ") == "AB-234", "bare code");
+    ok &= check(RoomInvite::parseCode("\"sonoroom://join/AB234\"") == "AB234", "quoted command-line link");
+    ok &= check(RoomInvite::parseCode("SONOROOM://JOIN/ab234") == "AB234", "scheme casing");
+    ok &= check(RoomInvite::parseCode("sonoroom://join/").isEmpty(), "missing code");
+    ok &= check(RoomInvite::parseCode("sonoroom://elsewhere/AB234").isEmpty(), "invalid route");
+    ok &= check(RoomInvite::parseCode("sonoroom://join/AB234?server=example.org").isEmpty(), "extra parameters");
+    ok &= check(RoomInvite::parseCode("sonoroom://join/AB234/OTHER").isEmpty(), "extra path");
+    ok &= check(RoomInvite::parseCode("abcdefghijklmnopqrstuvwxyz0123456789").isEmpty(), "overlong code");
+    const auto generated = RoomInvite::createCode();
+    ok &= check(generated.length() == 8 && generated.containsOnly(RoomInvite::codeCharacters), "generated code");
+    ok &= check(RoomInvite::parseCode(RoomInvite::link(generated)) == generated, "generated invite round trip");
+    ok &= check(RoomInvite::isLegacyLink(juce::URL("https://go.sonobus.net/sblaunch?s=a.example&g=My%20Room")), "legacy HTTPS link");
+    ok &= check(RoomInvite::isLegacyLink(juce::URL("http://go.sonobus.net/sblaunch?s=a.example&g=My%20Room")), "legacy HTTP link");
+    ok &= check(RoomInvite::isLegacyLink(juce::URL("sonobus://a.example:10999/?g=My%20Room")), "legacy native link");
+    ok &= check(!RoomInvite::isLegacyLink(juce::URL("https://example.org/sblaunch?g=Room")), "unrelated site");
+    ok &= check(!RoomInvite::isLegacyLink(juce::URL("https://go.sonobus.net/sblaunch?g=")), "empty legacy group");
+    return ok ? 0 : 1;
+}
