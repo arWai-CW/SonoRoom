@@ -120,6 +120,7 @@ static String limiterStateKey("LimiterState");
 static String eqStateKey("ParametricEqState");
 
 static String lastUsernameKey("lastUsername");
+static String roomServerAddressKey("roomServerAddress");
 
 static String blockedAddressesKey("BlockedAddresses");
 static String addressKey("Address");
@@ -8925,6 +8926,7 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     extraTree.setProperty(lastSoundboardShownKey, mLastSoundboardShown, nullptr);
     extraTree.setProperty(linkMonitoringDelayTimesKey, mLinkMonitoringDelayTimes, nullptr);
     extraTree.setProperty(lastUsernameKey, getCurrentUsername(), nullptr);
+    extraTree.setProperty(roomServerAddressKey, getRoomServerAddress(), nullptr);
     extraTree.setProperty(langOverrideCodeKey, mLangOverrideCode, nullptr);
     extraTree.setProperty(useUnivFontKey, mUseUniversalFont, nullptr);
     extraTree.setProperty(lastWindowWidthKey, var((int)mPluginWindowWidth), nullptr);
@@ -9011,19 +9013,22 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
         
         DBG("SETSTATE: " << mState.state.toXmlString());
 
+        ValueTree extraTree = mState.state.getChildWithName(extraStateCollectionKey);
         if (includecache) {
             ValueTree recentsTree = mState.state.getChildWithName(recentsCollectionKey);
             if (recentsTree.isValid()) {
+                const ScopedLock lock (mRecentsLock);
                 mRecentConnectionInfos.clear();
-                for (auto child : recentsTree) {
-                    AooServerConnectionInfo info;
-                    info.setFromValueTree(child);
-                    mRecentConnectionInfos.add(info);
+                if (extraTree.hasProperty(roomServerAddressKey)) {
+                    for (auto child : recentsTree) {
+                        AooServerConnectionInfo info;
+                        info.setFromValueTree(child);
+                        mRecentConnectionInfos.add(info);
+                    }
                 }
             }
         }
 
-        ValueTree extraTree = mState.state.getChildWithName(extraStateCollectionKey);
         if (extraTree.isValid()) {
             int port = extraTree.getProperty(useSpecificUdpPortKey, mUseSpecificUdpPort);
             setUseSpecificUdpPort(port);
@@ -9092,6 +9097,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
             {
                 const ScopedLock lock (mCurrentUsernameLock);
                 mCurrentUsername = extraTree.getProperty(lastUsernameKey, mCurrentUsername);
+                mRoomServerAddress = extraTree.getProperty(roomServerAddressKey, mRoomServerAddress);
             }
             mLangOverrideCode = extraTree.getProperty(langOverrideCodeKey, mLangOverrideCode);
             mUseUniversalFont = extraTree.getProperty(useUnivFontKey, mUseUniversalFont);

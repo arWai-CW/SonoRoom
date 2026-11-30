@@ -286,8 +286,6 @@ public:
 
         cmdlineConnInfo.userName = username.trim();
 
-        cmdlineConnInfo.serverHost = DEFAULT_SERVER_HOST;
-        cmdlineConnInfo.serverPort = DEFAULT_SERVER_PORT;
     }
 
     static void printCommandDescription (const ArgumentList& args, const ConsoleApplication::Command& command,
@@ -438,14 +436,14 @@ public:
 
         auto connserv = takeValue(serverSpec);
         if (connserv.isNotEmpty()) {
-            cmdlineConnInfo.serverHost =  connserv.upToFirstOccurrenceOf(":", false, true);
-            String portpart = connserv.fromFirstOccurrenceOf(":", false, false);
-            int port = portpart.getIntValue();
-            if (port > 0) {
-                cmdlineConnInfo.serverPort = port;
-            } else {
-                cmdlineConnInfo.serverPort = DEFAULT_SERVER_PORT;
+            const auto address = RoomServerAddress::parse(connserv);
+            if (!address) {
+                std::cerr << "Enter a valid server address with --connectionserver <host[:port]>." << std::endl;
+                doImmediateQuit = true;
+                return;
             }
+            cmdlineConnInfo.serverHost = address.host;
+            cmdlineConnInfo.serverPort = address.port;
             copyInfo = true;
         }
 
@@ -600,6 +598,18 @@ public:
 
 
                 if (doInitialConnect) {
+                    if (cmdlineConnInfo.serverHost.isEmpty()) {
+                        const auto address = RoomServerAddress::parse(sonoproc->getRoomServerAddress());
+                        if (!address) {
+                            std::cerr << "Set a server address with --connectionserver <host[:port]>." << std::endl;
+                            quit();
+                            return;
+                        }
+                        cmdlineConnInfo.serverHost = address.host;
+                        cmdlineConnInfo.serverPort = address.port;
+                    }
+                    sonoproc->setRoomServerAddress(RoomServerAddress::Address { cmdlineConnInfo.serverHost,
+                                                                               cmdlineConnInfo.serverPort }.toString());
                     DBG("CONNECTING HEADLESS INITIAL");
                     sonoproc->connectToServer(cmdlineConnInfo.serverHost, cmdlineConnInfo.serverPort, cmdlineConnInfo.userName, cmdlineConnInfo.userPassword);
 

@@ -6,7 +6,6 @@ namespace RoomInvite
 {
     inline constexpr char scheme[] = "sonoroom://join/";
     inline constexpr char parameterBase[] = "sonoroom://join";
-    inline constexpr auto server = "your-server.example";
     inline constexpr char codeCharacters[] = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
     inline juce::String parseCode(juce::String text)
@@ -37,11 +36,9 @@ namespace RoomInvite
         return scheme + code;
     }
 
-    inline juce::String parameterLink(const juce::String& host, int port, const juce::String& room,
-                                      const juce::String& password, bool isPublic)
+    inline juce::String parameterLink(const juce::String& room, const juce::String& password, bool isPublic)
     {
-        auto url = juce::URL(parameterBase).withParameter("s", host + ":" + juce::String(port))
-                                           .withParameter("g", room);
+        auto url = juce::URL(parameterBase).withParameter("g", room);
         if (password.isNotEmpty())
             url = url.withParameter("p", password);
         if (isPublic)

@@ -22,7 +22,6 @@
 #include "SuggestNewGroupView.h"
 #include "SonoCallOutBox.h"
 #include "SharedReverbView.h"
-#include "RoomInvite.h"
 #include <sstream>
 
 #if JUCE_ANDROID
@@ -338,11 +337,6 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
         
         currConnectionInfo.userName = username.trim();
 
-#if JUCE_MAC || JUCE_WINDOWS || JUCE_LINUX
-        currConnectionInfo.serverHost = JUCEApplicationBase::isStandaloneApp() ? RoomInvite::server : DEFAULT_SERVER_HOST;
-#else
-        currConnectionInfo.serverHost = DEFAULT_SERVER_HOST;
-#endif
         currConnectionInfo.serverPort = DEFAULT_SERVER_PORT;
     }
 
@@ -2704,6 +2698,7 @@ bool SonobusAudioProcessorEditor::loadSettingsFromFile(const File & file)
     else {
         if (data.fromBase64Encoding (propfile.getValue ("filterState")) && data.getSize() > 0) {
             processor.setStateInformationWithOptions (data.getData(), (int) data.getSize(), false, true);
+            updateSimpleRoomServerField();
         } else {
             retval = false;
         }
@@ -2894,7 +2889,13 @@ void SonobusAudioProcessorEditor::connectWithInfo(const AooServerConnectionInfo 
     currConnectionInfo = info;
 
     if (!copyInfoOnly) {
+        if (currConnectionInfo.serverHost.isEmpty() && !readSimpleRoomServer(currConnectionInfo))
+            return;
         mConnectView->connectWithInfo(currConnectionInfo, allowEmptyGroup);
+    } else if (info.serverHost.isNotEmpty()) {
+        const auto address = RoomServerAddress::Address { info.serverHost, info.serverPort }.toString();
+        processor.setRoomServerAddress(address);
+        updateSimpleRoomServerField();
     }
 }
 

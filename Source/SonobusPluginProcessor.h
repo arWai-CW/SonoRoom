@@ -23,6 +23,7 @@
 #include "zitaRev.h"
 
 #include "SoundboardChannelProcessor.h"
+#include "RoomServerAddress.h"
 
 typedef MVerb<float> MVerbFloat;
 
@@ -33,8 +34,7 @@ class Metronome;
 
 #define MAX_PEERS 32
 #define MAX_CHANGROUPS 64
-#define DEFAULT_SERVER_PORT 10998
-#define DEFAULT_SERVER_HOST "aoo.sonobus.net"
+#define DEFAULT_SERVER_PORT RoomServerAddress::defaultPort
 
 
 struct AooServerConnectionInfo
@@ -53,7 +53,7 @@ struct AooServerConnectionInfo
     String groupPassword;
     bool   groupIsPublic = false;
     String serverHost;
-    int    serverPort;
+    int    serverPort = DEFAULT_SERVER_PORT;
     
     int64 timestamp; // milliseconds since 1970
 };
@@ -337,6 +337,16 @@ public:
     {
         const ScopedLock lock (mCurrentUsernameLock);
         return mCurrentUsername;
+    }
+    void setRoomServerAddress(const String& address)
+    {
+        const ScopedLock lock (mCurrentUsernameLock);
+        mRoomServerAddress = address;
+    }
+    String getRoomServerAddress() const
+    {
+        const ScopedLock lock (mCurrentUsernameLock);
+        return mRoomServerAddress;
     }
 
     // peer stuff
@@ -1151,6 +1161,7 @@ private:
     std::atomic<bool> mPublicGroupSnapshotReady { false };
     mutable CriticalSection mCurrentUsernameLock;
     String mCurrentUsername;
+    String mRoomServerAddress;
 
     double mPrevSampleRate = 0.0;
     Atomic<bool> mPendingUnmute {false}; // jlc
