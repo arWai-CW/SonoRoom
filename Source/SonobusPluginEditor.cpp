@@ -31,143 +31,6 @@
 #include "juce_core/native/juce_JNIHelpers_android.h"
 #endif
 
-class SonobusAudioProcessorEditor::RoomSurface : public Component
-{
-public:
-    explicit RoomSurface(SonobusAudioProcessor& processor)
-        : meter(foleys::LevelMeter::Horizontal | foleys::LevelMeter::Minimal)
-    {
-        title.setFont(Font(31.0f, Font::bold));
-        title.setColour(Label::textColourId, Colour(0xffeff7ff));
-        for (auto* label : { &subtitle, &nameLabel, &codeLabel, &status, &participantTitle, &waiting, &inputLabel })
-            label->setColour(Label::textColourId, Colour(0xffabc0d5));
-        participantTitle.setFont(Font(16.0f, Font::bold));
-        roomLink.setColour(Label::textColourId, Colour(0xff8be4dd));
-        intro.setColour(Label::textColourId, Colour(0xff81dfd3));
-        intro.setFont(Font(13.0f, Font::bold));
-        status.setMinimumHorizontalScale(1.0f);
-
-        for (auto* field : { &name, &code }) {
-            field->setColour(TextEditor::backgroundColourId, Colour(0xff101c2c));
-            field->setColour(TextEditor::outlineColourId, Colour(0xff304353));
-            field->setColour(TextEditor::focusedOutlineColourId, Colour(0xff81dfd3));
-            field->setColour(TextEditor::textColourId, Colour(0xffeff7ff));
-            field->setIndents(10, 6);
-        }
-        name.setTitle(TRANS("Your name"));
-        name.setInputRestrictions(AooServerConnectionInfo::maxNicknameLength);
-        code.setTitle(TRANS("Room code or invite link"));
-        code.setTextToShowWhenEmpty("sonoroom://join/CODE", Colour(0xff8195ac));
-
-        for (auto* button : { &advanced, &join, &create, &copy, &leave, &mute, &reverb })
-            button->setColour(TextButton::buttonColourId, Colour(0xff24384d));
-        join.setColour(TextButton::buttonColourId, Colour(0xff176b66));
-        create.setColour(TextButton::buttonColourId, Colour(0xff176b66));
-        mute.setColour(TextButton::buttonOnColourId, Colour(0xff8a353b));
-        mute.setClickingTogglesState(true);
-        muteAttachment = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment>(
-            processor.getValueTreeState(), SonobusAudioProcessor::paramMainSendMute, mute);
-        meter.setMeterSource(&processor.getSendMeterSource());
-        meter.setAccessible(false);
-
-        for (auto* item : std::initializer_list<Component*> { &intro, &title, &subtitle, &nameLabel,
-                            &codeLabel, &status, &roomLink, &participantTitle, &inputLabel,
-                            &waiting, &name, &code, &advanced, &join, &create, &copy, &leave,
-                            &mute, &reverb, &meter, &peers })
-            addAndMakeVisible(item);
-    }
-
-    void paint(Graphics& g) override
-    {
-        g.fillAll(Colour(0xff0d1624));
-        g.setColour(Colour(0xff17263a));
-        g.fillRoundedRectangle(card.toFloat(), 16.0f);
-        g.setColour(Colour(0xff2b4053));
-        g.drawRoundedRectangle(card.toFloat().reduced(0.5f), 16.0f, 1.0f);
-    }
-
-    void setRoom(bool joined, bool hasPeers)
-    {
-        for (auto* item : std::initializer_list<Component*> { &nameLabel, &codeLabel, &name, &code, &join, &create })
-            item->setVisible(!joined);
-        for (auto* item : std::initializer_list<Component*> { &roomLink, &participantTitle, &inputLabel, &copy,
-                            &leave, &mute, &reverb, &meter })
-            item->setVisible(joined);
-        peers.setVisible(joined && hasPeers);
-        waiting.setVisible(joined && !hasPeers);
-        inRoom = joined;
-    }
-
-    void resized() override
-    {
-        const auto area = getLocalBounds().reduced(getWidth() < 430 ? 10 : 28, 10);
-        const auto width = jmin(area.getWidth(), inRoom ? 800 : 530);
-        const auto height = inRoom ? area.getHeight() : jmin(350, area.getHeight());
-        card = area.withSizeKeepingCentre(width, height);
-        auto body = card.reduced(width < 400 ? 12 : 24, height < 340 ? 8 : 18);
-        auto top = body.removeFromTop(26);
-        advanced.setBounds(top.removeFromRight(86));
-        intro.setBounds(top);
-        title.setBounds(body.removeFromTop(39));
-        if (inRoom) {
-            auto invite = body.removeFromTop(30);
-            copy.setBounds(invite.removeFromRight(88));
-            roomLink.setBounds(invite);
-            body.removeFromTop(8);
-            auto input = body.removeFromTop(32);
-            mute.setBounds(input.removeFromRight(105));
-            input.removeFromRight(8);
-            inputLabel.setBounds(input.removeFromLeft(90));
-            meter.setBounds(input.reduced(4, 8));
-            body.removeFromTop(8);
-            participantTitle.setBounds(body.removeFromTop(24));
-            auto actions = body.removeFromBottom(32);
-            leave.setBounds(actions.removeFromRight(98));
-            reverb.setBounds(actions.removeFromLeft(112));
-            status.setBounds(body.removeFromBottom(24));
-            waiting.setBounds(body);
-            peers.setBounds(body);
-            subtitle.setBounds({});
-        } else {
-            subtitle.setBounds(body.removeFromTop(24));
-            body.removeFromTop(6);
-            nameLabel.setBounds(body.removeFromTop(19));
-            name.setBounds(body.removeFromTop(32));
-            body.removeFromTop(6);
-            codeLabel.setBounds(body.removeFromTop(19));
-            auto entry = body.removeFromTop(34);
-            join.setBounds(entry.removeFromRight(88));
-            entry.removeFromRight(8);
-            code.setBounds(entry);
-            body.removeFromTop(8);
-            create.setBounds(body.removeFromTop(36));
-            status.setBounds(body.removeFromTop(36));
-        }
-        repaint();
-    }
-
-    Label intro { {}, TRANS("LIVE MUSIC TOGETHER") };
-    Label title { {}, TRANS("SonoRoom") };
-    Label subtitle { {}, TRANS("Create a room or join a friend to start playing.") };
-    Label nameLabel { {}, TRANS("Your name") };
-    Label codeLabel { {}, TRANS("Room code or invite link") };
-    Label status;
-    Label roomLink;
-    Label inputLabel { {}, TRANS("Your input") };
-    Label participantTitle;
-    Label waiting { {}, TRANS("Waiting for someone to join. Send them your link.") };
-    TextEditor name, code;
-    TextButton advanced { TRANS("Advanced") }, join { TRANS("Join") }, create { TRANS("Create room") },
-        copy { TRANS("Copy link") }, leave { TRANS("Leave room") }, mute { TRANS("Mute input") },
-        reverb { TRANS("Shared reverb") };
-    foleys::LevelMeter meter;
-    Viewport peers;
-    std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> muteAttachment;
-    Rectangle<int> card;
-    bool inRoom = false;
-};
-
-
 enum {
     PeriodicUpdateTimerId = 0,
     CheckForNewVersionTimerId
@@ -1489,38 +1352,7 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
 #endif
 
 #if JUCE_MAC || JUCE_WINDOWS || JUCE_LINUX
-        roomHome = std::make_unique<RoomSurface>(processor);
-        roomHome->meter.setLookAndFeel(&inMeterLnf);
-        roomHome->name.setText(processor.getCurrentUsername(), false);
-        roomHome->name.onTextChange = [this] {
-            const auto name = roomHome->name.getText().trim();
-            if (name.isNotEmpty())
-                processor.setCurrentUsername(name);
-        };
-        roomHome->code.onReturnKey = [this] { joinFromInvite(roomHome->code.getText()); };
-        roomHome->join.onClick = roomHome->code.onReturnKey;
-        roomHome->create.onClick = [this] { joinFromInvite(RoomInvite::createCode()); };
-        roomHome->copy.onClick = [this] {
-            if (roomHome->roomLink.getText().startsWithIgnoreCase(RoomInvite::scheme))
-                SystemClipboard::copyTextToClipboard(roomHome->roomLink.getText());
-            else
-                SystemClipboard::copyTextToClipboard(RoomInvite::parameterLink(
-                    currConnectionInfo.serverHost, currConnectionInfo.serverPort,
-                    currGroup, currConnectionInfo.groupPassword, currConnectionInfo.groupIsPublic));
-            roomHome->status.setText(TRANS("Link copied."), dontSendNotification);
-        };
-        roomHome->leave.onClick = [this] {
-            processor.disconnectFromServer();
-            roomHome->status.setText({}, dontSendNotification);
-            updatePeerState(true);
-        };
-        roomHome->reverb.onClick = mSharedReverbButton.onClick;
-        roomHome->advanced.onClick = [this] { showSimpleRoom(false); };
-        simpleViewButton.setButtonText(TRANS("Simple view"));
-        simpleViewButton.onClick = [this] { showSimpleRoom(true); };
-        mTopLevelContainer->addAndMakeVisible(simpleViewButton);
-        addAndMakeVisible(roomHome.get());
-        showSimpleRoom(true);
+        setupSimpleRoom();
 #else
         // look for link in clipboard
         auto invite = currConnectionInfo;
@@ -1577,10 +1409,6 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
 
 SonobusAudioProcessorEditor::~SonobusAudioProcessorEditor()
 {
-    if (roomHome) {
-        roomHome->peers.setViewedComponent(nullptr, false);
-        roomHome->meter.setLookAndFeel(nullptr);
-    }
     if (menuBarModel) {
         menuBarModel->setApplicationCommandManagerToWatch(nullptr);
 #if JUCE_MAC
@@ -2076,6 +1904,7 @@ void SonobusAudioProcessorEditor::timerCallback(int timerid)
         bool stateUpdated = updatePeerState();
         
         updateChannelState();
+        refreshSimpleRoomParticipants();
         
         if (!stateUpdated && (currGroup != processor.getCurrentJoinedGroup()
                               || currConnected != processor.isConnectedToServer()
@@ -3023,124 +2852,6 @@ void SonobusAudioProcessorEditor::updateSliderSnap()
 }
 
 
-void SonobusAudioProcessorEditor::handleURL(const String & urlstr)
-{
-    const auto text = urlstr.trim().unquoted();
-    if (text.startsWithIgnoreCase("sonoroom://") || RoomInvite::isParameterLink(URL(text))) {
-        if (currConnected && currGroup.isNotEmpty()) {
-            if (roomHome && roomHome->isVisible())
-                roomHome->status.setText(TRANS("Leave your current room before opening another invitation."), dontSendNotification);
-            return;
-        }
-        joinFromInvite(text);
-    }
-}
-
-void SonobusAudioProcessorEditor::joinFromInvite(const String& text)
-{
-    if (roomJoinPending)
-        return;
-
-    const auto name = roomHome && roomHome->isVisible()
-        ? roomHome->name.getText().trim() : processor.getCurrentUsername();
-    if (name.isEmpty()) {
-        if (roomHome) {
-            roomHome->code.setText(text, false);
-            roomHome->status.setText(TRANS("Enter your name first."), dontSendNotification);
-            if (roomHome->name.isShowing())
-                roomHome->name.grabKeyboardFocus();
-        }
-        return;
-    }
-
-    AooServerConnectionInfo info {};
-    info.serverHost = RoomInvite::server;
-    info.serverPort = DEFAULT_SERVER_PORT;
-    info.userName = name;
-    const auto link = RoomInvite::extractLink(text);
-    const auto& invite = link.isNotEmpty() ? link : text;
-    info.groupName = RoomInvite::parseCode(invite);
-    const URL url(invite);
-    if (info.groupName.isEmpty()
-        && (!RoomInvite::isParameterLink(url) || !mConnectView->handleSonobusURL(url, info)
-            || info.groupName.length() > AooServerConnectionInfo::maxRoomNameLength
-            || info.serverHost.isEmpty() || info.serverPort <= 0 || info.serverPort > 65535)) {
-        if (roomHome)
-            roomHome->status.setText(TRANS("Enter a valid room code or invitation link."), dontSendNotification);
-        return;
-    }
-
-    if (roomHome) {
-        roomHome->code.setText(invite, false);
-        roomJoinPending = true;
-        roomHome->status.setText(TRANS("Joining room..."), dontSendNotification);
-        roomHome->join.setEnabled(false);
-        roomHome->create.setEnabled(false);
-    }
-    mConnectView->connectWithInfo(info);
-}
-
-void SonobusAudioProcessorEditor::finishInviteJoin(const String& status)
-{
-    if (!roomJoinPending)
-        return;
-    roomJoinPending = false;
-    roomHome->join.setEnabled(true);
-    roomHome->create.setEnabled(true);
-    roomHome->status.setText(status, dontSendNotification);
-}
-
-void SonobusAudioProcessorEditor::showSimpleRoom(bool show)
-{
-    if (show != roomHome->isVisible()) {
-        const auto name = processor.getCurrentUsername();
-        if (show)
-            roomHome->name.setText(name, false);
-        else
-            mConnectView->setUsernameFields(name);
-    }
-    if (show)
-        showConnectPopup(false);
-    roomHome->setVisible(show);
-    mTopLevelContainer->setVisible(!show);
-    updateSimpleRoom();
-    updateLayout();
-    resized();
-}
-
-void SonobusAudioProcessorEditor::updateSimpleRoom()
-{
-    if (!roomHome)
-        return;
-
-    const bool joined = currConnected && currGroup.isNotEmpty();
-    const bool showPeers = joined && roomHome->isVisible();
-    if (showPeers != showingSimpleRoomPeers) {
-        showingSimpleRoomPeers = showPeers;
-        mPeerContainer->setSimpleRoomMode(showPeers);
-        if (showPeers) {
-            roomHome->peers.setViewedComponent(mPeerContainer.get(), false);
-        } else {
-            roomHome->peers.setViewedComponent(nullptr, false);
-            mMainContainer->addAndMakeVisible(mPeerContainer.get());
-        }
-    }
-    const auto count = processor.getNumberRemotePeers();
-    roomHome->setRoom(joined, count > 0 || mPeerContainer->getPendingPeerCount() > 0);
-    roomHome->title.setText(joined ? TRANS("Room") + " " + currGroup : TRANS("SonoRoom"), dontSendNotification);
-    roomHome->participantTitle.setText(TRANS("Participants") + " (" + String(count + 1) + ")", dontSendNotification);
-    const auto code = RoomInvite::parseCode(currGroup);
-    const bool shortInvite = code == currGroup && currConnectionInfo.serverHost == RoomInvite::server
-        && currConnectionInfo.serverPort == DEFAULT_SERVER_PORT && !currConnectionInfo.groupIsPublic
-        && currConnectionInfo.groupPassword.isEmpty();
-    roomHome->roomLink.setText(shortInvite ? RoomInvite::link(code) : TRANS("Invite people to this room"), dontSendNotification);
-    const bool muted = processor.getValueTreeState().getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0;
-    roomHome->mute.setButtonText(muted ? TRANS("Unmute input") : TRANS("Mute input"));
-
-    if (roomHome->isVisible())
-        resized();
-}
-
 bool SonobusAudioProcessorEditor::loadAudioFromURL(const URL & fileurl)
 {
     bool ret = false;
@@ -3497,7 +3208,7 @@ void SonobusAudioProcessorEditor::showSuggestGroupView(bool show)
 void SonobusAudioProcessorEditor::showConnectPopup(bool flag)
 {
     if (flag) {
-        if (roomHome && roomHome->isVisible())
+        if (isSimpleRoomVisible())
             showSimpleRoom(false);
         mConnectView->toFront(true);
 
@@ -4214,7 +3925,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 retryingNickname = false;
                 mConnectView->lobbyDisconnected();
                 finishInviteJoin(statstr);
-                if (ev.reconnecting && (!roomHome || !roomHome->isVisible()))
+                if (ev.reconnecting && !isSimpleRoomVisible())
                     showConnectPopup(true);
             }
             
@@ -4274,8 +3985,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
 
             mPeerContainer->resetPendingUsers();
             mConnectView->lobbyDisconnected();
-            if (roomHome && !roomJoinPending && !ev.success)
-                roomHome->status.setText(statstr, dontSendNotification);
+            if (!roomJoinPending && !ev.success)
+                setSimpleRoomStatus(statstr);
             updateServerStatusLabel(statstr);
             updatePeerState(true);
             updateState();
@@ -4285,8 +3996,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             if (ev.success) {
                 statstr = TRANS("Joined Room: ") + ev.group;
                 finishInviteJoin({});
-                if (roomHome)
-                    roomHome->status.setText({}, dontSendNotification);
+                setSimpleRoomStatus({});
                 if (currConnectionInfo.groupName == ev.group) {
                     currConnectionInfo.timestamp = Time::getCurrentTime().toMilliseconds();
                     processor.addRecentServerConnectionInfo(currConnectionInfo);
@@ -4294,8 +4004,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 mConnectView->lobbyRoomJoined();
                 if (retryingNickname) {
                     auto message = TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername();
-                    if (roomHome && roomHome->isVisible())
-                        roomHome->status.setText(message, dontSendNotification);
+                    if (isSimpleRoomVisible())
+                        setSimpleRoomStatus(message);
                     else
                         showPopTip(message, 6000, mConnectButton.get(), 280);
                 }
@@ -4331,7 +4041,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     else
                         statstr = TRANS("Failed to join group: ") + ev.message;
 
-                    if (!roomJoinPending || !roomHome->isVisible())
+                    if (!roomJoinPending || !isSimpleRoomVisible())
                         showConnectPopup(true);
                     finishInviteJoin(statstr);
                     if (ev.message == "wrong password")
@@ -4352,12 +4062,10 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             String statstr;
             if (ev.success) {
                 statstr = TRANS("Left Group: ") + ev.group;
-                if (roomHome)
-                    roomHome->status.setText({}, dontSendNotification);
+                setSimpleRoomStatus({});
             } else {
                 statstr = TRANS("Failed to leave group: ") + ev.message;
-                if (roomHome)
-                    roomHome->status.setText(statstr, dontSendNotification);
+                setSimpleRoomStatus(statstr);
             }
 
             //AccessibilityHandler::postAnnouncement(statstr, AccessibilityHandler::AnnouncementPriority::high);
@@ -4835,16 +4543,8 @@ void SonobusAudioProcessorEditor::resized()
         mMenuBar->setBounds(menuBounds);
     }
 
-    if (roomHome && roomHome->isVisible()) {
-        roomHome->setBounds(mainBounds);
-        roomHome->resized();
-        if (showingSimpleRoomPeers) {
-            const auto peerBounds = mPeerContainer->getMinimumContentBounds();
-            mPeerContainer->setSize(jmax(peerBounds.getWidth(), roomHome->peers.getMaximumVisibleWidth()),
-                                    peerBounds.getHeight());
-        }
+    if (layoutSimpleRoom(mainBounds))
         return;
-    }
 
     int chatwidth = processor.getLastChatWidth();
 
@@ -6222,7 +5922,7 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
         case SonobusCommands::SoundboardToggle: {
             const bool chat = info.commandID == SonobusCommands::ChatToggle;
             const bool panelOpen = chat ? mChatView->isVisible() : mSoundboardView->isVisible();
-            if (roomHome && roomHome->isVisible()) {
+            if (isSimpleRoomVisible()) {
                 showSimpleRoom(false);
                 if (panelOpen)
                     break;
