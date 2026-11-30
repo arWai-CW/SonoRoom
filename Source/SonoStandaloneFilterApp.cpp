@@ -760,9 +760,8 @@ public:
     
     void anotherInstanceStarted (const String& url) override    {
         
-        DBG("Url handled from another instance: " << url);
-        
         if (mainWindow.get() != nullptr) {
+            mainWindow->toFront(true);
             
             if (auto * sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
                 if (sonoproc->hasEditor()) {
@@ -770,19 +769,18 @@ public:
                        #if JUCE_WINDOWS
                         StringArray tokens;
                         tokens.addTokens(url, true);
-                        ArgumentList args (getApplicationName(), tokens);
-                        parseConnectionArguments(args);
-                        if (doInitialConnect || copyInfo)
-                            applyDesktopConnectionOptions(*sonoeditor);
-                        else if (cmdlineArgUrl.isNotEmpty())
-                            sonoeditor->handleURL(cmdlineArgUrl);
-
-                        if (loadSetupFilename.isNotEmpty() && !loadDesktopSetup(*sonoeditor))
-                            std::cerr << "Settings file does not exist: " << loadSetupFilename << std::endl;
+                        tokens.removeEmptyStrings();
+                        if (tokens.size() == 1) {
+                            const auto invite = tokens[0].unquoted();
+                            if (invite.startsWithIgnoreCase("sonoroom:")) {
+                                const auto base = invite.upToFirstOccurrenceOf("?", false, false)
+                                                        .upToFirstOccurrenceOf("#", false, false);
+                                sonoeditor->handleURL(URL::removeEscapeChars(base) + invite.substring(base.length()));
+                            }
+                        }
                        #else
                         sonoeditor->handleURL(url);
                        #endif
-                        mainWindow->toFront(true);
                     }
                 }
             }
