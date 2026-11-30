@@ -153,6 +153,7 @@ public:
     bool doHeadless = false;
     String loadSetupFilename;
     String cmdlineArgUrl;
+    String cmdlineUsername;
     String pendingOpenUrl;
 
     static File getCrashBackupFile(const File& settingsFile)
@@ -418,6 +419,7 @@ public:
     void parseConnectionArguments(ArgumentList& arglist)
     {
         cmdlineConnInfo = {};
+        cmdlineUsername.clear();
         copyInfo = false;
         doInitialConnect = false;
         setupDefaultConnInfo();
@@ -460,9 +462,9 @@ public:
             copyInfo = true;
         }
 
-        auto username = takeValue(userNameSpec);
-        if (username.isNotEmpty()) {
-            cmdlineConnInfo.userName = username.trim();
+        cmdlineUsername = takeValue(userNameSpec).trim();
+        if (cmdlineUsername.isNotEmpty()) {
+            cmdlineConnInfo.userName = cmdlineUsername;
             copyInfo = true;
         }
 
@@ -541,7 +543,7 @@ public:
                             applyDesktopConnectionOptions(*sonoeditor);
 #if JUCE_LINUX || JUCE_WINDOWS || JUCE_MAC
                         if (!doInitialConnect && cmdlineArgUrl.isNotEmpty())
-                            sonoeditor->handleURL(cmdlineArgUrl);
+                            sonoeditor->handleURL(cmdlineArgUrl, cmdlineUsername);
 #endif
 
                         if (pendingOpenUrl.isNotEmpty()) {

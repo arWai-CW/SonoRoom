@@ -573,7 +573,7 @@ void SonobusAudioProcessorEditor::refreshSimpleRoomParticipants()
                                      mPeerContainer->getPendingPeers(currGroup));
 }
 
-void SonobusAudioProcessorEditor::handleURL(const String & urlstr)
+void SonobusAudioProcessorEditor::handleURL(const String & urlstr, const String & usernameOverride)
 {
     const auto text = urlstr.trim().unquoted();
     if (text.startsWithIgnoreCase("sonoroom://") || RoomInvite::isParameterLink(URL(text))) {
@@ -582,17 +582,17 @@ void SonobusAudioProcessorEditor::handleURL(const String & urlstr)
                 roomHome->status.setText(TRANS("Leave your current room before opening another invitation."), dontSendNotification);
             return;
         }
-        joinFromInvite(text);
+        joinFromInvite(text, usernameOverride);
     }
 }
 
-void SonobusAudioProcessorEditor::joinFromInvite(const String& text)
+void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const String& usernameOverride)
 {
     if (roomJoinPending)
         return;
 
-    const auto name = roomHome && roomHome->isVisible()
-        ? roomHome->name.getText().trim() : processor.getCurrentUsername();
+    const auto name = usernameOverride.isNotEmpty() ? usernameOverride
+        : (roomHome && roomHome->isVisible() ? roomHome->name.getText().trim() : processor.getCurrentUsername());
     if (name.isEmpty()) {
         if (roomHome) {
             roomHome->code.setText(text, false);

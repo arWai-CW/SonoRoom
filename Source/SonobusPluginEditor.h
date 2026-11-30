@@ -165,7 +165,7 @@ public:
 
     std::function<void()> saveSettingsIfNeeded; // = []() { return 0; };
 
-    void handleURL(const String & urlstr);
+    void handleURL(const String & urlstr, const String & usernameOverride = {});
     
 
     ChannelGroupsView * getInputChannelGroupsView() { return mInputChannelsContainer.get(); }
@@ -355,7 +355,7 @@ private:
     bool layoutSimpleRoom(juce::Rectangle<int> bounds);
     void setSimpleRoomStatus(const String& status);
     void refreshSimpleRoomParticipants();
-    void joinFromInvite(const String& text);
+    void joinFromInvite(const String& text, const String& usernameOverride = {});
     bool readSimpleRoomServer(AooServerConnectionInfo& info);
     void updateSimpleRoomServerField();
     void showSimpleRoom(bool show);
