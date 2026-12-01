@@ -2,6 +2,10 @@
 AppId=SonoRoom
 AppName=SonoRoom
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName=SonoRoom
+VersionInfoProductVersion={#AppVersion}
+VersionInfoProductTextVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\SonoRoom
 DefaultGroupName=SonoRoom
 PrivilegesRequired=lowest

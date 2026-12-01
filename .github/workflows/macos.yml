@@ -5,6 +5,12 @@ on:
   push:
     branches: ['**']
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      sign_windows:
+        description: Request Windows signing without publishing a release (main only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,10 +52,35 @@ jobs:
 
   windows:
     runs-on: windows-2022
+    outputs:
+      signed: ${{ steps.signing.outputs.enabled }}
     defaults:
       run:
         shell: pwsh
     steps:
+      - name: Determine whether to sign Windows assets
+        id: signing
+        env:
+          SIGNING_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.sign_windows }}
+          SIGNING_RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_RELEASE_ENABLED == 'true' }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          if ($env:SIGNING_TEST -ne "true" -and $env:SIGNING_RELEASE -ne "true") {
+            "enabled=false" >> $env:GITHUB_OUTPUT
+            return
+          }
+          if ($env:SIGNING_TEST -eq "true" -and $env:GITHUB_REF -ne "refs/heads/main") {
+            throw "Windows signing tests must be run from main"
+          }
+          foreach ($name in "SIGNPATH_ORGANIZATION_ID", "SIGNPATH_PROJECT_SLUG", "SIGNPATH_SIGNING_POLICY_SLUG", "SIGNPATH_API_TOKEN") {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Windows signing was requested but $name is not configured"
+            }
+          }
+          "enabled=true" >> $env:GITHUB_OUTPUT
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Download Steinberg ASIO SDK (GPLv3)
         run: |
@@ -61,17 +92,50 @@ jobs:
           }
           Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
       - name: Build MSVC x64 Release
+        id: build
         run: |
           $sdk = Join-Path $env:RUNNER_TEMP "ASIOSDK"
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DASIO_SDK_DIR=$sdk"
           if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed" }
           cmake --build build --config Release --target SonoBus_Standalone --parallel 3
-      - name: Package the installer and portable ZIP
-        run: |
+          if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
           $version = (Select-String -Path build/CMakeCache.txt -Pattern "^CMAKE_PROJECT_VERSION:STATIC=(.+)$").Matches[0].Groups[1].Value
           if (-not $version) { throw "Missing built app version" }
+          "project_version=$version" >> $env:GITHUB_OUTPUT
+      - name: Upload unsigned SonoRoom.exe for SignPath
+        id: upload-unsigned-app
+        if: steps.signing.outputs.enabled == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-SonoRoom-app
+          path: build/SonoBus_artefacts/Release/Standalone/SonoRoom.exe
+          if-no-files-found: error
+      - name: Sign SonoRoom.exe
+        if: steps.signing.outputs.enabled == 'true'
+        uses: SignPath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: windows-app
+          github-artifact-id: ${{ steps.upload-unsigned-app.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(steps.build.outputs.project_version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: build/signpath-app
+      - name: Package the installer and portable ZIP
+        env:
+          PROJECT_VERSION: ${{ steps.build.outputs.project_version }}
+          SIGN_WINDOWS: ${{ steps.signing.outputs.enabled }}
+        run: |
           New-Item -ItemType Directory build/windows-package,dist | Out-Null
-          Copy-Item build/SonoBus_artefacts/Release/Standalone/SonoRoom.exe build/windows-package/
+          $app = "build/SonoBus_artefacts/Release/Standalone/SonoRoom.exe"
+          if ($env:SIGN_WINDOWS -eq "true") {
+            $app = "build/signpath-app/SonoRoom.exe"
+          }
+          Copy-Item $app build/windows-package/
           Copy-Item release/gpl-3.0.txt build/windows-package/LICENSE.txt
           Copy-Item "$env:RUNNER_TEMP/ASIOSDK/LICENSE.txt" build/windows-package/ASIO-SDK-LICENSE.txt
           Compress-Archive -Path build/windows-package/* -DestinationPath dist/SonoRoom-windows-x64.zip
@@ -80,7 +144,41 @@ jobs:
             choco install innosetup --no-progress -y
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
           }
-          & $iscc "/DAppVersion=$version" release/sonoroom-windows.iss
+          & $iscc "/DAppVersion=$env:PROJECT_VERSION" release/sonoroom-windows.iss
+      - name: Upload unsigned installer for SignPath
+        id: upload-unsigned-installer
+        if: steps.signing.outputs.enabled == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-SonoRoom-installer
+          path: dist/SonoRoom-windows-x64-setup.exe
+          if-no-files-found: error
+      - name: Sign the Windows installer
+        if: steps.signing.outputs.enabled == 'true'
+        uses: SignPath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: windows-installer
+          github-artifact-id: ${{ steps.upload-unsigned-installer.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(steps.build.outputs.project_version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: build/signpath-installer
+      - name: Verify and stage signed Windows executables
+        if: steps.signing.outputs.enabled == 'true'
+        run: |
+          $installer = "build/signpath-installer/SonoRoom-windows-x64-setup.exe"
+          foreach ($path in "build/windows-package/SonoRoom.exe", $installer) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $path
+            if ($signature.Status -ne "Valid") {
+              throw "Invalid Authenticode signature for ${path}: $($signature.Status)"
+            }
+          }
+          Copy-Item $installer dist/SonoRoom-windows-x64-setup.exe -Force
       - name: Smoke-test the ZIP and installed app
         run: |
           Expand-Archive dist/SonoRoom-windows-x64.zip -DestinationPath build/windows-smoke
@@ -129,7 +227,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build, windows]
     runs-on: ubuntu-latest
     permissions:
@@ -161,7 +259,7 @@ jobs:
           body: |
             Download SonoRoom for Windows or macOS from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases).
 
-            Windows (x64): run the setup EXE for a per-user install without admin rights, or extract the ZIP and run `SonoRoom.exe`. This preview is not Authenticode-signed and Windows may warn about an unknown publisher. The [corresponding ASIO SDK 2.3.4 source](https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip) is available under GPLv3.
+            Windows (x64): run the setup EXE for a per-user install without admin rights, or extract the ZIP and run `SonoRoom.exe`. ${{ needs.windows.outputs.signed == 'true' && 'The installer and SonoRoom.exe are Authenticode-signed.' || 'This release is not Authenticode-signed and Windows may warn about an unknown publisher.' }} See the [Code signing policy](https://github.com/arWai-CW/SonoRoom/blob/main/CODE_SIGNING.md). The [corresponding ASIO SDK 2.3.4 source](https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip) is available under GPLv3.
 
             macOS:
             This preview is not notarized. If macOS blocks it, click **Done** and try one of these options after copying SonoRoom to Applications:
