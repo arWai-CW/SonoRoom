@@ -29,7 +29,8 @@ For best results, and to achieve the lowest latencies, connect your computer wit
 
 SonoBus does NOT currently use any encryption for the data
 communication, so while it is unlikely that it will be
-intercepted, please keep that in mind. All audio is sent directly between users peer-to-peer, the connection server is only used so that the users in a group can find each other.
+intercepted, please keep that in mind. Audio is sent directly between peers
+when possible, with a fallback through the connection server if it supports audio relay.
 
 
 
@@ -41,7 +42,8 @@ Download `SonoRoom-windows-x64-setup.exe` from [GitHub Releases](https://github.
 Setup installs into your account's Local AppData folder and adds a Start menu
 shortcut without requiring administrator rights. Or extract
 `SonoRoom-windows-x64.zip` and open `SonoRoom.exe` without installing it.
-The preview is unsigned, so Windows may warn about an unknown publisher.
+Unsigned builds may trigger a Windows warning about an unknown publisher.
+See the [Code signing policy](CODE_SIGNING.md) for signing status and privacy details.
 
 SonoRoom tries an installed ASIO driver on first launch and falls back to WASAPI
 if none is usable. You can change the audio device in Settings. The shared
