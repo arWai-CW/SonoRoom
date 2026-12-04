@@ -9,7 +9,7 @@ public:
         monitor.onClick = [this] { processor.setMicTestLoopback(monitor.getToggleState()); };
         for (auto* child : std::initializer_list<juce::Component*> { &level, &meter, &monitor, &hint })
             addAndMakeVisible(child);
-        setSize(320, 144);
+        setSize(500, 144);
     }
 
     ~RoomMicTest() override { processor.setMicTestLoopback(false); }

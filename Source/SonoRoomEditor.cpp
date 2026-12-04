@@ -592,6 +592,7 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         DialogWindow::LaunchOptions options;
         options.content.setOwned(new RoomMicTest(processor));
         options.dialogTitle = TRANS("Mic Test");
+        options.dialogBackgroundColour = options.content->getLookAndFeel().findColour(ResizableWindow::backgroundColourId);
         options.componentToCentreAround = this;
         options.escapeKeyTriggersCloseButton = true;
         options.useNativeTitleBar = true;
