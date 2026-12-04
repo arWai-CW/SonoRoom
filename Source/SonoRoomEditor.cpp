@@ -178,7 +178,7 @@ public:
         name.setMinimumHorizontalScale(1.0f);
         connection.setFont(Font(12.0f));
         connection.setColour(Label::textColourId, simpleCaption);
-        connection.setTooltip(TRANS("Estimated incoming audio latency"));
+        connection.setTooltip(TRANS("Estimated incoming audio latency and current jitter buffer"));
         volume.setTitle(TRANS("Participant volume"));
         volume.setWantsKeyboardFocus(true);
         volume.setRange(0.0, 2.0);
@@ -222,6 +222,7 @@ public:
             if (processor.getRemotePeerLatencyInfo(index, latency) && latency.pingMs > 0.0f
                 && std::isfinite(latency.incomingMs) && latency.incomingMs > 0.0f)
                 connectionText << " | " << String(latency.incomingMs, 0) << " ms";
+            connectionText << " | " << TRANS("Buffer") << " " << String(processor.getRemotePeerBufferTime(index), 0) << " ms";
         }
         connection.setText(connectionText, dontSendNotification);
         const bool muted = !processor.getRemotePeerRecvAllow(index);
@@ -240,7 +241,7 @@ public:
         row.removeFromRight(5);
         mute.setBounds(row.removeFromRight(34));
         row.removeFromRight(9);
-        auto identity = row.removeFromLeft(jmax(row.getWidth() * 3 / 5, jmin(100, row.getWidth())));
+        auto identity = row.removeFromLeft(jmax(row.getWidth() * 3 / 5, jmin(176, row.getWidth())));
         name.setBounds(identity.removeFromTop(19));
         connection.setBounds(identity);
         meter.setBounds(row.reduced(0, 8));
@@ -460,7 +461,7 @@ public:
             auto input = body.removeFromTop(32);
             mute.setBounds(input.removeFromRight(105));
             input.removeFromRight(8);
-            inputLabel.setBounds(input.removeFromLeft(90));
+            inputLabel.setBounds(input.removeFromLeft(jmin(180, input.getWidth() * 2 / 3)));
             meter.setBounds(input.reduced(4, 8));
             body.removeFromTop(8);
             participantTitle.setBounds(body.removeFromTop(24));
@@ -604,9 +605,16 @@ void SonobusAudioProcessorEditor::setSimpleRoomStatus(const String& status)
 
 void SonobusAudioProcessorEditor::refreshSimpleRoomParticipants()
 {
-    if (isSimpleRoomVisible() && currConnected && currGroup.isNotEmpty())
-        roomHome->updateParticipants(processor, processor.getNumberRemotePeers(),
-                                     mPeerContainer->getPendingPeers(currGroup));
+    if (!isSimpleRoomVisible() || !currConnected || currGroup.isEmpty())
+        return;
+
+    const auto rate = processor.getSampleRate();
+    const auto block = processor.getBlockSize();
+    roomHome->inputLabel.setText(rate > 0 && block > 0
+        ? TRANS("Device buffer") + ": " + String(1000.0 * block / rate, 1) + " ms"
+        : TRANS("Your input"), dontSendNotification);
+    roomHome->updateParticipants(processor, processor.getNumberRemotePeers(),
+                                 mPeerContainer->getPendingPeers(currGroup));
 }
 
 void SonobusAudioProcessorEditor::handleURL(const String & urlstr, const String & usernameOverride)
