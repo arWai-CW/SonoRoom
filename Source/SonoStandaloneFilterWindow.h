@@ -764,8 +764,8 @@ private:
                               false, // show MIDI input
                               (pluginHolder.processor.get() != nullptr && pluginHolder.processor->producesMidi()),
                               false, false),
-              shouldMuteLabel  ("Feedback Loop:", "Feedback Loop:"),
-              shouldMuteButton ("Mute audio input")
+              shouldMuteLabel  ({}, TRANS("Feedback Loop:")),
+              shouldMuteButton (TRANS("Mute audio input"))
         {
             setOpaque (true);
 

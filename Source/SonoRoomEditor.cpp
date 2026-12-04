@@ -40,7 +40,8 @@ public:
 
     Typeface::Ptr getTypefaceForFont(const Font& font) override
     {
-        return LookAndFeel_V4::getTypefaceForFont(font);
+        return languageCode == "zh-hant" ? SonoLookAndFeel::getTypefaceForFont(font)
+                                         : LookAndFeel_V4::getTypefaceForFont(font);
     }
 
     void drawMenuBarBackground(Graphics& g, int, int, bool, MenuBarComponent&) override

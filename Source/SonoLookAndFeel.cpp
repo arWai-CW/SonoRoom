@@ -180,6 +180,18 @@ Typeface::Ptr SonoLookAndFeel::getTypefaceForFont (const Font& font)
     DBG("get typeface for font " << font.getTypefaceName() << " with defaultsansser: " << Font::getDefaultSansSerifFontName());
     if (font.getTypefaceName() == Font::getDefaultSansSerifFontName())
     {
+        if (languageCode == "zh-hant")
+        {
+            Font traditional(font);
+#if JUCE_MAC || JUCE_IOS
+            traditional.setTypefaceName("PingFang TC");
+#elif JUCE_WINDOWS
+            traditional.setTypefaceName("Microsoft JhengHei");
+#elif JUCE_LINUX
+            traditional.setTypefaceName("Noto Sans CJK TC");
+#endif
+            return Typeface::createSystemTypefaceFor(traditional);
+        }
 #if JUCE_LINUX
         return Typeface::createSystemTypefaceFor (BinaryData::GoNotoKurrentRegular_ttf, BinaryData::GoNotoKurrentRegular_ttfSize);
 #endif
