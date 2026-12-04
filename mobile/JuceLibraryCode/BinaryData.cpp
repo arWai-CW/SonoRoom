@@ -200062,6 +200062,7 @@ const char* getNamedResource (const char* resourceNameUTF8, int& numBytes)
         case 0x3f8af949:  numBytes = 46741; return localized_ptbr_txt;
         case 0x578b00fd:  numBytes = 47118; return localized_ptpt_txt;
         case 0x11618fb8:  numBytes = 62579; return localized_ru_txt;
+        case 0x25e58322:  numBytes = localized_zhhant_txtSize; return localized_zhhant_txt;
         case 0xe32042eb:  numBytes = 2153; return arrowdownnarrow_svg;
         case 0x37c547e4:  numBytes = 2247; return arrowupnarrow_svg;
         case 0xb8757689:  numBytes = 2846; return bar_click_wav;
@@ -200171,6 +200172,7 @@ const char* namedResourceList[] =
     "localized_ptbr_txt",
     "localized_ptpt_txt",
     "localized_ru_txt",
+    "localized_zhhant_txt",
     "arrowdownnarrow_svg",
     "arrowupnarrow_svg",
     "bar_click_wav",
@@ -200275,6 +200277,7 @@ const char* originalFilenames[] =
     "localized_pt-br.txt",
     "localized_pt-pt.txt",
     "localized_ru.txt",
+    "localized_zh-hant.txt",
     "arrow-down-narrow.svg",
     "arrow-up-narrow.svg",
     "bar_click.wav",

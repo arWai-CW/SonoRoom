@@ -105,8 +105,8 @@ server it will automatically be made unique when you connect.
 
 Enter the server address your group uses, such as your-server.example
 or your-server.example:10999. With no port specified, SonoRoom uses
-10998. There is no default server, and invite links do not include its
-address. Audio is direct when possible; servers that support relay can
+10998. There is no default server. New room codes and invite links
+include the address automatically. Audio is direct when possible; servers that support relay can
 forward audio if a direct connection is unavailable.
 
 PRESS Connect to Group! If others are already in the group you should

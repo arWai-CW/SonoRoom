@@ -284,7 +284,7 @@ public:
 
     //==============================================================================
     /** Shows an audio properties dialog box modally. */
-    void showAudioSettingsDialog()
+    void showAudioSettingsDialog(Component* centreAround)
     {
         DialogWindow::LaunchOptions o;
 
@@ -304,21 +304,20 @@ public:
             updateMinAndMax ((int) defaultConfig.numOuts, minNumOutputs, maxNumOutputs);
         }
 
-        if (auto* bus = processor->getBus (true, 0)) {
-            updateMinAndMax (bus->getDefaultLayout().size(), minNumInputs, maxNumInputs);
-            if (bus->isNumberOfChannelsSupported(1)) {
-                updateMinAndMax (1, minNumInputs, maxNumInputs);                
+        auto updateBusLimits = [&] (bool input, int& minChannels, int& maxChannels)
+        {
+            if (auto* bus = processor->getBus (input, 0))
+            {
+                updateMinAndMax (bus->getMaxSupportedChannels(128), minChannels, maxChannels);
+                updateMinAndMax (bus->getDefaultLayout().size(), minChannels, maxChannels);
+                for (int channels : { 0, 1 })
+                    if (bus->isNumberOfChannelsSupported(channels))
+                        updateMinAndMax (channels, minChannels, maxChannels);
             }
-        }
+        };
+        updateBusLimits (true, minNumInputs, maxNumInputs);
+        updateBusLimits (false, minNumOutputs, maxNumOutputs);
 
-        if (auto* bus = processor->getBus (false, 0)) {
-            updateMinAndMax (bus->getDefaultLayout().size(), minNumOutputs, maxNumOutputs);
-            if (bus->isNumberOfChannelsSupported(1)) {
-                updateMinAndMax (1, minNumOutputs, maxNumOutputs);                
-            }
-        }
-
-        
         minNumInputs  = jmin (minNumInputs,  maxNumInputs);
         minNumOutputs = jmin (minNumOutputs, maxNumOutputs);
 
@@ -333,6 +332,7 @@ public:
         o.dialogTitle                   = TRANS("Audio Settings");
         o.dialogBackgroundColour        = o.content->getLookAndFeel().findColour (ResizableWindow::backgroundColourId);
         o.escapeKeyTriggersCloseButton  = true;
+        o.componentToCentreAround       = centreAround;
         o.useNativeTitleBar             = true;
         o.resizable                     = false;
 
@@ -764,8 +764,8 @@ private:
                               false, // show MIDI input
                               (pluginHolder.processor.get() != nullptr && pluginHolder.processor->producesMidi()),
                               false, false),
-              shouldMuteLabel  ("Feedback Loop:", "Feedback Loop:"),
-              shouldMuteButton ("Mute audio input")
+              shouldMuteLabel  ({}, TRANS("Feedback Loop:")),
+              shouldMuteButton (TRANS("Mute audio input"))
         {
             setOpaque (true);
 
@@ -1125,7 +1125,7 @@ public:
     {
         switch (result)
         {
-            case 1:  pluginHolder->showAudioSettingsDialog(); break;
+            case 1:  pluginHolder->showAudioSettingsDialog(this); break;
             case 2:  pluginHolder->askUserToSaveState(); break;
             case 3:  pluginHolder->askUserToLoadState(); break;
             case 4:  resetToDefaultState(); break;
@@ -1175,6 +1175,7 @@ private:
                 // hack to allow editor to get devicemanager
                 if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(editor.get())) {
                     sonoeditor->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
+                    sonoeditor->showStandaloneAudioSettings = [this]() { owner.getPluginHolder()->showAudioSettingsDialog(&owner); };
                     sonoeditor->getInputChannelGroupsView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
                     sonoeditor->getPeersContainerView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
                     sonoeditor->isInterAppAudioConnected = [this]() { return owner.pluginHolder->isInterAppAudioConnected();  };

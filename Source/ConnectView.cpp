@@ -962,8 +962,10 @@ bool ConnectView::copyInfoToClipboard(bool singleURL, String * retmessage)
         return false;
 
     const bool isPublic = joined ? currConnectionInfo.groupIsPublic : privateFormUsesPublicInvite;
+    const auto server = joined ? RoomServerAddress::parse(connectionHostText(currConnectionInfo))
+                               : RoomServerAddress::parse(mServerHostEditor->getText());
     const auto invite = !isPublic && groupPassword.isEmpty() && RoomInvite::parseCode(groupName) == groupName
-        ? RoomInvite::link(groupName) : RoomInvite::parameterLink(groupName, groupPassword, isPublic);
+        ? RoomInvite::link(groupName, server) : RoomInvite::parameterLink(groupName, groupPassword, isPublic, server);
     const auto message = singleURL ? invite : TRANS("Share this link with others to connect with SonoRoom:") + " \n" + invite + "\n";
     SystemClipboard::copyTextToClipboard(message);
     if (retmessage)
@@ -1122,7 +1124,7 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
     }
     else if (buttonThatWasClicked == mServerPasteButton.get()) {
         auto invite = currConnectionInfo;
-        if (attemptToPasteConnectionFromClipboard(invite))
+        if (attemptToPasteConnectionFromClipboard(invite, true))
             showPastedConnection(invite);
     }
     else if (buttonThatWasClicked == mServerCopyButton.get()) {
@@ -1365,22 +1367,25 @@ void ConnectView::resetPrivateGroupLabels()
 }
 
 
-bool ConnectView::attemptToPasteConnectionFromClipboard(AooServerConnectionInfo& info)
+bool ConnectView::attemptToPasteConnectionFromClipboard(AooServerConnectionInfo& info, bool explicitPaste)
 {
-    const auto link = RoomInvite::extractLink(SystemClipboard::getTextFromClipboard());
-    if (link.isEmpty())
+    const auto text = RoomInvite::clipboardInvite(SystemClipboard::getTextFromClipboard(), explicitPaste);
+    if (text.isEmpty())
         return false;
 
-    if (const auto code = RoomInvite::parseCode(link); code.isNotEmpty()) {
-        info.groupName = code;
+    const auto invite = RoomInvite::parseShortInvite(text);
+    if (invite.code.isNotEmpty()) {
+        info.groupName = invite.code;
         info.groupPassword.clear();
         info.groupIsPublic = false;
-    } else if (!handleSonobusURL(URL(link), info)) {
+        info.serverHost = invite.server.host;
+        info.serverPort = invite.server.port;
+    } else if (!handleSonobusURL(URL(text), info)) {
         return false;
     }
 
-    SystemClipboard::copyTextToClipboard("");
-    return true;
+    return explicitPaste || RoomInvite::shouldOpenClipboardInvite(
+        processor.getSupportDir().getChildFile("last-clipboard-invite"), SHA256(text.toUTF8()).toHexString());
 }
 
 bool ConnectView::handleSonobusURL(const URL & url, AooServerConnectionInfo& info)
@@ -1390,6 +1395,15 @@ bool ConnectView::handleSonobusURL(const URL & url, AooServerConnectionInfo& inf
 
     auto & pnames = url.getParameterNames();
     auto & pvals = url.getParameterValues();
+
+    RoomServerAddress::Address server;
+    if (url.toString(false).equalsIgnoreCase(RoomInvite::parameterBase)) {
+        const auto index = pnames.indexOf("server", true);
+        if (index >= 0 && !(server = RoomServerAddress::parse(pvals[index])))
+            return false;
+    }
+    info.serverHost = server.host;
+    info.serverPort = server.port;
 
     int ind;
     if ((ind = pnames.indexOf("g", true)) >= 0) {
@@ -1449,7 +1463,9 @@ void ConnectView::showPastedConnection(const AooServerConnectionInfo& info)
         mServerGroupEditor->setText(info.groupName, false);
     privateFormHasInvite = true;
     privateFormUsesPublicInvite = info.groupIsPublic;
-    if (RoomServerAddress::parse(processor.getRoomServerAddress())) {
+    if (info.serverHost.isNotEmpty())
+        mServerHostEditor->setText(connectionHostText(info), false);
+    if (RoomServerAddress::parse(mServerHostEditor->getText())) {
         updateServerStatusLabel(TRANS("Room information filled in from clipboard. Press 'Join Room' to join."), false);
     } else {
         updateServerStatusLabel(TRANS("Enter a server address (host or host:port)."), false);

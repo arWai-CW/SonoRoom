@@ -5,6 +5,7 @@
 
 #include "SonobusPluginProcessor.h"
 #include "SonobusPluginEditor.h"
+#include "RoomLocalization.h"
 
 #include "BeatToggleGrid.h"
 
@@ -1350,7 +1351,7 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
 #else
         // look for link in clipboard
         auto invite = currConnectionInfo;
-        if (mConnectView->attemptToPasteConnectionFromClipboard(invite)) {
+        if (mConnectView->attemptToPasteConnectionFromClipboard(invite, false)) {
             // show connect immediately
             showConnectPopup(true);
             // switch to group page
@@ -5378,7 +5379,6 @@ void SonobusAudioProcessorEditor::trimAudioFile(const String & fname, double sta
 
 bool SonobusAudioProcessorEditor::setupLocalisation(const String & overrideLang)
 {
-    String displang = SystemStats::getDisplayLanguage();
     String lang = SystemStats::getDisplayLanguage();
 
     String origslang = lang.initialSectionNotContaining("_").initialSectionNotContaining("-").toLowerCase();
@@ -5388,12 +5388,14 @@ bool SonobusAudioProcessorEditor::setupLocalisation(const String & overrideLang)
     if (origslang == "nl"
         || origslang == "ja") {
         // force default to english
-        displang = lang = "en-us";
+        lang = "en-us";
     }
 
     if (overrideLang.isNotEmpty()) {
-        displang = lang = overrideLang;
+        lang = overrideLang;
     }
+    const auto displang = lang;
+    lang = RoomLocalization::resourceLocale(lang, overrideLang.isEmpty() ? SystemStats::getUserRegion() : String());
 
     LocalisedStrings::setCurrentMappings(nullptr);
 
@@ -5416,7 +5418,9 @@ bool SonobusAudioProcessorEditor::setupLocalisation(const String & overrideLang)
 
     File   userfilename;
     if (JUCEApplication::isStandaloneApp() && mSettingsFolder.getFullPathName().isNotEmpty()) {
-        userfilename = mSettingsFolder.getChildFile(resfullfilename);
+        userfilename = mSettingsFolder.getChildFile("localized_" + displang.toLowerCase() + ".txt");
+        if (!userfilename.existsAsFile())
+            userfilename = mSettingsFolder.getChildFile(resfullfilename);
         if (!userfilename.existsAsFile()) {
             userfilename = mSettingsFolder.getChildFile(resfilename);
         }
@@ -5458,7 +5462,7 @@ bool SonobusAudioProcessorEditor::setupLocalisation(const String & overrideLang)
 #endif
 
     if (retval) {
-        mActiveLanguageCode = displang.toStdString();
+        mActiveLanguageCode = lang;
     } else {
         mActiveLanguageCode = "en-us"; // indicates we are using english
     }

@@ -153,6 +153,7 @@ public:
 
 
     std::function<AudioDeviceManager*()> getAudioDeviceManager; // = []() { return 0; };
+    std::function<void()> showStandaloneAudioSettings;
     std::function<bool()> isInterAppAudioConnected; // = []() { return 0; };
     std::function<Image(int)> getIAAHostIcon; // = []() { return 0; };
     std::function<void()> switchToHostApplication; // = []() { return 0; };

@@ -1220,7 +1220,7 @@ private:
     
     
     Array<AudioCodecFormatInfo> mAudioFormats;
-    int mDefaultAudioFormatIndex = 4;
+    int mDefaultAudioFormatIndex = 5; // Opus 128 kbps/ch
     Atomic<bool> automaticSafeCodec { false };
     int getSafeCodecFormat(int formatIndex) const;
     

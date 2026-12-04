@@ -490,6 +490,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         localization/localized_ko.txt
         localization/localized_ru.txt
         localization/localized_zh-hans.txt
+        localization/localized_zh-hant.txt
         images/arrow-up-narrow.svg
         images/arrow-down-narrow.svg
         images/dots.svg
@@ -659,4 +660,9 @@ if(SONOROOM_BUILD_TESTS)
     target_compile_definitions(release_update_test PRIVATE JUCE_USE_CURL=0)
     target_link_libraries(release_update_test PRIVATE juce::juce_core)
     add_test(NAME release_update COMMAND release_update_test)
+
+    add_executable(room_localization_test scripts/test_room_localization.cpp)
+    target_compile_definitions(room_localization_test PRIVATE JUCE_USE_CURL=0)
+    target_link_libraries(room_localization_test PRIVATE juce::juce_core)
+    add_test(NAME room_localization COMMAND room_localization_test "${CMAKE_CURRENT_SOURCE_DIR}/localization/localized_zh-hant.txt")
 endif()

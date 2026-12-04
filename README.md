@@ -3,9 +3,9 @@
 
 SonoRoom is a GPLv3 fork of [SonoBus](https://github.com/sonosaurus/sonobus) by Jesse Chappell and contributors.
 
-In the desktop app, enter your name and a **Server address** (for example, `your-server.example` or `your-server.example:10999`). SonoRoom remembers it and uses port `10998` if you omit the port. Enter it before creating or joining a room or opening the **Lobby**. There is no default server.
+In the desktop app, enter your name and a **Server address** (for example, `your-server.example` or `your-server.example:10999`) before creating a room or opening the **Lobby**. SonoRoom remembers it and uses port `10998` if you omit the port. There is no default server.
 
-Choose **Create room**, then use **Copy link**. Invitees can paste the link (`sonoroom://join/CODE`) or the code into SonoRoom. The link does not contain a server address: everyone must enter the same address separately. **Advanced** opens the full mixer and connection settings. macOS, the Linux desktop launcher, and the Windows installer register the link scheme.
+Choose **Create room**, then use **Copy code** (`room:CODE@your-server.example[:port]`) or **Copy link** (`sonoroom://join/CODE@your-server.example[:port]`). Invitees can paste either into SonoRoom to join without typing the address. Old codes and links without an address still use the **Server address** field. **Advanced** opens the full mixer and connection settings. macOS, the Linux desktop launcher, and the Windows installer register the link scheme.
 
 SonoBus is an easy to use application for streaming high-quality, low-latency peer-to-peer audio between devices over the internet or a local network.
 
