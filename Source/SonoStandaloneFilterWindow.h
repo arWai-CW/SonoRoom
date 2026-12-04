@@ -338,7 +338,7 @@ public:
         o.useNativeTitleBar             = true;
         o.resizable                     = false;
 
-        o.launchAsync();
+        audioSettingsDialog = o.launchAsync();
     }
 
     void saveAudioDeviceState()
@@ -587,6 +587,7 @@ public:
     StringArray lastMidiDevices;
 
 private:
+    Component::SafePointer<DialogWindow> audioSettingsDialog;
     bool automaticSafeLatency = true;
     bool explicitSendFormat = false;
     AudioDeviceManager::AudioDeviceSetup observedSetup;
@@ -605,7 +606,8 @@ private:
     {
         auto* sono = dynamic_cast<SonobusAudioProcessor*>(processor.get());
         auto* device = deviceManager.getCurrentAudioDevice();
-        if (!automaticSafeLatency || !sono || !device || !device->isPlaying())
+        if (!automaticSafeLatency || !sono || !device || !device->isPlaying()
+            || (audioSettingsDialog != nullptr && audioSettingsDialog->isShowing()))
             return;
 
         const auto setup = deviceManager.getAudioDeviceSetup();
