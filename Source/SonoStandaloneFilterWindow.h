@@ -41,6 +41,7 @@
 #include <algorithm>
 
 #include "RoomAudioFormat.h"
+#include "RoomDeviceBuffer.h"
 
 namespace juce
 {
@@ -594,6 +595,7 @@ private:
     uint32 deviceBufferCheckStarted = 0;
     uint32 deviceBufferProbeDelay = 1000;
     int observedXRuns = 0;
+    uint32 lastXRunTime = 0;
     bool bufferNeedsIncrease = false;
 
     void updateSafeLatencyCodec()
@@ -618,12 +620,14 @@ private:
             deviceBufferCheckStarted = now;
             observedXRuns = xruns;
             bufferNeedsIncrease = xruns > 0;
+            lastXRunTime = now;
             return;
         }
         if (xruns > observedXRuns)
         {
             observedXRuns = xruns;
             bufferNeedsIncrease = true;
+            lastXRunTime = now;
         }
         if ((audioSettingsDialog != nullptr && audioSettingsDialog->isShowing())
             || sono->isConnectedToServer() || sono->getNumberRemotePeers() > 0 || sono->isRecordingToFile())
@@ -632,26 +636,8 @@ private:
         auto sizes = device->getAvailableBufferSizes();
         sizes.sort();
         const int current = device->getCurrentBufferSizeSamples();
-        int desired = current;
-        if (bufferNeedsIncrease && now - deviceBufferCheckStarted >= 2000)
-        {
-            for (auto size : sizes)
-                if (size > current)
-                {
-                    desired = size;
-                    break;
-                }
-        }
-        else if (!bufferNeedsIncrease && now - deviceBufferCheckStarted >= deviceBufferProbeDelay)
-        {
-            for (auto size : sizes)
-                if (size >= 128 && size < current)
-                {
-                    desired = size;
-                    if (deviceBufferProbeDelay == 1000)
-                        break;
-                }
-        }
+        const auto desired = RoomDeviceBuffer::desiredSize(sizes, current, now - deviceBufferCheckStarted,
+            now - lastXRunTime, deviceBufferProbeDelay, bufferNeedsIncrease);
         if (desired == current)
             return;
 
@@ -664,7 +650,8 @@ private:
         observedSetup = deviceManager.getAudioDeviceSetup();
         observedXRuns = deviceManager.getXRunCount();
         bufferNeedsIncrease = observedXRuns > 0;
-        deviceBufferProbeDelay = desired > current || error.isNotEmpty() ? 120000 : 30000;
+        lastXRunTime = now;
+        deviceBufferProbeDelay = desired > current || error.isNotEmpty() ? RoomDeviceBuffer::recoveryDelayMs : 30000;
     }
     
     /*  This class can be used to ensure that audio callbacks use buffers with a

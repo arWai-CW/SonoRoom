@@ -651,6 +651,9 @@ sono_add_custom_plugin_target(SonoBusInst "SonoBusInstrument" "VST3" TRUE  "IBus
 option(SONOROOM_BUILD_TESTS "Build SonoRoom tests" OFF)
 if(SONOROOM_BUILD_TESTS)
     enable_testing()
+    add_executable(room_device_buffer_test scripts/test_room_device_buffer.cpp)
+    add_test(NAME room_device_buffer COMMAND room_device_buffer_test)
+
     add_executable(room_invite_test scripts/test_room_invite.cpp)
     target_compile_definitions(room_invite_test PRIVATE JUCE_USE_CURL=0)
     target_link_libraries(room_invite_test PRIVATE juce::juce_core)
