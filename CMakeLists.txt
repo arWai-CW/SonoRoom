@@ -659,6 +659,10 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_invite_test PRIVATE juce::juce_core)
     add_test(NAME room_invite COMMAND room_invite_test)
 
+    add_executable(room_jitter_tuning_test scripts/test_room_jitter_tuning.cpp)
+    target_compile_features(room_jitter_tuning_test PRIVATE cxx_std_17)
+    add_test(NAME room_jitter_tuning COMMAND room_jitter_tuning_test)
+
     add_executable(release_update_test scripts/test_release_update.cpp)
     target_compile_definitions(release_update_test PRIVATE JUCE_USE_CURL=0)
     target_link_libraries(release_update_test PRIVATE juce::juce_core)

@@ -7,6 +7,7 @@
 #include "SonobusPluginEditor.h"
 
 #include "RunCumulantor.h"
+#include "RoomJitterTuning.h"
 
 
 #include "aoo/aoo_net.h"
@@ -328,6 +329,7 @@ struct SonobusAudioProcessor::RemotePeer {
     int64_t dataPacketsDropped = 0;
     int64_t dataPacketsResent = 0;
     double lastDroptime = 0;
+    double lastDropRateSampleTime = 0;
     double resetDroptime = 0;
     int64_t lastDropCount = 0;
     double lastNetBufDecrTime = 0;
@@ -4208,14 +4210,20 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                     const float dropratethresh = peer->autosizeBufferMode == AutoNetBufferModeInitAuto ? 1.0f : mAutoresizeDropRateThresh;
                     const float adjustlimit = 0.5f; // don't adjust more often than once every 0.5 seconds
 
-                    if (peer->lastDroptime > 0) {
-                        double deltatime = (nowtime - peer->lastDroptime) * 1e-3;  
+                    peer->lastDroptime = nowtime;
+                    if (peer->lastDropRateSampleTime > 0) {
+                        double deltatime = (nowtime - peer->lastDropRateSampleTime) * 1e-3;
                         if (deltatime > adjustlimit) {
-                            //float droprate =  (peer->dataPacketsDropped - peer->lastDropCount) / deltatime;
-                            float droprate =  1.0f / deltatime; // treat any drops as one instance
-                            if (droprate > dropratethresh) {
-                                float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
-                                peer->buffertimeMs += adjms;
+                            const float droprate = (peer->dataPacketsDropped - peer->lastDropCount) / deltatime;
+                            const float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
+                            const float floor = peer->autosizeBufferMode == AutoNetBufferModeAutoFull
+                                ? RoomJitterTuning::jitterFloor(getMinimumRemotePeerBufferTime(), peer->smoothPingTime.s2xx)
+                                : getMinimumRemotePeerBufferTime();
+                            const auto desired = peer->autosizeBufferMode == AutoNetBufferModeAutoFull
+                                ? RoomJitterTuning::afterLoss(peer->buffertimeMs, adjms, floor, deltatime, droprate, dropratethresh)
+                                : (1.0f / deltatime > dropratethresh ? peer->buffertimeMs + adjms : peer->buffertimeMs);
+                            if (desired > peer->buffertimeMs) {
+                                peer->buffertimeMs = desired;
                                 peer->totalEstLatency = peer->smoothPingTime.xbar + 2*peer->buffertimeMs + (1e3*currSamplesPerBlock/getSampleRate());
                                 peer->oursink->set_buffersize(peer->buffertimeMs);
                                 peer->echosink->set_buffersize(peer->buffertimeMs);
@@ -4242,21 +4250,14 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
 
                             }
 
-                            float realdroprate =  (peer->dataPacketsDropped - peer->lastDropCount) / deltatime;
-                            peer->fastDropRate.push(realdroprate);
+                            peer->fastDropRate.push(droprate);
 
-                            peer->lastDroptime = nowtime;
+                            peer->lastDropRateSampleTime = nowtime;
                             peer->lastDropCount = peer->dataPacketsDropped;
                         }
                     }
                     else {
-                        if (peer->lastDroptime > 0) {
-                            double deltatime = (nowtime - peer->lastDroptime) * 1e-3;
-                            float droprate =  (peer->dataPacketsDropped - peer->lastDropCount) / deltatime;
-                            peer->fastDropRate.push(droprate);
-                        }
-
-                        peer->lastDroptime = nowtime;
+                        peer->lastDropRateSampleTime = nowtime;
                         peer->lastDropCount = peer->dataPacketsDropped;
                     }
                     
@@ -4347,49 +4348,27 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                 }
 
 
-                if (peer->autosizeBufferMode == AutoNetBufferModeAutoFull) {
-                    // possibly adjust net buffer down, if it has been longer than threshold since last drop
-                    double nowtime = Time::getMillisecondCounterHiRes();
-                    const float nodropsthresh = 10.0; // no drops in 10 seconds
-                    const auto adjustlimit = peer->netBufProbeCooldown;
-
-                    if (peer->lastNetBufDecrTime > 0 && peer->buffertimeMs > peer->netBufAutoBaseline && !peer->latencyMatched) {
-                        double deltatime = (nowtime - peer->lastNetBufDecrTime) * 1e-3;
-                        double deltadroptime = (nowtime - peer->lastDroptime) * 1e-3;
-                        if (deltatime > adjustlimit) {
-                            //float droprate =  (peer->dataPacketsDropped - peer->lastDropCount) / deltatime;
-                            //if (droprate < dropratethresh) {
-                            if (deltadroptime > nodropsthresh) {
-                                float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
-                                peer->buffertimeMs -= adjms;
-
-                                peer->buffertimeMs = jmax(peer->buffertimeMs, peer->netBufAutoBaseline, getMinimumRemotePeerBufferTime());
-
-                                peer->totalEstLatency = peer->smoothPingTime.xbar + 2*peer->buffertimeMs + (1e3*currSamplesPerBlock/getSampleRate());
-                                peer->oursink->set_buffersize(peer->buffertimeMs);
-                                peer->echosink->set_buffersize(peer->buffertimeMs);
-                                peer->latencysink->set_buffersize(peer->buffertimeMs);
-                                peer->latencyDirty = true;
-
-                                peer->fillRatioSlow.reset();
-                                peer->fillRatio.reset();
-
-                                if (peer->hasRealLatency) {
-                                    peer->totalEstLatency = peer->totalLatency + (peer->buffertimeMs - peer->bufferTimeAtRealLatency);
-                                }
-
-                                DBG("AUTO-Decreasing buffer time by " << adjms << " ms to " << (int) peer->buffertimeMs);
-
-                                peer->lastNetBufDecrTime = nowtime;
-
-                                sendRemotePeerInfoUpdate(-1, peer); // send to this peer
-
-                            }
-
-                            //peer->lastNetBufDropCount = peer->dataPacketsDropped;
-                        }
-                    }
-                    else {
+                if (peer->autosizeBufferMode == AutoNetBufferModeAutoFull && !peer->latencyMatched) {
+                    const float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
+                    const auto floor = RoomJitterTuning::jitterFloor(
+                        jmax(peer->netBufAutoBaseline, getMinimumRemotePeerBufferTime()), peer->smoothPingTime.s2xx);
+                    const auto desired = RoomJitterTuning::probe(peer->buffertimeMs, adjms, floor, deltadroptime,
+                        (nowtime - peer->lastNetBufDecrTime) * 1e-3, peer->netBufProbeCooldown);
+                    if (desired != peer->buffertimeMs) {
+                        if (desired < peer->buffertimeMs)
+                            peer->lastNetBufDecrTime = nowtime;
+                        peer->buffertimeMs = desired;
+                        peer->totalEstLatency = peer->smoothPingTime.xbar + 2*peer->buffertimeMs + adjms;
+                        peer->oursink->set_buffersize(peer->buffertimeMs);
+                        peer->echosink->set_buffersize(peer->buffertimeMs);
+                        peer->latencysink->set_buffersize(peer->buffertimeMs);
+                        peer->latencyDirty = true;
+                        peer->fillRatioSlow.reset();
+                        peer->fillRatio.reset();
+                        if (peer->hasRealLatency)
+                            peer->totalEstLatency = peer->totalLatency + (peer->buffertimeMs - peer->bufferTimeAtRealLatency);
+                        sendRemotePeerInfoUpdate(-1, peer);
+                    } else if (peer->lastNetBufDecrTime <= 0) {
                         peer->lastNetBufDecrTime = nowtime;
                     }
 
@@ -5714,6 +5693,7 @@ void SonobusAudioProcessor::setRemotePeerBufferTime(int index, float bufferMs)
         remote->latencyDirty = true;
         remote->autoNetbufInitCompleted = false;
         remote->lastDroptime = Time::getMillisecondCounterHiRes();
+        remote->lastDropRateSampleTime = remote->lastDroptime;
         remote->resetSafetyMuted = false;
         remote->latencyMatched = false;
 
@@ -5766,6 +5746,7 @@ void SonobusAudioProcessor::setRemotePeerAutoresizeBufferMode(int index, Sonobus
         remote->dataPacketsDropped = 0;
         remote->lastDropCount = 0;
         remote->resetDroptime = Time::getMillisecondCounterHiRes();
+        remote->lastDropRateSampleTime = remote->resetDroptime;
         remote->fastDropRate.resetInitVal(0.0f);
 
         //remote->lastDroptime = 0;
