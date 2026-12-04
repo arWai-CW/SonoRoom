@@ -690,6 +690,8 @@ countries: tw hk mo
 "Mute input" = "將輸入靜音"
 "Shared reverb" = "共享殘響"
 "Link copied." = "已複製連結。"
+"Copy code" = "複製房間代碼"
+"Code copied." = "已複製房間代碼。"
 "Simple view" = "簡易模式"
 "Leave your current room before opening another invitation." = "請先離開目前的房間，再開啟另一個邀請。"
 "Enter your name first." = "請先輸入你的名稱。"

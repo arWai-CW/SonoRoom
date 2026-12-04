@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
+#include "RoomServerAddress.h"
 
 namespace RoomInvite
 {
@@ -31,18 +32,47 @@ namespace RoomInvite
         return code;
     }
 
-    inline juce::String link(const juce::String& code)
+    struct ShortInvite
     {
-        return scheme + code;
+        juce::String code;
+        RoomServerAddress::Address server;
+    };
+
+    inline ShortInvite parseShortInvite(juce::String text)
+    {
+        text = text.trim().unquoted();
+        const auto separator = text.indexOfChar('@');
+        if (separator < 0)
+            return { parseCode(text), {} };
+
+        const auto code = parseCode(text.substring(0, separator));
+        const auto serverText = text.substring(separator + 1);
+        const auto server = RoomServerAddress::parse(serverText);
+        if (code.isEmpty() || !server || serverText.containsAnyOf(" \t\r\n"))
+            return {};
+        return { code, server };
     }
 
-    inline juce::String parameterLink(const juce::String& room, const juce::String& password, bool isPublic)
+    inline juce::String shareableCode(const juce::String& code, const RoomServerAddress::Address& server)
+    {
+        return server ? code + "@" + server.toString() : code;
+    }
+
+    inline juce::String link(const juce::String& code, const RoomServerAddress::Address& server = {})
+    {
+        return scheme + shareableCode(code, server);
+    }
+
+    inline juce::String parameterLink(const juce::String& room, const juce::String& password, bool isPublic,
+                                      const RoomServerAddress::Address& server = {})
     {
         auto url = juce::URL(parameterBase).withParameter("g", room);
         if (password.isNotEmpty())
             url = url.withParameter("p", password);
         if (isPublic)
             url = url.withParameter("public", "1");
+        if (server)
+            url = url.withParameter("server", server.toString());
         return url.toString(true);
     }
 
@@ -87,7 +117,7 @@ namespace RoomInvite
                             end = length - expectedSuffix.length();
                     }
                     const auto candidate = token.substring(pos, end);
-                    if ((candidate.startsWithIgnoreCase(scheme) && parseCode(candidate).isNotEmpty())
+                    if ((candidate.startsWithIgnoreCase(scheme) && parseShortInvite(candidate).code.isNotEmpty())
                         || isParameterLink(juce::URL(candidate))) {
                         first = pos;
                         link = candidate;

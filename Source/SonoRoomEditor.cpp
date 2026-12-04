@@ -343,9 +343,9 @@ public:
         server.setTitle(TRANS("Server address"));
         server.setTextToShowWhenEmpty("host[:port]", simpleCaption);
         code.setTitle(TRANS("Room code or invite link"));
-        code.setTextToShowWhenEmpty("sonoroom://join/CODE", simpleCaption);
+        code.setTextToShowWhenEmpty("CODE@host[:port]", simpleCaption);
 
-        for (auto* button : { &advanced, &audioSettings, &join, &create, &lobby, &copy, &leave, &mute, &reverb })
+        for (auto* button : { &advanced, &audioSettings, &join, &create, &lobby, &copy, &copyCode, &leave, &mute, &reverb })
             styleSimpleButton(*button);
         styleSimpleButton(join, simpleGold, simpleInk);
         styleSimpleButton(create, simpleGold, simpleInk);
@@ -363,7 +363,7 @@ public:
         for (auto* item : std::initializer_list<Component*> { &intro, &title, &subtitle, &nameLabel,
                             &serverLabel, &codeLabel, &status, &roomLink, &participantTitle, &inputLabel,
                             &waiting, &name, &server, &code, &advanced, &audioSettings, &join, &create, &lobby, &copy, &leave,
-                            &mute, &reverb, &meter, &peers })
+                            &copyCode, &mute, &reverb, &meter, &peers })
             addAndMakeVisible(item);
     }
 
@@ -386,7 +386,7 @@ public:
         for (auto* item : std::initializer_list<Component*> { &nameLabel, &serverLabel, &codeLabel,
                             &name, &server, &code, &join, &create, &lobby })
             item->setVisible(!joined);
-        for (auto* item : std::initializer_list<Component*> { &roomLink, &participantTitle, &inputLabel, &copy,
+        for (auto* item : std::initializer_list<Component*> { &roomLink, &participantTitle, &inputLabel, &copy, &copyCode,
                             &leave, &mute, &reverb, &meter })
             item->setVisible(joined);
         inRoom = joined;
@@ -451,6 +451,10 @@ public:
         if (inRoom) {
             auto invite = body.removeFromTop(30);
             copy.setBounds(invite.removeFromRight(88));
+            if (copyCode.isVisible()) {
+                invite.removeFromRight(6);
+                copyCode.setBounds(invite.removeFromRight(88));
+            }
             roomLink.setBounds(invite);
             body.removeFromTop(8);
             auto input = body.removeFromTop(32);
@@ -500,13 +504,15 @@ public:
     Label codeLabel { {}, TRANS("Room code or invite link") };
     Label status;
     Label roomLink;
+    String shareableRoomCode, shareableRoomLink;
     Label inputLabel { {}, TRANS("Your input") };
     Label participantTitle;
     Label waiting { {}, TRANS("Waiting for someone to join. Send them your link.") };
     TextEditor name, server, code;
     TextButton advanced { TRANS("Advanced") }, audioSettings { TRANS("Audio Settings") },
         join { TRANS("Join") }, create { TRANS("Create room") },
-        lobby { TRANS("Lobby") }, copy { TRANS("Copy link") }, leave { TRANS("Leave room") }, mute { TRANS("Mute input") },
+        lobby { TRANS("Lobby") }, copy { TRANS("Copy link") }, copyCode { TRANS("Copy code") },
+        leave { TRANS("Leave room") }, mute { TRANS("Mute input") },
         reverb { TRANS("Shared reverb") };
     foleys::LevelMeter meter;
     Component participantList;
@@ -550,8 +556,12 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         }
     };
     roomHome->copy.onClick = [this] {
-        SystemClipboard::copyTextToClipboard(roomHome->roomLink.getText());
+        SystemClipboard::copyTextToClipboard(roomHome->shareableRoomLink);
         roomHome->status.setText(TRANS("Link copied."), dontSendNotification);
+    };
+    roomHome->copyCode.onClick = [this] {
+        SystemClipboard::copyTextToClipboard(roomHome->shareableRoomCode);
+        roomHome->status.setText(TRANS("Code copied."), dontSendNotification);
     };
     roomHome->leave.onClick = [this] {
         processor.disconnectFromServer();
@@ -639,7 +649,10 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
     info.userName = name;
     const auto link = RoomInvite::extractLink(text);
     const auto& invite = link.isNotEmpty() ? link : text;
-    info.groupName = RoomInvite::parseCode(invite);
+    const auto shortInvite = RoomInvite::parseShortInvite(invite);
+    info.groupName = shortInvite.code;
+    info.serverHost = shortInvite.server.host;
+    info.serverPort = shortInvite.server.port;
     const URL url(invite);
     if (info.groupName.isEmpty()
         && (!mConnectView->handleSonobusURL(url, info)
@@ -651,8 +664,12 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
 
     if (roomHome)
         roomHome->code.setText(invite, false);
-    if (!readSimpleRoomServer(info))
+    if (info.serverHost.isNotEmpty()) {
+        processor.setRoomServerAddress(RoomServerAddress::Address { info.serverHost, info.serverPort }.toString());
+        updateSimpleRoomServerField();
+    } else if (!readSimpleRoomServer(info)) {
         return;
+    }
 
     if (roomHome) {
         roomJoinPending = true;
@@ -740,7 +757,11 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
     const bool shortInvite = code.isNotEmpty() && code == currGroup && !currConnectionInfo.groupIsPublic
         && currConnectionInfo.groupPassword.isEmpty();
     roomHome->copy.setVisible(joined && shortInvite);
-    roomHome->roomLink.setText(shortInvite ? RoomInvite::link(code) : TRANS("Use Advanced to share this room."), dontSendNotification);
+    roomHome->copyCode.setVisible(joined && shortInvite);
+    const auto server = RoomServerAddress::Address { currConnectionInfo.serverHost, currConnectionInfo.serverPort };
+    roomHome->shareableRoomCode = shortInvite ? RoomInvite::shareableCode(code, server) : String();
+    roomHome->shareableRoomLink = shortInvite ? RoomInvite::link(code, server) : String();
+    roomHome->roomLink.setText(shortInvite ? roomHome->shareableRoomCode : TRANS("Use Advanced to share this room."), dontSendNotification);
     const bool muted = processor.getValueTreeState().getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0;
     roomHome->mute.setButtonText(muted ? TRANS("Unmute input") : TRANS("Mute input"));
 
