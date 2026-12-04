@@ -38,6 +38,9 @@ namespace BinaryData
     extern const char*   localized_ru_txt;
     const int            localized_ru_txtSize = 62579;
 
+    extern const char*   localized_zhhant_txt;
+    const int            localized_zhhant_txtSize = 51331;
+
     extern const char*   arrowdownnarrow_svg;
     const int            arrowdownnarrow_svgSize = 2153;
 
@@ -309,7 +312,7 @@ namespace BinaryData
     const int            x_icon_svgSize = 4297;
 
     // Number of elements in the namedResourceList and originalFileNames arrays.
-    const int namedResourceListSize = 100;
+    const int namedResourceListSize = 101;
 
     // Points to the start of a list of resource names.
     extern const char* namedResourceList[];

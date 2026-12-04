@@ -92,6 +92,8 @@
               file="../localization/localized_pt-pt.txt"/>
         <FILE id="TLk3c2" name="localized_ru.txt" compile="0" resource="1"
               file="../localization/localized_ru.txt"/>
+        <FILE id="ZhHant" name="localized_zh-hant.txt" compile="0" resource="1"
+              file="../localization/localized_zh-hant.txt"/>
       </GROUP>
       <FILE id="GAY3v4" name="arrow-down-narrow.svg" compile="0" resource="1"
             file="../images/arrow-down-narrow.svg"/>
