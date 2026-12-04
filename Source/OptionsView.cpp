@@ -141,9 +141,9 @@ OptionsView::OptionsView(SonobusAudioProcessor& proc, std::function<AudioDeviceM
     }
     mOptionsFormatChoiceDefaultChoice->addItem("(*) " + TRANS("Bass dropouts reported. Try Opus 96 or PCM 16 bit."), -2, true, true);
 
-    mOptionsFormatChoiceDefaultChoice->setTooltip(TRANS("Start with Opus at 96 kbps/ch. Bass dropouts have been reported at lower rates and with PCM 32 bit float. Try Opus 96 or PCM 16 bit on a stable connection."));
+    mOptionsFormatChoiceDefaultChoice->setTooltip(TRANS("Start with Opus at 128 kbps/ch. Bass dropouts have been reported at lower rates and with PCM 32 bit float. Try Opus 96 or PCM 16 bit on a stable connection."));
 
-    mLowLatencyGuide = std::make_unique<Label>("", TRANS("Low latency and clear bass: Start at 48 kHz, 128 samples in Audio settings, with Auto jitter and Opus 96 kbps/ch below. Very small device buffers or near-zero Manual jitter may cause audio dropouts."));
+    mLowLatencyGuide = std::make_unique<Label>("", TRANS("Low latency and clear bass: Start at 48 kHz, 128 samples in Audio settings, with Auto jitter and Opus 128 kbps/ch below. Very small device buffers or near-zero Manual jitter may cause audio dropouts."));
     configLabel(mLowLatencyGuide.get(), true);
     mLowLatencyGuide->setJustificationType(Justification::centredLeft);
 
