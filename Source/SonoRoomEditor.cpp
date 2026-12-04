@@ -328,7 +328,7 @@ public:
         code.setTitle(TRANS("Room code or invite link"));
         code.setTextToShowWhenEmpty("sonoroom://join/CODE", simpleCaption);
 
-        for (auto* button : { &advanced, &join, &create, &lobby, &copy, &leave, &mute, &reverb })
+        for (auto* button : { &advanced, &audioSettings, &join, &create, &lobby, &copy, &leave, &mute, &reverb })
             styleSimpleButton(*button);
         styleSimpleButton(join, simpleGold, simpleInk);
         styleSimpleButton(create, simpleGold, simpleInk);
@@ -345,7 +345,7 @@ public:
 
         for (auto* item : std::initializer_list<Component*> { &intro, &title, &subtitle, &nameLabel,
                             &serverLabel, &codeLabel, &status, &roomLink, &participantTitle, &inputLabel,
-                            &waiting, &name, &server, &code, &advanced, &join, &create, &lobby, &copy, &leave,
+                            &waiting, &name, &server, &code, &advanced, &audioSettings, &join, &create, &lobby, &copy, &leave,
                             &mute, &reverb, &meter, &peers })
             addAndMakeVisible(item);
     }
@@ -425,7 +425,11 @@ public:
         auto body = card.reduced(width < 400 ? 12 : 24, height < 340 ? 8 : 18);
         auto top = body.removeFromTop(28);
         advanced.setBounds(top.removeFromRight(94));
+        top.removeFromRight(8);
+        audioSettings.setBounds(top.removeFromRight(124));
+        top.removeFromRight(8);
         intro.setBounds(top);
+        intro.setVisible(top.getWidth() >= intro.getFont().getStringWidth(intro.getText()) + 8);
         title.setBounds(body.removeFromTop(42));
         if (inRoom) {
             auto invite = body.removeFromTop(30);
@@ -483,7 +487,8 @@ public:
     Label participantTitle;
     Label waiting { {}, TRANS("Waiting for someone to join. Send them your link.") };
     TextEditor name, server, code;
-    TextButton advanced { TRANS("Advanced") }, join { TRANS("Join") }, create { TRANS("Create room") },
+    TextButton advanced { TRANS("Advanced") }, audioSettings { TRANS("Audio Settings") },
+        join { TRANS("Join") }, create { TRANS("Create room") },
         lobby { TRANS("Lobby") }, copy { TRANS("Copy link") }, leave { TRANS("Leave room") }, mute { TRANS("Mute input") },
         reverb { TRANS("Shared reverb") };
     foleys::LevelMeter meter;
@@ -538,6 +543,10 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     };
     roomHome->reverb.onClick = mSharedReverbButton.onClick;
     roomHome->advanced.onClick = [this] { showSimpleRoom(false); };
+    roomHome->audioSettings.onClick = [this] {
+        if (showStandaloneAudioSettings)
+            showStandaloneAudioSettings();
+    };
     simpleViewButton.setButtonText(TRANS("Simple view"));
     simpleViewButton.onClick = [this] { showSimpleRoom(true); };
     mTopLevelContainer->addAndMakeVisible(simpleViewButton);
