@@ -1,4 +1,5 @@
 #include "../Source/RoomInvite.h"
+#include "../Source/RoomAudioFormat.h"
 #include "../Source/RoomServerAddress.h"
 #include <iostream>
 
@@ -11,6 +12,9 @@ int main()
     };
 
     bool ok = true;
+    ok &= check(RoomAudioFormat::bandwidthKbps(128000, 0, 48000) == 128, "Opus bandwidth is its encoded bitrate");
+    ok &= check(RoomAudioFormat::bandwidthKbps(0, 2, 48000) == 768, "PCM 16-bit bandwidth at 48 kHz");
+    ok &= check(RoomAudioFormat::bandwidthKbps(0, 3, 48000) == 1152, "PCM 24-bit bandwidth at 48 kHz");
     ok &= check(RoomInvite::parseCode("  ab-234  ") == "AB-234", "bare code");
     ok &= check(RoomInvite::parseCode("\"sonoroom://join/AB234\"") == "AB234", "quoted command-line link");
     ok &= check(RoomInvite::parseCode("SONOROOM://JOIN/ab234") == "AB234", "scheme casing");
@@ -22,6 +26,9 @@ int main()
     const auto generated = RoomInvite::createCode();
     ok &= check(generated.length() == 8 && generated.containsOnly(RoomInvite::codeCharacters), "generated code");
     ok &= check(RoomInvite::parseCode(RoomInvite::link(generated)) == generated, "generated invite round trip");
+    const auto created = RoomInvite::parseShortInvite(RoomInvite::shareableCode(generated, { "your-server.example", 11000 }));
+    ok &= check(created.code == generated && created.server.host == "your-server.example"
+                && created.server.port == 11000, "generated room clipboard invite includes the current server");
     ok &= check(RoomInvite::isParameterLink(juce::URL("https://go.sonobus.net/sblaunch?s=a.example&g=My%20Room")), "legacy HTTPS link");
     ok &= check(RoomInvite::isParameterLink(juce::URL("http://go.sonobus.net/sblaunch?s=a.example&g=My%20Room")), "legacy HTTP link");
     ok &= check(RoomInvite::isParameterLink(juce::URL("sonobus://a.example:10999/?g=My%20Room")), "legacy native link");

@@ -2,6 +2,7 @@
 
 #include "SonobusPluginProcessor.h"
 #include "SonobusPluginEditor.h"
+#include "RoomMicTest.h"
 
 #include "PeersContainerView.h"
 #include "RoomInvite.h"
@@ -214,7 +215,7 @@ public:
         userName = processor.getRemotePeerUserName(index);
         name.setText(processor.getRemotePeerDisplayName(index), dontSendNotification);
         String connectionText;
-        if (processor.isRemotePeerAwaitingRoomRoster(index)) {
+        if (processor.isRemotePeerAwaitingRoomRoster(index) || processor.isRemotePeerRetrying(index)) {
             connectionText = TRANS("Reconnecting...");
         } else if (processor.getRemotePeerConnected(index)) {
             connectionText = processor.getRemotePeerRelayed(index) ? TRANS("Relayed") : TRANS("Direct");
@@ -345,7 +346,7 @@ public:
         code.setTitle(TRANS("Room code or invite link"));
         code.setTextToShowWhenEmpty("room:CODE@host[:port]", simpleCaption);
 
-        for (auto* button : { &advanced, &audioSettings, &join, &create, &lobby, &copy, &copyCode, &leave, &mute, &reverb })
+        for (auto* button : { &advanced, &audioSettings, &micTest, &join, &create, &lobby, &copy, &copyCode, &leave, &mute, &reverb })
             styleSimpleButton(*button);
         styleSimpleButton(join, simpleGold, simpleInk);
         styleSimpleButton(create, simpleGold, simpleInk);
@@ -362,7 +363,7 @@ public:
 
         for (auto* item : std::initializer_list<Component*> { &intro, &title, &subtitle, &nameLabel,
                             &serverLabel, &codeLabel, &status, &roomLink, &participantTitle, &inputLabel,
-                            &waiting, &name, &server, &code, &advanced, &audioSettings, &join, &create, &lobby, &copy, &leave,
+                            &waiting, &name, &server, &code, &advanced, &audioSettings, &micTest, &join, &create, &lobby, &copy, &leave,
                             &copyCode, &mute, &reverb, &meter, &peers })
             addAndMakeVisible(item);
     }
@@ -383,6 +384,7 @@ public:
 
     void setRoom(bool joined)
     {
+        micTest.setVisible(!joined);
         for (auto* item : std::initializer_list<Component*> { &nameLabel, &serverLabel, &codeLabel,
                             &name, &server, &code, &join, &create, &lobby })
             item->setVisible(!joined);
@@ -445,6 +447,10 @@ public:
         top.removeFromRight(8);
         audioSettings.setBounds(top.removeFromRight(124));
         top.removeFromRight(8);
+        if (!inRoom) {
+            micTest.setBounds(top.removeFromRight(84));
+            top.removeFromRight(8);
+        }
         intro.setBounds(top);
         intro.setVisible(top.getWidth() >= intro.getFont().getStringWidth(intro.getText()) + 8);
         title.setBounds(body.removeFromTop(42));
@@ -509,7 +515,7 @@ public:
     Label participantTitle;
     Label waiting { {}, TRANS("Waiting for someone to join. Send them your link.") };
     TextEditor name, server, code;
-    TextButton advanced { TRANS("Advanced") }, audioSettings { TRANS("Audio Settings") },
+    TextButton advanced { TRANS("Advanced") }, audioSettings { TRANS("Audio Settings") }, micTest { TRANS("Mic Test") },
         join { TRANS("Join") }, create { TRANS("Create room") },
         lobby { TRANS("Lobby") }, copy { TRANS("Copy link") }, copyCode { TRANS("Copy code") },
         leave { TRANS("Leave room") }, mute { TRANS("Mute input") },
@@ -546,7 +552,15 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
             joinFromInvite(roomHome->code.getText());
     };
     roomHome->join.onClick = roomHome->code.onReturnKey;
-    roomHome->create.onClick = [this] { joinFromInvite(RoomInvite::createCode()); };
+    roomHome->create.onClick = [this] {
+        if (processor.isRetryingServerConnection()) {
+            processor.disconnectFromServer();
+            setSimpleRoomStatus({});
+            updatePeerState(true);
+        } else {
+            joinFromInvite(RoomInvite::createCode(), {}, true);
+        }
+    };
     roomHome->lobby.onClick = [this] {
         AooServerConnectionInfo info;
         if (readSimpleRoomServer(info)) {
@@ -573,6 +587,16 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->audioSettings.onClick = [this] {
         if (showStandaloneAudioSettings)
             showStandaloneAudioSettings();
+    };
+    roomHome->micTest.onClick = [this] {
+        DialogWindow::LaunchOptions options;
+        options.content.setOwned(new RoomMicTest(processor));
+        options.dialogTitle = TRANS("Mic Test");
+        options.componentToCentreAround = this;
+        options.escapeKeyTriggersCloseButton = true;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        micTestDialog = options.launchAsync();
     };
     simpleViewButton.setButtonText(TRANS("Simple view"));
     simpleViewButton.onClick = [this] { showSimpleRoom(true); };
@@ -622,9 +646,9 @@ void SonobusAudioProcessorEditor::handleURL(const String & urlstr, const String 
     }
 }
 
-void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const String& usernameOverride)
+void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const String& usernameOverride, bool creating)
 {
-    if (roomJoinPending)
+    if (roomJoinPending || processor.isRetryingServerConnection())
         return;
 
     if (roomHome && usernameOverride.isNotEmpty()) {
@@ -673,6 +697,8 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
 
     if (roomHome) {
         roomJoinPending = true;
+        if (creating)
+            roomCodeToCopy = RoomInvite::shareableCode(info.groupName, { info.serverHost, info.serverPort });
         roomHome->status.setText(TRANS("Joining room..."), dontSendNotification);
         roomHome->join.setEnabled(false);
         roomHome->create.setEnabled(false);
@@ -714,10 +740,16 @@ void SonobusAudioProcessorEditor::finishInviteJoin(const String& status)
     if (!roomJoinPending)
         return;
     roomJoinPending = false;
+    auto copyStatus = status;
+    if (copyStatus.isEmpty() && roomCodeToCopy.isNotEmpty()) {
+        SystemClipboard::copyTextToClipboard(roomCodeToCopy);
+        copyStatus = TRANS("Room created. Code copied.");
+    }
+    roomCodeToCopy.clear();
     roomHome->join.setEnabled(true);
     roomHome->create.setEnabled(true);
     roomHome->lobby.setEnabled(true);
-    roomHome->status.setText(status, dontSendNotification);
+    roomHome->status.setText(copyStatus, dontSendNotification);
 }
 
 void SonobusAudioProcessorEditor::showSimpleRoom(bool show)
@@ -747,7 +779,11 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
         return;
 
     const bool joined = currConnected && currGroup.isNotEmpty();
+    const bool reconnecting = processor.isRetryingServerConnection();
     roomHome->setRoom(joined);
+    roomHome->create.setButtonText(reconnecting ? TRANS("Cancel reconnect") : TRANS("Create room"));
+    roomHome->join.setEnabled(!roomJoinPending && !reconnecting);
+    roomHome->lobby.setEnabled(!roomJoinPending && !reconnecting);
     if (joined && isSimpleRoomVisible())
         refreshSimpleRoomParticipants();
     else

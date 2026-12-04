@@ -40,6 +40,8 @@
 #include <limits>
 #include <algorithm>
 
+#include "RoomAudioFormat.h"
+
 namespace juce
 {
 
@@ -351,6 +353,7 @@ public:
             settings->setValue ("shouldCheckForNewVersion", (bool) shouldCheckForNewVersion.getValue());
             settings->setValue ("allowBluetoothInput", (bool) allowBluetoothInput.getValue());
             settings->setValue ("automaticSafeLatency", automaticSafeLatency);
+            settings->setValue ("explicitSendFormat", explicitSendFormat);
 
             auto recentSetupXml = std::make_unique<XmlElement>("PATHLIST");
             for (auto fname : recentSetupFiles) {
@@ -393,6 +396,7 @@ public:
             shouldCheckForNewVersion.setValue (settings->getBoolValue ("shouldCheckForNewVersion", (bool) shouldCheckForNewVersion.getValue()));
             allowBluetoothInput.setValue (settings->getBoolValue ("allowBluetoothInput", (bool) allowBluetoothInput.getValue()));
             automaticSafeLatency = settings->getBoolValue ("automaticSafeLatency", true);
+            explicitSendFormat = settings->getBoolValue ("explicitSendFormat", false);
 
             auto setupfiles = settings->getXmlValue("recentSetupFiles");
             if (setupfiles) {
@@ -584,6 +588,7 @@ public:
 
 private:
     bool automaticSafeLatency = true;
+    bool explicitSendFormat = false;
     AudioDeviceManager::AudioDeviceSetup observedSetup;
     uint32 deviceBufferCheckStarted = 0;
     uint32 deviceBufferProbeDelay = 1000;
@@ -593,7 +598,7 @@ private:
     void updateSafeLatencyCodec()
     {
         if (auto* sono = dynamic_cast<SonobusAudioProcessor*>(processor.get()))
-            sono->setAutomaticSafeCodec(automaticSafeLatency);
+            sono->setAutomaticSafeCodec(automaticSafeLatency && !explicitSendFormat);
     }
 
     void updateDeviceBuffer()
@@ -775,7 +780,7 @@ private:
             addAndMakeVisible (deviceSelector);
             automaticLatencyButton.setButtonText(TRANS("Automatic safe latency"));
             automaticLatencyButton.setToggleState(owner.automaticSafeLatency, dontSendNotification);
-            automaticLatencyButton.setTooltip(TRANS("Tunes the audio-device buffer while idle and avoids send codecs known to cause bass dropouts. Peer jitter uses its own Auto or Manual setting."));
+            automaticLatencyButton.setTooltip(TRANS("Tunes the audio-device buffer while idle. Peer jitter uses its own Auto or Manual setting."));
             automaticLatencyButton.onClick = [this] {
                 owner.automaticSafeLatency = automaticLatencyButton.getToggleState();
                 owner.deviceBufferCheckStarted = 0;
@@ -783,6 +788,40 @@ private:
                 owner.updateSafeLatencyCodec();
             };
             addAndMakeVisible(automaticLatencyButton);
+
+            if (auto* sono = dynamic_cast<SonobusAudioProcessor*>(owner.processor.get())) {
+                sendFormatLabel.setText(TRANS("Send format"), dontSendNotification);
+                sendFormat.setTitle(sendFormatLabel.getText());
+                sendFormatLabel.attachToComponent(&sendFormat, true);
+                sendFormat.setTooltip(TRANS("Estimated audio bandwidth per channel, before network overhead. (*) Bass dropouts have been reported with this format."));
+                for (int i = 0; i < sono->getNumberAudioCodecFormats(); ++i) {
+                    SonobusAudioProcessor::AudioCodecFormatInfo format;
+                    if (!sono->getAudioCodeFormatInfo(i, format))
+                        continue;
+                    auto label = format.name;
+                    if (format.codec == SonobusAudioProcessor::CodecPCM)
+                        label += " (" + String(RoomAudioFormat::bandwidthKbps(0, format.bitdepth, 48000.0), 0)
+                            + " " + TRANS("kbps/ch") + " @ 48 kHz)";
+                    if (format.hasBassDropoutRisk())
+                        label += " (*)";
+                    sendFormat.addItem(label, i + 1);
+                }
+                sendFormat.setSelectedId(sono->getDefaultAudioCodecFormat() + 1, dontSendNotification);
+                sendFormat.onChange = [this, sono] {
+                    const int index = sendFormat.getSelectedId() - 1;
+                    if (index < 0)
+                        return;
+                    owner.explicitSendFormat = true;
+                    owner.updateSafeLatencyCodec();
+                    sono->setDefaultAudioCodecFormat(index);
+                    sono->applyDefaultSendFormatToPeers();
+                    if (owner.settings != nullptr)
+                        owner.settings->setValue("explicitSendFormat", true);
+                    owner.savePluginState();
+                };
+                addAndMakeVisible(sendFormatLabel);
+                addAndMakeVisible(sendFormat);
+            }
 
             if (owner.getProcessorHasPotentialFeedbackLoop())
             {
@@ -802,6 +841,8 @@ private:
         {
             auto r = getLocalBounds();
             automaticLatencyButton.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).reduced(8, 0));
+            if (sendFormat.isVisible())
+                sendFormat.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
 
             if (owner.getProcessorHasPotentialFeedbackLoop())
             {
@@ -825,6 +866,8 @@ private:
         Label shouldMuteLabel;
         ToggleButton shouldMuteButton;
         ToggleButton automaticLatencyButton;
+        Label sendFormatLabel;
+        ComboBox sendFormat;
 
         //==============================================================================
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SettingsComponent)

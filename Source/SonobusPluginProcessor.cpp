@@ -338,6 +338,9 @@ struct SonobusAudioProcessor::RemotePeer {
     bool resetSafetyMuted = true;
     float pingTime = 0.0f; // ms
     double lastSendPingTimeMs = -1;
+    std::atomic<double> lastPingAckMs { 0.0 };
+    double nextPeerRetryMs = 0.0;
+    double peerRetryDelayMs = 1000.0;
     bool   gotNewStylePing = false;
     bool   haveSentFirstPeerInfo = false;
     stats::RunCumulantor1D  smoothPingTime; // ms
@@ -1155,6 +1158,7 @@ bool SonobusAudioProcessor::connectToServer(const String & host, int port, const
 
 bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, const String & username, const String & passwd)
 {
+    mMicTestLoopback = false;
     {
         const ScopedWriteLock sl (mCoreLock);
         if (!mRecoveringFromServerLoss.get() || mServerEndpoint->ipaddr != host || mServerEndpoint->port != port)
@@ -1168,6 +1172,14 @@ bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, con
     {
         const ScopedLock lock (mCurrentUsernameLock);
         mCurrentUsername = username;
+    }
+
+    {
+        const ScopedLock lock(mClientLock);
+        mActiveConnectionInfo.serverHost = host;
+        mActiveConnectionInfo.serverPort = port;
+        mActiveConnectionInfo.userName = username;
+        mActiveConnectionInfo.userPassword = passwd;
     }
 
     int32_t retval = mAooClient->connect(host.toRawUTF8(), port, username.toRawUTF8(), passwd.toRawUTF8());
@@ -1192,6 +1204,7 @@ bool SonobusAudioProcessor::disconnectFromServer()
  
     mRecoveringFromServerLoss = false;
     mReconnectTimer.stopTimer();
+    mPendingReconnect = false;
     mAooClient->disconnect();
     
     // disconnect from everything else!
@@ -1310,6 +1323,12 @@ bool SonobusAudioProcessor::joinServerGroup(const String & group, const String &
 
 bool SonobusAudioProcessor::sendServerGroupJoin(const String & group, const String & groupsecret, bool isPublic)
 {
+    {
+        const ScopedLock lock(mClientLock);
+        mActiveConnectionInfo.groupName = group;
+        mActiveConnectionInfo.groupPassword = groupsecret;
+        mActiveConnectionInfo.groupIsPublic = isPublic;
+    }
     int32_t retval = mAooClient->group_join(group.toRawUTF8(), groupsecret.toRawUTF8(), isPublic);
     
     if (retval < 0) {
@@ -1436,6 +1455,19 @@ int SonobusAudioProcessor::getSafeCodecFormat(int formatIndex) const
         || (automaticSafeCodec.get() && mAudioFormats.getReference(formatIndex).hasBassDropoutRisk()))
         return findFormatIndex(CodecOpus, 96000, 0);
     return formatIndex;
+}
+
+void SonobusAudioProcessor::applyDefaultSendFormatToPeers()
+{
+    const ScopedWriteLock lock(mCoreLock);
+    for (auto& entry : mPeerStateCacheMap)
+        entry.second.sendFormat = mDefaultAudioFormatIndex;
+    for (auto* peer : mRemotePeers) {
+        if (peer->formatIndex == mDefaultAudioFormatIndex)
+            continue;
+        peer->formatIndex = mDefaultAudioFormatIndex;
+        applyPeerSourceFormat(peer);
+    }
 }
 
 void SonobusAudioProcessor::setAutomaticSafeCodec(bool enabled)
@@ -3400,6 +3432,19 @@ void SonobusAudioProcessor::doSendData()
                     remote->haveSentFirstPeerInfo = true;
                 }
             }
+            const auto lastAck = remote->lastPingAckMs.load();
+            if (remote->groupName.isNotEmpty() && !remote->awaitingRoomRoster
+                && lastAck > 0 && nowtimems - lastAck > 10000.0) {
+                if (nowtimems >= remote->nextPeerRetryMs) {
+                    if (remote->recvAllow)
+                        remote->oursink->invite_source(remote->endpoint, 0, endpoint_send);
+                    remote->nextPeerRetryMs = nowtimems + remote->peerRetryDelayMs;
+                    remote->peerRetryDelayMs = jmin(30000.0, remote->peerRetryDelayMs * 2);
+                }
+            } else {
+                remote->nextPeerRetryMs = 0.0;
+                remote->peerRetryDelayMs = 1000.0;
+            }
         }
     }
 
@@ -3560,6 +3605,7 @@ void SonobusAudioProcessor::handlePingEvent(EndpointState * endpoint, uint64_t t
     auto * peer = findRemotePeer(endpoint, -1);
     if (!peer) return;
 
+    peer->lastPingAckMs = Time::getMillisecondCounterHiRes();
     // smooth it
     peer->pingTime = rtt; // * 0.5;
     if (rtt < 600.0 ) {
@@ -4427,7 +4473,7 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                 mSessionConnectionStamp = 0.0;
             }
 
-            const bool reconnecting = mPendingReconnect;
+            const bool reconnecting = mPendingReconnect.load();
             if (reconnecting) {
                 
                 if (mIsConnectedToServer && mPendingReconnectInfo.groupName.isNotEmpty()) {
@@ -4459,9 +4505,10 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
             if (e->result == 0){
                 DBG("Disconnected from server - " << String::fromUTF8(e->errormsg));
                 
-                if (mCurrentJoinedGroup.isNotEmpty() && mReconnectAfterServerLoss.get() && !mReconnectTimer.isTimerRunning()) {
+                if (getCurrentJoinedGroup().isNotEmpty() && mReconnectAfterServerLoss.get() && !mReconnectTimer.isTimerRunning()) {
                     DBG("Starting reconnect timer");
                     mRecoveringFromServerLoss = true;
+                    mReconnectTimer.nextDelayMs = 1000;
                     mReconnectTimer.startTimer(1000);
                 }
             }
@@ -4506,6 +4553,8 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                 }
                 const ScopedLock sl (mClientLock);        
                 mCurrentJoinedGroup = CharPointer_UTF8 (e->name);
+                if (mActiveConnectionInfo.groupName == mCurrentJoinedGroup)
+                    mJoinedConnectionInfo = mActiveConnectionInfo;
                 mAooClient->group_reverb(e->name, 0);
 
                 mSessionConnectionStamp = Time::getMillisecondCounterHiRes();
@@ -5236,6 +5285,17 @@ bool SonobusAudioProcessor::isRemotePeerAwaitingRoomRoster(int index) const
     const ScopedReadLock sl (mCoreLock);
     return isPositiveAndBelow(index, mRemotePeers.size())
         && mRemotePeers.getUnchecked(index)->awaitingRoomRoster;
+}
+
+bool SonobusAudioProcessor::isRemotePeerRetrying(int index) const
+{
+    const ScopedReadLock lock(mCoreLock);
+    if (!isPositiveAndBelow(index, mRemotePeers.size()))
+        return false;
+    const auto* peer = mRemotePeers.getUnchecked(index);
+    const auto lastAck = peer->lastPingAckMs.load();
+    return peer->groupName.isNotEmpty() && lastAck > 0
+        && Time::getMillisecondCounterHiRes() - lastAck > 10000.0;
 }
 
 bool SonobusAudioProcessor::isRemotePeerUserInGroup(const String & name) const
@@ -7779,6 +7839,21 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     // meter input pre everything
     inputMeterSource.measureBlock (buffer, 0, numSamples);
 
+    if (mMicTestLoopback.get()) {
+        for (int channel = 0; channel < totalOutputChannels; ++channel) {
+            if (channel < mainBusOutputChannels && mainBusInputChannels > 0) {
+                const int input = jmin(channel, mainBusInputChannels - 1);
+                if (input != channel)
+                    buffer.copyFrom(channel, 0, buffer, input, 0, numSamples);
+            } else {
+                buffer.clear(channel, 0, numSamples);
+            }
+        }
+        for (int channel = 0; channel < totalOutputChannels; ++channel)
+            buffer.applyGain(channel, 0, numSamples, 0.2f);
+        return;
+    }
+
 
     inputPostBuffer.clear(0, numSamples);
     if (writingpossible && mRecordInputPreFX) {
@@ -9228,10 +9303,14 @@ void SonobusAudioProcessor::resetDefaultPluginSettings()
 void SonobusAudioProcessor::ServerReconnectTimer::timerCallback()
 {
     if (!processor.isConnectedToServer() && !processor.mPendingReconnect) {
-        if (!processor.reconnectToMostRecent()) {
-            processor.mRecoveringFromServerLoss = false;
-            stopTimer();
+        AooServerConnectionInfo room;
+        {
+            const ScopedLock lock(processor.mClientLock);
+            room = processor.mJoinedConnectionInfo;
         }
+        nextDelayMs = jmin(30000, nextDelayMs * 2);
+        startTimer(nextDelayMs);
+        processor.reconnectToSavedRoom(room);
     }
     else if (processor.isConnectedToServer()){
         processor.mRecoveringFromServerLoss = false;
