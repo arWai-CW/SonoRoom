@@ -24,8 +24,6 @@ namespace RoomJitterTuning
     inline float probe(float currentMs, float blockMs, float floorMs,
                        double secondsSinceLoss, double secondsSinceProbe, double cooldown)
     {
-        if (floorMs > currentMs + blockMs)
-            return floorMs;
         if (currentMs > floorMs && secondsSinceLoss > 10.0 && secondsSinceProbe > cooldown)
             return std::max(floorMs, currentMs - blockMs);
         return currentMs;

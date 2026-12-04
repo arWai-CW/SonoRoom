@@ -13,7 +13,8 @@ int main()
     ok &= check(jitterFloor(6, 0) == 6, "Stable network starts at the hardware floor");
     const auto variableFloor = jitterFloor(6, 64);
     ok &= check(variableFloor == 18, "RTT variance is converted to milliseconds before calculating the jitter allowance");
-    ok &= check(probe(6, 2, variableFloor, 1, 1, 5) == 18, "Variation raises the buffer before losses");
+    ok &= check(probe(6, 2, variableFloor, 12, 9, 5) == 6, "Variation alone does not reset the active jitter buffer");
+    ok &= check(afterLoss(6, 2, variableFloor, 1, 5, 1) == 18, "Sustained loss applies the measured jitter allowance");
     ok &= check(afterLoss(18, 2, variableFloor, 1, 5, 1) == 20, "Loss burst raises the buffer");
     ok &= check(afterLoss(20, 2, variableFloor, 0.1, 5, 1) == 20, "Loss adjustments are rate limited");
     ok &= check(afterLoss(20, 2, variableFloor, 1, 0.5f, 1) == 20, "Sporadic loss does not force growth");
