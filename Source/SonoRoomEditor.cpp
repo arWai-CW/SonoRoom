@@ -176,6 +176,9 @@ public:
         name.setFont(Font(15.0f, Font::bold));
         name.setColour(Label::textColourId, simpleInk);
         name.setMinimumHorizontalScale(1.0f);
+        connection.setFont(Font(12.0f));
+        connection.setColour(Label::textColourId, simpleCaption);
+        connection.setTooltip(TRANS("Estimated incoming audio latency"));
         volume.setTitle(TRANS("Participant volume"));
         volume.setWantsKeyboardFocus(true);
         volume.setRange(0.0, 2.0);
@@ -202,7 +205,7 @@ public:
                     processor.setRemotePeerRecvActive(index, true);
             }
         };
-        for (auto* child : std::initializer_list<Component*> { &name, &meter, &volume, &mute })
+        for (auto* child : std::initializer_list<Component*> { &name, &connection, &meter, &volume, &mute })
             addAndMakeVisible(child);
     }
 
@@ -210,6 +213,17 @@ public:
     {
         userName = processor.getRemotePeerUserName(index);
         name.setText(processor.getRemotePeerDisplayName(index), dontSendNotification);
+        String connectionText;
+        if (processor.isRemotePeerAwaitingRoomRoster(index)) {
+            connectionText = TRANS("Reconnecting...");
+        } else if (processor.getRemotePeerConnected(index)) {
+            connectionText = processor.getRemotePeerRelayed(index) ? TRANS("Relayed") : TRANS("Direct");
+            SonobusAudioProcessor::LatencyInfo latency;
+            if (processor.getRemotePeerLatencyInfo(index, latency) && latency.pingMs > 0.0f
+                && std::isfinite(latency.incomingMs) && latency.incomingMs > 0.0f)
+                connectionText << " | " << String(latency.incomingMs, 0) << " ms";
+        }
+        connection.setText(connectionText, dontSendNotification);
         const bool muted = !processor.getRemotePeerRecvAllow(index);
         mute.setToggleState(muted, dontSendNotification);
         const auto action = muted ? TRANS("Unmute participant") : TRANS("Mute participant");
@@ -226,7 +240,9 @@ public:
         row.removeFromRight(5);
         mute.setBounds(row.removeFromRight(34));
         row.removeFromRight(9);
-        name.setBounds(row.removeFromLeft(row.getWidth() * 3 / 5));
+        auto identity = row.removeFromLeft(jmax(row.getWidth() * 3 / 5, jmin(100, row.getWidth())));
+        name.setBounds(identity.removeFromTop(19));
+        connection.setBounds(identity);
         meter.setBounds(row.reduced(0, 8));
     }
 
@@ -243,7 +259,7 @@ private:
     }
 
     String userName;
-    Label name;
+    Label name, connection;
     SimplePeerMeter meter;
     Slider volume;
     SimplePeerMuteButton mute;

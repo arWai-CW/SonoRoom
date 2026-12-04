@@ -790,3 +790,6 @@ countries: tw hk mo
 "Show Group Menu" = "顯示群組選單"
 "Show the VDO.Ninja video chat link options" = "顯示 VDO.Ninja 視訊聊天的連結選項"
 "VDO.Ninja Link" = "VDO.Ninja 連結"
+"Direct" = "直連"
+"Relayed" = "中繼"
+"Estimated incoming audio latency" = "預估接收音訊延遲"
