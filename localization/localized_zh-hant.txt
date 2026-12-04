@@ -795,3 +795,6 @@ countries: tw hk mo
 "Direct" = "直連"
 "Relayed" = "中繼"
 "Estimated incoming audio latency" = "預估接收音訊延遲"
+"Estimated incoming audio latency and current jitter buffer" = "預估接收音訊延遲及目前的抖動緩衝"
+"Buffer" = "緩衝"
+"Device buffer" = "裝置緩衝"
