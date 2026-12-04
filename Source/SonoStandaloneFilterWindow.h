@@ -606,8 +606,7 @@ private:
     {
         auto* sono = dynamic_cast<SonobusAudioProcessor*>(processor.get());
         auto* device = deviceManager.getCurrentAudioDevice();
-        if (!automaticSafeLatency || !sono || !device || !device->isPlaying()
-            || (audioSettingsDialog != nullptr && audioSettingsDialog->isShowing()))
+        if (!automaticSafeLatency || !sono || !device || !device->isPlaying())
             return;
 
         const auto setup = deviceManager.getAudioDeviceSetup();
@@ -618,7 +617,7 @@ private:
             observedSetup = setup;
             deviceBufferCheckStarted = now;
             observedXRuns = xruns;
-            bufferNeedsIncrease = false;
+            bufferNeedsIncrease = xruns > 0;
             return;
         }
         if (xruns > observedXRuns)
@@ -626,7 +625,8 @@ private:
             observedXRuns = xruns;
             bufferNeedsIncrease = true;
         }
-        if (sono->isConnectedToServer() || sono->getNumberRemotePeers() > 0 || sono->isRecordingToFile())
+        if ((audioSettingsDialog != nullptr && audioSettingsDialog->isShowing())
+            || sono->isConnectedToServer() || sono->getNumberRemotePeers() > 0 || sono->isRecordingToFile())
             return;
 
         auto sizes = device->getAvailableBufferSizes();
@@ -663,7 +663,7 @@ private:
         deviceBufferCheckStarted = now;
         observedSetup = deviceManager.getAudioDeviceSetup();
         observedXRuns = deviceManager.getXRunCount();
-        bufferNeedsIncrease = false;
+        bufferNeedsIncrease = observedXRuns > 0;
         deviceBufferProbeDelay = desired > current || error.isNotEmpty() ? 120000 : 30000;
     }
     
