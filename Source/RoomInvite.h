@@ -147,4 +147,14 @@ namespace RoomInvite
             return link;
         return parseShortInvite(text).server ? text : juce::String();
     }
+
+    inline bool shouldOpenClipboardInvite(const juce::File& preference, const juce::String& fingerprint)
+    {
+        if (preference.loadFileAsString() == fingerprint)
+            return false;
+
+        if (preference.getParentDirectory().createDirectory())
+            preference.replaceWithText(fingerprint);
+        return true;
+    }
 }

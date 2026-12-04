@@ -82,6 +82,15 @@ int main()
     ok &= check(RoomInvite::clipboardInvite(secureLink, false).isEmpty()
                 && RoomInvite::clipboardInvite(secureLink, true) == secureLink,
                 "legacy links require an explicit paste");
+    const juce::TemporaryFile clipboardPreference;
+    const auto& preference = clipboardPreference.getFile();
+    ok &= check(RoomInvite::shouldOpenClipboardInvite(preference, "first-fingerprint"),
+                "first clipboard invite opens");
+    ok &= check(!RoomInvite::shouldOpenClipboardInvite(juce::File(preference.getFullPathName()), "first-fingerprint"),
+                "persisted clipboard invite does not reopen on launch");
+    ok &= check(RoomInvite::shouldOpenClipboardInvite(preference, "new-fingerprint")
+                && !RoomInvite::shouldOpenClipboardInvite(preference, "new-fingerprint"),
+                "new clipboard invite replaces the remembered one");
     for (const auto& text : { customLink, RoomInvite::shareableCode("ab234", customAddress),
                              RoomInvite::extractLink("Join us: (" + customLink + ")") }) {
         const auto invite = RoomInvite::parseShortInvite(text);

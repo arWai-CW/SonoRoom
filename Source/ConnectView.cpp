@@ -1384,7 +1384,8 @@ bool ConnectView::attemptToPasteConnectionFromClipboard(AooServerConnectionInfo&
         return false;
     }
 
-    return true;
+    return explicitPaste || RoomInvite::shouldOpenClipboardInvite(
+        processor.getSupportDir().getChildFile("last-clipboard-invite"), SHA256(text.toUTF8()).toHexString());
 }
 
 bool ConnectView::handleSonobusURL(const URL & url, AooServerConnectionInfo& info)
