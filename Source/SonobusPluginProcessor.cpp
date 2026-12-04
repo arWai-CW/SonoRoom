@@ -7839,20 +7839,10 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     // meter input pre everything
     inputMeterSource.measureBlock (buffer, 0, numSamples);
 
-    if (mMicTestLoopback.get()) {
-        for (int channel = 0; channel < totalOutputChannels; ++channel) {
-            if (channel < mainBusOutputChannels && mainBusInputChannels > 0) {
-                const int input = jmin(channel, mainBusInputChannels - 1);
-                if (input != channel)
-                    buffer.copyFrom(channel, 0, buffer, input, 0, numSamples);
-            } else {
-                buffer.clear(channel, 0, numSamples);
-            }
-        }
-        for (int channel = 0; channel < totalOutputChannels; ++channel)
-            buffer.applyGain(channel, 0, numSamples, 0.2f);
-        return;
-    }
+    const bool micTestLoopback = mMicTestLoopback.get();
+    if (micTestLoopback && mainBusInputChannels > 0)
+        for (int channel = 0; channel < mainBusOutputChannels; ++channel)
+            monitorBuffer.copyFrom(channel, 0, buffer, jmin(channel, mainBusInputChannels - 1), 0, numSamples);
 
 
     inputPostBuffer.clear(0, numSamples);
@@ -8714,8 +8704,6 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     }
 
     
-    outputMeterSource.measureBlock (buffer, 0, numSamples);
-
     // output to file writer if necessary
     if (writingpossible) {
         const ScopedTryLock sl (writerLock);
@@ -8850,6 +8838,17 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         mElapsedRecordSamples += numSamples;
     }
 
+    if (micTestLoopback) {
+        for (int channel = 0; channel < totalOutputChannels; ++channel) {
+            if (channel < mainBusOutputChannels && mainBusInputChannels > 0) {
+                buffer.copyFrom(channel, 0, monitorBuffer, channel, 0, numSamples);
+                buffer.applyGain(channel, 0, numSamples, 0.2f);
+            } else {
+                buffer.clear(channel, 0, numSamples);
+            }
+        }
+    }
+    outputMeterSource.measureBlock(buffer, 0, numSamples);
 
     lastSamplesPerBlock = numSamples;
 
