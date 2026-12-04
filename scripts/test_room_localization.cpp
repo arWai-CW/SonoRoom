@@ -28,7 +28,8 @@ int main(int argc, char** argv)
     const juce::LocalisedStrings strings(juce::File(juce::String::fromUTF8(argv[1])), true);
     for (const auto* key : { "Chinese (Traditional)", "Create room", "Your name", "Lobby", "Shared reverb",
                             "Audio Settings", "Audio device type:", "Sample rate:", "Audio Buffer Size:",
-                            "Active Input Channels:", "Automatic safe latency", "Control Panel" })
+                            "Active Input Channels:", "Automatic safe latency", "Control Panel", "Direct", "Relayed",
+                            "Estimated incoming audio latency" })
         ok &= check(strings.translate(key) != key, key);
 
     return ok ? 0 : 1;
