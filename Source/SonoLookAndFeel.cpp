@@ -190,7 +190,14 @@ Typeface::Ptr SonoLookAndFeel::getTypefaceForFont (const Font& font)
 #elif JUCE_LINUX
             traditional.setTypefaceName("Noto Sans CJK TC");
 #endif
-            return Typeface::createSystemTypefaceFor(traditional);
+            if (Font::findAllTypefaceNames().contains(traditional.getTypefaceName())) {
+                auto typeface = Typeface::createSystemTypefaceFor(traditional);
+                if (typeface != nullptr && typeface->getName().isNotEmpty())
+                    return typeface;
+            }
+#if !JUCE_LINUX
+            return LookAndFeel_V4::getTypefaceForFont(font);
+#endif
         }
 #if JUCE_LINUX
         return Typeface::createSystemTypefaceFor (BinaryData::GoNotoKurrentRegular_ttf, BinaryData::GoNotoKurrentRegular_ttfSize);
