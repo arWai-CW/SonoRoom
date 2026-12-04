@@ -351,12 +351,14 @@ private:
     std::unique_ptr<RoomSurface, RoomSurfaceDeleter> roomHome;
     TextButton simpleViewButton;
     bool roomJoinPending = false;
+    String roomCodeToCopy;
+    Component::SafePointer<DialogWindow> micTestDialog;
     void setupSimpleRoom();
     bool isSimpleRoomVisible() const;
     bool layoutSimpleRoom(juce::Rectangle<int> bounds);
     void setSimpleRoomStatus(const String& status);
     void refreshSimpleRoomParticipants();
-    void joinFromInvite(const String& text, const String& usernameOverride = {});
+    void joinFromInvite(const String& text, const String& usernameOverride = {}, bool creating = false);
     bool readSimpleRoomServer(AooServerConnectionInfo& info);
     void updateSimpleRoomServerField();
     void showSimpleRoom(bool show);

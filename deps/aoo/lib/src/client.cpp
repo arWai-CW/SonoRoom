@@ -293,7 +293,7 @@ int32_t aoonet_client_disconnect(aoonet_client *client){
 
 int32_t aoo::net::client::disconnect(){
     auto state = state_.load();
-    if (state != client_state::connected){
+    if (state == client_state::disconnected){
         LOG_WARNING("aoo_client: not connected");
         return 0;
     }

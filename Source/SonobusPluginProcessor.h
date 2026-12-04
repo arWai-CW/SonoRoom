@@ -398,6 +398,7 @@ public:
     bool getRemotePeerRelayed(int index) const;
     String getRemotePeerDisplayName(int index) const;
     bool isRemotePeerAwaitingRoomRoster(int index) const;
+    bool isRemotePeerRetrying(int index) const;
 
 
     int getRemotePeerChannelGroupCount(int index) const;
@@ -594,6 +595,7 @@ public:
     int getNumberAudioCodecFormats() const {  return mAudioFormats.size(); }
 
     void setDefaultAudioCodecFormat(int formatIndex);
+    void applyDefaultSendFormatToPeers();
     int getDefaultAudioCodecFormat() const { return mDefaultAudioFormatIndex; }
     void setAutomaticSafeCodec(bool enabled);
 
@@ -683,6 +685,7 @@ public:
     int getActiveSendChannelCount() const { return mActiveSendChannels; }
 
     foleys::LevelMeterSource & getInputMeterSource() { return inputMeterSource; }
+    void setMicTestLoopback(bool enabled) { mMicTestLoopback = enabled; }
     foleys::LevelMeterSource & getPostInputMeterSource() { return postinputMeterSource; }
     foleys::LevelMeterSource & getSendMeterSource() { return sendMeterSource; }
     foleys::LevelMeterSource & getOutputMeterSource() { return outputMeterSource; }
@@ -1194,8 +1197,12 @@ private:
     CriticalSection  mRecentsLock;
     
     AooServerConnectionInfo mPendingReconnectInfo;
-    bool mPendingReconnect = false;
+    std::atomic<bool> mPendingReconnect { false };
+    std::atomic<bool> mCancellingReconnect { false };
+    AooServerConnectionInfo mActiveConnectionInfo {};
+    AooServerConnectionInfo mJoinedConnectionInfo {};
     Atomic<bool> mRecoveringFromServerLoss { false };
+    Atomic<bool> mMicTestLoopback { false };
     Atomic<float> deviceInputLatencyMs { 0.0f };
     Atomic<float> deviceOutputLatencyMs { 0.0f };
     
@@ -1206,6 +1213,7 @@ private:
         }
         
         void timerCallback() override;
+        int nextDelayMs = 1000;
         
         SonobusAudioProcessor & processor;
     };
