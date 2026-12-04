@@ -5,10 +5,10 @@
 
 namespace RoomJitterTuning
 {
-    inline float jitterFloor(float minimumMs, float roundTripDeviationMs)
+    inline float jitterFloor(float minimumMs, float roundTripVarianceMsSquared)
     {
-        const auto allowance = std::isfinite(roundTripDeviationMs)
-            ? std::clamp(roundTripDeviationMs * 1.5f, 0.0f, 80.0f) : 0.0f;
+        const auto allowance = std::isfinite(roundTripVarianceMsSquared)
+            ? std::min(std::sqrt(std::max(0.0f, roundTripVarianceMsSquared)) * 1.5f, 80.0f) : 0.0f;
         return minimumMs + allowance;
     }
 

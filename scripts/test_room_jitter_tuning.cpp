@@ -11,7 +11,8 @@ int main()
     };
     bool ok = true;
     ok &= check(jitterFloor(6, 0) == 6, "Stable network starts at the hardware floor");
-    const auto variableFloor = jitterFloor(6, 8);
+    const auto variableFloor = jitterFloor(6, 64);
+    ok &= check(variableFloor == 18, "RTT variance is converted to milliseconds before calculating the jitter allowance");
     ok &= check(probe(6, 2, variableFloor, 1, 1, 5) == 18, "Variation raises the buffer before losses");
     ok &= check(afterLoss(18, 2, variableFloor, 1, 5, 1) == 20, "Loss burst raises the buffer");
     ok &= check(afterLoss(20, 2, variableFloor, 0.1, 5, 1) == 20, "Loss adjustments are rate limited");
