@@ -39,7 +39,7 @@ namespace BinaryData
     const int            localized_ru_txtSize = 62579;
 
     extern const char*   localized_zhhant_txt;
-    const int            localized_zhhant_txtSize = 52133;
+    const int            localized_zhhant_txtSize = 52250;
 
     extern const char*   arrowdownnarrow_svg;
     const int            arrowdownnarrow_svgSize = 2153;

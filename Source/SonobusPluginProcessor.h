@@ -1198,6 +1198,7 @@ private:
     
     AooServerConnectionInfo mPendingReconnectInfo;
     std::atomic<bool> mPendingReconnect { false };
+    std::atomic<bool> mCancellingReconnect { false };
     AooServerConnectionInfo mActiveConnectionInfo {};
     AooServerConnectionInfo mJoinedConnectionInfo {};
     Atomic<bool> mRecoveringFromServerLoss { false };

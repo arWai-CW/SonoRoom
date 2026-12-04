@@ -793,6 +793,7 @@ countries: tw hk mo
 "Use headphones to avoid feedback." = "請使用耳機以避免回授。"
 "Room created. Code copied." = "已建立房間並複製房間代碼。"
 "Cancel reconnect" = "取消重新連線"
+"A previous connection is still closing. Try again shortly." = "上一個連線仍在關閉中，請稍後再試。"
 "Send format" = "傳送格式"
 "kbps/ch" = "kbps／聲道"
 "Tunes the audio-device buffer while idle. Peer jitter uses its own Auto or Manual setting." = "閒置時調整音訊裝置的緩衝大小。對方的抖動緩衝可另設為自動或手動。"

@@ -1153,11 +1153,20 @@ bool SonobusAudioProcessor::connectToServer(const String & host, int port, const
 {
     if (!mAooClient || username.trim().isEmpty() || username.length() > AooServerConnectionInfo::maxNicknameLength)
         return false;
-    return sendServerConnect(host, port, username, passwd);
+    if (!mCancellingReconnect && sendServerConnect(host, port, username, passwd))
+        return true;
+
+    clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientConnected, this, false,
+                         TRANS("A previous connection is still closing. Try again shortly."), false);
+    return false;
 }
 
 bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, const String & username, const String & passwd)
 {
+    const auto result = mAooClient->connect(host.toRawUTF8(), port, username.toRawUTF8(), passwd.toRawUTF8());
+    if (result <= 0)
+        return false;
+
     mMicTestLoopback = false;
     {
         const ScopedWriteLock sl (mCoreLock);
@@ -1182,13 +1191,7 @@ bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, con
         mActiveConnectionInfo.userPassword = passwd;
     }
 
-    int32_t retval = mAooClient->connect(host.toRawUTF8(), port, username.toRawUTF8(), passwd.toRawUTF8());
-    
-    if (retval < 0) {
-        DBG("Error connecting to server: " << retval);
-    }
-    
-    return retval >= 0;
+    return true;
 }
 
 bool SonobusAudioProcessor::isConnectedToServer() const
@@ -1204,8 +1207,11 @@ bool SonobusAudioProcessor::disconnectFromServer()
  
     mRecoveringFromServerLoss = false;
     mReconnectTimer.stopTimer();
+    if (mPendingReconnect)
+        mCancellingReconnect = true;
     mPendingReconnect = false;
-    mAooClient->disconnect();
+    if (mAooClient->disconnect() <= 0)
+        mCancellingReconnect = false;
     
     // disconnect from everything else!
     removeAllRemotePeers();
@@ -4462,6 +4468,8 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
         case AOONET_CLIENT_CONNECT_EVENT:
         {
             aoonet_client_group_event *e = (aoonet_client_group_event *)events[i];
+            if (mCancellingReconnect)
+                break;
 
             if (e->result > 0){
                 DBG("Connected to server!");
@@ -4535,6 +4543,8 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
             }
             
             clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientDisconnected, this, e->result > 0, String::fromUTF8(e->errormsg));
+            if (e->result > 0)
+                mCancellingReconnect = false;
 
             break;
         }
