@@ -605,9 +605,16 @@ void SonobusAudioProcessorEditor::setSimpleRoomStatus(const String& status)
 
 void SonobusAudioProcessorEditor::refreshSimpleRoomParticipants()
 {
-    if (isSimpleRoomVisible() && currConnected && currGroup.isNotEmpty())
-        roomHome->updateParticipants(processor, processor.getNumberRemotePeers(),
-                                     mPeerContainer->getPendingPeers(currGroup));
+    if (!isSimpleRoomVisible() || !currConnected || currGroup.isEmpty())
+        return;
+
+    const auto rate = processor.getSampleRate();
+    const auto block = processor.getBlockSize();
+    roomHome->inputLabel.setText(rate > 0 && block > 0
+        ? TRANS("Device buffer") + ": " + String(1000.0 * block / rate, 1) + " ms"
+        : TRANS("Your input"), dontSendNotification);
+    roomHome->updateParticipants(processor, processor.getNumberRemotePeers(),
+                                 mPeerContainer->getPendingPeers(currGroup));
 }
 
 void SonobusAudioProcessorEditor::handleURL(const String & urlstr, const String & usernameOverride)
@@ -765,11 +772,6 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
     roomHome->roomLink.setText(shortInvite ? roomHome->shareableRoomCode : TRANS("Use Advanced to share this room."), dontSendNotification);
     const bool muted = processor.getValueTreeState().getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0;
     roomHome->mute.setButtonText(muted ? TRANS("Unmute input") : TRANS("Mute input"));
-    const auto rate = processor.getSampleRate();
-    const auto block = processor.getBlockSize();
-    roomHome->inputLabel.setText(rate > 0 && block > 0
-        ? TRANS("Device buffer") + ": " + String(1000.0 * block / rate, 1) + " ms"
-        : TRANS("Your input"), dontSendNotification);
 
     if (roomHome->isVisible())
         resized();
