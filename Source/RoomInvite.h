@@ -7,6 +7,7 @@ namespace RoomInvite
 {
     inline constexpr char scheme[] = "sonoroom://join/";
     inline constexpr char parameterBase[] = "sonoroom://join";
+    inline constexpr char shareableCodePrefix[] = "room:";
     inline constexpr char codeCharacters[] = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
     inline juce::String parseCode(juce::String text)
@@ -41,6 +42,11 @@ namespace RoomInvite
     inline ShortInvite parseShortInvite(juce::String text)
     {
         text = text.trim().unquoted();
+        if (text.startsWithIgnoreCase(shareableCodePrefix))
+            text = text.substring(sizeof(shareableCodePrefix) - 1);
+        else if (!text.startsWithIgnoreCase(scheme))
+            return { parseCode(text), {} };
+
         const auto separator = text.indexOfChar('@');
         if (separator < 0)
             return { parseCode(text), {} };
@@ -55,12 +61,12 @@ namespace RoomInvite
 
     inline juce::String shareableCode(const juce::String& code, const RoomServerAddress::Address& server)
     {
-        return server ? code + "@" + server.toString() : code;
+        return server ? shareableCodePrefix + code + "@" + server.toString() : code;
     }
 
     inline juce::String link(const juce::String& code, const RoomServerAddress::Address& server = {})
     {
-        return scheme + shareableCode(code, server);
+        return server ? scheme + code + "@" + server.toString() : scheme + code;
     }
 
     inline juce::String parameterLink(const juce::String& room, const juce::String& password, bool isPublic,
@@ -129,5 +135,16 @@ namespace RoomInvite
                 return link;
         }
         return {};
+    }
+
+    inline juce::String clipboardInvite(const juce::String& text, bool explicitPaste)
+    {
+        const auto link = extractLink(text);
+        if (!explicitPaste)
+            return link.startsWithIgnoreCase("sonoroom://") ? link : juce::String();
+
+        if (link.isNotEmpty())
+            return link;
+        return parseShortInvite(text).server ? text : juce::String();
     }
 }

@@ -1124,7 +1124,7 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
     }
     else if (buttonThatWasClicked == mServerPasteButton.get()) {
         auto invite = currConnectionInfo;
-        if (attemptToPasteConnectionFromClipboard(invite))
+        if (attemptToPasteConnectionFromClipboard(invite, true))
             showPastedConnection(invite);
     }
     else if (buttonThatWasClicked == mServerCopyButton.get()) {
@@ -1367,23 +1367,23 @@ void ConnectView::resetPrivateGroupLabels()
 }
 
 
-bool ConnectView::attemptToPasteConnectionFromClipboard(AooServerConnectionInfo& info)
+bool ConnectView::attemptToPasteConnectionFromClipboard(AooServerConnectionInfo& info, bool explicitPaste)
 {
-    const auto text = SystemClipboard::getTextFromClipboard();
-    const auto link = RoomInvite::extractLink(text);
+    const auto text = RoomInvite::clipboardInvite(SystemClipboard::getTextFromClipboard(), explicitPaste);
+    if (text.isEmpty())
+        return false;
 
-    const auto invite = RoomInvite::parseShortInvite(link.isNotEmpty() ? link : text);
-    if (invite.code.isNotEmpty() && (link.isNotEmpty() || invite.server)) {
+    const auto invite = RoomInvite::parseShortInvite(text);
+    if (invite.code.isNotEmpty()) {
         info.groupName = invite.code;
         info.groupPassword.clear();
         info.groupIsPublic = false;
         info.serverHost = invite.server.host;
         info.serverPort = invite.server.port;
-    } else if (!handleSonobusURL(URL(link), info)) {
+    } else if (!handleSonobusURL(URL(text), info)) {
         return false;
     }
 
-    SystemClipboard::copyTextToClipboard("");
     return true;
 }
 

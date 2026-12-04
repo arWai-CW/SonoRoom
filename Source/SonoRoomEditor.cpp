@@ -343,7 +343,7 @@ public:
         server.setTitle(TRANS("Server address"));
         server.setTextToShowWhenEmpty("host[:port]", simpleCaption);
         code.setTitle(TRANS("Room code or invite link"));
-        code.setTextToShowWhenEmpty("CODE@host[:port]", simpleCaption);
+        code.setTextToShowWhenEmpty("room:CODE@host[:port]", simpleCaption);
 
         for (auto* button : { &advanced, &audioSettings, &join, &create, &lobby, &copy, &copyCode, &leave, &mute, &reverb })
             styleSimpleButton(*button);

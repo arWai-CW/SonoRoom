@@ -62,13 +62,26 @@ int main()
     const auto defaultAddress = RoomServerAddress::parse(" your-server.example ");
     ok &= check(defaultAddress.host == "your-server.example" && defaultAddress.port == 10998
                 && defaultAddress.toString() == "your-server.example", "user host with default port");
-    ok &= check(RoomInvite::shareableCode("AB234", defaultAddress) == "AB234@your-server.example",
+    ok &= check(RoomInvite::shareableCode("AB234", defaultAddress) == "room:AB234@your-server.example",
                 "room code omits default port");
     const auto customAddress = RoomServerAddress::parse("your-server.example:10999");
     ok &= check(customAddress.host == "your-server.example" && customAddress.port == 10999
                 && customAddress.toString() == "your-server.example:10999", "user host with custom port");
     const auto customLink = RoomInvite::link("AB234", customAddress);
     ok &= check(customLink == "sonoroom://join/AB234@your-server.example:10999", "link carries custom port");
+    ok &= check(RoomInvite::clipboardInvite("alice@example.com", false).isEmpty()
+                && RoomInvite::clipboardInvite("alice@example.com", true).isEmpty()
+                && RoomInvite::parseShortInvite("alice@example.com").code.isEmpty(),
+                "email is not a room invite");
+    const auto combinedCode = RoomInvite::shareableCode("AB234", customAddress);
+    ok &= check(RoomInvite::clipboardInvite(combinedCode, false).isEmpty()
+                && RoomInvite::clipboardInvite(combinedCode, true) == combinedCode,
+                "combined codes require an explicit paste");
+    ok &= check(RoomInvite::clipboardInvite("Join us: " + customLink, false) == customLink,
+                "startup accepts full SonoRoom links");
+    ok &= check(RoomInvite::clipboardInvite(secureLink, false).isEmpty()
+                && RoomInvite::clipboardInvite(secureLink, true) == secureLink,
+                "legacy links require an explicit paste");
     for (const auto& text : { customLink, RoomInvite::shareableCode("ab234", customAddress),
                              RoomInvite::extractLink("Join us: (" + customLink + ")") }) {
         const auto invite = RoomInvite::parseShortInvite(text);
@@ -77,11 +90,11 @@ int main()
     }
     const auto legacyInvite = RoomInvite::parseShortInvite("sonoroom://join/AB234");
     ok &= check(legacyInvite.code == "AB234" && !legacyInvite.server, "old link uses manually entered server");
-    const auto defaultInvite = RoomInvite::parseShortInvite("AB234@your-server.example");
+    const auto defaultInvite = RoomInvite::parseShortInvite("room:AB234@your-server.example");
     ok &= check(defaultInvite.code == "AB234" && defaultInvite.server.port == 10998, "embedded default port");
-    for (const auto* text : { "AB234@", "@your-server.example", "AB234@your-server.example:0",
-                             "AB234@your-server.example@other.example", "AB234@your-server.example/path",
-                             "AB234@your-server.example?g=Other" })
+    for (const auto* text : { "room:AB234@", "room:@your-server.example", "room:AB234@your-server.example:0",
+                             "room:AB234@your-server.example@other.example", "room:AB234@your-server.example/path",
+                             "room:AB234@your-server.example?g=Other" })
         ok &= check(RoomInvite::parseShortInvite(text).code.isEmpty(), "malformed embedded address is rejected");
     const juce::URL advancedInvite(RoomInvite::parameterLink("My Room", "secret", true, customAddress));
     ok &= check(RoomInvite::isParameterLink(advancedInvite)

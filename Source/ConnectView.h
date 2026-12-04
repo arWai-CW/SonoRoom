@@ -67,7 +67,7 @@ public:
 
     bool handleSonobusURL(const URL & url, AooServerConnectionInfo& info);
 
-    bool attemptToPasteConnectionFromClipboard(AooServerConnectionInfo& info);
+    bool attemptToPasteConnectionFromClipboard(AooServerConnectionInfo& info, bool explicitPaste);
     void showPastedConnection(const AooServerConnectionInfo& info);
     bool copyInfoToClipboard(bool singleURL=false, String * retmessage = nullptr);
 

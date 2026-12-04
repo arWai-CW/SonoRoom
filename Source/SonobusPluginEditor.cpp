@@ -1351,7 +1351,7 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
 #else
         // look for link in clipboard
         auto invite = currConnectionInfo;
-        if (mConnectView->attemptToPasteConnectionFromClipboard(invite)) {
+        if (mConnectView->attemptToPasteConnectionFromClipboard(invite, false)) {
             // show connect immediately
             showConnectPopup(true);
             // switch to group page
