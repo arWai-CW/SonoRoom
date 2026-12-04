@@ -1466,8 +1466,6 @@ int SonobusAudioProcessor::getSafeCodecFormat(int formatIndex) const
 void SonobusAudioProcessor::applyDefaultSendFormatToPeers()
 {
     const ScopedWriteLock lock(mCoreLock);
-    for (auto& entry : mPeerStateCacheMap)
-        entry.second.sendFormat = mDefaultAudioFormatIndex;
     for (auto* peer : mRemotePeers) {
         if (peer->formatIndex == mDefaultAudioFormatIndex)
             continue;
