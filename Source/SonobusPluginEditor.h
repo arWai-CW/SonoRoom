@@ -721,7 +721,28 @@ private:
             }
             return TooltipWindow::getTipFor(c);
         }
-                
+
+        // Dark tooltip paint so the tips read on the dark simple-room surface.
+        class DarkTooltipLnF : public LookAndFeel_V4
+        {
+        public:
+            DarkTooltipLnF()
+            {
+                setColour(TooltipWindow::backgroundColourId, Colour(0xf22c2740));
+                setColour(TooltipWindow::textColourId, Colour(0xfff1eef8));
+                setColour(TooltipWindow::outlineColourId, Colour(0x2effffff));
+            }
+        };
+        static DarkTooltipLnF* darkLnF()
+        {
+            static DarkTooltipLnF instance;
+            return &instance;
+        }
+        void enableDarkMode(bool dark)
+        {
+            setLookAndFeel(dark ? static_cast<LookAndFeel*>(darkLnF()) : nullptr);
+        }
+
         SonobusAudioProcessorEditor * parent;
     };
     
