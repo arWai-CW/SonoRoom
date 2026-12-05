@@ -6,6 +6,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "RoomStyle.h"
 #include "Soundboard.h"
 #include "SonoTextButton.h"
 #include "SonoDrawableButton.h"
@@ -44,6 +45,8 @@ public:
                             const SoundSample* soundSample = nullptr,
                             String* lastOpenedDirectoryString = nullptr
     );
+
+    ~SampleEditView() override;
 
     /**
      * @return The sample name that was entered.
@@ -216,6 +219,12 @@ private:
     int minContentWidth = 320;
     int minContentHeight = 300;
 
+    /**
+     * Dark-room look and feel shared with the room surface. Declared before
+     * the controls so it is destroyed after them.
+     */
+    roomstyle::RoomLookAndFeel roomLookAndFeel;
+
     FlexBox buttonBox;
     FlexBox colourButtonBox;
     FlexBox colourButtonRowTopBox;
@@ -255,6 +264,31 @@ private:
 
     juce::URL mFileURL;
     
+    /**
+     * Applies the room-surface caption style to a field label.
+     */
+    static void styleFieldLabel(Label& label);
+
+    /**
+     * Applies the room-surface field style to a text editor.
+     */
+    static void styleTextEditor(TextEditor& editor);
+
+    /**
+     * Applies the room-surface secondary action style to a text button.
+     */
+    static void styleTextButton(SonoTextButton& button);
+
+    /**
+     * Applies the room-surface destructive action style to a text button.
+     */
+    static void styleDangerButton(SonoTextButton& button);
+
+    /**
+     * Applies the room-surface style to a multi-state playback option button.
+     */
+    static void styleStateButton(SonoMultiStateDrawableButton& button);
+
     /**
      * Creates the input controls for the sample name.
      */

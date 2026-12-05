@@ -5,6 +5,8 @@
 
 #include "SampleEditView.h"
 
+#include "RoomStyle.h"
+
 #include <utility>
 #include <iostream>
 
@@ -35,6 +37,7 @@ lastOpenedDirectory(lastOpenedDirectoryString),
 mFileURL(soundSample == nullptr ? URL() : soundSample->getFileURL())
 {
     setOpaque(true);
+    setLookAndFeel(&roomLookAndFeel);
 
     if (!mFileURL.isEmpty()) {
         if (mFileURL.isLocalFile()) {
@@ -53,24 +56,78 @@ mFileURL(soundSample == nullptr ? URL() : soundSample->getFileURL())
     createButtonBar();
 }
 
+SampleEditView::~SampleEditView()
+{
+    setLookAndFeel(nullptr);
+}
+
 void SampleEditView::setEditMode(bool flag)
 {
     editModeEnabled = flag;
     if (mDeleteButton) {
         mDeleteButton->setButtonText( isEditMode() ? TRANS("Delete") : TRANS("Cancel"));
+        if (isEditMode()) {
+            styleDangerButton(*mDeleteButton);
+        } else {
+            styleTextButton(*mDeleteButton);
+        }
     }
+}
+
+void SampleEditView::styleFieldLabel(Label& label)
+{
+    label.setJustificationType(Justification::left);
+    label.setFont(roomstyle::roomFont(12.5f, Font::bold).withExtraKerningFactor(0.05f));
+    label.setColour(Label::textColourId, roomstyle::textSecondary);
+}
+
+void SampleEditView::styleTextEditor(TextEditor& editor)
+{
+    editor.setColour(TextEditor::backgroundColourId, roomstyle::fieldBg);
+    editor.setColour(TextEditor::textColourId, roomstyle::textPrimary);
+    editor.setColour(TextEditor::outlineColourId, roomstyle::edge);
+    editor.setColour(TextEditor::focusedOutlineColourId, roomstyle::violetAccent);
+    editor.setColour(TextEditor::highlightColourId, Colour(0x669d86e0));
+    editor.setColour(TextEditor::highlightedTextColourId, roomstyle::textPrimary);
+    editor.setColour(CaretComponent::caretColourId, roomstyle::violetAccent);
+    editor.setFont(roomstyle::roomFont(15.0f));
+    editor.setIndents(10, 8);
+    editor.applyFontToAllText(roomstyle::roomFont(15.0f), true);
+}
+
+void SampleEditView::styleTextButton(SonoTextButton& button)
+{
+    button.setColour(SonoTextButton::buttonColourId, roomstyle::surfaceHigh);
+    button.setColour(SonoTextButton::outlineColourId, roomstyle::edge);
+    button.setColour(TextButton::textColourOffId, roomstyle::textPrimary);
+    button.setColour(TextButton::textColourOnId, roomstyle::textPrimary);
+}
+
+void SampleEditView::styleDangerButton(SonoTextButton& button)
+{
+    button.setColour(SonoTextButton::buttonColourId, Colour(0x2ae0585f));
+    button.setColour(SonoTextButton::outlineColourId, Colour(0x66e0585f));
+    button.setColour(TextButton::textColourOffId, roomstyle::redMutedText);
+    button.setColour(TextButton::textColourOnId, roomstyle::redMutedText);
+}
+
+void SampleEditView::styleStateButton(SonoMultiStateDrawableButton& button)
+{
+    button.setColour(DrawableButton::backgroundColourId, roomstyle::surface);
+    button.setColour(DrawableButton::backgroundOnColourId, roomstyle::surfaceHigh);
+    button.setColour(DrawableButton::textColourId, roomstyle::textSecondary);
+    button.setColour(DrawableButton::textColourOnId, roomstyle::textPrimary);
 }
 
 void SampleEditView::createNameInputs()
 {
     mNameLabel = std::make_unique<Label>("nameLabel", TRANS("Name"));
-    mNameLabel->setJustificationType(Justification::left);
-    mNameLabel->setFont(Font(14, Font::bold));
-    mNameLabel->setColour(Label::textColourId, Colour(0xeeffffff));
+    styleFieldLabel(*mNameLabel);
     addAndMakeVisible(mNameLabel.get());
 
     mNameInput = std::make_unique<TextEditor>("nameInput");
     mNameInput->setText(initialName);
+    styleTextEditor(*mNameInput);
     mNameInput->onReturnKey = [this]() {
         submitDialog(false);
         mNameInput->giveAwayKeyboardFocus();
@@ -84,19 +141,19 @@ void SampleEditView::createNameInputs()
 void SampleEditView::createFilePathInputs()
 {
     mFilePathLabel = std::make_unique<Label>("filePathLabel", TRANS("File"));
-    mFilePathLabel->setJustificationType(Justification::left);
-    mFilePathLabel->setFont(Font(14, Font::bold));
-    mFilePathLabel->setColour(Label::textColourId, Colour(0xeeffffff));
+    styleFieldLabel(*mFilePathLabel);
     addAndMakeVisible(mFilePathLabel.get());
 
     mFilePathInput = std::make_unique<TextEditor>("filePathInput");
     mFilePathInput->setText(initialFilePath);
+    styleTextEditor(*mFilePathInput);
 #if JUCE_IOS || JUCE_ANDROID
     mFilePathInput->setReadOnly(true);
 #endif
     addAndMakeVisible(mFilePathInput.get());
 
     mBrowseFilePathButton = std::make_unique<SonoTextButton>(TRANS("Browse"));
+    styleTextButton(*mBrowseFilePathButton);
     mBrowseFilePathButton->onClick = [this]() {
         browseFilePath();
     };
@@ -113,9 +170,7 @@ void SampleEditView::createColourInput()
 #endif
 
     mColourInputLabel = std::make_unique<Label>("colourInputLabel", TRANS("Button colour"));
-    mColourInputLabel->setJustificationType(Justification::left);
-    mColourInputLabel->setFont(Font(14, Font::bold));
-    mColourInputLabel->setColour(Label::textColourId, Colour(0xeeffffff));
+    styleFieldLabel(*mColourInputLabel);
     addAndMakeVisible(mColourInputLabel.get());
 
     // Add default 11 colour buttons.
@@ -172,9 +227,7 @@ void SampleEditView::createColourInput()
 void SampleEditView::createPlaybackOptionInputs()
 {
     mPlaybackOptionsLabel = std::make_unique<Label>("playbackOptionsLabel", TRANS("Playback options"));
-    mPlaybackOptionsLabel->setJustificationType(Justification::left);
-    mPlaybackOptionsLabel->setFont(Font(14, Font::bold));
-    mPlaybackOptionsLabel->setColour(Label::textColourId, Colour(0xeeffffff));
+    styleFieldLabel(*mPlaybackOptionsLabel);
     addAndMakeVisible(mPlaybackOptionsLabel.get());
 
 
@@ -187,6 +240,8 @@ void SampleEditView::createPlaybackOptionInputs()
     createReplayBehaviourButton();
     
     mApplyPlaybackOptionsToOthersButton = std::make_unique<SonoTextButton>(TRANS("Apply to others"));
+    styleTextButton(*mApplyPlaybackOptionsToOthersButton);
+    mApplyPlaybackOptionsToOthersButton->setTextHeightRatio(0.5f);
     mApplyPlaybackOptionsToOthersButton->setTooltip(TRANS("Apply these options to all samples in the selected soundboard"));
     mApplyPlaybackOptionsToOthersButton->onClick = [this]() {
         if (applyPlaybackOptionsToOthersCallback) {
@@ -199,12 +254,13 @@ void SampleEditView::createPlaybackOptionInputs()
 void SampleEditView::createVolumeInputs()
 {
     mVolumeLabel = std::make_unique<Label>("gainLabel", TRANS("Gain"));
-    mVolumeLabel->setJustificationType(Justification::left);
-    mVolumeLabel->setFont(Font(14, Font::bold));
-    mVolumeLabel->setColour(Label::textColourId, Colour(0xeeffffff));
+    styleFieldLabel(*mVolumeLabel);
     addAndMakeVisible(mVolumeLabel.get());
 
     mVolumeSlider = std::make_unique<Slider>(Slider::LinearHorizontal,  Slider::TextBoxRight);
+    mVolumeSlider->setColour(Slider::textBoxBackgroundColourId, roomstyle::fieldBg);
+    mVolumeSlider->setColour(Slider::textBoxOutlineColourId, roomstyle::edge);
+    mVolumeSlider->setColour(Slider::textBoxTextColourId, roomstyle::textPrimary);
     mVolumeSlider->setRange(0.0, 2.0, 0.0);
     mVolumeSlider->setSkewFactor(0.5);
     mVolumeSlider->setName("volumeSlider");
@@ -241,7 +297,7 @@ void SampleEditView::createLoopButton()
     auto labels = std::vector<String>{TRANS("Stop at End"), TRANS("Loop at End"), TRANS("Play Next")};
 
     mLoopButton = std::make_unique<SonoMultiStateDrawableButton>("loop", std::move(loopImages), std::move(labels));
-    mLoopButton->setColour(DrawableButton::backgroundColourId, Colour::fromFloatRGBA(0.5, 0.5, 0.5, 0.3));
+    styleStateButton(*mLoopButton);
     mLoopButton->setState(initialEndPlaybackBehaviour);
     mLoopButton->onStateChange = [this]() {
         submitDialog(false);
@@ -260,7 +316,7 @@ void SampleEditView::createReplayBehaviourButton()
     buttonImages.push_back(std::move(continueImage));
     auto labels = std::vector<String>{TRANS("Replay"), TRANS("Continue")};
     mReplayBehaviourButton = std::make_unique<SonoMultiStateDrawableButton>("replayBehaviour", std::move(buttonImages), std::move(labels));
-    mReplayBehaviourButton->setColour(DrawableButton::backgroundColourId, Colour::fromFloatRGBA(0.5, 0.5, 0.5, 0.3));
+    styleStateButton(*mReplayBehaviourButton);
     mReplayBehaviourButton->setState(initialReplayBehaviour);
     mReplayBehaviourButton->onStateChange = [this]() {
         submitDialog(false);
@@ -280,7 +336,7 @@ void SampleEditView::createPlaybackBehaviourButton()
     imgs.push_back(std::move(bgImg));
     auto labels = std::vector<String>{TRANS("Simultaneous"), TRANS("Back to Back"), TRANS("Background")};
     mPlaybackBehaviourButton = std::make_unique<SonoMultiStateDrawableButton>("playbackBehaviour", std::move(imgs), std::move(labels));
-    mPlaybackBehaviourButton->setColour(DrawableButton::backgroundColourId, Colour::fromFloatRGBA(0.5, 0.5, 0.5, 0.3));
+    styleStateButton(*mPlaybackBehaviourButton);
     mPlaybackBehaviourButton->setState(initialPlaybackBehaviour);
     mPlaybackBehaviourButton->onStateChange = [this]() {
         submitDialog(false);
@@ -300,7 +356,7 @@ void SampleEditView::createButtonBehaviourButton()
     imgs.push_back(std::move(oneshotImg));
     auto labels = std::vector<String>{TRANS("Toggle"), TRANS("Hold"), TRANS("1-shot")};
     mButtonBehaviourButton = std::make_unique<SonoMultiStateDrawableButton>("buttonBehaviour", std::move(imgs), std::move(labels));
-    mButtonBehaviourButton->setColour(DrawableButton::backgroundColourId, Colour::fromFloatRGBA(0.5, 0.5, 0.5, 0.3));
+    styleStateButton(*mButtonBehaviourButton);
     mButtonBehaviourButton->setState(initialButtonBehaviour);
     mButtonBehaviourButton->onStateChange = [this]() {
         submitDialog(false);
@@ -312,14 +368,13 @@ void SampleEditView::createButtonBehaviourButton()
 void SampleEditView::createHotkeyInput()
 {
     mHotkeyLabel = std::make_unique<Label>("hotkeyLabel", TRANS("Hotkey"));
-    mHotkeyLabel->setJustificationType(Justification::left);
-    mHotkeyLabel->setFont(Font(14, Font::bold));
-    mHotkeyLabel->setColour(Label::textColourId, Colour(0xeeffffff));
+    styleFieldLabel(*mHotkeyLabel);
     addAndMakeVisible(mHotkeyLabel.get());
 
     auto keyPress = juce::KeyPress(hotkeyCode);
     auto buttonText = hotkeyCode == -1 ? TRANS("Click to change...") : keyPress.getTextDescriptionWithIcons();
     mHotkeyButton = std::make_unique<SonoTextButton>(buttonText);
+    styleTextButton(*mHotkeyButton);
     mHotkeyButton->setClickingTogglesState(true);
     mHotkeyButton->setToggleState(false, dontSendNotification);
     mHotkeyButton->onClick = [this]() {
@@ -330,6 +385,7 @@ void SampleEditView::createHotkeyInput()
     addAndMakeVisible(mHotkeyButton.get());
 
     mRemoveHotkeyButton = std::make_unique<SonoTextButton>(TRANS("Remove hotkey"));
+    styleTextButton(*mRemoveHotkeyButton);
     mRemoveHotkeyButton->onClick = [this]() {
         mHotkeyButton->setButtonText(TRANS("Click to change..."));
         mHotkeyButton->setToggleState(false, dontSendNotification);
@@ -390,7 +446,11 @@ void SampleEditView::updateColourButtonCheckmark()
 void SampleEditView::createButtonBar()
 {
     mDeleteButton = std::make_unique<SonoTextButton>(isEditMode() ? TRANS("Delete") : TRANS("Cancel"));
-    mDeleteButton->setColour(SonoTextButton::buttonColourId, Colour(0xcc911707));
+    if (isEditMode()) {
+        styleDangerButton(*mDeleteButton);
+    } else {
+        styleTextButton(*mDeleteButton);
+    }
     mDeleteButton->onClick = [this]() {
         if (isEditMode()) {
             deleteSample = true;
@@ -504,13 +564,14 @@ void SampleEditView::inferSampleName()
 
 void SampleEditView::submitDialog(bool dismiss)
 {
-    auto inputtedName = mNameLabel->getText().trim();
+    auto inputtedName = mNameInput->getText().trim();
     if (inputtedName.isEmpty()) {
-        mNameInput->setColour(TextEditor::backgroundColourId, Colour(0xcc911707));
+        mNameInput->setColour(TextEditor::backgroundColourId, roomstyle::redDestruct.withAlpha(0.35f));
         return;
     }
 
     this->initialName = inputtedName;
+    mNameInput->setColour(TextEditor::backgroundColourId, roomstyle::fieldBg);
 
     if (submitCallback)
         submitCallback(*this);
@@ -545,25 +606,34 @@ bool SampleEditView::keyPressed(const KeyPress& keyPress)
 
 void SampleEditView::paint(Graphics& g)
 {
-    g.fillAll(Colour::fromFloatRGBA(0.1, 0.1, 0.1, 1.0));
+    g.fillAll(roomstyle::surface);
 }
 
 void SampleEditView::resized()
 {
-    const int minlabwidth = 60;
+    // Horizontal inset for the whole dialog content; the CallOutBox itself
+    // supplies the remaining chrome.
+    const int inset = 12;
+    const int minlabwidth = 56;
     const int mintextwidth = 100;
     const int mintextbuttwidth = 72;
     int rowheight = 32;
     int labrowheight = 24;
     const int volheight = 38;
-    const int playbackboxw = 50;
     const int playbackboxh = 50;
+    const int gap = ELEMENT_MARGIN;
+    const int sectiongap = ELEMENT_MARGIN * 3;
 
 #if JUCE_IOS || JUCE_ANDROID
     rowheight = 36;
     labrowheight = 28;
 #endif
-    
+
+    const int contentwidth = getWidth() - inset * 2;
+    // Four playback option buttons share the row evenly; each is widened a
+    // touch over the old fixed 50 so the state label underneath can breathe.
+    const int playbackboxw = jmax(50, (contentwidth - gap * 6) / 4);
+
     FlexBox contentBox;
     contentBox.flexDirection = FlexBox::Direction::column;
 
@@ -571,73 +641,78 @@ void SampleEditView::resized()
     FlexBox namebox;
     namebox.flexDirection = FlexBox::Direction::row;
     namebox.items.add(FlexItem(minlabwidth, rowheight, *mNameLabel).withMargin(0).withFlex(0));
-    namebox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
+    namebox.items.add(FlexItem(gap, ELEMENT_MARGIN).withMargin(0));
     namebox.items.add(FlexItem(mintextwidth, rowheight, *mNameInput).withMargin(0).withFlex(1));
 
-    contentBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN * 2).withMargin(0));
     contentBox.items.add(FlexItem(mintextwidth, rowheight, namebox).withMargin(0));
 
     FlexBox filebox;
     filebox.flexDirection = FlexBox::Direction::row;
     filebox.items.add(FlexItem(minlabwidth, rowheight, *mFilePathLabel).withMargin(0).withFlex(0));
-    filebox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
+    filebox.items.add(FlexItem(gap, ELEMENT_MARGIN).withMargin(0));
     filebox.items.add(FlexItem(mintextwidth, rowheight, *mFilePathInput).withMargin(0).withFlex(1));
-    filebox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
+    filebox.items.add(FlexItem(gap, ELEMENT_MARGIN).withMargin(0));
     filebox.items.add(FlexItem(mintextbuttwidth, rowheight, *mBrowseFilePathButton).withMargin(0).withFlex(0));
 
-    contentBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN * 2).withMargin(0));
+    contentBox.items.add(FlexItem(ELEMENT_MARGIN, sectiongap).withMargin(0));
     contentBox.items.add(FlexItem(mintextwidth, rowheight, filebox).withMargin(0));
 
 
-    contentBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN * 2).withMargin(0));
+    contentBox.items.add(FlexItem(ELEMENT_MARGIN, sectiongap).withMargin(0));
     contentBox.items.add(FlexItem(mintextwidth, labrowheight, *mColourInputLabel).withMargin(0).withFlex(0));
     contentBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
     contentBox.items.add(FlexItem(32*6, rowheight * 2, colourButtonBox).withMargin(0).withFlex(0));
 
-    contentBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN * 2).withMargin(0));
+    contentBox.items.add(FlexItem(ELEMENT_MARGIN, sectiongap).withMargin(0));
     contentBox.items.add(FlexItem(mintextwidth, labrowheight, *mPlaybackOptionsLabel).withMargin(0).withFlex(0));
 
 
-    // Add row flexbox container for playback options
+    // Playback option buttons share the row evenly; "apply to others" moves
+    // to its own row so the icons no longer fight it for space.
     FlexBox playbackOptionsRowBox;
     playbackOptionsRowBox.flexDirection = FlexBox::Direction::row;
-    playbackOptionsRowBox.items.add(FlexItem(ELEMENT_MARGIN * 2, ELEMENT_MARGIN).withMargin(0));
+    playbackOptionsRowBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0).withFlex(1));
     playbackOptionsRowBox.items.add(FlexItem(playbackboxw, playbackboxh, *mButtonBehaviourButton).withMargin(0).withFlex(0, 0));
-    playbackOptionsRowBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
+    playbackOptionsRowBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0).withFlex(1));
     playbackOptionsRowBox.items.add(FlexItem(playbackboxw, playbackboxh, *mLoopButton).withMargin(0).withFlex(0, 0));
-    playbackOptionsRowBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
+    playbackOptionsRowBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0).withFlex(1));
     playbackOptionsRowBox.items.add(FlexItem(playbackboxw, playbackboxh, *mPlaybackBehaviourButton).withMargin(0).withFlex(0, 0));
-    playbackOptionsRowBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
+    playbackOptionsRowBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0).withFlex(1));
     playbackOptionsRowBox.items.add(FlexItem(playbackboxw, playbackboxh, *mReplayBehaviourButton).withMargin(0).withFlex(0, 0));
     playbackOptionsRowBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0).withFlex(1));
-    playbackOptionsRowBox.items.add(FlexItem(mintextbuttwidth, rowheight, *mApplyPlaybackOptionsToOthersButton).withMargin(0).withFlex(0, 0));
-    playbackOptionsRowBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
 
     contentBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
     contentBox.items.add(FlexItem(playbackboxw * 4, playbackboxh, playbackOptionsRowBox).withMargin(0).withFlex(0));
+
+    FlexBox applyBox;
+    applyBox.flexDirection = FlexBox::Direction::row;
+    applyBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0).withFlex(1));
+    applyBox.items.add(FlexItem(152, rowheight, *mApplyPlaybackOptionsToOthersButton).withMargin(0).withFlex(0, 0));
+
+    contentBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
+    contentBox.items.add(FlexItem(mintextbuttwidth, rowheight, applyBox).withMargin(0).withFlex(0));
 
     FlexBox volbox;
     volbox.flexDirection = FlexBox::Direction::row;
     volbox.items.add(FlexItem(minlabwidth, rowheight, *mVolumeLabel).withMargin(0).withFlex(0));
     volbox.items.add(FlexItem(mintextwidth, volheight, *mVolumeSlider).withMargin(0).withFlex(1).withMaxWidth(400));
 
-    contentBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN * 2).withMargin(0));
+    contentBox.items.add(FlexItem(ELEMENT_MARGIN, sectiongap).withMargin(0));
     contentBox.items.add(FlexItem(mintextwidth, volheight, volbox).withMargin(0));
 
 
     FlexBox hotkeyButtonRowBox;
     hotkeyButtonRowBox.flexDirection = FlexBox::Direction::row;
-    hotkeyButtonRowBox.items.add(FlexItem(minlabwidth, labrowheight, *mHotkeyLabel).withMargin(0).withFlex(0));
-    hotkeyButtonRowBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
+    hotkeyButtonRowBox.items.add(FlexItem(minlabwidth, rowheight, *mHotkeyLabel).withMargin(0).withFlex(0));
+    hotkeyButtonRowBox.items.add(FlexItem(gap, ELEMENT_MARGIN).withMargin(0));
     hotkeyButtonRowBox.items.add(FlexItem(mintextwidth, rowheight, *mHotkeyButton).withMargin(0).withFlex(1));
-    hotkeyButtonRowBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
+    hotkeyButtonRowBox.items.add(FlexItem(gap, ELEMENT_MARGIN).withMargin(0));
     hotkeyButtonRowBox.items.add(FlexItem(mintextwidth, rowheight, *mRemoveHotkeyButton).withMargin(0).withFlex(1));
-    hotkeyButtonRowBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN).withMargin(0));
 
-    contentBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN * 1).withMargin(0));
+    contentBox.items.add(FlexItem(ELEMENT_MARGIN, sectiongap).withMargin(0));
     contentBox.items.add(FlexItem(2*mintextwidth, rowheight, hotkeyButtonRowBox).withMargin(0).withFlex(0));
 
-    contentBox.items.add(FlexItem(ELEMENT_MARGIN, ELEMENT_MARGIN * 2).withMargin(0).withFlex(1));
+    contentBox.items.add(FlexItem(ELEMENT_MARGIN, sectiongap).withMargin(0).withFlex(1));
     contentBox.items.add(FlexItem(mintextwidth, rowheight, buttonBox).withMargin(0).withFlex(0));
 
 
@@ -646,9 +721,9 @@ void SampleEditView::resized()
         minh += item.minHeight + item.margin.top + item.margin.bottom;
     }
     minContentHeight = minh + 4;
-    minContentWidth = jmax(32*6, playbackboxw*4) + 10;
+    minContentWidth = jmax(32*6, playbackboxw*4) + inset * 2;
 
-    contentBox.performLayout(getLocalBounds().reduced(2));
+    contentBox.performLayout(getLocalBounds().reduced(inset, 4));
 
 }
 

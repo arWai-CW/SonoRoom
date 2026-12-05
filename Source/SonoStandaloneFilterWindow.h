@@ -36,6 +36,7 @@
 
 // HACK
 #include "SonobusPluginEditor.h"
+#include "RoomStyle.h"
 
 #include <limits>
 #include <algorithm>
@@ -796,6 +797,7 @@ private:
               shouldMuteButton (TRANS("Mute audio input"))
         {
             setOpaque (true);
+            setLookAndFeel(&roomLookAndFeel);
 
             shouldMuteButton.setClickingTogglesState (true);
             shouldMuteButton.getToggleStateValue().referTo (owner.shouldMuteInput);
@@ -882,8 +884,16 @@ private:
             deviceSelector.setBounds (r);
         }
 
+        ~SettingsComponent() override
+        {
+            setLookAndFeel(nullptr);
+        }
+
     private:
         //==============================================================================
+        // Dark-room look and feel shared with the room surface, so the audio
+        // settings dialog no longer looks like a foreign control panel.
+        roomstyle::RoomLookAndFeel roomLookAndFeel;
         StandalonePluginHolder& owner;
         AudioDeviceSelectorComponent deviceSelector;
         Label shouldMuteLabel;
