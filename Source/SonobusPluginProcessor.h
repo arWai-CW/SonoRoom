@@ -190,6 +190,10 @@ public:
     };
     
     int32 getCurrSamplesPerBlock() const { return currSamplesPerBlock; }
+    // SonoRoom: audio thread heartbeat and safety telemetry
+    std::int64_t getLastProcessBlockMs() const noexcept { return mLastProcessBlockMs.load(std::memory_order_relaxed); }
+    std::uint64_t getSafetyNonFiniteCount() const noexcept { return mSafetyNonFiniteCount.load(std::memory_order_relaxed); }
+    std::uint64_t getSafetySoftClipCount() const noexcept { return mSafetySoftClipCount.load(std::memory_order_relaxed); }
     
     void changeListenerCallback (ChangeBroadcaster* source) override;
 
@@ -1055,7 +1059,7 @@ private:
     Atomic<float>   mMainReverbDamping  { 0.5f };
     Atomic<float>   mMainReverbPreDelay  { 20.0f }; // ms
     Atomic<int>   mMainReverbModel  { ReverbModelMVerb };
-    Atomic<bool>   mDynamicResampling  { false };
+    Atomic<bool>   mDynamicResampling  { true }; // SonoRoom: default ON to prevent clock-drift glitches
     Atomic<bool>   mAutoReconnectLast  { false };
     Atomic<float>   mDefUserLevel    { 1.0f };
     Atomic<bool>   mSyncMetToHost  { false };
@@ -1231,6 +1235,10 @@ private:
     int mDefaultAudioFormatIndex = 5; // Opus 128 kbps/ch
     Atomic<bool> automaticSafeCodec { false };
     int getSafeCodecFormat(int formatIndex) const;
+    // SonoRoom: RT heartbeat and safety telemetry
+    std::atomic<std::int64_t> mLastProcessBlockMs { 0 };
+    std::atomic<std::uint64_t> mSafetyNonFiniteCount { 0 };
+    std::atomic<std::uint64_t> mSafetySoftClipCount { 0 };
     
     RangedAudioParameter * mDefaultAudioFormatParam;
 

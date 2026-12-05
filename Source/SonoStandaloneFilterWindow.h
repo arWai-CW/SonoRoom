@@ -41,6 +41,7 @@
 #include <algorithm>
 
 #include "RoomAudioFormat.h"
+#include "RoomAudioWatchdog.h"
 #include "RoomDeviceBuffer.h"
 
 namespace juce
@@ -469,6 +470,18 @@ public:
         }
        #endif
 
+        // SonoRoom: prefer 48000 Hz when automatic safe latency manages the device and
+        // no explicit sample rate override is set, avoiding 44.1k<->48k resampling for Opus.
+        if (automaticSafeLatency && ! (bool) shouldOverrideSampleRate.getValue())
+            if (auto* device = deviceManager.getCurrentAudioDevice())
+                if (device->getAvailableSampleRates().contains (48000.0)
+                    && device->getCurrentSampleRate() != 48000.0)
+                {
+                    auto setup = deviceManager.getAudioDeviceSetup();
+                    setup.sampleRate = 48000.0;
+                    deviceManager.setAudioDeviceSetup (setup, true);
+                }
+
 #if JUCE_IOS
         // get current audio device and change a setting if necessary
         if (auto device = dynamic_cast<iOSAudioIODevice*> (deviceManager.getCurrentAudioDevice())) {
@@ -597,6 +610,27 @@ private:
     int observedXRuns = 0;
     uint32 lastXRunTime = 0;
     bool bufferNeedsIncrease = false;
+    RoomAudioWatchdog::State audioWatchdogState;
+
+    void checkAudioWatchdog()
+    {
+        auto* sono = dynamic_cast<SonobusAudioProcessor*>(processor.get());
+        auto* device = deviceManager.getCurrentAudioDevice();
+        const bool playing = device != nullptr && device->isPlaying();
+        const bool settingsOpen = audioSettingsDialog != nullptr && audioSettingsDialog->isShowing();
+        if (!sono || !playing)
+        {
+            RoomAudioWatchdog::reset(audioWatchdogState);
+            return;
+        }
+        const auto nowMs = static_cast<std::int64_t>(Time::getMillisecondCounter());
+        if (RoomAudioWatchdog::checkAndAdvance(audioWatchdogState, playing, settingsOpen,
+                                               nowMs, sono->getLastProcessBlockMs()))
+        {
+            const auto setup = deviceManager.getAudioDeviceSetup();
+            deviceManager.setAudioDeviceSetup(setup, true);
+        }
+    }
 
     void updateSafeLatencyCodec()
     {
@@ -937,6 +971,7 @@ private:
 
     void timerCallback() override
     {
+        checkAudioWatchdog();
         updateDeviceBuffer();
         if (!autoOpenMidiDevices)
             return;
