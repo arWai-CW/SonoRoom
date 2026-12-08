@@ -927,7 +927,7 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
     process_blocks(s);
 
 #if 1
-    check_outdated_blocks();
+    check_outdated_blocks(s);
 #endif
 
     // check and resend missing blocks
@@ -1248,9 +1248,7 @@ bool source_desc::add_packet(const sink& s, const data_packet& d){
     if (!block){
         if (s.playout_concealment() && blockqueue_.full()
             && blockqueue_.front().sequence == next_ && blockqueue_.front().complete()){
-            if (d.sequence > blockqueue_.back().sequence){
-                process_blocks(s);
-            }
+            process_blocks(s, d.sequence);
             if (blockqueue_.full()){
                 return false;
             }
@@ -1330,14 +1328,15 @@ bool source_desc::add_packet(const sink& s, const data_packet& d){
     return true;
 }
 
-void source_desc::process_blocks(const sink& s){
+void source_desc::process_blocks(const sink& s, int32_t before){
     if (blockqueue_.empty()){
         return;
     }
 
     auto b = blockqueue_.begin();
     int32_t next = next_;
-    while (b != blockqueue_.end() && audioqueue_.read_available() < target_buffer_blocks_)
+    while (b != blockqueue_.end() && (before < 0 || next < before)
+           && audioqueue_.read_available() < target_buffer_blocks_)
     {
         const char *data;
         int32_t size;
@@ -1425,10 +1424,14 @@ void source_desc::process_blocks(const sink& s){
     LOG_DEBUG("next: " << next_);
 }
 
-void source_desc::check_outdated_blocks(){
+void source_desc::check_outdated_blocks(const sink& s){
+    if (blockqueue_.empty()){
+        return;
+    }
+    const auto newest = s.playout_concealment() ? blockqueue_.back().sequence : newest_;
     // pop outdated blocks (shouldn't really happen...)
     while (!blockqueue_.empty() &&
-           (newest_ - blockqueue_.front().sequence) >= blockqueue_.capacity())
+           (newest - blockqueue_.front().sequence) >= blockqueue_.capacity())
     {
         auto old = blockqueue_.front().sequence;
         LOG_VERBOSE("pop outdated block " << old);
