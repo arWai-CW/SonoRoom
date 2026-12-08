@@ -467,6 +467,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         JUCE_WASAPI=1
         JUCE_DIRECTSOUND=0
         JUCE_JACK=1
+        NOMINMAX
         JUCE_ALSA=1
         JUCE_USE_ANDROID_OBOE=1
         JUCE_USE_OBOE_STABILIZED_CALLBACK=1

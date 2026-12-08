@@ -146,14 +146,14 @@ public:
     void fillTextEditorBackground(Graphics& g, int width, int height, TextEditor& editor) override
     {
         g.setColour(editor.findColour(TextEditor::backgroundColourId));
-        g.fillRoundedRectangle(Rectangle<float>(0.5f, 0.5f, width - 1.0f, height - 1.0f), 10.0f);
+        g.fillRoundedRectangle(juce::Rectangle<float>(0.5f, 0.5f, width - 1.0f, height - 1.0f), 10.0f);
     }
 
     void drawTextEditorOutline(Graphics& g, int width, int height, TextEditor& editor) override
     {
         const bool focused = editor.hasKeyboardFocus(true);
         g.setColour(editor.findColour(focused ? TextEditor::focusedOutlineColourId : TextEditor::outlineColourId));
-        g.drawRoundedRectangle(Rectangle<float>(0.5f, 0.5f, width - 1.0f, height - 1.0f), 10.0f,
+        g.drawRoundedRectangle(juce::Rectangle<float>(0.5f, 0.5f, width - 1.0f, height - 1.0f), 10.0f,
                                focused ? 1.5f : 1.0f);
     }
 
@@ -167,7 +167,7 @@ public:
                                               sliderPos, minSliderPos, maxSliderPos, style, slider);
             return;
         }
-        auto track = Rectangle<float>((float)x, (float)y + height * 0.5f - 1.5f, (float)width, 3.0f);
+        auto track = juce::Rectangle<float>((float)x, (float)y + height * 0.5f - 1.5f, (float)width, 3.0f);
         g.setColour(Colour(0x2affffff));
         g.fillRoundedRectangle(track, 1.5f);
         const float fillW = jlimit(0.0f, (float)width, sliderPos - (float)x);
@@ -249,7 +249,7 @@ public:
             if (icon == Icon::gear)
                 g.addTransform(AffineTransform::rotation(hoverSpin * 0.5f, bounds.getCentreX(), bounds.getCentreY()));
             const auto iconColour = textSecondary.interpolatedWith(textPrimary, hover);
-            drawIcon(g, icon, Rectangle<float>(bounds.getCentreX() - iconSize * 0.5f,
+            drawIcon(g, icon, juce::Rectangle<float>(bounds.getCentreX() - iconSize * 0.5f,
                                                bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize),
                      iconColour.withMultipliedAlpha(alpha));
             return;
@@ -261,8 +261,8 @@ public:
             const float gap = 7.0f;
             const float total = iconSize + gap + (float)g.getCurrentFont().getStringWidth(getButtonText());
             float ix = bounds.getCentreX() - total * 0.5f;
-            drawIcon(g, icon, Rectangle<float>(ix, bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize), textColour.withMultipliedAlpha(alpha));
-            textArea = Rectangle<float>(ix + iconSize + gap - 4.0f, bounds.getY(), bounds.getRight() - ix - iconSize - gap, bounds.getHeight());
+            drawIcon(g, icon, juce::Rectangle<float>(ix, bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize), textColour.withMultipliedAlpha(alpha));
+            textArea = juce::Rectangle<float>(ix + iconSize + gap - 4.0f, bounds.getY(), bounds.getRight() - ix - iconSize - gap, bounds.getHeight());
             textWidth = textArea.getWidth();
         }
         g.drawFittedText(getButtonText(), textArea.toNearestInt(), Justification::centred, 1);
@@ -274,7 +274,7 @@ public:
 
     float hoverSpin = 0.0f;
 
-    static void drawIcon(Graphics& g, Icon icon, Rectangle<float> area, Colour colour)
+    static void drawIcon(Graphics& g, Icon icon, juce::Rectangle<float> area, Colour colour)
     {
         g.setColour(colour);
         if (icon == Icon::mic || icon == Icon::micMuted) {
