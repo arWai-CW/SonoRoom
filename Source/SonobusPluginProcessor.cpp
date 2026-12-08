@@ -9049,7 +9049,7 @@ void SonobusAudioProcessor::getStateInformation (MemoryBlock& destData)
 
 }
 
-void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, int sizeInBytes, bool includecache, bool includeInputGroups, bool xmlformat)
+void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, int sizeInBytes, bool includecache, bool includeInputGroups, bool xmlformat, bool allowAutoReconnect)
 {
     // You should use this method to restore your parameters from this memory block,
     // whose contents will have been created by the getStateInformation() call.
@@ -9236,7 +9236,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
         if (mFreshInit) {
             // only do initial auto reconnect on the first state restore
             
-            if (getAutoReconnectToLast() && !isConnectedToServer()) {
+            if (allowAutoReconnect && getAutoReconnectToLast() && !isConnectedToServer()) {
                 reconnectToMostRecent();
             }
 
