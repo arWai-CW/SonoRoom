@@ -6,7 +6,15 @@
 #include "aoo/aoo_utils.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+
+namespace {
+double playout_now(){
+    using clock = std::chrono::steady_clock;
+    return std::chrono::duration<double>(clock::now().time_since_epoch()).count();
+}
+}
 
 /*//////////////////// aoo_sink /////////////////////*/
 
@@ -783,9 +791,11 @@ void source_desc::do_update(const sink &s){
         auto nsamples = decoder_->nchannels() * decoder_->blocksize();
         audioqueue_.resize(nbuffers * nsamples, nsamples);
         infoqueue_.resize(nbuffers, 1);
+        decoded_blocks_ = consumed_blocks_ = 0;
+        playout_origin_.store(0, std::memory_order_relaxed);
         int count = 0;
         while (audioqueue_.write_available() && infoqueue_.write_available()){
-            audioqueue_.write_commit();
+            commit_decoded_block();
             // push nominal samplerate + default channel (0)
             block_info i;
             i.sr = decoder_->samplerate();
@@ -806,6 +816,7 @@ void source_desc::do_update(const sink &s){
         blockqueue_.resize(nbuffers + 8); // (32) extra capacity for network jitter (allows lower buffersizes) (should be option?)
         newest_ = 0;
         next_ = -1;
+        deadline_sequence_ = -1;
         nextneedsfadein_ = 0;
         channel_ = 0;
         samplerate_ = decoder_->samplerate();
@@ -873,8 +884,10 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
 // /aoo/sink/<id>/data <src> <salt> <seq> <sr> <channel_onset> <totalsize> <numpackets> <packetnum> <data>
 
 int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_packet& d){
+    const auto now = playout_now();
     // synchronize with update()!
     shared_lock lock(mutex_);
+    std::lock_guard<std::mutex> decode_lock(decode_mutex_);
 
     // the source format might have changed and we haven't noticed,
     // e.g. because of dropped UDP packets.
@@ -901,7 +914,7 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
     }
 
     // check data packet
-    if (!check_packet(d)){
+    if (!check_packet(s, d)){
         return 0;
     }
 
@@ -911,7 +924,7 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
     }
 
     // process blocks and send audio
-    process_blocks(s);
+    process_blocks(s, now);
 
 #if 1
     check_outdated_blocks();
@@ -960,6 +973,14 @@ int32_t source_desc::handle_ping(const sink &s, time_tag tt){
 bool source_desc::send(const sink& s){
     bool didsomething = false;
 
+    if (s.playout_concealment()){
+        shared_lock lock(mutex_);
+        std::lock_guard<std::mutex> decode_lock(decode_mutex_);
+        if (decoder_){
+            process_blocks(s, playout_now());
+        }
+    }
+
     if (send_format_request(s)){
         didsomething = true;
     }
@@ -976,6 +997,8 @@ bool source_desc::send(const sink& s){
 }
 
 bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int32_t numsampleframes){
+    const bool deadline_playout = s.playout_concealment();
+    const auto callback_start = deadline_playout ? playout_now() : 0.0;
     // synchronize with handle_format() and update()!
     // the mutex should be uncontended most of the time.
     // NOTE: We could use try_lock() and skip the block if we couldn't aquire the lock.
@@ -1052,6 +1075,7 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
         resampler_.write(audioqueue_.read_data(), nsamples);
 
         audioqueue_.read_commit();
+        ++consumed_blocks_;
 
 
     }
@@ -1062,6 +1086,14 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     //LOG_VERBOSE("s.blocksize: " << s.blocksize() << "  size: " << numsampleframes << "  stride: " << stride << " readsamp: " << readsamples << " ravail: " << resampler_.read_available() << " wavail: " << resampler_.write_available());
     
     const bool have_audio = resampler_.read_available() >= readsamples;
+    if (deadline_playout){
+        const auto remaining = std::max(0, resampler_.read_available() - (have_audio ? readsamples : 0));
+        const auto output_frames = remaining / nchannels + (have_audio ? numsampleframes : 0);
+        const auto packet_duration = double(decoder_->blocksize()) / decoder_->samplerate();
+        // Include writes after this callback by expressing the tail relative to all decoded blocks.
+        playout_origin_.store(callback_start + double(output_frames) / s.samplerate()
+                              - consumed_blocks_ * packet_duration, std::memory_order_relaxed);
+    }
     const bool conceal = !have_audio && s.playout_concealment() && playout_.can_conceal()
                          && streamstate_.get_state() == AOO_SOURCE_STATE_PLAY;
     if (have_audio || conceal){
@@ -1141,7 +1173,7 @@ int32_t source_desc::handle_events(aoo_eventhandler fn, void *user){
     return n;
 }
 
-bool source_desc::check_packet(const data_packet &d){
+bool source_desc::check_packet(const sink& s, const data_packet &d){
     if (d.sequence < next_){
         // block too old, discard!
         LOG_VERBOSE("discarded old block " << d.sequence);
@@ -1180,7 +1212,9 @@ bool source_desc::check_packet(const data_packet &d){
         newest_ = d.sequence;
     }
 
-    if (large_gap || recover || dropped || underrun){
+    const bool deadline_playout = s.playout_concealment();
+    if (large_gap || (!deadline_playout && (recover || underrun || dropped))){
+        deadline_sequence_ = -1;
         // record dropped blocks
         streamstate_.add_lost(blockqueue_.size());
         if (diff > 1){
@@ -1199,7 +1233,7 @@ bool source_desc::check_packet(const data_packet &d){
             if (!decoder_->decode(nullptr, 0, ptr, nsamples)) {
                 LOG_WARNING("decode failed nsamples: " << nsamples << " audioqavail: " << audioqueue_.write_available());
             }
-            audioqueue_.write_commit();
+            commit_decoded_block();
             // push nominal samplerate + current channel
             block_info i;
             i.sr = decoder_->samplerate();
@@ -1239,7 +1273,7 @@ bool source_desc::add_packet(const data_packet& d){
             auto old = blockqueue_.front().sequence;
             // first we check if the first (complete) block is about to be read next,
             // which means that we have a buffer overflow (the source is too fast)
-            if (old == next_ && blockqueue_.front().complete()){
+            if (old == next_ && (blockqueue_.front().size() == 0 || blockqueue_.front().complete())){
                 // clear the block queue and fill audio buffer with zeros.
                 blockqueue_.clear();
                 ack_list_.clear();
@@ -1249,7 +1283,7 @@ bool source_desc::add_packet(const data_packet& d){
                 while (audioqueue_.read_available() + 1 < target_buffer_blocks_ && infoqueue_.write_available() > 1){
                     auto ptr = audioqueue_.write_data();
                     decoder_->decode(nullptr, 0, ptr, nsamples);
-                    audioqueue_.write_commit();
+                    commit_decoded_block();
                     // push nominal samplerate + current channel
                     block_info i;
                     i.sr = decoder_->samplerate();
@@ -1262,13 +1296,14 @@ bool source_desc::add_packet(const data_packet& d){
                 streamstate_.add_lost(blockqueue_.size());
                 // update 'next'!
                 next_ = d.sequence;
+                deadline_sequence_ = -1;
                 LOG_VERBOSE("dropped " << count << " blocks to handle buffer overrun");
             } else {
                 if (audioqueue_.read_available() < target_buffer_blocks_ && infoqueue_.write_available()){
                     auto ptr = audioqueue_.write_data();
                     auto nsamples = audioqueue_.blocksize();
                     decoder_->decode(nullptr, 0, ptr, nsamples);
-                    audioqueue_.write_commit();
+                    commit_decoded_block();
                     // push nominal samplerate + current channel
                     block_info i;
                     i.sr = decoder_->samplerate();
@@ -1291,13 +1326,15 @@ bool source_desc::add_packet(const data_packet& d){
         int chan = d.channel >= 0 ? d.channel : channel_;
         block = blockqueue_.insert(d.sequence, srate,
                                    chan, d.totalsize, d.nframes);
-    } else if (block->has_frame(d.framenum)){
+    } else if (d.totalsize == 0 || block->has_frame(d.framenum)){
         LOG_VERBOSE("frame " << d.framenum << " of block " << d.sequence << " already received!");
         return false;
     }
 
     // add frame to block
-    block->add_frame(d.framenum, (const char *)d.data, d.size);
+    if (d.totalsize > 0){
+        block->add_frame(d.framenum, (const char *)d.data, d.size);
+    }
 
 #if 0
     if (block->complete()){
@@ -1308,7 +1345,12 @@ bool source_desc::add_packet(const data_packet& d){
     return true;
 }
 
-void source_desc::process_blocks(const sink& s){
+void source_desc::commit_decoded_block(){
+    audioqueue_.write_commit();
+    ++decoded_blocks_;
+}
+
+void source_desc::process_blocks(const sink& s, double now){
     if (blockqueue_.empty()){
         return;
     }
@@ -1321,8 +1363,9 @@ void source_desc::process_blocks(const sink& s){
         int32_t size;
         block_info i;
         const bool dofadein = b->sequence == nextneedsfadein_;
+        const bool source_dropped = b->sequence == next && b->size() == 0;
         
-        if (b->sequence == next && b->complete()){
+        if (b->sequence == next && b->size() > 0 && b->complete()){
             // block is ready
             LOG_DEBUG("write samples (" << b->sequence << ")");
             data = b->data();
@@ -1331,11 +1374,24 @@ void source_desc::process_blocks(const sink& s){
             i.channel = b->channel;
 
             b++;
-        } else if (!ack_list_.get(next).remaining()
-                   || (s.playout_concealment() && !sonoroom_playout::has_callback_reserve(
-                       audioqueue_.read_available(), decoder_->blocksize(), decoder_->samplerate(),
-                       s.blocksize(), s.samplerate()))){
-            // Don't let retransmits hold up later packets when playout is due.
+        } else {
+            if (!source_dropped && s.playout_concealment()){
+                const auto origin = playout_origin_.load(std::memory_order_relaxed);
+                const auto deadline = origin == 0 ? now : sonoroom_playout::packet_deadline(origin,
+                    decoded_blocks_, double(decoder_->blocksize()) / decoder_->samplerate(),
+                    double(s.blocksize()) / s.samplerate());
+                if (deadline_sequence_ != next){
+                    deadline_sequence_ = next;
+                    decode_deadline_ = deadline;
+                } else {
+                    decode_deadline_ = std::min(decode_deadline_, deadline);
+                }
+                if (now < decode_deadline_){
+                    break;
+                }
+            } else if (!source_dropped && ack_list_.get(next).remaining()){
+                break;
+            }
             data = nullptr;
             size = 0;
             i.sr = decoder_->samplerate();
@@ -1348,9 +1404,6 @@ void source_desc::process_blocks(const sink& s){
             LOG_VERBOSE("dropped block " << next);
             ack_list_.remove(next);
             streamstate_.add_lost(1);
-        } else {
-            // wait for block
-            break;
         }
 
         next++;
@@ -1380,7 +1433,7 @@ void source_desc::process_blocks(const sink& s){
             
             nextneedsfadein_ = -1;
         }
-        audioqueue_.write_commit();
+        commit_decoded_block();
 
         // push info
         infoqueue_.write(i);
@@ -1445,7 +1498,7 @@ void source_desc::check_missing_blocks(const sink& s){
     // resend incomplete blocks except for the last block
     LOG_DEBUG("resend incomplete blocks");
     for (auto it = blockqueue_.begin(); it != (blockqueue_.end() - 1); ++it){
-        if (!it->complete() && resendqueue_.write_available()){
+        if (it->size() > 0 && !it->complete() && resendqueue_.write_available()){
             // insert ack (if needed)
             auto& ack = ack_list_.get(it->sequence);
             if (ack.update(s.elapsed_time(), s.resend_interval())){

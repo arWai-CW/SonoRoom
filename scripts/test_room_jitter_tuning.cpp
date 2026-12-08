@@ -26,14 +26,21 @@ int main()
     ok &= check(probe(20, 2, variableFloor, 12, 9, 5) == 18, "Stable stream steps down to the jitter floor");
     ok &= check(probe(18, 2, jitterFloor(6, 0), 12, 9, 5) == 16, "Recovery probes downward one block at a time");
 
-    ok &= check(!sonoroom_playout::has_callback_reserve(0, 120, 48000, 128, 48000)
-                && !sonoroom_playout::has_callback_reserve(1, 120, 48000, 128, 48000),
-                "Retransmit wait ends when the queue cannot cover a callback");
-    ok &= check(sonoroom_playout::has_callback_reserve(2, 120, 48000, 128, 48000),
-                "A full callback of queued audio leaves time for retransmits");
-    ok &= check(sonoroom_playout::has_callback_reserve(1, 120, 24000, 240, 48000)
-                && !sonoroom_playout::has_callback_reserve(1, 120, 48000, 128, 44100),
-                "Compare encoded and output frame counts at their own rates");
+    using sonoroom_playout::packet_deadline;
+    const auto packetDuration = 120.0 / 48000;
+    const auto callbackDuration = 128.0 / 48000;
+    const auto deadline = packet_deadline(1.0, 2, packetDuration, callbackDuration);
+    ok &= check(deadline > 1.0018 && deadline < 1.0019,
+                "Subtract one callback and decode time from the scheduled play time");
+    const auto following = packet_deadline(1.0, 3, packetDuration, callbackDuration);
+    ok &= check(following > deadline + 0.0024 && following < deadline + 0.0026,
+                "Newly decoded audio extends the scheduled play time");
+    const auto laterCallback = packet_deadline(1.0 + callbackDuration - packetDuration, 2,
+                                               packetDuration, callbackDuration);
+    ok &= check(laterCallback > deadline + 0.00016 && laterCallback < deadline + 0.00017,
+                "The callback position and resampler remainder anchor the deadline");
+    ok &= check(packet_deadline(1.0, 0, packetDuration, callbackDuration) < 1.0,
+                "An empty reserve cannot extend a deadline beyond the output position");
 
     sonoroom_playout::short_gap_concealer<float> playout;
     playout.setup(4, 2, 1000);

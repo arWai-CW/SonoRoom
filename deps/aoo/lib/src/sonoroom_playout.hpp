@@ -5,10 +5,11 @@
 #include <vector>
 
 namespace sonoroom_playout {
-    inline bool has_callback_reserve(int32_t queued_blocks, int32_t packet_frames, int32_t packet_rate,
-                                     int32_t callback_frames, int32_t callback_rate) {
-        return static_cast<int64_t>(queued_blocks) * packet_frames * callback_rate
-            >= static_cast<int64_t>(callback_frames) * packet_rate;
+    inline double packet_deadline(double playout_origin, int64_t decoded_blocks,
+                                  double packet_duration, double callback_duration) {
+        constexpr double decode_budget = 0.0005;
+        return playout_origin + decoded_blocks * packet_duration
+            - callback_duration - decode_budget;
     }
 
     template <class Sample>

@@ -201,11 +201,12 @@ private:
     int32_t buffer_blocks(const sink& s) const;
     void do_update(const sink& s);
     // handle messages
-    bool check_packet(const data_packet& d);
+    bool check_packet(const sink& s, const data_packet& d);
 
     bool add_packet(const data_packet& d);
 
-    void process_blocks(const sink& s);
+    void process_blocks(const sink& s, double now);
+    void commit_decoded_block();
 
     void check_outdated_blocks();
 
@@ -243,6 +244,11 @@ private:
     lockfree::queue<aoo_sample> audioqueue_;
     lockfree::queue<block_info> infoqueue_;
     int32_t target_buffer_blocks_ = 0;
+    int32_t deadline_sequence_ = -1;
+    double decode_deadline_ = 0;
+    int64_t decoded_blocks_ = 0;
+    int64_t consumed_blocks_ = 0;
+    std::atomic<double> playout_origin_{0};
     lockfree::queue<data_request> resendqueue_;
     lockfree::queue<event> eventqueue_;
     spinlock eventqueuelock_;
@@ -255,6 +261,7 @@ private:
     dynamic_resampler resampler_;
     sonoroom_playout::short_gap_concealer<aoo_sample> playout_;
     // thread synchronization
+    std::mutex decode_mutex_;
     aoo::shared_mutex mutex_; // LATER replace with a spinlock?
 };
 
