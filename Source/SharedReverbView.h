@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RoomSharedReverbSend.h"
 #include "RoomStyle.h"
 #include "SonobusPluginProcessor.h"
 
@@ -215,11 +216,12 @@ private:
         sendMute.setToggleState(sendMuted, juce::dontSendNotification);
         hostLevelLabel.setText(micMuted ? TRANS("Host send (muted)") : TRANS("Host send"), juce::dontSendNotification);
         sendLevelLabel.setText(TRANS("Shared reverb send"), juce::dontSendNotification);
-        const bool showHostLevel = hosting && !micMuted;
-        const bool showSendLevel = hosting && !sendMuted;
         const int sendChannels = processor.getSendChannels();
-        hostMeter.setFixedNumChannels(juce::jlimit(1, MAX_CHANNELS,
-            sendChannels > 0 ? sendChannels : processor.getActiveSendChannelCount()));
+        const int hostChannels = roomsharedreverb::hostMeterChannelCount(
+            sendChannels > 0 ? sendChannels : processor.getActiveSendChannelCount());
+        hostMeter.setFixedNumChannels(juce::jmax(1, hostChannels));
+        const bool showHostLevel = hosting && !micMuted && hostChannels > 0;
+        const bool showSendLevel = hosting && !sendMuted;
         if (hostMeterActive != showHostLevel) {
             hostMeterActive = showHostLevel;
             hostMeter.setMeterSource(hostMeterActive ? &processor.getSharedReverbHostMeterSource() : nullptr);

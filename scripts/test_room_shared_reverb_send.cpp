@@ -5,6 +5,12 @@
 
 int main()
 {
+    static_assert(roomsharedreverb::hostMeterChannelCount(0) == 0);
+    static_assert(roomsharedreverb::hostMeterChannelCount(1) == 1);
+    static_assert(roomsharedreverb::hostMeterChannelCount(2) == 2);
+    static_assert(roomsharedreverb::hostMeterChannelCount(65) == 65);
+    static_assert(roomsharedreverb::hostMeterChannelCount(256) == 255);
+
     for (bool micMuted : { false, true }) {
         for (bool reverbMuted : { false, true }) {
             const roomsharedreverb::SendState hosting { true, micMuted, reverbMuted };

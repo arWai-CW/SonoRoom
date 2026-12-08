@@ -7461,7 +7461,7 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     postinputMeterSource.resize (totsendchans, meterRmsWindow);
     metMeterSource.resize (1, 2*meterRmsWindow);
     filePlaybackMeterSource.resize (fileplaychans, meterRmsWindow);
-    sharedReverbHostMeter.resize(MAX_CHANNELS, meterRmsWindow);
+    sharedReverbHostMeter.resize(roomsharedreverb::maxAooSendChannels, meterRmsWindow);
     sharedReverbSendMeter.resize(2, meterRmsWindow);
 
     if (sendMeterSource.getNumChannels() < realsendchans) {
@@ -8509,7 +8509,8 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             if (sharedReverbHosting) {
                 const roomsharedreverb::SendState state { true, mMainSendMute.get(), isSharedReverbSendMuted() };
                 if (state.mixHostInput())
-                    sharedReverbHostMeter.measureBlock(sendWorkBuffer, 0, numSamples);
+                    sharedReverbHostMeter.measureBlock(sendWorkBuffer, 0, numSamples,
+                        roomsharedreverb::hostMeterChannelCount(realsendchans));
                 const SpinLock::ScopedTryLockType pluginLock(sharedReverbPluginLock);
                 if (pluginLock.isLocked() && sharedReverbPlugin && sharedReverbPluginBlockSize > 0) {
                     const int ownChannels = jmin(sendPanChannels, sendWorkBuffer.getNumChannels());

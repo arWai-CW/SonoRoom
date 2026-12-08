@@ -1,7 +1,16 @@
 #pragma once
 
+#include <algorithm>
+
 namespace roomsharedreverb
 {
+constexpr int maxAooSendChannels = 255;
+
+constexpr int hostMeterChannelCount(int sendChannels)
+{
+    return std::clamp(sendChannels, 0, maxAooSendChannels);
+}
+
 struct SendState
 {
     bool hosting;
