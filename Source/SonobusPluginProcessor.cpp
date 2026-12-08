@@ -6438,6 +6438,8 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         retpeer->resetSafetyMuted = retpeer->buffertimeMs < 3.0f;
         retpeer->blockedUs = false;
         
+        int32_t playoutConcealment = 1;
+        retpeer->oursink->set_option(aoo_opt_playout_concealment, AOO_ARG(playoutConcealment));
         retpeer->oursink->setup(getSampleRate(), currSamplesPerBlock, getMainBusNumOutputChannels());
         retpeer->sharedWetSinkBlockSize = currSamplesPerBlock;
         retpeer->sharedWetSink->setup(getSampleRate(), retpeer->sharedWetSinkBlockSize, 2);

@@ -11,6 +11,7 @@
 #include "sync.hpp"
 #include "common.hpp"
 #include "lockfree.hpp"
+#include "sonoroom_playout.hpp"
 #include "time_dll.hpp"
 
 #include "oscpack/osc/OscOutboundPacketStream.h"
@@ -252,6 +253,7 @@ private:
         }
     }
     dynamic_resampler resampler_;
+    sonoroom_playout::short_gap_concealer<aoo_sample> playout_;
     // thread synchronization
     aoo::shared_mutex mutex_; // LATER replace with a spinlock?
 };
@@ -321,6 +323,7 @@ public:
     time_tag absolute_time() const { return timer_.get_absolute(); }
 
     int32_t protocol_flags() const { return protocol_flags_; }
+    bool playout_concealment() const { return playout_concealment_; }
 
 private:
     // settings
@@ -337,6 +340,7 @@ private:
     std::atomic<float> resend_interval_{ AOO_RESEND_INTERVAL * 0.001 };
     std::atomic<int32_t> resend_maxnumframes_{ AOO_RESEND_MAXNUMFRAMES };
     std::atomic<int32_t> protocol_flags_{ 0 };
+    std::atomic<bool> playout_concealment_{false};
     // the sources
     lockfree::list<source_desc> sources_;
     // timing

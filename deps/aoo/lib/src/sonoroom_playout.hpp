@@ -1,9 +1,79 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
+#include <vector>
 
 namespace sonoroom_playout {
     inline bool can_wait_for_resend(int32_t ready_blocks, int32_t frames_per_block, int32_t callback_frames) {
         return ready_blocks > 0 && static_cast<int64_t>(ready_blocks) * frames_per_block >= callback_frames;
     }
+
+    template <class Sample>
+    class short_gap_concealer {
+    public:
+        void setup(int32_t block_frames, int32_t channels, int32_t samplerate) {
+            history_.resize(block_frames * channels);
+            channels_ = channels;
+            limit_ = samplerate / 50;
+            blend_ = std::max(1, samplerate / 500);
+            reset();
+        }
+
+        void reset() {
+            last_frames_ = 0;
+            concealed_ = 0;
+        }
+
+        bool can_conceal() const {
+            return last_frames_ > 0 && concealed_ < limit_;
+        }
+
+        void conceal(Sample* output, int32_t frames) {
+            for (int32_t frame = 0; frame < frames; ++frame){
+                for (int32_t channel = 0; channel < channels_; ++channel){
+                    output[frame * channels_ + channel] = reflected(concealed_ + frame, channel);
+                }
+            }
+            concealed_ += frames;
+        }
+
+        void remember_and_blend(Sample* samples, int32_t frames) {
+            if (frames <= 0 || static_cast<size_t>(frames) * channels_ > history_.size()){
+                reset();
+                return;
+            }
+            if (concealed_ > 0){
+                const auto blend = std::min(frames, blend_);
+                for (int32_t frame = 0; frame < blend; ++frame){
+                    const auto mix = Sample(frame + 1) / blend;
+                    for (int32_t channel = 0; channel < channels_; ++channel){
+                        auto& sample = samples[frame * channels_ + channel];
+                        sample = sample * mix + (1 - mix) * reflected(concealed_ + frame, channel);
+                    }
+                }
+            }
+            std::copy_n(samples, frames * channels_, history_.begin());
+            last_frames_ = frames;
+            concealed_ = 0;
+        }
+
+    private:
+        Sample reflected(int32_t position, int32_t channel) const {
+            if (position >= limit_){
+                return 0;
+            }
+            const auto phase = position % (2 * last_frames_);
+            const auto frame = phase < last_frames_ ? last_frames_ - 1 - phase : phase - last_frames_;
+            const auto gain = Sample(std::min(limit_ - position, blend_)) / blend_;
+            return gain * history_[frame * channels_ + channel];
+        }
+
+        std::vector<Sample> history_;
+        int32_t channels_ = 0;
+        int32_t limit_ = 0;
+        int32_t blend_ = 1;
+        int32_t last_frames_ = 0;
+        int32_t concealed_ = 0;
+    };
 }
