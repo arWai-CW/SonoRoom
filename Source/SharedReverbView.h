@@ -168,8 +168,10 @@ private:
     {
         const auto cacheFile = getPluginListCacheFile();
         cacheFile.getParentDirectory().createDirectory();
-        if (auto xml = known.createXml())
+        if (auto xml = known.createXml()) {
+            xml->deleteAllChildElementsWithTagName("BLACKLISTED");
             xml->writeTo(cacheFile);
+        }
     }
 
     void removeMissingPluginTypes()
