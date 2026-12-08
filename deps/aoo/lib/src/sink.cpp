@@ -924,7 +924,7 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
     }
 
     // process blocks and send audio
-    process_blocks();
+    process_blocks(s);
 
 #if 1
     check_outdated_blocks();
@@ -1321,9 +1321,7 @@ bool source_desc::add_packet(const data_packet& d){
     return true;
 }
 
-void source_desc::process_blocks(){
-    // Transfer all consecutive complete blocks as long as
-    // no previous (expected) blocks are missing.
+void source_desc::process_blocks(const sink& s){
     if (blockqueue_.empty()){
         return;
     }
@@ -1346,8 +1344,11 @@ void source_desc::process_blocks(){
             i.channel = b->channel;
 
             b++;
-        } else if (!ack_list_.get(next).remaining()){
-            // block won't be resent, just drop it
+        } else if (!ack_list_.get(next).remaining()
+                   || (s.playout_concealment() && !sonoroom_playout::has_callback_reserve(
+                       audioqueue_.read_available(), decoder_->blocksize(), decoder_->samplerate(),
+                       s.blocksize(), s.samplerate()))){
+            // Don't let retransmits hold up later packets when playout is due.
             data = nullptr;
             size = 0;
             i.sr = decoder_->samplerate();
@@ -1358,6 +1359,7 @@ void source_desc::process_blocks(){
             }
 
             LOG_VERBOSE("dropped block " << next);
+            ack_list_.remove(next);
             streamstate_.add_lost(1);
         } else {
             // wait for block
