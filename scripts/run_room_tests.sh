@@ -15,6 +15,8 @@ TESTS=(
     "test_room_audio_watchdog.cpp"
     "test_room_codec_policy.cpp"
     "test_room_net_qos.cpp"
+    "test_room_peer_transfer_rate.cpp"
+    "test_room_peer_network_history.cpp"
 )
 
 for test_file in "${TESTS[@]}"; do

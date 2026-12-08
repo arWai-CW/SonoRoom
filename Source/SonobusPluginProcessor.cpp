@@ -1535,18 +1535,16 @@ void SonobusAudioProcessor::applyPeerSourceFormat(RemotePeer* remote)
 
 int SonobusAudioProcessor::getRemotePeerAudioCodecFormat(int index) const
 {
-    if (index >= mRemotePeers.size()) return -1;
-    
     const ScopedReadLock sl (mCoreLock);        
+    if (!isPositiveAndBelow(index, mRemotePeers.size())) return -1;
     auto remote = mRemotePeers.getUnchecked(index);
     return getSafeCodecFormat(remote->formatIndex < 0 ? mDefaultAudioFormatIndex : remote->formatIndex);
 }
 
 bool SonobusAudioProcessor::getRemotePeerReceiveAudioCodecFormat(int index, AudioCodecFormatInfo & retinfo) const
 {
-    if (index >= mRemotePeers.size()) return false;
-    
     const ScopedReadLock sl (mCoreLock);
+    if (!isPositiveAndBelow(index, mRemotePeers.size())) return false;
     auto remote = mRemotePeers.getUnchecked(index);
     retinfo = remote->recvFormat;
     return true;
