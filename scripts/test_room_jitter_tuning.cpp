@@ -91,14 +91,24 @@ int main()
                 "Compare encoded and output frame counts at their own rates");
 
     sonoroom_playout::packet_arrival_jitter arrivals;
-    arrivals.observe(0, 0, 120, 48000);
+    arrivals.observe(0, 0, 120, 48000, true);
     int64_t timestamp = 0;
     for (int seq = 1; seq <= 256; ++seq){
         timestamp += seq <= 2 ? 30000 : 5800;
-        arrivals.observe(timestamp, seq, 120, 48000);
-        arrivals.observe(timestamp + 200, seq, 120, 48000);
+        arrivals.observe(timestamp, seq, 120, 48000, true);
+        arrivals.observe(timestamp + 200, seq, 120, 48000, true);
     }
     ok &= check(arrivals.p99_us() == 3500, "Reserve uses the rounded p99 excess interarrival time, ignoring duplicates");
+    sonoroom_playout::packet_arrival_jitter fragments;
+    for (int seq = 0; seq <= 256; ++seq){
+        fragments.observe(seq * 2500, seq, 120, 48000, false);
+    }
+    ok &= check(fragments.p99_us() == -1, "Incomplete codec blocks do not populate the jitter estimate");
+    for (int seq = 0; seq <= 256; ++seq){
+        fragments.observe(seq * 5500 + 1500000 - (seq % 2) * 3000, seq, 120, 48000, false);
+        fragments.observe(seq * 5500 + 1500000, seq, 120, 48000, true);
+    }
+    ok &= check(fragments.p99_us() == 3000, "Fragmented codec blocks are sampled once at reassembly completion");
     sonoroom_playout::reserve_drain drain;
     for (int i = 0; i < 37; ++i){
         ok &= check(!drain.advance(4, 0, 120, 48000, 128, 48000, 3500),

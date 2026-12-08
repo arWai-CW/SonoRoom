@@ -962,14 +962,6 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
     }
 
     const bool measure_arrival = s.drain_playout_reserve();
-    if (measure_arrival){
-        if (d.totalsize > 0 && d.nframes == 1){
-            const auto now = std::chrono::steady_clock::now().time_since_epoch();
-            arrival_jitter_.observe(std::chrono::duration_cast<std::chrono::microseconds>(now).count(),
-                                    d.sequence, decoder_->blocksize(), decoder_->samplerate());
-            jitter_us_.store(arrival_jitter_.p99_us(), std::memory_order_relaxed);
-        }
-    }
 
     // check data packet
     if (!check_packet(d)){
@@ -980,8 +972,15 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
     }
 
     // add data packet
-    if (!add_packet(s, d)){
+    const auto block = add_packet(s, d);
+    if (!block){
         return 0;
+    }
+    if (measure_arrival){
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        arrival_jitter_.observe(std::chrono::duration_cast<std::chrono::microseconds>(now).count(),
+                                d.sequence, decoder_->blocksize(), decoder_->samplerate(), block->complete());
+        jitter_us_.store(arrival_jitter_.p99_us(), std::memory_order_relaxed);
     }
 
     // process blocks and send audio
@@ -1418,14 +1417,14 @@ bool source_desc::check_packet(const data_packet &d){
     return true;
 }
 
-bool source_desc::add_packet(const sink& s, const data_packet& d){
+block* source_desc::add_packet(const sink& s, const data_packet& d){
     auto block = blockqueue_.find(d.sequence);
     if (!block){
         if (s.playout_concealment() && blockqueue_.full()
             && blockqueue_.front().sequence == next_ && blockqueue_.front().complete()){
             process_blocks(s, d.sequence);
             if (blockqueue_.full()){
-                return false;
+                return nullptr;
             }
         }
         if (blockqueue_.full()){
@@ -1473,7 +1472,7 @@ bool source_desc::add_packet(const sink& s, const data_packet& d){
                                    chan, d.totalsize, d.nframes);
     } else if (block->has_frame(d.framenum)){
         LOG_VERBOSE("frame " << d.framenum << " of block " << d.sequence << " already received!");
-        return false;
+        return nullptr;
     }
 
     // add frame to block
@@ -1485,7 +1484,7 @@ bool source_desc::add_packet(const sink& s, const data_packet& d){
         ack_list_.remove(block->sequence);
     }
 #endif
-    return true;
+    return block;
 }
 
 void source_desc::process_blocks(const sink& s, int32_t before){

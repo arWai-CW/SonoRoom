@@ -29,8 +29,8 @@ namespace sonoroom_playout {
 
     class packet_arrival_jitter {
     public:
-        void observe(int64_t arrival_us, int32_t sequence, int32_t packet_frames, int32_t rate) {
-            if (sequence <= sequence_){
+        void observe(int64_t arrival_us, int32_t sequence, int32_t packet_frames, int32_t rate, bool complete) {
+            if (!complete || sequence <= sequence_){
                 return;
             }
             if (sequence_ >= 0){

@@ -208,7 +208,7 @@ private:
     const aoo_sample* render_playout_plc(int32_t samples);
 #endif
 
-    bool add_packet(const sink& s, const data_packet& d);
+    block* add_packet(const sink& s, const data_packet& d);
 
     void process_blocks(const sink& s, int32_t before = -1);
 
