@@ -6,6 +6,13 @@
 #include "RoomStreamBridge.h"
 #include "RoomStyle.h"
 
+#if JUCE_MAC
+namespace juce
+{
+bool coreAudioDevicesOverlap (const AudioIODevice* output, const AudioIODevice* primary);
+}
+#endif
+
 namespace roomstream
 {
 class Output final : private juce::AudioIODeviceCallback
@@ -61,15 +68,9 @@ public:
         }
 
         const auto source = sourceFormat.get();
-        const auto mainType = primary.getCurrentAudioDeviceType();
-        const auto sameType = mainType == selected.type
-                          || (mainType.startsWith ("Windows Audio") && selected.type.startsWith ("Windows Audio"));
-        const auto mainSetup = primary.getAudioDeviceSetup();
-        if (sameType && (matchesMainDevice (mainSetup.outputDeviceName) || matchesMainDevice (mainSetup.inputDeviceName)))
+        if (conflictsWithMainDevice (primary))
         {
-            close();
-            attempted = false;
-            message = TRANS ("Choose a device not used for main audio input or output.");
+            message = rejectMainDevice();
             return;
         }
 
@@ -82,7 +83,7 @@ public:
         if (device == nullptr && ! attempted)
         {
             attempted = true;
-            message = open (source);
+            message = open (source, primary);
         }
 
         if (device == nullptr)
@@ -111,28 +112,24 @@ public:
     }
 
 private:
-    bool matchesMainDevice (const juce::String& mainName) const
+    bool conflictsWithMainDevice (const juce::AudioDeviceManager& primary) const
     {
-        if (mainName == selected.name)
-            return true;
-
        #if JUCE_MAC
-        // CoreAudio numbers duplicate names independently in the input and output lists.
-        const auto baseName = [] (const juce::String& name)
-        {
-            const auto suffix = name.lastIndexOf (" (");
-            if (suffix >= 0 && name.endsWithChar (')'))
-            {
-                const auto number = name.substring (suffix + 2, name.length() - 1);
-                if (number.isNotEmpty() && number.containsOnly ("0123456789"))
-                    return name.substring (0, suffix);
-            }
-            return name;
-        };
-        return mainName.isNotEmpty() && baseName (mainName) == baseName (selected.name);
+        return juce::coreAudioDevicesOverlap (device.get(), primary.getCurrentAudioDevice());
        #else
-        return false;
+        const auto mainType = primary.getCurrentAudioDeviceType();
+        const auto sameType = mainType == selected.type
+                           || (mainType.startsWith ("Windows Audio") && selected.type.startsWith ("Windows Audio"));
+        const auto setup = primary.getAudioDeviceSetup();
+        return sameType && (setup.outputDeviceName == selected.name || setup.inputDeviceName == selected.name);
        #endif
+    }
+
+    juce::String rejectMainDevice()
+    {
+        close();
+        attempted = false;
+        return TRANS ("Choose a device not used for main audio input or output.");
     }
 
     struct Format
@@ -191,7 +188,7 @@ private:
         return types;
     }
 
-    juce::String open (Format source)
+    juce::String open (Format source, const juce::AudioDeviceManager& primary)
     {
         for (auto* type : deviceTypes())
         {
@@ -203,6 +200,8 @@ private:
         }
         if (device == nullptr)
             return TRANS ("Stream device not found.");
+        if (conflictsWithMainDevice (primary))
+            return rejectMainDevice();
 
        #if JUCE_WINDOWS
         // Use the WASAPI endpoint's mix rate; only the bridge then resamples.
