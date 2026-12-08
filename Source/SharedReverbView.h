@@ -29,6 +29,8 @@ public:
         mute.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         wetOnly.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         formats.addDefaultFormats();
+        scanGuard = getPluginScanGuardFile();
+        loadCachedPluginList();
         scan.setButtonText(TRANS("Scan installed plugins"));
         edit.setButtonText(TRANS("Open plugin editor"));
         enable.setButtonText(TRANS("Start hosting"));
@@ -130,6 +132,51 @@ private:
         if (nextFormat < formats.getNumFormats())
             return;
         scanning = false;
+        refreshPluginChoices();
+        saveCachedPluginList();
+        detail.setText(choices.getNumItems() == 0 ? TRANS("No compatible plugins found.") : juce::String(),
+                       juce::dontSendNotification);
+    }
+
+    static juce::File getPluginScanGuardFile()
+    {
+        return getPluginScanDirectory().getChildFile("shared-reverb-scan.txt");
+    }
+
+    static juce::File getPluginListCacheFile()
+    {
+        return getPluginScanDirectory().getChildFile("shared-reverb-plugins.xml");
+    }
+
+    static juce::File getPluginScanDirectory()
+    {
+        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("SonoRoom");
+    }
+
+    void loadCachedPluginList()
+    {
+        if (auto xml = juce::parseXML(getPluginListCacheFile()))
+            known.recreateFromXml(*xml);
+        refreshPluginChoices();
+    }
+
+    void saveCachedPluginList()
+    {
+        const auto cacheFile = getPluginListCacheFile();
+        cacheFile.getParentDirectory().createDirectory();
+        if (auto xml = known.createXml()) {
+            juce::TemporaryFile temporary(cacheFile);
+            if (auto out = std::unique_ptr<juce::FileOutputStream>(temporary.getFile().createOutputStream())) {
+                xml->writeTo(*out);
+                out.reset();
+                temporary.overwriteTargetFileWithTemporary();
+            }
+        }
+    }
+
+    void refreshPluginChoices()
+    {
         descriptions = known.getTypes();
         choices.clear(juce::dontSendNotification);
         int id = 0;
@@ -138,14 +185,11 @@ private:
             if (!desc.isInstrument)
                 choices.addItem(desc.name + " (" + desc.pluginFormatName + ")", id);
         }
-        detail.setText(choices.getNumItems() == 0 ? TRANS("No compatible plugins found.") : juce::String(),
-                       juce::dontSendNotification);
     }
 
     void beginScan()
     {
-        scanGuard = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                        .getChildFile("SonoRoom").getChildFile("shared-reverb-scan.txt");
+        scanGuard = getPluginScanGuardFile();
         scanGuard.getParentDirectory().createDirectory();
         juce::PluginDirectoryScanner::applyBlacklistingsFromDeadMansPedal(known, scanGuard);
         scanning = true;
