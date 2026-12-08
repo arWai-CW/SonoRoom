@@ -100,6 +100,18 @@ def ports(env):
     return set(p.stdout.splitlines()) if p.returncode == 0 else set()
 
 
+def peer_ports(current, before, app_name):
+    new = current - before
+    for port in sorted(new):
+        client, _, channel = port.partition(":")
+        if channel != "in_1" or not (client == app_name or client.startswith(app_name + "-")):
+            continue
+        required = tuple(f"{client}:{channel}" for channel in ("in_1", "in_2", "out_1"))
+        if set(required) <= new:
+            return required
+    return None
+
+
 def run_trial(app, profile, index, binary, server, out, sampler, stem, display):
     out.mkdir()
     token = f"{stem}{app[-1]}{profile[0]}{index}"
@@ -130,15 +142,14 @@ def run_trial(app, profile, index, binary, server, out, sampler, stem, display):
             peer_env = dict(env, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"))
             peer = start([str(binary), "--headless", f"--connectionserver={SERVER}",
                           "--group=benchroom", f"--username={role}"], role + ".log", peer_env, ns)
-            selected.append(wait_for(lambda: sorted(ports(env) - before), peer, f"{role} JACK ports"))
+            selected.append(wait_for(lambda: peer_ports(ports(env), before, APP_NAMES[app]),
+                                     peer, f"{role} JACK ports"))
         time.sleep(12)
-        tx = [port for port in selected[0] if port.endswith((":in_1", ":in_2"))]
-        rx = [port for port in selected[1] if port.endswith(":out_1")]
-        if len(tx) != 2 or len(rx) != 1:
-            raise RuntimeError(f"Unexpected JACK port names: {selected}")
+        tx1, tx2, _ = selected[0]
+        _, _, rx = selected[1]
         with (out / "routing.log").open("w") as routing:
             run("jack_lsp", "-c", env=env, stdout=routing)
-            run(str(sampler), str(input_file), str(recorded), tx[0], rx[0], *tx[1:2], env=env)
+            run(str(sampler), str(input_file), str(recorded), tx1, rx, tx2, env=env)
             for ns in (a, b):
                 net("ip", "netns", "exec", ns, "iptables", "-nvxL", "INPUT", stdout=routing)
             for ns, port in ((a, "eth0"), (switch, "p0")):
