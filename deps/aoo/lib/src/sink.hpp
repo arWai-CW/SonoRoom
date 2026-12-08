@@ -214,7 +214,7 @@ private:
     void process_blocks(const sink& s, double drained_at = 0, int32_t before = -1);
     void commit_decoded_block();
 
-    void check_outdated_blocks(const sink& s);
+    void check_outdated_blocks();
 
     void check_missing_blocks(const sink& s);
     // send messages

@@ -22,6 +22,16 @@ namespace sonoroom_playout {
         return std::min(queued, capacity - 1);
     }
 
+    inline int32_t encoded_queue_capacity(int32_t target, int32_t queued, int32_t packet_frames,
+                                          int32_t sample_rate, bool deadline_playout) {
+        if (!deadline_playout){
+            return target + 8;
+        }
+        const auto reorder_frames = sample_rate / 10;
+        const auto reorder_blocks = (reorder_frames + packet_frames - 1) / packet_frames;
+        return std::max(target + std::max(8, reorder_blocks), queued + 1);
+    }
+
     inline double packet_deadline(double playout_origin, int64_t decoded_blocks,
                                   double packet_duration, double callback_duration) {
         constexpr double decode_budget = 0.0005;

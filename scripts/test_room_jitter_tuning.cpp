@@ -135,5 +135,12 @@ int main()
     ok &= check(packets_retained_on_shrink(16, 10) == 9 && packets_retained_on_shrink(10, 10) == 9,
                 "A shrinking packet queue reserves space for the next packet even if the backlog exactly fits");
     ok &= check(packets_retained_on_shrink(4, 10) == 4, "Shrinking leaves a short packet backlog intact");
+    using sonoroom_playout::encoded_queue_capacity;
+    ok &= check(encoded_queue_capacity(4, 0, 120, 48000, true) == 44
+                && encoded_queue_capacity(4, 0, 120, 48000, false) == 12,
+                "Reserve encoded reordering space without increasing the decoded target");
+    ok &= check(encoded_queue_capacity(4, 50, 128, 48000, true) == 51
+                && encoded_queue_capacity(4, 0, 128, 48000, true) == 42,
+                "Give pending packets room to drain across a target decrease");
     return ok ? 0 : 1;
 }

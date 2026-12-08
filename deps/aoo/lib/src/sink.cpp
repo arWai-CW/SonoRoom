@@ -802,8 +802,10 @@ void source_desc::update_buffer_size(const sink& s){
         audioqueue_.resize_preserving(target_buffer_blocks_ * audioqueue_.blocksize());
         decoded_blocks_ -= decoded_before - audioqueue_.read_available();
         infoqueue_.resize_preserving(target_buffer_blocks_);
-        const auto packet_capacity = target_buffer_blocks_ + 8;
         const auto queued = blockqueue_.size();
+        const auto packet_capacity = sonoroom_playout::encoded_queue_capacity(
+            target_buffer_blocks_, queued, decoder_->blocksize(), decoder_->samplerate(),
+            s.playout_concealment());
         const auto keep = packet_capacity < blockqueue_.capacity()
             ? sonoroom_playout::packets_retained_on_shrink(queued, packet_capacity) : queued;
         if (queued > keep){
@@ -863,7 +865,8 @@ void source_desc::do_update(const sink &s){
         }
 #endif
         // resize block queue
-        blockqueue_.resize(nbuffers + 8); // (32) extra capacity for network jitter (allows lower buffersizes) (should be option?)
+        blockqueue_.resize(sonoroom_playout::encoded_queue_capacity(nbuffers, 0, decoder_->blocksize(),
+                                                                    decoder_->samplerate(), s.playout_concealment()));
         newest_ = 0;
         next_ = -1;
         deadline_sequence_ = -1;
@@ -975,7 +978,9 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
     process_blocks(s);
 
 #if 1
-    check_outdated_blocks(s);
+    if (!s.playout_concealment()){
+        check_outdated_blocks();
+    }
 #endif
 
     // check and resend missing blocks
@@ -1375,9 +1380,7 @@ bool source_desc::check_packet(const sink& s, const data_packet &d){
 bool source_desc::add_packet(const sink& s, const data_packet& d){
     auto block = blockqueue_.find(d.sequence);
     if (!block){
-        if (s.playout_concealment() && blockqueue_.full()
-            && blockqueue_.front().sequence == next_
-            && (blockqueue_.front().size() == 0 || blockqueue_.front().complete())){
+        if (s.playout_concealment() && blockqueue_.full()){
             process_blocks(s, 0, d.sequence);
             if (blockqueue_.full()){
                 return false;
@@ -1582,14 +1585,13 @@ void source_desc::process_blocks(const sink& s, double drained_at, int32_t befor
     LOG_DEBUG("next: " << next_);
 }
 
-void source_desc::check_outdated_blocks(const sink& s){
+void source_desc::check_outdated_blocks(){
     if (blockqueue_.empty()){
         return;
     }
-    const auto newest = s.playout_concealment() ? blockqueue_.back().sequence : newest_;
     // pop outdated blocks (shouldn't really happen...)
     while (!blockqueue_.empty() &&
-           (newest - blockqueue_.front().sequence) >= blockqueue_.capacity())
+           (newest_ - blockqueue_.front().sequence) >= blockqueue_.capacity())
     {
         auto old = blockqueue_.front().sequence;
         LOG_VERBOSE("pop outdated block " << old);
