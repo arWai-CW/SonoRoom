@@ -11,6 +11,7 @@
 #include "sync.hpp"
 #include "common.hpp"
 #include "lockfree.hpp"
+#include "sonoroom_playout.hpp"
 #include "time_dll.hpp"
 
 #include "oscpack/osc/OscOutboundPacketStream.h"
@@ -183,6 +184,8 @@ public:
 
     void request_recover(){ streamstate_.request_recover(); }
 
+    void update_buffer_size(const sink& s);
+
     void request_format(){ streamstate_.request_format(); }
 
     void request_codec_change(aoo_format & f);
@@ -195,15 +198,20 @@ private:
         int32_t sequence;
         int32_t frame;
     };
-    void do_update(const sink& s);
+    int32_t buffer_blocks(const sink& s) const;
+    void do_update(const sink& s, bool format_change = false);
     // handle messages
     bool check_packet(const data_packet& d);
+    int32_t decode_block(const char* data, int32_t size, aoo_sample* output, int32_t samples);
+#if USE_CODEC_OPUS
+    const aoo_sample* render_playout_plc(int32_t samples);
+#endif
 
-    bool add_packet(const data_packet& d);
+    bool add_packet(const sink& s, const data_packet& d);
 
-    void process_blocks();
+    void process_blocks(const sink& s, int32_t before = -1);
 
-    void check_outdated_blocks();
+    void check_outdated_blocks(const sink& s);
 
     void check_missing_blocks(const sink& s);
     // send messages
@@ -224,6 +232,13 @@ private:
     int32_t salt_;
     // audio decoder
     std::unique_ptr<aoo::decoder> decoder_;
+#if USE_CODEC_OPUS
+    spinlock decoder_lock_;
+    std::unique_ptr<aoo::decoder> playout_decoder_;
+    dynamic_resampler playout_resampler_;
+    std::vector<aoo_sample> plc_block_, plc_output_;
+    bool plc_active_ = false;
+#endif
     // state
     int32_t newest_ = 0; // sequence number of most recent incoming block
     int32_t next_ = 0; // next outgoing block
@@ -238,6 +253,7 @@ private:
     block_ack_list ack_list_;
     lockfree::queue<aoo_sample> audioqueue_;
     lockfree::queue<block_info> infoqueue_;
+    int32_t target_buffer_blocks_ = 0;
     lockfree::queue<data_request> resendqueue_;
     lockfree::queue<event> eventqueue_;
     spinlock eventqueuelock_;
@@ -248,6 +264,7 @@ private:
         }
     }
     dynamic_resampler resampler_;
+    sonoroom_playout::short_gap_concealer<aoo_sample> playout_;
     // thread synchronization
     aoo::shared_mutex mutex_; // LATER replace with a spinlock?
 };
@@ -317,6 +334,7 @@ public:
     time_tag absolute_time() const { return timer_.get_absolute(); }
 
     int32_t protocol_flags() const { return protocol_flags_; }
+    bool playout_concealment() const { return playout_concealment_; }
 
 private:
     // settings
@@ -333,6 +351,7 @@ private:
     std::atomic<float> resend_interval_{ AOO_RESEND_INTERVAL * 0.001 };
     std::atomic<int32_t> resend_maxnumframes_{ AOO_RESEND_MAXNUMFRAMES };
     std::atomic<int32_t> protocol_flags_{ 0 };
+    std::atomic<bool> playout_concealment_{false};
     // the sources
     lockfree::list<source_desc> sources_;
     // timing

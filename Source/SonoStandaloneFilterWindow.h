@@ -94,7 +94,7 @@ public:
                            #else
                             bool shouldAutoOpenMidiDevices = false
                            #endif
-                            )
+                            , bool allowAutoReconnect = true)
 
         : settings (settingsToUse, takeOwnershipOfSettings),
           channelConfiguration (channels),
@@ -104,6 +104,7 @@ public:
           shouldMuteInput (var(false)),    
 #endif
           autoOpenMidiDevices (shouldAutoOpenMidiDevices),
+          allowAutoReconnectOnLoad (allowAutoReconnect),
           shouldOverrideSampleRate (var(true)),
           allowBluetoothInput (var(false)),
           shouldCheckForNewVersion (var(true))
@@ -546,13 +547,17 @@ public:
                 String filtxml = settings->getValue ("filterStateXML");
                 data.replaceWith(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
                 if (data.getSize() > 0) {
-                    sonobusprocessor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), true, true, true);
+                    sonobusprocessor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), true, true, true, allowAutoReconnectOnLoad);
                     return;
                 }
             }
 
-            if (data.fromBase64Encoding (settings->getValue ("filterState")) && data.getSize() > 0)
-                processor->setStateInformation (data.getData(), (int) data.getSize());
+            if (data.fromBase64Encoding (settings->getValue ("filterState")) && data.getSize() > 0) {
+                if (sonobusprocessor != nullptr)
+                    sonobusprocessor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), true, true, false, allowAutoReconnectOnLoad);
+                else
+                    processor->setStateInformation (data.getData(), (int) data.getSize());
+            }
         }
     }
 
@@ -603,6 +608,7 @@ public:
     Value shouldMuteInput;
     AudioBuffer<float> emptyBuffer;
     bool autoOpenMidiDevices;
+    const bool allowAutoReconnectOnLoad;
 
     Value shouldOverrideSampleRate;
     Value allowBluetoothInput;

@@ -54,6 +54,25 @@ class queue {
 
     int32_t capacity() const { return data_.size(); }
 
+    // Requires exclusive access, just like resize().
+    void resize_preserving(int32_t capacity) {
+        assert(stride_ > 0 && capacity >= stride_ && capacity % stride_ == 0);
+        if (capacity == this->capacity()){
+            return;
+        }
+        std::vector<T> next(capacity);
+        const auto queued = balance_.load();
+        const auto size = queued < capacity ? queued : capacity;
+        const auto skip = queued - size;
+        for (int32_t i = 0; i < size; ++i){
+            next[i] = std::move(data_[(rdhead_ + skip + i) % this->capacity()]);
+        }
+        data_ = std::move(next);
+        rdhead_ = 0;
+        wrhead_ = size % capacity;
+        balance_ = size;
+    }
+
     void reset() {
         rdhead_ = wrhead_ = 0;
         balance_ = 0;

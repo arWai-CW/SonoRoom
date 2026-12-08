@@ -205,7 +205,7 @@ public:
 #else
                                                  , {}
 #endif
-                                                 , false);
+                                                 , false, !doInitialConnect);
 
 
         // if we got here, we didn't crash on initialization!
@@ -584,7 +584,7 @@ public:
                     if (setupfile.exists()) {
                         Thread::sleep(200); // just in case
 
-                        if (loadSettingsFromFile(setupfile)) {
+                        if (loadSettingsFromFile(setupfile, !doInitialConnect)) {
                             std::cerr << "Loaded Settings file: " << setupfile.getFullPathName() << std::endl;
                         }
                         else {
@@ -611,17 +611,16 @@ public:
                     sonoproc->setRoomServerAddress(RoomServerAddress::Address { cmdlineConnInfo.serverHost,
                                                                                cmdlineConnInfo.serverPort }.toString());
                     DBG("CONNECTING HEADLESS INITIAL");
-                    sonoproc->connectToServer(cmdlineConnInfo.serverHost, cmdlineConnInfo.serverPort, cmdlineConnInfo.userName, cmdlineConnInfo.userPassword);
-
-                    // HACK FOR NOW - todo add listener
-                    Thread::sleep(500);
-
                     cmdlineConnInfo.timestamp = Time::getCurrentTime().toMilliseconds();
+                    if (cmdlineConnInfo.userName.length() > AooServerConnectionInfo::maxNicknameLength
+                        || cmdlineConnInfo.groupName.isEmpty()
+                        || cmdlineConnInfo.groupName.length() > AooServerConnectionInfo::maxRoomNameLength
+                        || !sonoproc->connectAndJoinRoom(cmdlineConnInfo)) {
+                        std::cerr << "Could not start the requested room connection." << std::endl;
+                        quit();
+                        return;
+                    }
                     sonoproc->addRecentServerConnectionInfo(cmdlineConnInfo);
-
-                    sonoproc->setWatchPublicGroups(false);
-
-                    sonoproc->joinServerGroup(cmdlineConnInfo.groupName, cmdlineConnInfo.groupPassword, cmdlineConnInfo.groupIsPublic);
                 }
             }
 
@@ -635,7 +634,7 @@ public:
     }
 
 
-    bool loadSettingsFromFile(const File & file)
+    bool loadSettingsFromFile(const File & file, bool allowAutoReconnect)
     {
         SonobusAudioProcessor * processor = nullptr;
         AudioDeviceManager * deviceManager = nullptr;
@@ -671,7 +670,7 @@ public:
             String filtxml = propfile.getValue ("filterStateXML");
             data.replaceWith(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
             if (data.getSize() > 0) {
-                processor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), false, true, true);
+                processor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), false, true, true, allowAutoReconnect);
             }
             else {
                 DBG("Empty XML filterstate");
@@ -680,7 +679,7 @@ public:
         }
         else {
             if (data.fromBase64Encoding (propfile.getValue ("filterState")) && data.getSize() > 0) {
-                processor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), false, true);
+                processor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), false, true, false, allowAutoReconnect);
             } else {
                 retval = false;
             }

@@ -1,4 +1,6 @@
 #include "../Source/RoomJitterTuning.h"
+#include "../deps/aoo/lib/src/lockfree.hpp"
+#include "../deps/aoo/lib/src/sonoroom_playout.hpp"
 #include <iostream>
 
 namespace
@@ -78,6 +80,140 @@ int main()
     // Predictive cushion raises the floor, so probing stops higher while the buffer runs low
     const auto cushionedFloor = jitterFloor(6, 64, 0.0f);
     ok &= check(probe(cushionedFloor, 2, cushionedFloor, 12, 9, 5) == cushionedFloor, "Probe respects the cushioned floor while the buffer runs low");
+
+    ok &= check(!sonoroom_playout::has_callback_reserve(0, 120, 48000, 128, 48000)
+                && !sonoroom_playout::has_callback_reserve(1, 120, 48000, 128, 48000),
+                "Retransmit wait ends when the queue cannot cover a callback");
+    ok &= check(sonoroom_playout::has_callback_reserve(2, 120, 48000, 128, 48000),
+                "A full callback of queued audio leaves time for retransmits");
+    ok &= check(sonoroom_playout::has_callback_reserve(1, 120, 24000, 240, 48000)
+                && !sonoroom_playout::has_callback_reserve(1, 120, 48000, 128, 44100),
+                "Compare encoded and output frame counts at their own rates");
+
+    sonoroom_playout::short_gap_concealer<float> playout;
+    playout.setup(4, 2, 1000);
+    ok &= check(!playout.can_conceal(), "A new stream cannot conceal without real audio");
+    float history[] = {1, 10, 2, 20, 3, 30, 4, 40};
+    playout.remember_and_blend(history, 4);
+    float concealed[8]{};
+    ok &= check(playout.can_conceal(), "Recent PCM can bridge a short underrun");
+    playout.conceal(concealed, 4);
+    ok &= check(concealed[0] == 4 && concealed[1] == 40 && concealed[6] == 1 && concealed[7] == 10,
+                "Concealment starts at the last sample and keeps channels aligned");
+    playout.remember_and_blend(history, 4);
+    ok &= check(history[2] == 2 && history[3] == 20, "Recovery completes the fade into new PCM");
+    for (int i = 0; i < 22; ++i){
+        playout.conceal(concealed, 4);
+    }
+    ok &= check(playout.can_conceal() && concealed[6] != 0 && concealed[7] != 0,
+                "An extended outage remains covered even without codec PLC");
+    float codec_plc[8] = {10, 100, 10, 100, 10, 100, 10, 100};
+    ok &= check(playout.needs_codec(4), "Long outages request codec PLC");
+    playout.conceal(concealed, 4, codec_plc);
+    ok &= check(concealed[0] == 8.5f && concealed[1] == 85.0f,
+                "Codec PLC is blended with reflected audio");
+    playout.conceal(concealed, 4);
+    playout.conceal(concealed, 4);
+    ok &= check(!playout.can_conceal() && concealed[6] != 0 && concealed[7] != 0,
+                "Concealment fades out and stops at the 100 ms cap");
+    playout.reset();
+    ok &= check(!playout.can_conceal(), "Reset discards pre-disconnect audio");
+
+    {
+        constexpr int callback_frames = 128;
+        constexpr int recovery_frames = 96;
+        sonoroom_playout::short_gap_concealer<float> transition;
+        float pcm[callback_frames];
+        float plc[callback_frames];
+        float output[callback_frames];
+        std::fill_n(plc, callback_frames, -0.75f);
+        for (const float* codec : {static_cast<const float*>(plc), static_cast<const float*>(nullptr)}){
+            transition.setup(callback_frames, 1, 48000);
+            std::fill_n(pcm, callback_frames, 0.25f);
+            transition.remember_and_blend(pcm, callback_frames);
+            for (int i = 0; i < 7; ++i){
+                transition.conceal(output, callback_frames, transition.needs_codec(callback_frames) ? codec : nullptr);
+            }
+            const auto expected_tail = codec ? 0.0078125f : 0.25f;
+            std::fill_n(pcm, callback_frames, 0.5f);
+            transition.remember_and_blend(pcm, callback_frames);
+            ok &= check(nearlyEqual(output[callback_frames - 1], expected_tail)
+                        && nearlyEqual(pcm[0], expected_tail * (1.0f - 1.0f / recovery_frames)
+                                              + 0.5f / recovery_frames)
+                        && pcm[recovery_frames - 1] == 0.5f,
+                        "Recovery during the 18–20 ms crossfade starts from the emitted concealment");
+        }
+    }
+
+    ok &= check(!playout.setup(4, 2, 1000, true), "A format change cannot bridge without history");
+    playout.remember_and_blend(history, 4);
+    ok &= check(playout.setup(4, 2, 1000, true), "A live codec change keeps compatible PCM history");
+    playout.conceal(concealed, 4);
+    ok &= check(concealed[0] == history[6] && concealed[1] == history[7],
+                "A live format change bridges with previous PCM rather than zeros");
+    for (int i = 0; i < 5; ++i){
+        playout.conceal(concealed, 4, codec_plc);
+    }
+    ok &= check(playout.setup(4, 2, 1000, true) && playout.needs_codec(4),
+                "A compatible format change preserves an active outage fade");
+    ok &= check(!playout.setup(4, 1, 1000, true) && !playout.can_conceal(),
+                "A channel layout change cannot replay incompatible PCM history");
+    const sonoroom_playout::source_layout opus_layout{2, 48000, 120};
+    ok &= check(opus_layout.matches({2, 48000, 120}), "A bitrate-only change keeps the source layout");
+    ok &= check(!opus_layout.matches({1, 48000, 120})
+                && !opus_layout.matches({2, 24000, 120})
+                && !opus_layout.matches({2, 48000, 240}),
+                "Channel count, source sample rate, and packet duration changes require recovery");
+
+    aoo::lockfree::queue<int> queue;
+    queue.resize(4, 2);
+    for (int i = 1; i <= 3; ++i) {
+        auto data = queue.write_data();
+        data[0] = i;
+        data[1] = -i;
+        queue.write_commit();
+        if (i == 1)
+            queue.read_commit();
+    }
+    queue.resize_preserving(8);
+    ok &= check(queue.read_available() == 2 && queue.write_available() == 2, "Growth retains both queued blocks");
+    queue.write_data()[0] = 4;
+    queue.write_data()[1] = -4;
+    queue.write_commit();
+    for (int i = 2; i <= 4; ++i) {
+        const auto data = queue.read_data();
+        ok &= check(data[0] == i && data[1] == -i, "Growth preserves wrapped block order and channel alignment");
+        queue.read_commit();
+    }
+    aoo::lockfree::queue<int> info;
+    info.resize(4, 1);
+    for (int i = 5; i <= 8; ++i) {
+        auto data = queue.write_data();
+        data[0] = i;
+        data[1] = -i;
+        queue.write_commit();
+        info.write(i);
+    }
+    queue.resize_preserving(4);
+    info.resize_preserving(2);
+    ok &= check(queue.read_available() == 2 && queue.write_available() == 0
+                && info.read_available() == 2 && info.write_available() == 0,
+                "Shrinking a full receive buffer applies the new capacity immediately");
+    for (int i = 7; i <= 8; ++i) {
+        int metadata = 0;
+        info.read(metadata);
+        const auto data = queue.read_data();
+        ok &= check(data[0] == i && data[1] == -i && metadata == i,
+                    "Shrinking a wrapped receive buffer keeps the newest audio and matching metadata");
+        queue.read_commit();
+    }
+    queue.write_data()[0] = 9;
+    queue.write_commit();
+    ok &= check(queue.read_data()[0] == 9, "A queue shrunk while full wraps the write head correctly");
+    using sonoroom_playout::packets_retained_on_shrink;
+    ok &= check(packets_retained_on_shrink(16, 10) == 9 && packets_retained_on_shrink(10, 10) == 9,
+                "A shrinking packet queue reserves space for the next packet even if the backlog exactly fits");
+    ok &= check(packets_retained_on_shrink(4, 10) == 4, "Shrinking leaves a short packet backlog intact");
 
     return ok ? 0 : 1;
 }

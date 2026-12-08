@@ -7,6 +7,9 @@
 
 #include <algorithm>
 #include <cmath>
+#if USE_CODEC_OPUS
+#include "aoo/aoo_opus.h"
+#endif
 
 /*//////////////////// aoo_sink /////////////////////*/
 
@@ -145,12 +148,19 @@ int32_t aoo::sink::set_option(int32_t opt, void *ptr, int32_t size)
         break;
     // buffer size
     case aoo_opt_buffersize:
+    case aoo_opt_buffersize_rebuffer:
     {
         CHECKARG(int32_t);
         auto bufsize = std::max<int32_t>(0, as<int32_t>(ptr));
         if (bufsize != buffersize_){
             buffersize_ = bufsize;
-            update_sources();
+            for (auto& src : sources_){
+                if (opt == aoo_opt_buffersize_rebuffer){
+                    src.update(*this);
+                } else {
+                    src.update_buffer_size(*this);
+                }
+            }
         }
         break;
     }
@@ -158,6 +168,10 @@ int32_t aoo::sink::set_option(int32_t opt, void *ptr, int32_t size)
     case aoo_opt_dynamic_resampling:
         CHECKARG(int32_t);
         dynamic_resampling_ = std::max<int32_t>(0, as<int32_t>(ptr));
+        break;
+    case aoo_opt_playout_concealment:
+        CHECKARG(int32_t);
+        playout_concealment_ = as<int32_t>(ptr) != 0;
         break;
     // timefilter bandwidth
     case aoo_opt_timefilter_bandwidth:
@@ -218,6 +232,10 @@ int32_t aoo_sink_get_option(aoo_sink *sink, int32_t opt, void *p, int32_t size)
 int32_t aoo::sink::get_option(int32_t opt, void *ptr, int32_t size)
 {
     switch (opt){
+    case aoo_opt_playout_concealment:
+        CHECKARG(int32_t);
+        as<int32_t>(ptr) = playout_concealment_;
+        break;
     // id
     case aoo_opt_id:
         as<int32_t>(ptr) = id();
@@ -723,11 +741,9 @@ void source_desc::request_codec_change(aoo_format & f)
 }
 
 int32_t source_desc::get_buffer_fill_ratio(float &ratio){
-    if (audioqueue_.capacity() > 0) {
-        ratio = (audioqueue_.read_available() * audioqueue_.blocksize()) / (float)audioqueue_.capacity();
-    } else {
-        ratio = 0.0f;
-    }
+    shared_lock lock(mutex_);
+    ratio = target_buffer_blocks_ > 0
+        ? audioqueue_.read_available() / static_cast<float>(target_buffer_blocks_) : 0.0f;
     return 1;
 }
 
@@ -750,21 +766,44 @@ void source_desc::update(const sink &s){
     do_update(s);
 }
 
-void source_desc::do_update(const sink &s){
+int32_t source_desc::buffer_blocks(const sink& s) const {
+    auto frames = std::max(s.buffersize() * decoder_->samplerate() * 0.001,
+                           static_cast<double>(s.blocksize()));
+    return std::max<int32_t>(1, std::ceil(frames / decoder_->blocksize()));
+}
+
+void source_desc::update_buffer_size(const sink& s){
+    unique_lock lock(mutex_);
+    if (target_buffer_blocks_ > 0 && decoder_ && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
+        target_buffer_blocks_ = buffer_blocks(s);
+        audioqueue_.resize_preserving(target_buffer_blocks_ * audioqueue_.blocksize());
+        infoqueue_.resize_preserving(target_buffer_blocks_);
+        const auto packet_capacity = target_buffer_blocks_ + 8;
+        const auto queued = blockqueue_.size();
+        const auto keep = packet_capacity < blockqueue_.capacity()
+            ? sonoroom_playout::packets_retained_on_shrink(queued, packet_capacity) : queued;
+        if (queued > keep){
+            next_ = blockqueue_[queued - keep - 1].sequence + 1;
+            ack_list_.remove_before(next_);
+        }
+        blockqueue_.resize_preserving(packet_capacity, keep);
+    }
+}
+
+void source_desc::do_update(const sink &s, bool format_change){
     // resize audio ring buffer
     if (decoder_ && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
-        // recalculate buffersize from ms to samples
-        double bufsize = (double)s.buffersize() * decoder_->samplerate() * 0.001;
-        bufsize = std::max(bufsize, (double)s.blocksize()); // needs to be at least one processing blocksize worth!
-        auto d = div(bufsize, decoder_->blocksize());
-        int32_t nbuffers = d.quot + (d.rem != 0); // round up
-        nbuffers = std::max<int32_t>(1, nbuffers); // e.g. if buffersize_ is 0
-        // resize audio buffer and initially fill with zeros.
+        const auto nbuffers = buffer_blocks(s);
+        target_buffer_blocks_ = nbuffers;
+        const bool bridge_format_change = playout_.setup(
+            s.playout_concealment() ? s.blocksize() : 0, decoder_->nchannels(), s.samplerate(),
+            format_change && s.playout_concealment() && streamstate_.get_state() == AOO_SOURCE_STATE_PLAY);
+        // resize audio buffer and prefill with zeros only when not bridging.
         auto nsamples = decoder_->nchannels() * decoder_->blocksize();
         audioqueue_.resize(nbuffers * nsamples, nsamples);
         infoqueue_.resize(nbuffers, 1);
         int count = 0;
-        while (audioqueue_.write_available() && infoqueue_.write_available()){
+        while (!bridge_format_change && audioqueue_.write_available() && infoqueue_.write_available()){
             audioqueue_.write_commit();
             // push nominal samplerate + default channel (0)
             block_info i;
@@ -781,6 +820,23 @@ void source_desc::do_update(const sink &s){
         // setup resampler
         resampler_.setup(decoder_->blocksize(), s.blocksize(),
                             decoder_->samplerate(), s.samplerate(), decoder_->nchannels());
+#if USE_CODEC_OPUS
+        playout_decoder_.reset();
+        plc_active_ = false;
+        if (s.playout_concealment() && !strcmp(decoder_->name(), AOO_CODEC_OPUS)){
+            aoo_format_storage format;
+            if (decoder_->get_format(format)){
+                auto fallback = aoo::find_codec(AOO_CODEC_OPUS)->create_decoder();
+                if (fallback && fallback->set_format(format.header)){
+                    playout_decoder_ = std::move(fallback);
+                    playout_resampler_.setup(decoder_->blocksize(), s.blocksize(),
+                                            decoder_->samplerate(), s.samplerate(), decoder_->nchannels());
+                    plc_block_.resize(nsamples);
+                    plc_output_.resize(s.blocksize() * decoder_->nchannels());
+                }
+            }
+        }
+#endif
         // resize block queue
         blockqueue_.resize(nbuffers + 8); // (32) extra capacity for network jitter (allows lower buffersizes) (should be option?)
         newest_ = 0;
@@ -792,8 +848,12 @@ void source_desc::do_update(const sink &s){
         ack_list_.set_limit(s.resend_limit());
         ack_list_.clear();
 
-        // start in a need recovery state so the buffer is re-filled when we get the first data
-        streamstate_.request_recover();
+        if (bridge_format_change){
+            streamstate_.update_state(AOO_SOURCE_STATE_PLAY);
+        } else {
+            // start in a need recovery state so the buffer is re-filled when we get the first data
+            streamstate_.request_recover();
+        }
 
         LOG_DEBUG("update source " << id_ << ": sr = " << decoder_->samplerate()
                     << ", blocksize = " << decoder_->blocksize() << ", nchannels = "
@@ -811,8 +871,13 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
 
     salt_ = salt;
 
+    const bool same_codec = decoder_ && !strcmp(decoder_->name(), f.codec);
+    const auto previous_layout = same_codec
+        ? sonoroom_playout::source_layout{decoder_->nchannels(), decoder_->samplerate(), decoder_->blocksize()}
+        : sonoroom_playout::source_layout{};
+
     // create/change decoder if needed
-    if (!decoder_ || strcmp(decoder_->name(), f.codec)){
+    if (!same_codec){
         auto c = aoo::find_codec(f.codec);
         if (c){
             decoder_ = c->create_decoder();
@@ -830,14 +895,16 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
     protocol_flags_ = (0xFF & version);
     
     // read format
-    decoder_->read_format(f, settings, size);
+    const auto format_result = decoder_->read_format(f, settings, size);
 
     // user format
     if (userformat) {
         userformat_.assign(userformat, userformat+ufsize);
     }
 
-    do_update(s);
+    const sonoroom_playout::source_layout new_layout{
+        decoder_->nchannels(), decoder_->samplerate(), decoder_->blocksize()};
+    do_update(s, same_codec && format_result >= 0 && previous_layout.matches(new_layout));
 
     // push event
     event e;
@@ -885,15 +952,15 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
     }
 
     // add data packet
-    if (!add_packet(d)){
+    if (!add_packet(s, d)){
         return 0;
     }
 
     // process blocks and send audio
-    process_blocks();
+    process_blocks(s);
 
 #if 1
-    check_outdated_blocks();
+    check_outdated_blocks(s);
 #endif
 
     // check and resend missing blocks
@@ -1049,9 +1116,30 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     
     //LOG_VERBOSE("s.blocksize: " << s.blocksize() << "  size: " << numsampleframes << "  stride: " << stride << " readsamp: " << readsamples << " ravail: " << resampler_.read_available() << " wavail: " << resampler_.write_available());
     
-    if (resampler_.read_available() >= readsamples){
+    const bool have_audio = resampler_.read_available() >= readsamples;
+    const bool conceal = !have_audio && s.playout_concealment() && playout_.can_conceal()
+                         && streamstate_.get_state() == AOO_SOURCE_STATE_PLAY;
+#if USE_CODEC_OPUS
+    if (!conceal){
+        plc_active_ = false;
+    }
+#endif
+    if (have_audio || conceal){
         auto buf = (aoo_sample *)alloca(readsamples * sizeof(aoo_sample));
-        resampler_.read(buf, readsamples);
+        if (have_audio){
+            resampler_.read(buf, readsamples);
+            if (s.playout_concealment()){
+                playout_.remember_and_blend(buf, numsampleframes);
+            }
+        } else {
+            const aoo_sample* plc = nullptr;
+#if USE_CODEC_OPUS
+            if (playout_.needs_codec(numsampleframes)){
+                plc = render_playout_plc(readsamples);
+            }
+#endif
+            playout_.conceal(buf, numsampleframes, plc);
+        }
 
         // sum source into sink (interleaved -> non-interleaved),
         // starting at the desired sink channel offset.
@@ -1084,6 +1172,7 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     } else {
         // buffer ran out -> push "stop" event
         if (streamstate_.update_state(AOO_SOURCE_STATE_STOP)){
+            playout_.reset();
             event e;
             e.type = AOO_SOURCE_STATE_EVENT;
             e.source_state.endpoint = endpoint_;
@@ -1117,6 +1206,43 @@ int32_t source_desc::handle_events(aoo_eventhandler fn, void *user){
     }
     return n;
 }
+
+int32_t source_desc::decode_block(const char* data, int32_t size, aoo_sample* output, int32_t samples){
+#if USE_CODEC_OPUS
+    if (playout_decoder_){
+        scoped_lock<spinlock> lock(decoder_lock_);
+        return decoder_->decode(data, size, output, samples);
+    }
+#endif
+    return decoder_->decode(data, size, output, samples);
+}
+
+#if USE_CODEC_OPUS
+const aoo_sample* source_desc::render_playout_plc(int32_t samples){
+    if (!playout_decoder_ || samples > static_cast<int32_t>(plc_output_.size())){
+        return nullptr;
+    }
+    if (!plc_active_){
+        std::unique_lock<spinlock> lock(decoder_lock_, std::try_to_lock);
+        if (!lock || !decoder_->copy_opus_state_to(*playout_decoder_)){
+            return nullptr;
+        }
+        playout_resampler_.clear();
+        playout_resampler_.update(playout_decoder_->samplerate(), playout_.samplerate());
+        plc_active_ = true;
+    }
+    const int32_t block_samples = plc_block_.size();
+    while (playout_resampler_.read_available() < samples){
+        if (playout_resampler_.write_available() < block_samples ||
+            playout_decoder_->decode(nullptr, 0, plc_block_.data(), block_samples) != playout_decoder_->blocksize()){
+            return nullptr;
+        }
+        playout_resampler_.write(plc_block_.data(), block_samples);
+    }
+    playout_resampler_.read(plc_output_.data(), samples);
+    return plc_output_.data();
+}
+#endif
 
 bool source_desc::check_packet(const data_packet &d){
     if (d.sequence < next_){
@@ -1171,9 +1297,9 @@ bool source_desc::check_packet(const data_packet &d){
         // push empty blocks to keep the buffer full, but leave room for one block!
         int count = 0;
         auto nsamples = audioqueue_.blocksize();
-        while (audioqueue_.write_available() > 1 && infoqueue_.write_available() > 1){
+        while (audioqueue_.read_available() + 1 < target_buffer_blocks_ && infoqueue_.write_available() > 1){
             auto ptr = audioqueue_.write_data();
-            if (!decoder_->decode(nullptr, 0, ptr, nsamples)) {
+            if (!decode_block(nullptr, 0, ptr, nsamples)) {
                 LOG_WARNING("decode failed nsamples: " << nsamples << " audioqavail: " << audioqueue_.write_available());
             }
             audioqueue_.write_commit();
@@ -1207,9 +1333,16 @@ bool source_desc::check_packet(const data_packet &d){
     return true;
 }
 
-bool source_desc::add_packet(const data_packet& d){
+bool source_desc::add_packet(const sink& s, const data_packet& d){
     auto block = blockqueue_.find(d.sequence);
     if (!block){
+        if (s.playout_concealment() && blockqueue_.full()
+            && blockqueue_.front().sequence == next_ && blockqueue_.front().complete()){
+            process_blocks(s, d.sequence);
+            if (blockqueue_.full()){
+                return false;
+            }
+        }
         if (blockqueue_.full()){
             // if the queue is full, we have to drop a block;
             // in this case we send a block of zeros to the audio buffer.
@@ -1225,10 +1358,10 @@ bool source_desc::add_packet(const data_packet& d){
                 nextneedsfadein_ = next_;
                 LOG_VERBOSE("dropped oldest block " << old << " to handle buffer overrun smoothly");
             } else {
-                if (audioqueue_.write_available() && infoqueue_.write_available()){
+                if (audioqueue_.read_available() < target_buffer_blocks_ && infoqueue_.write_available()){
                     auto ptr = audioqueue_.write_data();
                     auto nsamples = audioqueue_.blocksize();
-                    decoder_->decode(nullptr, 0, ptr, nsamples);
+                    decode_block(nullptr, 0, ptr, nsamples);
                     audioqueue_.write_commit();
                     // push nominal samplerate + current channel
                     block_info i;
@@ -1270,16 +1403,15 @@ bool source_desc::add_packet(const data_packet& d){
     return true;
 }
 
-void source_desc::process_blocks(){
-    // Transfer all consecutive complete blocks as long as
-    // no previous (expected) blocks are missing.
+void source_desc::process_blocks(const sink& s, int32_t before){
     if (blockqueue_.empty()){
         return;
     }
 
     auto b = blockqueue_.begin();
     int32_t next = next_;
-    while (b != blockqueue_.end() && audioqueue_.write_available())
+    while (b != blockqueue_.end() && (before < 0 || next < before)
+           && audioqueue_.read_available() < target_buffer_blocks_)
     {
         const char *data;
         int32_t size;
@@ -1295,8 +1427,14 @@ void source_desc::process_blocks(){
             i.channel = b->channel;
 
             b++;
-        } else if (!ack_list_.get(next).remaining()){
-            // block won't be resent, just drop it
+        } else if (!ack_list_.get(next).remaining()
+                   || (s.playout_concealment() && !sonoroom_playout::has_callback_reserve(
+                       audioqueue_.read_available(), decoder_->blocksize(), decoder_->samplerate(),
+                       s.blocksize(), s.samplerate())
+                       && std::any_of(b, blockqueue_.end(), [next](const block& packet){
+                           return packet.sequence > next && packet.complete();
+                       }))){
+            // Don't let retransmits hold up later packets when playout is due.
             data = nullptr;
             size = 0;
             i.sr = decoder_->samplerate();
@@ -1307,6 +1445,7 @@ void source_desc::process_blocks(){
             }
 
             LOG_VERBOSE("dropped block " << next);
+            ack_list_.remove(next);
             streamstate_.add_lost(1);
         } else {
             // wait for block
@@ -1319,7 +1458,7 @@ void source_desc::process_blocks(){
         auto ptr = audioqueue_.write_data();
         auto nsamples = audioqueue_.blocksize();
         // decode audio data
-        if (decoder_->decode(data, size, ptr, nsamples) < 0){
+        if (decode_block(data, size, ptr, nsamples) < 0){
             LOG_WARNING("aoo_sink: couldn't decode block!");
             // decoder failed - fill with zeros and fade in next valid block
             std::fill(ptr, ptr + nsamples, 0);
@@ -1365,10 +1504,14 @@ void source_desc::process_blocks(){
     LOG_DEBUG("next: " << next_);
 }
 
-void source_desc::check_outdated_blocks(){
+void source_desc::check_outdated_blocks(const sink& s){
+    if (blockqueue_.empty()){
+        return;
+    }
+    const auto newest = s.playout_concealment() ? blockqueue_.back().sequence : newest_;
     // pop outdated blocks (shouldn't really happen...)
     while (!blockqueue_.empty() &&
-           (newest_ - blockqueue_.front().sequence) >= blockqueue_.capacity())
+           (newest - blockqueue_.front().sequence) >= blockqueue_.capacity())
     {
         auto old = blockqueue_.front().sequence;
         LOG_VERBOSE("pop outdated block " << old);

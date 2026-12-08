@@ -358,7 +358,9 @@ typedef enum aoo_option
     // For sources, send an optional userformat blob along with the format messages
     // ---
     // Could be used for any purpose (channel layouts, labels, etc)
-    aoo_opt_userformat
+    aoo_opt_userformat,
+    aoo_opt_playout_concealment,
+    aoo_opt_buffersize_rebuffer
 } aoo_option;
 
 #define AOO_ARG(x) &x, sizeof(x)

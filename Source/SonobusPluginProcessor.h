@@ -240,7 +240,7 @@ public:
 
 
     void getStateInformationWithOptions(MemoryBlock& destData, bool includecache=true, bool includeInputGroups = true, bool xmlformat=false);
-    void setStateInformationWithOptions (const void* data, int sizeInBytes, bool includecache=true, bool includeInputGroups = true, bool xmlformat=false);
+    void setStateInformationWithOptions (const void* data, int sizeInBytes, bool includecache=true, bool includeInputGroups = true, bool xmlformat=false, bool allowAutoReconnect=true);
 
     bool saveCurrentAsDefaultPluginSettings();
     void resetDefaultPluginSettings();
@@ -308,6 +308,7 @@ public:
     int getUseSpecificUdpPort() const { return mUseSpecificUdpPort; }
     
     bool connectToServer(const String & host, int port, const String & username, const String & passwd="");
+    bool connectAndJoinRoom(const AooServerConnectionInfo & info);
     bool isConnectedToServer() const;
     bool isRetryingServerConnection() const { return mRecoveringFromServerLoss.get(); }
     bool disconnectFromServer();
@@ -998,7 +999,6 @@ private:
     void moveOldMisplacedFiles();
     
     bool reconnectToMostRecent();
-    bool reconnectToSavedRoom(const AooServerConnectionInfo & info);
     bool sendServerConnect(const String & host, int port, const String & username, const String & passwd);
     bool sendServerGroupJoin(const String & group, const String & password, bool isPublic);
 
@@ -1179,8 +1179,6 @@ private:
     String mRoomServerAddress;
 
     double mPrevSampleRate = 0.0;
-    Atomic<bool> mPendingUnmute {false}; // jlc
-    uint32 mPendingUnmuteAtStamp = 0;
 
     // we will add sinks for any peer we invite, as part of a RemoteSource
     
