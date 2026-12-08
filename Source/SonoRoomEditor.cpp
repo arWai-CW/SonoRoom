@@ -6,6 +6,7 @@
 
 #include "PeersContainerView.h"
 #include "RoomInvite.h"
+#include "RoomPeerNetworkStats.h"
 #include "RoomStyle.h"
 
 #include <cmath>
@@ -153,6 +154,8 @@ private:
 class ParticipantTile : public Component, private Timer
 {
 public:
+    static constexpr int minimumHeight = 232;
+
     ParticipantTile(SonobusAudioProcessor& processor, int index)
         : meter(processor, index),
           volume(Slider::LinearHorizontal, Slider::NoTextBox)
@@ -161,10 +164,6 @@ public:
         name.setColour(Label::textColourId, textPrimary);
         name.setMinimumHorizontalScale(1.0f);
         name.setInterceptsMouseClicks(false, false);
-        connection.setFont(roomFont(13.0f));
-        connection.setColour(Label::textColourId, textSecondary);
-        connection.setInterceptsMouseClicks(false, false);
-        connection.setTooltip(TRANS("Estimated incoming audio latency and current jitter buffer"));
 
         volume.setTitle(TRANS("Participant volume"));
         volume.setWantsKeyboardFocus(true);
@@ -188,7 +187,7 @@ public:
             }
         };
         meter.setInterceptsMouseClicks(false, false);
-        for (auto* child : std::initializer_list<Component*> { &name, &connection, &meter, &volume, &peerMute })
+        for (auto* child : std::initializer_list<Component*> { &name, &networkStats, &meter, &volume, &peerMute })
             addAndMakeVisible(child);
 
         revealMs = Time::getMillisecondCounterHiRes();
@@ -201,7 +200,10 @@ public:
 
     void update(SonobusAudioProcessor& processor, int index)
     {
-        userName = processor.getRemotePeerUserName(index);
+        const auto currentUserName = processor.getRemotePeerUserName(index);
+        if (userName != currentUserName)
+            networkStats.resetRates();
+        userName = currentUserName;
         const auto displayName = processor.getRemotePeerDisplayName(index);
         name.setText(displayName, dontSendNotification);
         initial = displayName.isNotEmpty() ? displayName.substring(0, 1).toUpperCase() : "?";
@@ -212,34 +214,21 @@ public:
         static const float hues[] = { 0.74f, 0.55f, 0.94f, 0.45f, 0.63f, 0.85f, 0.36f, 0.70f, 0.50f, 0.90f };
         avatarHue = hues[h % 10];
 
-        String connectionText;
-        bool reconnecting = false;
         if (processor.isRemotePeerAwaitingRoomRoster(index) || processor.isRemotePeerRetrying(index)) {
-            connectionText = TRANS("Reconnecting...");
-            reconnecting = true;
+            networkStats.setStatus(TRANS("Reconnecting..."));
+            quality = 2;
         } else if (processor.getRemotePeerConnected(index)) {
             SonobusAudioProcessor::LatencyInfo latency;
-            bool haveLatency = processor.getRemotePeerLatencyInfo(index, latency)
-                && latency.pingMs > 0.0f && std::isfinite(latency.incomingMs) && latency.incomingMs > 0.0f;
+            processor.getRemotePeerLatencyInfo(index, latency);
+            const bool haveLatency = RoomPeerNetworkStats::available(latency.pingMs)
+                && RoomPeerNetworkStats::available(latency.incomingMs);
             const float bufferMs = processor.getRemotePeerBufferTime(index);
-            // Humanised quality dot; the raw numbers stay in the tooltip.
-            if (reconnecting)
-                quality = 2;
-            else if (haveLatency && latency.incomingMs + bufferMs > 130.0f)
-                quality = 1;
-            else
-                quality = 0;
-            if (haveLatency)
-                connectionText = String((int)std::round(latency.incomingMs)) + " ms";
-            String detail = processor.getRemotePeerRelayed(index) ? TRANS("Relayed") : TRANS("Direct");
-            if (haveLatency)
-                detail << " | " << TRANS("Latency") << " " << String(latency.incomingMs, 0) << " ms";
-            detail << " | " << TRANS("Buffer") << " " << String(bufferMs, 0) << " ms";
-            connection.setTooltip(detail);
-        }
-        if (reconnecting)
+            quality = haveLatency && latency.incomingMs + bufferMs > 130.0f ? 1 : 0;
+            networkStats.update(processor, index, latency, bufferMs);
+        } else {
+            networkStats.setStatus(TRANS("Connecting..."));
             quality = 2;
-        connection.setText(connectionText, dontSendNotification);
+        }
 
         const bool muted = !processor.getRemotePeerRecvAllow(index);
         peerMute.setToggleState(muted, dontSendNotification);
@@ -260,7 +249,7 @@ public:
         top.removeFromRight(4);
         name.setBounds(top);
         area.removeFromTop(2);
-        connection.setBounds(area.removeFromTop(15).withTrimmedLeft(15));
+        networkStats.setBounds(area.removeFromTop(RoomPeerNetworkStats::height).withTrimmedLeft(15));
 
         // bottom row: speaker glyph + volume slider
         auto bottom = area.removeFromBottom(26);
@@ -272,8 +261,8 @@ public:
 
         // centre composition: monogram avatar is the protagonist
         auto centre = area.reduced(0, 4);
-        const int avatarSize = jlimit(30, 96, jmin(jmax(64, getWidth() / 4), centre.getHeight() - 2));
-        if (avatarSize >= 28) {
+        const int avatarSize = jmin(96, jmin(jmax(64, getWidth() / 4), centre.getHeight() - 2));
+        if (avatarSize >= 30) {
             avatarBounds = Rectangle<float>((float)centre.getCentreX() - avatarSize * 0.5f,
                                             (float)centre.getCentreY() - avatarSize * 0.5f,
                                             (float)avatarSize, (float)avatarSize);
@@ -439,7 +428,8 @@ private:
     String userName;
     String initial;
     float avatarHue = 0.7f;
-    Label name, connection;
+    Label name;
+    RoomPeerNetworkStats networkStats;
     SimplePeerMeter meter;
     Slider volume;
     PeerMuteButton peerMute;
@@ -747,15 +737,19 @@ public:
         const int gap = 14;
 
         int cols = 1;
+        const bool hasConnectedTiles = !participantTiles.isEmpty();
         if (total >= 5)
-            cols = availW >= 620 ? 3 : 2;
+            cols = hasConnectedTiles ? (availW >= 760 ? 3 : availW >= 520 ? 2 : 1)
+                                     : (availW >= 620 ? 3 : 2);
         else if (total >= 3)
             cols = availW >= 560 ? 2 : 1;
         else if (total == 2)
             cols = availW >= 520 ? 2 : 1;
 
         const int rows = (total + cols - 1) / cols;
-        int tileH = jlimit(120, total == 1 ? 320 : total <= 4 ? 200 : 152,
+        const int minTileH = hasConnectedTiles ? ParticipantTile::minimumHeight : 120;
+        const int maxTileH = total == 1 ? 320 : hasConnectedTiles ? 260 : total <= 4 ? 200 : 152;
+        int tileH = jlimit(minTileH, maxTileH,
                            (availH - gap * (rows - 1)) / rows);
         int tileW = (availW - gap * (cols - 1) - 24) / cols;
         tileW = jmin(tileW, jmin(total == 1 ? 640 : 400, (int)(tileH * 2.3f)));
