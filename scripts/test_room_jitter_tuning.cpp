@@ -28,12 +28,11 @@ int main()
 
     sonoroom_playout::short_gap_concealer<float> playout;
     playout.setup(4, 2, 1000);
-    ok &= check(!playout.can_conceal(20), "A new stream cannot conceal without real audio");
+    ok &= check(!playout.can_conceal(), "A new stream cannot conceal without real audio");
     float history[] = {1, 10, 2, 20, 3, 30, 4, 40};
     playout.remember_and_blend(history, 4);
     float concealed[8]{};
-    ok &= check(!playout.can_conceal(19), "A low-latency buffer cannot stretch to conceal an underrun");
-    ok &= check(playout.can_conceal(20), "Recent PCM can bridge a short underrun");
+    ok &= check(playout.can_conceal(), "Recent PCM can bridge a short underrun");
     playout.conceal(concealed, 4);
     ok &= check(concealed[0] == 4 && concealed[1] == 40 && concealed[6] == 1 && concealed[7] == 10,
                 "Concealment starts at the last sample and keeps channels aligned");
@@ -42,10 +41,10 @@ int main()
     for (int i = 0; i < 5; ++i){
         playout.conceal(concealed, 4);
     }
-    ok &= check(!playout.can_conceal(20) && concealed[6] == 0.5f && concealed[7] == 5,
+    ok &= check(!playout.can_conceal() && concealed[6] == 0.5f && concealed[7] == 5,
                 "Concealment fades out and cannot mask a longer outage");
     playout.reset();
-    ok &= check(!playout.can_conceal(20), "Reset discards pre-disconnect audio");
+    ok &= check(!playout.can_conceal(), "Reset discards pre-disconnect audio");
 
     aoo::lockfree::queue<int> queue;
     queue.resize(4, 2);
