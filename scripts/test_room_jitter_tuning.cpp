@@ -92,5 +92,9 @@ int main()
     queue.write_data()[0] = 9;
     queue.write_commit();
     ok &= check(queue.read_data()[0] == 9, "A queue shrunk while full wraps the write head correctly");
+    using sonoroom_playout::packets_retained_on_shrink;
+    ok &= check(packets_retained_on_shrink(16, 10) == 9 && packets_retained_on_shrink(10, 10) == 9,
+                "A shrinking packet queue reserves space for the next packet even if the backlog exactly fits");
+    ok &= check(packets_retained_on_shrink(4, 10) == 4, "Shrinking leaves a short packet backlog intact");
     return ok ? 0 : 1;
 }

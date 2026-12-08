@@ -5,6 +5,10 @@
 #include <vector>
 
 namespace sonoroom_playout {
+    inline int32_t packets_retained_on_shrink(int32_t queued, int32_t capacity) {
+        return std::min(queued, capacity - 1);
+    }
+
     template <class Sample>
     class short_gap_concealer {
     public:

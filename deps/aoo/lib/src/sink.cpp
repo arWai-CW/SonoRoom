@@ -771,11 +771,14 @@ void source_desc::update_buffer_size(const sink& s){
         audioqueue_.resize_preserving(target_buffer_blocks_ * audioqueue_.blocksize());
         infoqueue_.resize_preserving(target_buffer_blocks_);
         const auto packet_capacity = target_buffer_blocks_ + 8;
-        if (blockqueue_.size() > packet_capacity){
-            next_ = blockqueue_[blockqueue_.size() - packet_capacity - 1].sequence + 1;
+        const auto queued = blockqueue_.size();
+        const auto keep = packet_capacity < blockqueue_.capacity()
+            ? sonoroom_playout::packets_retained_on_shrink(queued, packet_capacity) : queued;
+        if (queued > keep){
+            next_ = blockqueue_[queued - keep - 1].sequence + 1;
             ack_list_.remove_before(next_);
         }
-        blockqueue_.resize_preserving(packet_capacity);
+        blockqueue_.resize_preserving(packet_capacity, keep);
     }
 }
 

@@ -9,6 +9,7 @@
 #include "time.hpp"
 #include "sync.hpp"
 
+#include <algorithm>
 #include <vector>
 #include <array>
 #include <memory>
@@ -169,10 +170,10 @@ class block_queue {
 public:
     void clear();
     void resize(int32_t n);
-    void resize_preserving(int32_t n) {
-        if (size_ > n) {
-            std::move(end() - n, end(), begin());
-            size_ = n;
+    void resize_preserving(int32_t n, int32_t keep) {
+        if (size_ > keep) {
+            std::move(end() - keep, end(), begin());
+            size_ = keep;
         }
         blocks_.resize(n);
     }
