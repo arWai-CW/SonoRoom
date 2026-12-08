@@ -282,6 +282,8 @@ private:
     bool attempted = false, typesCreated = false;
 };
 
+#pragma push_macro("Component")
+#undef Component
 class Controls final : public juce::Component, private juce::Timer
 {
 public:
@@ -345,4 +347,5 @@ private:
     juce::Label label, detail;
     juce::ComboBox chooser;
 };
+#pragma pop_macro("Component")
 }
