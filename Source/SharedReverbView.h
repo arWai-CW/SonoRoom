@@ -168,14 +168,8 @@ private:
     {
         const auto cacheFile = getPluginListCacheFile();
         cacheFile.getParentDirectory().createDirectory();
-        if (auto xml = known.createXml()) {
-            juce::TemporaryFile temporary(cacheFile);
-            if (auto out = std::unique_ptr<juce::FileOutputStream>(temporary.getFile().createOutputStream())) {
-                xml->writeTo(*out);
-                out.reset();
-                temporary.overwriteTargetFileWithTemporary();
-            }
-        }
+        if (auto xml = known.createXml())
+            xml->writeTo(cacheFile);
     }
 
     void removeMissingPluginTypes()
