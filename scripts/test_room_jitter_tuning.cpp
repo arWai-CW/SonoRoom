@@ -102,11 +102,20 @@ int main()
                 "Concealment starts at the last sample and keeps channels aligned");
     playout.remember_and_blend(history, 4);
     ok &= check(history[2] == 2 && history[3] == 20, "Recovery completes the fade into new PCM");
-    for (int i = 0; i < 5; ++i){
+    for (int i = 0; i < 22; ++i){
         playout.conceal(concealed, 4);
     }
-    ok &= check(!playout.can_conceal() && concealed[6] == 0.5f && concealed[7] == 5,
-                "Concealment fades out and cannot mask a longer outage");
+    ok &= check(playout.can_conceal() && concealed[6] != 0 && concealed[7] != 0,
+                "An extended outage remains covered even without codec PLC");
+    float codec_plc[8] = {10, 100, 10, 100, 10, 100, 10, 100};
+    ok &= check(playout.needs_codec(4), "Long outages request codec PLC");
+    playout.conceal(concealed, 4, codec_plc);
+    ok &= check(concealed[0] == 8.5f && concealed[1] == 85.0f,
+                "Codec PLC is blended with reflected audio");
+    playout.conceal(concealed, 4);
+    playout.conceal(concealed, 4);
+    ok &= check(!playout.can_conceal() && concealed[6] != 0 && concealed[7] != 0,
+                "Concealment fades out and stops at the 100 ms cap");
     playout.reset();
     ok &= check(!playout.can_conceal(), "Reset discards pre-disconnect audio");
 
@@ -116,6 +125,11 @@ int main()
     playout.conceal(concealed, 4);
     ok &= check(concealed[0] == history[6] && concealed[1] == history[7],
                 "A live format change bridges with previous PCM rather than zeros");
+    for (int i = 0; i < 5; ++i){
+        playout.conceal(concealed, 4, codec_plc);
+    }
+    ok &= check(playout.setup(4, 2, 1000, true) && playout.needs_codec(4),
+                "A compatible format change preserves an active outage fade");
     ok &= check(!playout.setup(4, 1, 1000, true) && !playout.can_conceal(),
                 "A channel layout change cannot replay incompatible PCM history");
     const sonoroom_playout::source_layout opus_layout{2, 48000, 120};

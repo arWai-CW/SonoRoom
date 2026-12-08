@@ -103,6 +103,10 @@ public:
     int32_t reset() {
         return codec_->decoder_reset(obj_);
     }
+
+#if USE_CODEC_OPUS
+    bool copy_opus_state_to(decoder& target) const;
+#endif
 };
 
 class codec {
