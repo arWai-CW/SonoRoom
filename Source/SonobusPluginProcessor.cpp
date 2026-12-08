@@ -3445,25 +3445,10 @@ void SonobusAudioProcessor::doSendData()
         }
     }
 
-    if (mPendingUnmute.get() && mPendingUnmuteAtStamp < Time::getMillisecondCounter() ) {
-        DBG("UNMUTING ALL");
-        mState.getParameter(paramMainRecvMute)->setValueNotifyingHost(0.0f);
-
-        mPendingUnmute = false;
-    }
-
     if (mNeedsSampleSetup.get()) {
         DBG("Doing sample setup for all");
         setupSourceFormatsForAll();
         mNeedsSampleSetup = false;
-
-        // reset all incoming by toggling muting
-        if (!mMainRecvMute.get()) {
-            DBG("Toggling main recv mute");
-            mState.getParameter(paramMainRecvMute)->setValueNotifyingHost(1.0f);
-            mPendingUnmuteAtStamp = Time::getMillisecondCounter() + 250;
-            mPendingUnmute = true;
-        }
 
         sendRemotePeerInfoUpdate(-1); // send to all
 
@@ -3902,19 +3887,12 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int
             // accepts uninvites
             if (true){
                 EndpointState * es = (EndpointState *)e->endpoint;
-                int32_t dummyid;
-
+                RemotePeer * peer = findRemotePeer(es, sourceId);
                 
-                RemotePeer * peer = findRemotePeerByRemoteSinkId(es, e->id);
-                
-                if (peer) {
-                    int ourid = AOO_ID_NONE;
+                if (peer && peer->remoteSinkId == e->id) {
                     {
-                        const ScopedReadLock sl (mCoreLock);        
-                        ourid = peer->ourId;
-                        peer->oursource->remove_all();
-                        //peer->oursink->uninvite_all(); // ??
-                        //peer->connected = false;
+                        const ScopedReadLock sl (mCoreLock);
+                        peer->oursource->remove_sink(es, e->id);
                         peer->sendActive = false;
                         peer->dataPacketsSent = 0;
 
@@ -3922,8 +3900,6 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int
                             peer->connected = false;
                         }
                     }
-                    
-                    //doRemoveRemotePeerIfNecessary(es, ourid);
                     
                     DBG("Uninvited, removed remote peer " << es->ipaddr << ":" << es->port);
                     
@@ -7433,14 +7409,6 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
                     setRemotePeerBufferTime(i, peer->autosizeBufferMode == AutoNetBufferModeInitAuto
                                                  ? getMinimumRemotePeerBufferTime() : peer->buffertimeMs);
             }
-        }
-
-        // reset all incoming by toggling muting
-        if (!mMainRecvMute.get()) {
-            DBG("Toggling main recv mute");
-            mState.getParameter(paramMainRecvMute)->setValueNotifyingHost(1.0f);
-            mPendingUnmuteAtStamp = Time::getMillisecondCounter() + 250;
-            mPendingUnmute = true;
         }
 
         mPrevSampleRate = sampleRate;
