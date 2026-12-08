@@ -172,6 +172,10 @@ private:
         if (device == nullptr)
             return TRANS ("Stream device not found.");
 
+       #if JUCE_WINDOWS
+        // Use the WASAPI endpoint's mix rate; only the bridge then resamples.
+        const double rate = 0.0;
+       #else
         const auto rates = device->getAvailableSampleRates();
         double rate = 48000.0;
         if (rates.contains (static_cast<double> (source.rate)))
@@ -181,6 +185,7 @@ private:
             {
                 return std::abs (a - 48000.0) < std::abs (b - 48000.0);
             });
+       #endif
 
         juce::BigInteger stereo;
         stereo.setRange (0, 2, true);
