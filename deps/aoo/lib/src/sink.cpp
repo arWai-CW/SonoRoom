@@ -787,17 +787,20 @@ void source_desc::update_buffer_size(const sink& s){
     }
 }
 
-void source_desc::do_update(const sink &s){
+void source_desc::do_update(const sink &s, bool format_change){
     // resize audio ring buffer
     if (decoder_ && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
         const auto nbuffers = buffer_blocks(s);
         target_buffer_blocks_ = nbuffers;
-        // resize audio buffer and initially fill with zeros.
+        const bool bridge_format_change = playout_.setup(
+            s.playout_concealment() ? s.blocksize() : 0, decoder_->nchannels(), s.samplerate(),
+            format_change && s.playout_concealment() && streamstate_.get_state() == AOO_SOURCE_STATE_PLAY);
+        // resize audio buffer and prefill with zeros only when not bridging.
         auto nsamples = decoder_->nchannels() * decoder_->blocksize();
         audioqueue_.resize(nbuffers * nsamples, nsamples);
         infoqueue_.resize(nbuffers, 1);
         int count = 0;
-        while (audioqueue_.write_available() && infoqueue_.write_available()){
+        while (!bridge_format_change && audioqueue_.write_available() && infoqueue_.write_available()){
             audioqueue_.write_commit();
             // push nominal samplerate + default channel (0)
             block_info i;
@@ -814,7 +817,6 @@ void source_desc::do_update(const sink &s){
         // setup resampler
         resampler_.setup(decoder_->blocksize(), s.blocksize(),
                             decoder_->samplerate(), s.samplerate(), decoder_->nchannels());
-        playout_.setup(s.playout_concealment() ? s.blocksize() : 0, decoder_->nchannels(), s.samplerate());
         // resize block queue
         blockqueue_.resize(nbuffers + 8); // (32) extra capacity for network jitter (allows lower buffersizes) (should be option?)
         newest_ = 0;
@@ -826,8 +828,12 @@ void source_desc::do_update(const sink &s){
         ack_list_.set_limit(s.resend_limit());
         ack_list_.clear();
 
-        // start in a need recovery state so the buffer is re-filled when we get the first data
-        streamstate_.request_recover();
+        if (bridge_format_change){
+            streamstate_.update_state(AOO_SOURCE_STATE_PLAY);
+        } else {
+            // start in a need recovery state so the buffer is re-filled when we get the first data
+            streamstate_.request_recover();
+        }
 
         LOG_DEBUG("update source " << id_ << ": sr = " << decoder_->samplerate()
                     << ", blocksize = " << decoder_->blocksize() << ", nchannels = "
@@ -871,7 +877,7 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
         userformat_.assign(userformat, userformat+ufsize);
     }
 
-    do_update(s);
+    do_update(s, true);
 
     // push event
     event e;

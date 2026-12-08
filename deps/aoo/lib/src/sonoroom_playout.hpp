@@ -18,12 +18,18 @@ namespace sonoroom_playout {
     template <class Sample>
     class short_gap_concealer {
     public:
-        void setup(int32_t block_frames, int32_t channels, int32_t samplerate) {
+        bool setup(int32_t block_frames, int32_t channels, int32_t samplerate, bool preserve_history = false) {
+            if (preserve_history && channels == channels_ && samplerate == samplerate_
+                && history_.size() == static_cast<size_t>(block_frames) * channels && can_conceal()){
+                return true;
+            }
             history_.resize(block_frames * channels);
             channels_ = channels;
+            samplerate_ = samplerate;
             limit_ = samplerate * gap_limit_ms / 1000;
             blend_ = std::max(1, samplerate / 500);
             reset();
+            return false;
         }
 
         void reset() {
@@ -79,6 +85,7 @@ namespace sonoroom_playout {
 
         std::vector<Sample> history_;
         int32_t channels_ = 0;
+        int32_t samplerate_ = 0;
         int32_t limit_ = 0;
         int32_t blend_ = 1;
         int32_t last_frames_ = 0;

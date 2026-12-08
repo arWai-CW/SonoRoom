@@ -110,6 +110,15 @@ int main()
     playout.reset();
     ok &= check(!playout.can_conceal(), "Reset discards pre-disconnect audio");
 
+    ok &= check(!playout.setup(4, 2, 1000, true), "A format change cannot bridge without history");
+    playout.remember_and_blend(history, 4);
+    ok &= check(playout.setup(4, 2, 1000, true), "A live codec change keeps compatible PCM history");
+    playout.conceal(concealed, 4);
+    ok &= check(concealed[0] == history[6] && concealed[1] == history[7],
+                "A live format change bridges with previous PCM rather than zeros");
+    ok &= check(!playout.setup(4, 1, 1000, true) && !playout.can_conceal(),
+                "A channel layout change cannot replay incompatible PCM history");
+
     aoo::lockfree::queue<int> queue;
     queue.resize(4, 2);
     for (int i = 1; i <= 3; ++i) {

@@ -199,7 +199,7 @@ private:
         int32_t frame;
     };
     int32_t buffer_blocks(const sink& s) const;
-    void do_update(const sink& s);
+    void do_update(const sink& s, bool format_change = false);
     // handle messages
     bool check_packet(const data_packet& d);
 
