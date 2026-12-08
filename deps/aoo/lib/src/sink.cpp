@@ -1347,7 +1347,10 @@ void source_desc::process_blocks(const sink& s){
         } else if (!ack_list_.get(next).remaining()
                    || (s.playout_concealment() && !sonoroom_playout::has_callback_reserve(
                        audioqueue_.read_available(), decoder_->blocksize(), decoder_->samplerate(),
-                       s.blocksize(), s.samplerate()))){
+                       s.blocksize(), s.samplerate())
+                       && std::any_of(b, blockqueue_.end(), [next](const block& packet){
+                           return packet.sequence > next && packet.complete();
+                       }))){
             // Don't let retransmits hold up later packets when playout is due.
             data = nullptr;
             size = 0;
