@@ -919,7 +919,7 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
     }
 
     // add data packet
-    if (!add_packet(d)){
+    if (!add_packet(s, d)){
         return 0;
     }
 
@@ -1243,9 +1243,16 @@ bool source_desc::check_packet(const data_packet &d){
     return true;
 }
 
-bool source_desc::add_packet(const data_packet& d){
+bool source_desc::add_packet(const sink& s, const data_packet& d){
     auto block = blockqueue_.find(d.sequence);
     if (!block){
+        if (s.playout_concealment() && blockqueue_.full()
+            && blockqueue_.front().sequence == next_ && blockqueue_.front().complete()){
+            process_blocks(s);
+            if (blockqueue_.full()){
+                return false;
+            }
+        }
         if (blockqueue_.full()){
             // if the queue is full, we have to drop a block;
             // in this case we send a block of zeros to the audio buffer.

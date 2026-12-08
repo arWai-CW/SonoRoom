@@ -203,7 +203,7 @@ private:
     // handle messages
     bool check_packet(const data_packet& d);
 
-    bool add_packet(const data_packet& d);
+    bool add_packet(const sink& s, const data_packet& d);
 
     void process_blocks(const sink& s);
 
