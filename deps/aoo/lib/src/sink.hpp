@@ -183,6 +183,8 @@ public:
 
     void request_recover(){ streamstate_.request_recover(); }
 
+    void update_buffer_size(const sink& s);
+
     void request_format(){ streamstate_.request_format(); }
 
     void request_codec_change(aoo_format & f);
@@ -195,13 +197,14 @@ private:
         int32_t sequence;
         int32_t frame;
     };
+    int32_t buffer_blocks(const sink& s) const;
     void do_update(const sink& s);
     // handle messages
     bool check_packet(const data_packet& d);
 
     bool add_packet(const data_packet& d);
 
-    void process_blocks();
+    void process_blocks(const sink& s);
 
     void check_outdated_blocks();
 
@@ -238,6 +241,7 @@ private:
     block_ack_list ack_list_;
     lockfree::queue<aoo_sample> audioqueue_;
     lockfree::queue<block_info> infoqueue_;
+    int32_t target_buffer_blocks_ = 0;
     lockfree::queue<data_request> resendqueue_;
     lockfree::queue<event> eventqueue_;
     spinlock eventqueuelock_;

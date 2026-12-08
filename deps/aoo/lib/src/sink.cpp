@@ -3,6 +3,7 @@
  * WARRANTIES, see the file, "LICENSE.txt," in this distribution.  */
 
 #include "sink.hpp"
+#include "sonoroom_playout.hpp"
 #include "aoo/aoo_utils.hpp"
 
 #include <algorithm>
@@ -150,7 +151,9 @@ int32_t aoo::sink::set_option(int32_t opt, void *ptr, int32_t size)
         auto bufsize = std::max<int32_t>(0, as<int32_t>(ptr));
         if (bufsize != buffersize_){
             buffersize_ = bufsize;
-            update_sources();
+            for (auto& src : sources_){
+                src.update_buffer_size(*this);
+            }
         }
         break;
     }
@@ -723,11 +726,9 @@ void source_desc::request_codec_change(aoo_format & f)
 }
 
 int32_t source_desc::get_buffer_fill_ratio(float &ratio){
-    if (audioqueue_.capacity() > 0) {
-        ratio = (audioqueue_.read_available() * audioqueue_.blocksize()) / (float)audioqueue_.capacity();
-    } else {
-        ratio = 0.0f;
-    }
+    shared_lock lock(mutex_);
+    ratio = target_buffer_blocks_ > 0
+        ? audioqueue_.read_available() / static_cast<float>(target_buffer_blocks_) : 0.0f;
     return 1;
 }
 
@@ -750,15 +751,27 @@ void source_desc::update(const sink &s){
     do_update(s);
 }
 
+int32_t source_desc::buffer_blocks(const sink& s) const {
+    auto frames = std::max(s.buffersize() * decoder_->samplerate() * 0.001,
+                           static_cast<double>(s.blocksize()));
+    return std::max<int32_t>(1, std::ceil(frames / decoder_->blocksize()));
+}
+
+void source_desc::update_buffer_size(const sink& s){
+    unique_lock lock(mutex_);
+    if (target_buffer_blocks_ > 0 && decoder_ && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
+        target_buffer_blocks_ = buffer_blocks(s);
+        audioqueue_.grow_preserving(target_buffer_blocks_ * audioqueue_.blocksize());
+        infoqueue_.grow_preserving(target_buffer_blocks_);
+        blockqueue_.grow_preserving(target_buffer_blocks_ + 8);
+    }
+}
+
 void source_desc::do_update(const sink &s){
     // resize audio ring buffer
     if (decoder_ && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
-        // recalculate buffersize from ms to samples
-        double bufsize = (double)s.buffersize() * decoder_->samplerate() * 0.001;
-        bufsize = std::max(bufsize, (double)s.blocksize()); // needs to be at least one processing blocksize worth!
-        auto d = div(bufsize, decoder_->blocksize());
-        int32_t nbuffers = d.quot + (d.rem != 0); // round up
-        nbuffers = std::max<int32_t>(1, nbuffers); // e.g. if buffersize_ is 0
+        const auto nbuffers = buffer_blocks(s);
+        target_buffer_blocks_ = nbuffers;
         // resize audio buffer and initially fill with zeros.
         auto nsamples = decoder_->nchannels() * decoder_->blocksize();
         audioqueue_.resize(nbuffers * nsamples, nsamples);
@@ -890,7 +903,7 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
     }
 
     // process blocks and send audio
-    process_blocks();
+    process_blocks(s);
 
 #if 1
     check_outdated_blocks();
@@ -1162,7 +1175,7 @@ bool source_desc::check_packet(const data_packet &d){
         // push empty blocks to keep the buffer full, but leave room for one block!
         int count = 0;
         auto nsamples = audioqueue_.blocksize();
-        while (audioqueue_.write_available() > 1 && infoqueue_.write_available() > 1){
+        while (audioqueue_.read_available() + 1 < target_buffer_blocks_ && infoqueue_.write_available() > 1){
             auto ptr = audioqueue_.write_data();
             if (!decoder_->decode(nullptr, 0, ptr, nsamples)) {
                 LOG_WARNING("decode failed nsamples: " << nsamples << " audioqavail: " << audioqueue_.write_available());
@@ -1214,7 +1227,7 @@ bool source_desc::add_packet(const data_packet& d){
                 // push empty blocks to keep the buffer full, but leave room for one block!
                 int count = 0;
                 auto nsamples = audioqueue_.blocksize();
-                while (audioqueue_.write_available() > 1 && infoqueue_.write_available() > 1){
+                while (audioqueue_.read_available() + 1 < target_buffer_blocks_ && infoqueue_.write_available() > 1){
                     auto ptr = audioqueue_.write_data();
                     decoder_->decode(nullptr, 0, ptr, nsamples);
                     audioqueue_.write_commit();
@@ -1232,7 +1245,7 @@ bool source_desc::add_packet(const data_packet& d){
                 next_ = d.sequence;
                 LOG_VERBOSE("dropped " << count << " blocks to handle buffer overrun");
             } else {
-                if (audioqueue_.write_available() && infoqueue_.write_available()){
+                if (audioqueue_.read_available() < target_buffer_blocks_ && infoqueue_.write_available()){
                     auto ptr = audioqueue_.write_data();
                     auto nsamples = audioqueue_.blocksize();
                     decoder_->decode(nullptr, 0, ptr, nsamples);
@@ -1276,7 +1289,7 @@ bool source_desc::add_packet(const data_packet& d){
     return true;
 }
 
-void source_desc::process_blocks(){
+void source_desc::process_blocks(const sink& s){
     // Transfer all consecutive complete blocks as long as
     // no previous (expected) blocks are missing.
     if (blockqueue_.empty()){
@@ -1285,7 +1298,7 @@ void source_desc::process_blocks(){
 
     auto b = blockqueue_.begin();
     int32_t next = next_;
-    while (b != blockqueue_.end() && audioqueue_.write_available())
+    while (b != blockqueue_.end() && audioqueue_.read_available() < target_buffer_blocks_)
     {
         const char *data;
         int32_t size;
@@ -1301,8 +1314,10 @@ void source_desc::process_blocks(){
             i.channel = b->channel;
 
             b++;
-        } else if (!ack_list_.get(next).remaining()){
-            // block won't be resent, just drop it
+        } else if ((blockqueue_.back().sequence > next &&
+                    !sonoroom_playout::can_wait_for_resend(audioqueue_.read_available(),
+                                                          decoder_->blocksize(), s.blocksize())) ||
+                   !ack_list_.get(next).remaining()){
             data = nullptr;
             size = 0;
             i.sr = decoder_->samplerate();
@@ -1313,6 +1328,7 @@ void source_desc::process_blocks(){
             }
 
             LOG_VERBOSE("dropped block " << next);
+            ack_list_.remove(next);
             streamstate_.add_lost(1);
         } else {
             // wait for block

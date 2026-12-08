@@ -169,6 +169,11 @@ class block_queue {
 public:
     void clear();
     void resize(int32_t n);
+    void grow_preserving(int32_t n) {
+        if (n > capacity()) {
+            blocks_.resize(n);
+        }
+    }
     bool empty() const;
     bool full() const;
     int32_t size() const;
