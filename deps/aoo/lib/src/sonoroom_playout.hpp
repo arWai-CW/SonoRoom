@@ -5,6 +5,12 @@
 #include <vector>
 
 namespace sonoroom_playout {
+    inline bool has_callback_reserve(int32_t queued_blocks, int32_t packet_frames, int32_t packet_rate,
+                                     int32_t callback_frames, int32_t callback_rate) {
+        return static_cast<int64_t>(queued_blocks) * packet_frames * callback_rate
+            >= static_cast<int64_t>(callback_frames) * packet_rate;
+    }
+
     template <class Sample>
     class short_gap_concealer {
     public:
