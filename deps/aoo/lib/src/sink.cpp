@@ -1141,10 +1141,7 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
             const auto sustained = reserve_drain_.advance(static_cast<int32_t>(reserve), pcm_frames,
                                                            packet_frames, packet_rate, numsampleframes,
                                                            callback_rate, jitter_us_.load(std::memory_order_relaxed));
-            cut_ready = sustained && contiguous >= 2
-                && sonoroom_playout::splice_covers_callback(resampler_.input_available() / nchannels,
-                                                           packet_frames, packet_rate,
-                                                           numsampleframes, callback_rate);
+            cut_ready = sustained && contiguous >= 2;
         } else {
             reserve_drain_ = {};
         }
@@ -1161,7 +1158,9 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
            && readsamples > resampler_.read_available() && resampler_.write_available() >= nsamples){
 
         auto pcm = audioqueue_.read_data();
-        if (cut_ready){
+        if (cut_ready && sonoroom_playout::splice_covers_callback(contiguous,
+                resampler_.input_available() / nchannels, packet_frames, packet_rate,
+                numsampleframes, callback_rate)){
             const auto overlap = std::clamp(packet_rate / 1000, 2, packet_frames);
             sonoroom_playout::splice_packet(pcm, audioqueue_.peek(1), splice_.data(), packet_frames,
                                            overlap, nchannels);
@@ -1170,8 +1169,10 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
             audioqueue_.read_commit();
             pcm = splice_.data();
             reserve_drain_.cut(callback_rate);
+            cut_ready = false;
+        } else if (cut_ready){
+            cut_ready = --contiguous >= 2;
         }
-        cut_ready = false;
 
         // get block info and set current channel + samplerate
         block_info info;

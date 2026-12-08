@@ -9,11 +9,13 @@ namespace sonoroom_playout {
     constexpr double min_resampler_rate_factor = 0.99;
     constexpr double max_resampler_rate_factor = 1.01;
 
-    inline bool splice_covers_callback(double input_frames, int32_t packet_frames, int32_t packet_rate,
+    inline bool splice_covers_callback(int32_t contiguous_packets, double input_frames,
+                                       int32_t packet_frames, int32_t packet_rate,
                                        int32_t callback_frames, int32_t callback_rate) {
         const auto fastest_source = packet_rate * max_resampler_rate_factor;
         const auto slowest_sink = callback_rate * min_resampler_rate_factor;
-        return (input_frames + packet_frames) * (slowest_sink / fastest_source) >= callback_frames;
+        return contiguous_packets >= 2
+            && (input_frames + packet_frames) * (slowest_sink / fastest_source) >= callback_frames;
     }
 
     inline int32_t packets_retained_on_shrink(int32_t queued, int32_t capacity) {

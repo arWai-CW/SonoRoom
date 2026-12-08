@@ -129,10 +129,18 @@ int main()
     sonoroom_playout::splice_packet(splice_head, splice_next, spliced, 3, 3, 2);
     ok &= check(spliced[0] == 1 && spliced[1] == -1 && spliced[2] == 2 && spliced[3] == -2
                 && spliced[4] == 3 && spliced[5] == -3, "A packet splice joins both channels without changing speed");
-    ok &= check(!sonoroom_playout::splice_covers_callback(8, 120, 48000, 128, 48000)
-                && !sonoroom_playout::splice_covers_callback(10, 120, 48000, 128, 48000)
-                && sonoroom_playout::splice_covers_callback(11, 120, 48000, 128, 48000),
+    ok &= check(!sonoroom_playout::splice_covers_callback(2, 8, 120, 48000, 128, 48000)
+                && !sonoroom_playout::splice_covers_callback(2, 10, 120, 48000, 128, 48000)
+                && sonoroom_playout::splice_covers_callback(2, 11, 120, 48000, 128, 48000),
                 "A splice keeps one full callback even if the resampling ratio falls after the splice");
+    ok &= check(!sonoroom_playout::splice_covers_callback(3, 0, 120, 48000, 128, 48000)
+                && sonoroom_playout::splice_covers_callback(2, 120, 120, 48000, 128, 48000),
+                "A 128-frame callback can splice after feeding one ordinary Opus packet");
+    ok &= check(!sonoroom_playout::splice_covers_callback(4, 0, 120, 48000, 256, 48000)
+                && !sonoroom_playout::splice_covers_callback(3, 120, 120, 48000, 256, 48000)
+                && sonoroom_playout::splice_covers_callback(2, 240, 120, 48000, 256, 48000)
+                && !sonoroom_playout::splice_covers_callback(1, 240, 120, 48000, 256, 48000),
+                "A 256-frame callback can splice after two ordinary Opus packets only if a pair remains");
 
     sonoroom_playout::short_gap_concealer<float> playout;
     playout.setup(4, 2, 1000);
