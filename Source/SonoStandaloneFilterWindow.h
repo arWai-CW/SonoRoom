@@ -44,6 +44,9 @@
 #include "RoomAudioFormat.h"
 #include "RoomAudioWatchdog.h"
 #include "RoomDeviceBuffer.h"
+#if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+#include "RoomStreamOutput.h"
+#endif
 
 namespace juce
 {
@@ -134,6 +137,12 @@ public:
         reloadPluginState();
         updateSafeLatencyCodec();
         startPlaying();
+
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        if (settings != nullptr)
+            streamOutput.restore (*settings);
+        streamOutput.service (deviceManager);
+       #endif
 
         startTimer (500);
     }
@@ -331,7 +340,11 @@ public:
                                                           maxNumInputs,
                                                           minNumOutputs,
                                                           maxNumOutputs));
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        o.content->setSize (500, 600);
+       #else
         o.content->setSize (500, 550);
+       #endif
 
         //o.dialogTitle                   = TRANS("Audio/MIDI Settings");
         o.dialogTitle                   = TRANS("Audio Settings");
@@ -602,6 +615,9 @@ public:
     StringArray lastMidiDevices;
 
 private:
+#if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+    roomstream::Output streamOutput;
+#endif
     Component::SafePointer<DialogWindow> audioSettingsDialog;
     bool automaticSafeLatency = true;
     bool explicitSendFormat = false;
@@ -793,6 +809,9 @@ private:
                               false, // show MIDI input
                               (pluginHolder.processor.get() != nullptr && pluginHolder.processor->producesMidi()),
                               false, false),
+             #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+              streamControls (owner.streamOutput, deviceManagerToUse, owner.settings.get()),
+             #endif
               shouldMuteLabel  ({}, TRANS("Feedback Loop:")),
               shouldMuteButton (TRANS("Mute audio input"))
         {
@@ -803,6 +822,9 @@ private:
             shouldMuteButton.getToggleStateValue().referTo (owner.shouldMuteInput);
 
             addAndMakeVisible (deviceSelector);
+           #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+            addAndMakeVisible (streamControls);
+           #endif
             automaticLatencyButton.setButtonText(TRANS("Automatic safe latency"));
             automaticLatencyButton.setToggleState(owner.automaticSafeLatency, dontSendNotification);
             automaticLatencyButton.setTooltip(TRANS("Tunes the audio-device buffer while idle. Peer jitter uses its own Auto or Manual setting."));
@@ -869,6 +891,10 @@ private:
             if (sendFormat.isVisible())
                 sendFormat.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
 
+           #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+            streamControls.setBounds (r.removeFromTop (2 * deviceSelector.getItemHeight()));
+           #endif
+
             if (owner.getProcessorHasPotentialFeedbackLoop())
             {
                 auto itemHeight = deviceSelector.getItemHeight();
@@ -896,6 +922,9 @@ private:
         roomstyle::RoomLookAndFeel roomLookAndFeel;
         StandalonePluginHolder& owner;
         AudioDeviceSelectorComponent deviceSelector;
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        roomstream::Controls streamControls;
+       #endif
         Label shouldMuteLabel;
         ToggleButton shouldMuteButton;
         ToggleButton automaticLatencyButton;
@@ -924,6 +953,9 @@ private:
 
         player.audioDeviceIOCallbackWithContext (inputChannelData, numInputChannels,
                                       outputChannelData, numOutputChannels, numSamples, context);
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        streamOutput.push (outputChannelData, numOutputChannels, numSamples);
+       #endif
     }
 
     void audioDeviceAboutToStart (AudioIODevice* device) override
@@ -939,6 +971,9 @@ private:
         }
         player.audioDeviceAboutToStart (device);
         player.setMidiOutput (deviceManager.getDefaultMidiOutput());
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        streamOutput.sourceStarted (device);
+       #endif
         
 #if JUCE_IOS
         if (auto iosdevice = dynamic_cast<iOSAudioIODevice*> (deviceManager.getCurrentAudioDevice())) {
@@ -954,6 +989,9 @@ private:
 
     void audioDeviceStopped() override
     {
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        streamOutput.sourceStopped();
+       #endif
         player.setMidiOutput (nullptr);
         player.audioDeviceStopped();
         emptyBuffer.setSize (0, 0);
@@ -983,6 +1021,9 @@ private:
     {
         checkAudioWatchdog();
         updateDeviceBuffer();
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        streamOutput.service (deviceManager);
+       #endif
         if (!autoOpenMidiDevices)
             return;
         auto newMidiDevices = MidiInput::getDevices();
