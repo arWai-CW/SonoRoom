@@ -180,6 +180,8 @@ public:
 
     bool send(const sink& s);
 
+    bool service_playout(const sink& s, double drained_at);
+
     bool process(const sink& s, aoo_sample *buffer, int32_t stride, int32_t numsampleframes);
 
     void request_recover(){ streamstate_.request_recover(); }
@@ -201,7 +203,7 @@ private:
     int32_t buffer_blocks(const sink& s) const;
     void do_update(const sink& s);
     // handle messages
-    bool check_packet(const data_packet& d);
+    bool check_packet(const sink& s, const data_packet& d);
     int32_t decode_block(const char* data, int32_t size, aoo_sample* output, int32_t samples);
 #if USE_CODEC_OPUS
     const aoo_sample* render_playout_plc(int32_t samples);
@@ -209,7 +211,8 @@ private:
 
     bool add_packet(const sink& s, const data_packet& d);
 
-    void process_blocks(const sink& s, int32_t before = -1);
+    void process_blocks(const sink& s, double drained_at = 0, int32_t before = -1);
+    void commit_decoded_block();
 
     void check_outdated_blocks(const sink& s);
 
@@ -254,6 +257,12 @@ private:
     lockfree::queue<aoo_sample> audioqueue_;
     lockfree::queue<block_info> infoqueue_;
     int32_t target_buffer_blocks_ = 0;
+    int32_t deadline_sequence_ = -1;
+    double decode_deadline_ = 0;
+    int64_t decoded_blocks_ = 0;
+    int64_t consumed_blocks_ = 0;
+    std::atomic<double> playout_origin_{0};
+    std::atomic<int32_t> contiguous_encoded_{0};
     lockfree::queue<data_request> resendqueue_;
     lockfree::queue<event> eventqueue_;
     spinlock eventqueuelock_;
@@ -288,6 +297,8 @@ public:
                            void *endpoint, aoo_replyfn fn) override;
 
     int32_t send() override;
+
+    bool service_playout(double drained_at);
 
     int32_t process(aoo_sample **data, int32_t nsampframes, uint64_t t) override;
 

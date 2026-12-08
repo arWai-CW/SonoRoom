@@ -5,14 +5,32 @@
 #include <vector>
 
 namespace sonoroom_playout {
+    constexpr double max_backlog_rate = 1.02;
+
+    inline double backlog_playout_rate(int32_t contiguous, int32_t decoded, int32_t target,
+                                       int32_t packet_frames, int32_t resampler_frames,
+                                       int32_t callback_frames, int32_t output_rate) {
+        if (contiguous == 0 || resampler_frames < callback_frames * max_backlog_rate){
+            return 1.0;
+        }
+        const auto excess = (decoded + contiguous - target) * packet_frames
+            + resampler_frames - callback_frames;
+        return 1.0 + std::min(max_backlog_rate - 1.0, std::max(0, excess) / (0.2 * output_rate));
+    }
+
     inline int32_t packets_retained_on_shrink(int32_t queued, int32_t capacity) {
         return std::min(queued, capacity - 1);
     }
 
-    inline bool has_callback_reserve(int32_t queued_blocks, int32_t packet_frames, int32_t packet_rate,
-                                     int32_t callback_frames, int32_t callback_rate) {
-        return static_cast<int64_t>(queued_blocks) * packet_frames * callback_rate
-            >= static_cast<int64_t>(callback_frames) * packet_rate;
+    inline double packet_deadline(double playout_origin, int64_t decoded_blocks,
+                                  double packet_duration, double callback_duration) {
+        constexpr double decode_budget = 0.0005;
+        return playout_origin + decoded_blocks * packet_duration
+            - callback_duration - decode_budget;
+    }
+
+    inline bool can_conceal_missing(double drained_at, double deadline) {
+        return drained_at > 0 && drained_at >= deadline;
     }
 
     template <class Sample>

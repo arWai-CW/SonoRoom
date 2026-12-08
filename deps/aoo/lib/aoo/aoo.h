@@ -559,6 +559,10 @@ AOO_API int32_t aoo_sink_uninvite_all(aoo_sink *sink);
 AOO_API int32_t aoo_sink_handle_message(aoo_sink *sink, const char *data, int32_t n,
                                         void *src, aoo_replyfn fn);
 
+// Service pending playout on the receive thread, after draining incoming messages.
+// drained_at is in steady-clock seconds; returns whether playout still needs service.
+AOO_API int32_t aoo_sink_service_playout(aoo_sink *sink, double drained_at);
+
 // send outgoing messages - will call the reply function (threadsafe, but not reentrant)
 AOO_API int32_t aoo_sink_send(aoo_sink *sink);
 

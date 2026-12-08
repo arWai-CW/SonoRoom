@@ -21,6 +21,7 @@
 #include "mtdm.h"
 
 #include <algorithm>
+#include <chrono>
 
 #include "LatencyMeasurer.h"
 #include "Metronome.h"
@@ -477,9 +478,31 @@ public:
 
         setPriority(Thread::Priority::highest);
 
+        bool pending = false;
         while (!threadShouldExit()) {
-         
-            if (_processor.mUdpSocket->waitUntilReady(true, 20) == 1) {
+            auto& socket = *_processor.mUdpSocket;
+            const auto ready = socket.waitUntilReady(true, pending ? 1 : 20);
+            if (ready < 0)
+                continue;
+            if (ready == 1)
+                _processor.doReceiveData();
+
+            while (!threadShouldExit()) {
+                const auto cutoff = std::chrono::steady_clock::now().time_since_epoch();
+                const auto readable = socket.waitUntilReady(true, 0);
+                if (readable <= 0) {
+                    if (readable == 0) {
+                        const ScopedReadLock lock(_processor.mCoreLock);
+                        pending = false;
+                        for (auto* peer : _processor.mRemotePeers) {
+                            if (peer->oursink) {
+                                pending |= aoo_sink_service_playout(peer->oursink.get(),
+                                    std::chrono::duration<double>(cutoff).count()) != 0;
+                            }
+                        }
+                    }
+                    break;
+                }
                 _processor.doReceiveData();
             }
         }
