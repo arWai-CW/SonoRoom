@@ -746,6 +746,7 @@ countries: tw hk mo
 "Mute audio input" = "將音訊輸入靜音"
 "Automatic safe latency" = "自動調整至穩定延遲"
 "Stream output" = "串流輸出"
+"Choose a stream device" = "選擇串流裝置"
 "Off" = "關閉"
 "Choose a device not used for main audio input or output." = "請選擇未用於主要音訊輸入或輸出的裝置。"
 "Waiting for the main audio device." = "正在等待主音訊裝置。"

@@ -38,6 +38,7 @@ public:
 
     const Destination& selection() const { return selected; }
     const juce::String& status() const { return message; }
+    bool needsReselection() const { return attempted && device == nullptr; }
 
     std::vector<Destination> destinations()
     {
@@ -320,6 +321,7 @@ public:
         label.attachToComponent (&chooser, true);
         chooser.setTitle (label.getText());
         chooser.setTooltip (TRANS ("Sends the first two main output channels to a separate device for OBS."));
+        chooser.setTextWhenNothingSelected (TRANS ("Choose a stream device"));
         chooser.addItem (TRANS ("Off"), 1);
         const auto& selected = stream.selection();
         if (selected.name.isNotEmpty() && std::find (list.begin(), list.end(), selected) == list.end())
@@ -333,7 +335,7 @@ public:
             if (list[i] == selected)
                 selectedId = id;
         }
-        chooser.setSelectedId (selectedId, dontSendNotification);
+        chooser.setSelectedId (stream.needsReselection() ? 0 : selectedId, dontSendNotification);
         chooser.onChange = [this, &primary, settings]
         {
             const auto id = chooser.getSelectedId();
@@ -362,6 +364,9 @@ public:
 private:
     void timerCallback() override
     {
+        if (stream.needsReselection())
+            chooser.setSelectedId (0, juce::dontSendNotification);
+
         detail.setText (stream.status().isNotEmpty() ? stream.status()
                                                     : TRANS ("Choose a virtual audio device to send your mix to OBS."),
                         juce::dontSendNotification);
