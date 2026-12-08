@@ -816,6 +816,6 @@ countries: tw hk mo
 "Dropped" = "遺失封包"
 "Resent" = "重傳封包"
 "Est. latency" = "預估接收延遲"
-"Est. receive loss" = "預估接收丟包"
+"Recent lost blocks" = "近期遺失音訊區塊"
 "Up" = "上傳"
 "Down" = "下載"

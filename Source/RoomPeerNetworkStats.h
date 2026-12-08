@@ -82,10 +82,9 @@ public:
 
         const auto dropped = processor.getRemotePeerPacketsDropped(index);
         const auto resent = processor.getRemotePeerPacketsResent(index);
-        history.sample(available(incomingMs) ? std::optional<float>(incomingMs) : std::nullopt,
-                       processor.getRemotePeerPacketsReceived(index), dropped);
-        const auto loss = history.lossPercent();
-        lossText = TRANS("Est. receive loss") + ": " + (loss ? juce::String(*loss, 1) + "%" : unavailable());
+        history.sample(available(incomingMs) ? std::optional<float>(incomingMs) : std::nullopt, dropped);
+        const auto loss = history.lostBlocks();
+        lossText = TRANS("Recent lost blocks") + ": " + (loss ? juce::String(*loss) : unavailable());
         packetText = TRANS("Dropped") + ": " + juce::String(dropped) + " / " + TRANS("Resent") + ": " + juce::String(resent);
 
         const double nowMs = juce::Time::getMillisecondCounterHiRes();

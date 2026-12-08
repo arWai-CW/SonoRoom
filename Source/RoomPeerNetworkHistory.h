@@ -13,15 +13,11 @@ class PeerNetworkHistory
 public:
     static constexpr std::size_t capacity = 40;
 
-    void sample(std::optional<float> latency, std::int64_t received, std::int64_t dropped)
+    void sample(std::optional<float> latency, std::int64_t dropped)
     {
-        Sample sample { latency, 0, 0 };
-        if (haveCounts && received >= lastReceived && dropped >= lastDropped) {
-            sample.received = received - lastReceived;
-            sample.dropped = dropped - lastDropped;
-        }
-        haveCounts = true;
-        lastReceived = received;
+        Sample sample { latency, std::nullopt };
+        if (lastDropped && dropped >= *lastDropped)
+            sample.dropped = dropped - *lastDropped;
         lastDropped = dropped;
         samples[next] = sample;
         next = (next + 1) % capacity;
@@ -32,28 +28,25 @@ public:
         return samples[(next + index) % capacity].latency;
     }
 
-    std::optional<double> lossPercent() const
+    std::optional<std::int64_t> lostBlocks() const
     {
-        double received = 0.0, dropped = 0.0;
-        for (const auto& sample : samples) {
-            received += sample.received;
-            dropped += sample.dropped;
-        }
-        const auto total = received + dropped;
-        return total > 0.0 ? std::optional<double>(100.0 * dropped / total) : std::nullopt;
+        std::optional<std::int64_t> total;
+        for (const auto& sample : samples)
+            if (sample.dropped)
+                total = total.value_or(0) + *sample.dropped;
+        return total;
     }
 
 private:
     struct Sample
     {
         std::optional<float> latency;
-        std::int64_t received = 0, dropped = 0;
+        std::optional<std::int64_t> dropped;
     };
 
     std::array<Sample, capacity> samples {};
     std::size_t next = 0;
-    std::int64_t lastReceived = 0, lastDropped = 0;
-    bool haveCounts = false;
+    std::optional<std::int64_t> lastDropped;
 };
 
 }

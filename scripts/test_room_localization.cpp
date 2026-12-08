@@ -31,7 +31,7 @@ int main(int argc, char** argv)
                             "Active Input Channels:", "Automatic safe latency", "Control Panel", "Direct", "Relayed",
                             "Estimated incoming audio latency", "Copy code", "Code copied.", "Est. audio RTT",
                             "Audio RTT", "Network ping (RTT)", "Fixed", "Initial Auto",
-                            "Dropped", "Resent", "Est. latency", "Est. receive loss", "Up", "Down" })
+                            "Dropped", "Resent", "Est. latency", "Recent lost blocks", "Up", "Down" })
         ok &= check(strings.translate(key) != key, key);
 
     return ok ? 0 : 1;
