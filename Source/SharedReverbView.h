@@ -37,6 +37,10 @@ public:
         level.setValue(processor.sharedReverbLevel.get(), juce::dontSendNotification);
         level.setTextBoxStyle(juce::Slider::TextBoxRight, false, 105, 24);
         mute.setButtonText(TRANS("Hear shared reverb"));
+        sendMute.setButtonText(TRANS("Mute shared reverb send"));
+        sendMute.onClick = [this] { processor.setSharedReverbSendMuted(sendMute.getToggleState()); };
+        for (auto* label : { &hostLevelLabel, &sendLevelLabel })
+            label->setFont(roomstyle::roomFont(12.5f));
         mute.setToggleState(level.getValue() > 0.0, juce::dontSendNotification);
         mute.onClick = [this] {
             if (!mute.getToggleState()) {
@@ -61,7 +65,8 @@ public:
         if (auto* plugin = processor.getSharedReverbPlugin())
             choices.setTextWhenNothingSelected(plugin->getName());
         for (auto* control : std::initializer_list<juce::Component*>{
-                &status, &scan, &choices, &edit, &wetOnly, &enable, &mute, &level, &detail})
+                &status, &scan, &choices, &edit, &wetOnly, &enable, &sendMute, &hostLevelLabel,
+                &hostMeter, &sendLevelLabel, &sendMeter, &mute, &level, &detail})
             addAndMakeVisible(control);
         setSize(420, 276);
         updateControls();
@@ -90,6 +95,15 @@ public:
         edit.setBounds(editorRow.removeFromLeft(166).reduced(2));
         wetOnly.setBounds(editorRow.reduced(2));
         enable.setBounds(area.removeFromTop(32).reduced(2));
+        if (sendMute.isVisible()) {
+            auto hostRow = area.removeFromTop(26);
+            hostLevelLabel.setBounds(hostRow.removeFromLeft(162));
+            hostMeter.setBounds(hostRow.reduced(2));
+            auto sendRow = area.removeFromTop(26);
+            sendLevelLabel.setBounds(sendRow.removeFromLeft(162));
+            sendMeter.setBounds(sendRow.reduced(2));
+            sendMute.setBounds(area.removeFromTop(32));
+        }
         mute.setBounds(area.removeFromTop(32));
         level.setBounds(area.removeFromTop(34));
         detail.setBounds(area.removeFromTop(38));
@@ -195,6 +209,26 @@ private:
         choices.setEnabled(free && !scanning && !loading);
         edit.setEnabled((free || hosting) && havePlugin && !loading);
         wetOnly.setEnabled(free && havePlugin && !loading);
+        const bool sendMuted = processor.isSharedReverbSendMuted();
+        const bool micMuted = processor.getValueTreeState()
+            .getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0.0f;
+        sendMute.setToggleState(sendMuted, juce::dontSendNotification);
+        hostLevelLabel.setText(micMuted ? TRANS("Host send (muted)") : TRANS("Host send"), juce::dontSendNotification);
+        sendLevelLabel.setText(TRANS("Shared reverb send"), juce::dontSendNotification);
+        const bool showHostLevel = hosting && !micMuted;
+        const bool showSendLevel = hosting && !sendMuted;
+        if (hostMeterActive != showHostLevel) {
+            hostMeterActive = showHostLevel;
+            hostMeter.setMeterSource(hostMeterActive ? &processor.getSharedReverbHostMeterSource() : nullptr);
+        }
+        if (sendMeterActive != showSendLevel) {
+            sendMeterActive = showSendLevel;
+            sendMeter.setMeterSource(sendMeterActive ? &processor.getSharedReverbSendMeterSource() : nullptr);
+        }
+        for (auto* control : std::initializer_list<juce::Component*>{
+                &sendMute, &hostLevelLabel, &hostMeter, &sendLevelLabel, &sendMeter})
+            control->setVisible(hosting);
+        setSize(420, hosting ? 360 : 276);
         if (scanning && !free && !hosting) {
             scanner.reset();
             scanning = false;
@@ -205,9 +239,11 @@ private:
 
     roomstyle::RoomLookAndFeel roomLookAndFeel;
     SonobusAudioProcessor& processor;
-    juce::Label status, detail;
+    juce::Label status, detail, hostLevelLabel, sendLevelLabel;
     juce::TextButton scan, edit, enable;
-    juce::ToggleButton wetOnly, mute;
+    juce::ToggleButton wetOnly, mute, sendMute;
+    inline static const auto meterFlags = foleys::LevelMeter::Horizontal | foleys::LevelMeter::Minimal;
+    foleys::LevelMeter hostMeter { meterFlags }, sendMeter { meterFlags };
     juce::Slider level;
     juce::ComboBox choices;
     juce::AudioPluginFormatManager formats;
@@ -218,5 +254,6 @@ private:
     std::unique_ptr<SharedReverbWindow> editor;
     int nextFormat = 0;
     bool scanning = false, loading = false;
+    bool hostMeterActive = false, sendMeterActive = false;
     float previousLevel = 0.5f;
 };

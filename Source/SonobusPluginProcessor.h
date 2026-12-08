@@ -324,6 +324,10 @@ public:
     void requestSharedReverb(bool enable);
     bool setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin);
     AudioPluginInstance* getSharedReverbPlugin() const { return sharedReverbPlugin.get(); }
+    void setSharedReverbSendMuted(bool muted);
+    bool isSharedReverbSendMuted() const { return sharedReverbSendMuted.get(); }
+    foleys::LevelMeterSource& getSharedReverbHostMeterSource() { return sharedReverbHostMeter; }
+    foleys::LevelMeterSource& getSharedReverbSendMeterSource() { return sharedReverbSendMeter; }
     Atomic<float> sharedReverbLevel { 0.5f };
     bool setWatchPublicGroups(bool flag);
     bool getWatchPublicGroups() const { return mWatchPublicGroups; }
@@ -1023,7 +1027,11 @@ private:
     String sharedReverbRoom, sharedReverbHost;
     bool sharedReverbAvailable = false;
     bool sharedReverbHosting = false;
+    bool sharedReverbSourceRunning = false;
+    Atomic<bool> sharedReverbSendMuted { false };
+    foleys::LevelMeterSource sharedReverbHostMeter, sharedReverbSendMeter;
     void setSharedReverbStatus(const String& room, const String& host);
+    bool canSendSharedReverbTo(const RemotePeer& peer) const;
     void updateSharedReverbDestinations();
     void setupSharedReverbSource(double sampleRate, int blockSize);
     void prepareSharedReverbPlugin(double sampleRate, int blockSize);

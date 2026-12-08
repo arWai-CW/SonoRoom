@@ -9,6 +9,7 @@ CXX="${CXX:-clang++}"
 CXXFLAGS="-std=c++17 -Wall -Wextra -Werror"
 
 TESTS=(
+    "test_room_shared_reverb_send.cpp"
     "test_room_device_buffer.cpp"
     "test_room_jitter_tuning.cpp"
     "test_room_safety_guard.cpp"
