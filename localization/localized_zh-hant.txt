@@ -750,6 +750,8 @@ countries: tw hk mo
 "Mute audio input" = "將音訊輸入靜音"
 "Automatic safe latency" = "自動調整至穩定延遲"
 "Stream output" = "串流輸出"
+"Get VB-CABLE" = "下載 VB-CABLE"
+"After installing, reopen Audio Settings or restart SonoRoom. Select CABLE Input here and CABLE Output as Audio Input Capture in OBS." = "安裝後，請重新開啟音訊設定或重啟 SonoRoom。在此選擇 CABLE Input，並在 OBS 將 CABLE Output 加入為「音訊輸入擷取」來源。"
 "Reconnect" = "重新連線"
 "Off" = "關閉"
 "Choose a device not used for main audio input or output." = "請選擇未用於主要音訊輸入或輸出的裝置。"
