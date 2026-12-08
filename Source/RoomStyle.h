@@ -262,7 +262,10 @@ public:
             const float total = iconSize + gap + (float)g.getCurrentFont().getStringWidth(getButtonText());
             float ix = bounds.getCentreX() - total * 0.5f;
             drawIcon(g, icon, juce::Rectangle<float>(ix, bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize), textColour.withMultipliedAlpha(alpha));
-            textArea = juce::Rectangle<float>(ix + iconSize + gap - 4.0f, bounds.getY(), bounds.getRight() - ix - iconSize - gap, bounds.getHeight());
+            // text hugs the icon with a fixed gap so the icon+text pair stays
+            // centred as one group instead of the text drifting right
+            const float stringWidth = (float)g.getCurrentFont().getStringWidth(getButtonText());
+            textArea = juce::Rectangle<float>(ix + iconSize + gap, bounds.getY(), stringWidth + 2.0f, bounds.getHeight());
             textWidth = textArea.getWidth();
         }
         g.drawFittedText(getButtonText(), textArea.toNearestInt(), Justification::centred, 1);
