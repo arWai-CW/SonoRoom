@@ -29,7 +29,9 @@ int main(int argc, char** argv)
     for (const auto* key : { "Chinese (Traditional)", "Create room", "Your name", "Lobby", "Shared reverb",
                             "Audio Settings", "Audio device type:", "Sample rate:", "Audio Buffer Size:",
                             "Active Input Channels:", "Automatic safe latency", "Control Panel", "Direct", "Relayed",
-                            "Estimated incoming audio latency", "Copy code", "Code copied." })
+                            "Estimated incoming audio latency", "Copy code", "Code copied.", "Est. audio RTT",
+                            "Audio RTT", "Network ping (RTT)", "Fixed", "Initial Auto",
+                            "Dropped", "Resent", "Est. latency", "Recent lost blocks", "Up", "Down" })
         ok &= check(strings.translate(key) != key, key);
 
     return ok ? 0 : 1;
