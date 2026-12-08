@@ -2335,15 +2335,15 @@ private:
 
 bool coreAudioDevicesOverlap (const AudioIODevice* output, const AudioIODevice* primary)
 {
-    const auto* stream = dynamic_cast<const CoreAudioIODevice*> (output);
+    const auto* stream = dynamic_cast<const CoreAudioClasses::CoreAudioIODevice*> (output);
     if (stream == nullptr)
         return false;
 
     const auto id = stream->getDeviceID();
-    if (const auto* single = dynamic_cast<const CoreAudioIODevice*> (primary))
+    if (const auto* single = dynamic_cast<const CoreAudioClasses::CoreAudioIODevice*> (primary))
         return single->getDeviceID() == id;
 
-    if (const auto* combined = dynamic_cast<const AudioIODeviceCombiner*> (primary))
+    if (const auto* combined = dynamic_cast<const CoreAudioClasses::AudioIODeviceCombiner*> (primary))
         for (const auto* endpoint : combined->getDeviceWrappers())
             if (endpoint->getDeviceID() == id)
                 return true;
