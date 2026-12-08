@@ -126,6 +126,7 @@ private:
 struct block_info {
     double sr;
     int32_t channel;
+    int32_t sequence = -1;
 };
 
 class sink;
@@ -254,6 +255,10 @@ private:
     lockfree::queue<aoo_sample> audioqueue_;
     lockfree::queue<block_info> infoqueue_;
     int32_t target_buffer_blocks_ = 0;
+    std::atomic<int32_t> contiguous_encoded_{0};
+    sonoroom_playout::backlog_cut_gate backlog_cut_;
+    int32_t cut_sequence_ = -1;
+    std::vector<aoo_sample> cut_audio_;
     lockfree::queue<data_request> resendqueue_;
     lockfree::queue<event> eventqueue_;
     spinlock eventqueuelock_;

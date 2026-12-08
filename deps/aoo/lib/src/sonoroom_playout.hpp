@@ -1,10 +1,60 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
 namespace sonoroom_playout {
+    class backlog_cut_gate {
+    public:
+        bool advance(bool above_target, bool playing, int32_t frames, int32_t rate) {
+            cooldown_ = std::max(0, cooldown_ - frames);
+            sustained_ = above_target && playing ? std::min(rate / 5, sustained_ + frames) : 0;
+            return above_target && playing && sustained_ >= rate / 5 && cooldown_ == 0;
+        }
+
+        void cut(int32_t rate) { cooldown_ = (rate + 9) / 10; }
+
+    private:
+        int32_t sustained_ = 0;
+        int32_t cooldown_ = 0;
+    };
+
+    template <class Block>
+    int32_t quietest_cut(int32_t blocks, int32_t samples, Block block) {
+        int32_t best = -1;
+        double minimum = 0;
+        for (int32_t i = 0; i + 1 < blocks; ++i){
+            auto pcm = block(i);
+            double energy = 0;
+            for (int32_t j = 0; j < samples; ++j){
+                energy += double(pcm[j]) * pcm[j];
+            }
+            if (best < 0 || energy < minimum){
+                best = i;
+                minimum = energy;
+            }
+        }
+        return best;
+    }
+
+    template <class Sample>
+    void join_cut(const Sample* removed, const Sample* next, Sample* output,
+                  int32_t frames, int32_t overlap, int32_t channels) {
+        for (int32_t frame = 0; frame < overlap; ++frame){
+            const auto mix = double(frame) / (overlap - 1);
+            const auto out = Sample(std::sqrt(1.0 - mix));
+            const auto in = Sample(std::sqrt(mix));
+            for (int32_t channel = 0; channel < channels; ++channel){
+                const auto i = frame * channels + channel;
+                output[i] = out * removed[i] + in * next[i];
+            }
+        }
+        std::copy(next + overlap * channels, next + frames * channels,
+                  output + overlap * channels);
+    }
+
     inline int32_t packets_retained_on_shrink(int32_t queued, int32_t capacity) {
         return std::min(queued, capacity - 1);
     }
@@ -38,6 +88,8 @@ namespace sonoroom_playout {
             return last_frames_ > 0 && concealed_ < limit_;
         }
 
+        bool recovering() const { return concealed_ != 0; }
+
         bool needs_codec(int32_t frames) const {
             return concealed_ + frames > short_limit_ - blend_;
         }
@@ -46,7 +98,7 @@ namespace sonoroom_playout {
         void conceal(Sample* output, int32_t frames, const Sample* plc = nullptr) {
             for (int32_t frame = 0; frame < frames; ++frame){
                 const auto position = concealed_ + frame;
-                const auto mix = plc ? Sample(0.75) * std::clamp(
+                const auto mix = plc ? Sample(0.25) * std::clamp(
                     Sample(position - short_limit_ + blend_) / blend_, Sample(0), Sample(1)) : Sample(0);
                 for (int32_t channel = 0; channel < channels_; ++channel){
                     const auto index = frame * channels_ + channel;

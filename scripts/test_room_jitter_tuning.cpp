@@ -35,6 +35,31 @@ int main()
                 && !sonoroom_playout::has_callback_reserve(1, 120, 48000, 128, 44100),
                 "Compare encoded and output frame counts at their own rates");
 
+    sonoroom_playout::backlog_cut_gate cut_gate;
+    ok &= check(!cut_gate.advance(true, true, 199, 1000)
+                && !cut_gate.advance(false, true, 1, 1000)
+                && !cut_gate.advance(true, true, 199, 1000)
+                && cut_gate.advance(true, true, 1, 1000),
+                "A cut needs 200 ms of uninterrupted excess encoded backlog");
+    cut_gate.cut(1000);
+    ok &= check(!cut_gate.advance(true, true, 99, 1000)
+                && cut_gate.advance(true, true, 1, 1000)
+                && !cut_gate.advance(true, false, 100, 1000)
+                && !cut_gate.advance(true, true, 199, 1000),
+                "Cuts are at least 100 ms apart and wait again after concealment");
+    const float queued[][8] = {{1, 1, 1, 1, 1, 1, 1, 1},
+                                {0.2f, 0, 0.2f, 0, 0.2f, 0, 0.2f, 0},
+                                {0, 1, 0, 1, 0, 1, 0, 1},
+                                {}};
+    const auto cut = sonoroom_playout::quietest_cut(4, 8, [&](int i){ return queued[i]; });
+    ok &= check(cut == 1, "Cut selects the quietest multichannel block with a queued successor");
+    float joined[8];
+    sonoroom_playout::join_cut(queued[1], queued[2], joined, 4, 3, 2);
+    ok &= check(joined[0] == queued[1][0] && joined[1] == 0
+                && std::abs(joined[3] * joined[3] - 0.5f) < 0.00001f
+                && joined[4] == 0 && joined[5] == 1 && joined[6] == 0 && joined[7] == 1,
+                "Equal-power cut joins channels independently and leaves samples after the overlap unchanged");
+
     sonoroom_playout::short_gap_concealer<float> playout;
     playout.setup(4, 2, 1000);
     ok &= check(!playout.can_conceal(), "A new stream cannot conceal without real audio");
@@ -43,9 +68,11 @@ int main()
     float concealed[8]{};
     ok &= check(playout.can_conceal(), "Recent PCM can bridge a short underrun");
     playout.conceal(concealed, 4);
+    ok &= check(playout.recovering(), "A pending fade back to real audio blocks cuts");
     ok &= check(concealed[0] == 4 && concealed[1] == 40 && concealed[6] == 1 && concealed[7] == 10,
                 "Concealment starts at the last sample and keeps channels aligned");
     playout.remember_and_blend(history, 4);
+    ok &= check(!playout.recovering(), "The fade clears after blending into real audio");
     ok &= check(history[2] == 2 && history[3] == 20, "Recovery completes the fade into new PCM");
     for (int i = 0; i < 22; ++i){
         playout.conceal(concealed, 4);
@@ -55,7 +82,7 @@ int main()
     float codec_plc[8] = {10, 100, 10, 100, 10, 100, 10, 100};
     ok &= check(playout.needs_codec(4), "Long outages request codec PLC");
     playout.conceal(concealed, 4, codec_plc);
-    ok &= check(concealed[0] == 8.5f && concealed[1] == 85.0f,
+    ok &= check(concealed[0] == 5.5f && concealed[1] == 55.0f,
                 "Codec PLC is blended with reflected audio");
     playout.conceal(concealed, 4);
     playout.conceal(concealed, 4);
@@ -63,6 +90,18 @@ int main()
                 "Concealment fades out and stops at the 100 ms cap");
     playout.reset();
     ok &= check(!playout.can_conceal(), "Reset discards pre-disconnect audio");
+
+    playout.setup(10, 2, 1000);
+    float steady[20], decayed_plc[20] = {}, tail[20];
+    std::fill_n(steady, 20, 1.0f);
+    playout.remember_and_blend(steady, 10);
+    for (int elapsed_ms = 0; elapsed_ms <= 80; elapsed_ms += 10){
+        playout.conceal(tail, 10, decayed_plc);
+        if (elapsed_ms == 50 || elapsed_ms == 80){
+            ok &= check(*std::min_element(tail, tail + 20) >= 0.5f,
+                        "Reflected audio sustains the outage fade at 50 and 80 ms despite decayed PLC");
+        }
+    }
 
     aoo::lockfree::queue<int> queue;
     queue.resize(4, 2);
