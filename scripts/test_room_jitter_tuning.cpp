@@ -90,6 +90,58 @@ int main()
                 && !sonoroom_playout::has_callback_reserve(1, 120, 48000, 128, 44100),
                 "Compare encoded and output frame counts at their own rates");
 
+    sonoroom_playout::packet_arrival_jitter arrivals;
+    arrivals.observe(0, 0, 120, 48000, true);
+    int64_t timestamp = 0;
+    for (int seq = 1; seq <= 256; ++seq){
+        timestamp += seq <= 2 ? 30000 : 5800;
+        arrivals.observe(timestamp, seq, 120, 48000, true);
+        arrivals.observe(timestamp + 200, seq, 120, 48000, true);
+    }
+    ok &= check(arrivals.p99_us() == 3500, "Reserve uses the rounded p99 excess interarrival time, ignoring duplicates");
+    sonoroom_playout::packet_arrival_jitter fragments;
+    for (int seq = 0; seq <= 256; ++seq){
+        fragments.observe(seq * 2500, seq, 120, 48000, false);
+    }
+    ok &= check(fragments.p99_us() == -1, "Incomplete codec blocks do not populate the jitter estimate");
+    for (int seq = 0; seq <= 256; ++seq){
+        fragments.observe(seq * 5500 + 1500000 - (seq % 2) * 3000, seq, 120, 48000, false);
+        fragments.observe(seq * 5500 + 1500000, seq, 120, 48000, true);
+    }
+    ok &= check(fragments.p99_us() == 3000, "Fragmented codec blocks are sampled once at reassembly completion");
+    sonoroom_playout::reserve_drain drain;
+    for (int i = 0; i < 37; ++i){
+        ok &= check(!drain.advance(4, 0, 120, 48000, 128, 48000, 3500),
+                    "Reserve must exceed its jitter budget for a sustained interval");
+    }
+    ok &= check(drain.advance(4, 0, 120, 48000, 128, 48000, 3500),
+                "A packet can be spliced when the remaining reserve still covers jitter plus one period");
+    drain.cut(48000);
+    ok &= check(!drain.advance(4, 0, 120, 48000, 128, 48000, 3500),
+                "Cut cooldown prevents back-to-back edits");
+    for (int i = 0; i < 40; ++i){
+        ok &= check(!drain.advance(3, 0, 120, 48000, 128, 48000, 3500),
+                    "Reserve equal to the jitter budget does not drain");
+    }
+    const float splice_head[] = {1, -1, 1, -1, 1, -1};
+    const float splice_next[] = {3, -3, 3, -3, 3, -3};
+    float spliced[6]{};
+    sonoroom_playout::splice_packet(splice_head, splice_next, spliced, 3, 3, 2);
+    ok &= check(spliced[0] == 1 && spliced[1] == -1 && spliced[2] == 2 && spliced[3] == -2
+                && spliced[4] == 3 && spliced[5] == -3, "A packet splice joins both channels without changing speed");
+    ok &= check(!sonoroom_playout::splice_covers_callback(2, 8, 120, 48000, 128, 48000)
+                && !sonoroom_playout::splice_covers_callback(2, 10, 120, 48000, 128, 48000)
+                && sonoroom_playout::splice_covers_callback(2, 11, 120, 48000, 128, 48000),
+                "A splice keeps one full callback even if the resampling ratio falls after the splice");
+    ok &= check(!sonoroom_playout::splice_covers_callback(3, 0, 120, 48000, 128, 48000)
+                && sonoroom_playout::splice_covers_callback(2, 120, 120, 48000, 128, 48000),
+                "A 128-frame callback can splice after feeding one ordinary Opus packet");
+    ok &= check(!sonoroom_playout::splice_covers_callback(4, 0, 120, 48000, 256, 48000)
+                && !sonoroom_playout::splice_covers_callback(3, 120, 120, 48000, 256, 48000)
+                && sonoroom_playout::splice_covers_callback(2, 240, 120, 48000, 256, 48000)
+                && !sonoroom_playout::splice_covers_callback(1, 240, 120, 48000, 256, 48000),
+                "A 256-frame callback can splice after two ordinary Opus packets only if a pair remains");
+
     sonoroom_playout::short_gap_concealer<float> playout;
     playout.setup(4, 2, 1000);
     ok &= check(!playout.can_conceal(), "A new stream cannot conceal without real audio");

@@ -126,6 +126,7 @@ private:
 struct block_info {
     double sr;
     int32_t channel;
+    int32_t sequence = -1;
 };
 
 class sink;
@@ -207,7 +208,7 @@ private:
     const aoo_sample* render_playout_plc(int32_t samples);
 #endif
 
-    bool add_packet(const sink& s, const data_packet& d);
+    block* add_packet(const sink& s, const data_packet& d);
 
     void process_blocks(const sink& s, int32_t before = -1);
 
@@ -254,6 +255,11 @@ private:
     lockfree::queue<aoo_sample> audioqueue_;
     lockfree::queue<block_info> infoqueue_;
     int32_t target_buffer_blocks_ = 0;
+    sonoroom_playout::packet_arrival_jitter arrival_jitter_;
+    sonoroom_playout::reserve_drain reserve_drain_;
+    std::atomic<int32_t> jitter_us_{-1};
+    std::atomic<int32_t> last_contiguous_sequence_{-1};
+    std::vector<aoo_sample> splice_;
     lockfree::queue<data_request> resendqueue_;
     lockfree::queue<event> eventqueue_;
     spinlock eventqueuelock_;
@@ -335,6 +341,7 @@ public:
 
     int32_t protocol_flags() const { return protocol_flags_; }
     bool playout_concealment() const { return playout_concealment_; }
+    bool drain_playout_reserve() const { return drain_playout_reserve_; }
 
 private:
     // settings
@@ -352,6 +359,7 @@ private:
     std::atomic<int32_t> resend_maxnumframes_{ AOO_RESEND_MAXNUMFRAMES };
     std::atomic<int32_t> protocol_flags_{ 0 };
     std::atomic<bool> playout_concealment_{false};
+    std::atomic<bool> drain_playout_reserve_{false};
     // the sources
     lockfree::list<source_desc> sources_;
     // timing

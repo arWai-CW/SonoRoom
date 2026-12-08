@@ -30,6 +30,7 @@ public:
     int32_t write_available();
     void write(const aoo_sample* data, int32_t n);
     int32_t read_available();
+    double input_available() const { return balance_; }
     void read(aoo_sample* data, int32_t n);
 private:
     std::vector<aoo_sample> buffer_;

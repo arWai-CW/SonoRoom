@@ -344,6 +344,10 @@ struct SonobusAudioProcessor::RemotePeer {
     float netBufAutoBaseline = 0.0f;
     bool autoNetbufInitCompleted = false;
     bool latencyMatched = false;
+    void updatePlayoutDrain() {
+        int32_t drain = autosizeBufferMode == AutoNetBufferModeAutoFull && !latencyMatched;
+        oursink->set_option(aoo_opt_drain_playout_reserve, AOO_ARG(drain));
+    }
     bool resetSafetyMuted = true;
     float pingTime = 0.0f; // ms
     double lastSendPingTimeMs = -1;
@@ -3222,6 +3226,7 @@ void SonobusAudioProcessor::commitLatencyMatch(float latency)
             // now set the auto baseline
         }
         peer->latencyMatched = true;
+        peer->updatePlayoutDrain();
 
     }
 }
@@ -5713,6 +5718,7 @@ void SonobusAudioProcessor::setRemotePeerBufferTime(int index, float bufferMs)
         remote->lastDropRateSampleTime = remote->lastDroptime;
         remote->resetSafetyMuted = false;
         remote->latencyMatched = false;
+        remote->updatePlayoutDrain();
 
         //if (remote->autosizeBufferMode == AutoNetBufferModeOff) {
         // clear drop count
@@ -5751,6 +5757,7 @@ void SonobusAudioProcessor::setRemotePeerAutoresizeBufferMode(int index, Sonobus
     if (index < mRemotePeers.size()) {
         RemotePeer * remote = mRemotePeers.getUnchecked(index);
         remote->autosizeBufferMode = flag;
+        remote->updatePlayoutDrain();
         
         if (flag == AutoNetBufferModeAutoFull) {
             remote->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
@@ -6457,6 +6464,7 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         
         int32_t playoutConcealment = 1;
         retpeer->oursink->set_option(aoo_opt_playout_concealment, AOO_ARG(playoutConcealment));
+        retpeer->updatePlayoutDrain();
         retpeer->oursink->setup(getSampleRate(), currSamplesPerBlock, getMainBusNumOutputChannels());
         retpeer->sharedWetSinkBlockSize = currSamplesPerBlock;
         retpeer->sharedWetSink->setup(getSampleRate(), retpeer->sharedWetSinkBlockSize, 2);
@@ -6548,6 +6556,7 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
             retpeer->groupName = groupname;
             
             if (findAndLoadCacheForPeer(retpeer)) {
+                retpeer->updatePlayoutDrain();
                 
                 setupSourceFormat(retpeer, retpeer->oursource.get());
                 setupSourceFormat(retpeer, retpeer->latencysource.get(), true);
