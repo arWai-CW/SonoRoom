@@ -161,6 +161,10 @@ int32_t aoo::sink::set_option(int32_t opt, void *ptr, int32_t size)
         CHECKARG(int32_t);
         dynamic_resampling_ = std::max<int32_t>(0, as<int32_t>(ptr));
         break;
+    case aoo_opt_playout_concealment:
+        CHECKARG(int32_t);
+        playout_concealment_ = as<int32_t>(ptr) != 0;
+        break;
     // timefilter bandwidth
     case aoo_opt_timefilter_bandwidth:
         CHECKARG(float);
@@ -220,6 +224,10 @@ int32_t aoo_sink_get_option(aoo_sink *sink, int32_t opt, void *p, int32_t size)
 int32_t aoo::sink::get_option(int32_t opt, void *ptr, int32_t size)
 {
     switch (opt){
+    case aoo_opt_playout_concealment:
+        CHECKARG(int32_t);
+        as<int32_t>(ptr) = playout_concealment_;
+        break;
     // id
     case aoo_opt_id:
         as<int32_t>(ptr) = id();
@@ -793,6 +801,7 @@ void source_desc::do_update(const sink &s){
         // setup resampler
         resampler_.setup(decoder_->blocksize(), s.blocksize(),
                             decoder_->samplerate(), s.samplerate(), decoder_->nchannels());
+        playout_.setup(s.playout_concealment() ? s.blocksize() : 0, decoder_->nchannels(), s.samplerate());
         // resize block queue
         blockqueue_.resize(nbuffers + 8); // (32) extra capacity for network jitter (allows lower buffersizes) (should be option?)
         newest_ = 0;
@@ -1052,9 +1061,19 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     
     //LOG_VERBOSE("s.blocksize: " << s.blocksize() << "  size: " << numsampleframes << "  stride: " << stride << " readsamp: " << readsamples << " ravail: " << resampler_.read_available() << " wavail: " << resampler_.write_available());
     
-    if (resampler_.read_available() >= readsamples){
+    const bool have_audio = resampler_.read_available() >= readsamples;
+    const bool conceal = !have_audio && s.playout_concealment() && playout_.can_conceal(s.buffersize())
+                         && streamstate_.get_state() == AOO_SOURCE_STATE_PLAY;
+    if (have_audio || conceal){
         auto buf = (aoo_sample *)alloca(readsamples * sizeof(aoo_sample));
-        resampler_.read(buf, readsamples);
+        if (have_audio){
+            resampler_.read(buf, readsamples);
+            if (s.playout_concealment()){
+                playout_.remember_and_blend(buf, numsampleframes);
+            }
+        } else {
+            playout_.conceal(buf, numsampleframes);
+        }
 
         // sum source into sink (interleaved -> non-interleaved),
         // starting at the desired sink channel offset.
@@ -1087,6 +1106,7 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     } else {
         // buffer ran out -> push "stop" event
         if (streamstate_.update_state(AOO_SOURCE_STATE_STOP)){
+            playout_.reset();
             event e;
             e.type = AOO_SOURCE_STATE_EVENT;
             e.source_state.endpoint = endpoint_;

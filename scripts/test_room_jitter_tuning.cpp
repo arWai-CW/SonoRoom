@@ -1,5 +1,6 @@
 #include "../Source/RoomJitterTuning.h"
 #include "../deps/aoo/lib/src/lockfree.hpp"
+#include "../deps/aoo/lib/src/sonoroom_playout.hpp"
 #include <iostream>
 
 int main()
@@ -24,6 +25,28 @@ int main()
     ok &= check(probe(20, 2, variableFloor, 12, 2, 5) == 20, "No decrease during probe cooldown");
     ok &= check(probe(20, 2, variableFloor, 12, 9, 5) == 18, "Stable stream steps down to the jitter floor");
     ok &= check(probe(18, 2, jitterFloor(6, 0), 12, 9, 5) == 16, "Recovery probes downward one block at a time");
+
+    sonoroom_playout::short_gap_concealer<float> playout;
+    playout.setup(4, 2, 1000);
+    ok &= check(!playout.can_conceal(20), "A new stream cannot conceal without real audio");
+    float history[] = {1, 10, 2, 20, 3, 30, 4, 40};
+    playout.remember_and_blend(history, 4);
+    float concealed[8]{};
+    ok &= check(!playout.can_conceal(19), "A low-latency buffer cannot stretch to conceal an underrun");
+    ok &= check(playout.can_conceal(20), "Recent PCM can bridge a short underrun");
+    playout.conceal(concealed, 4);
+    ok &= check(concealed[0] == 4 && concealed[1] == 40 && concealed[6] == 1 && concealed[7] == 10,
+                "Concealment starts at the last sample and keeps channels aligned");
+    playout.remember_and_blend(history, 4);
+    ok &= check(history[2] == 2 && history[3] == 20, "Recovery completes the fade into new PCM");
+    for (int i = 0; i < 5; ++i){
+        playout.conceal(concealed, 4);
+    }
+    ok &= check(!playout.can_conceal(20) && concealed[6] == 0.5f && concealed[7] == 5,
+                "Concealment fades out and cannot mask a longer outage");
+    playout.reset();
+    ok &= check(!playout.can_conceal(20), "Reset discards pre-disconnect audio");
+
     aoo::lockfree::queue<int> queue;
     queue.resize(4, 2);
     for (int i = 1; i <= 3; ++i) {
