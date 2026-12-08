@@ -2981,18 +2981,9 @@ bool SonobusAudioProcessor::handleOtherMessage(EndpointState * endpoint, const c
                     peer->blockedUs = blocked;
                     DBG("Remote peer " << username << " set blocked = " << (int) blocked);
                     
-                    int ind = 0;
-                    int retind = -1;
-                    for (auto s : mRemotePeers) {
-                        if (s->endpoint == endpoint) {
-                            retind = ind;
-                            break;
-                        }
-                        ++ind;
-                    }
-                    
-                    if (retind >= 0) {
-                        setRemotePeerSendActive(retind, false);
+                    if (blocked) {
+                        peer->sendActive = false;
+                        peer->oursource->stop();
                     }
                 }
             }
@@ -9300,7 +9291,7 @@ void SonobusAudioProcessor::ServerReconnectTimer::timerCallback()
         }
         nextDelayMs = jmin(30000, nextDelayMs * 2);
         startTimer(nextDelayMs);
-        processor.reconnectToSavedRoom(room);
+        processor.connectAndJoinRoom(room);
     }
     else if (processor.isConnectedToServer()){
         processor.mRecoveringFromServerLoss = false;
@@ -9313,10 +9304,10 @@ bool SonobusAudioProcessor::reconnectToMostRecent()
 {
     Array<AooServerConnectionInfo> recents;
     getRecentServerConnectionInfos(recents);
-    return !recents.isEmpty() && reconnectToSavedRoom(recents.getReference(0));
+    return !recents.isEmpty() && connectAndJoinRoom(recents.getReference(0));
 }
 
-bool SonobusAudioProcessor::reconnectToSavedRoom(const AooServerConnectionInfo & info)
+bool SonobusAudioProcessor::connectAndJoinRoom(const AooServerConnectionInfo & info)
 {
     // AOO peer messages carry both names, plus addresses and OSC framing.
     constexpr size_t maxCombinedNameBytes = AOO_MAXPACKETSIZE - 256;

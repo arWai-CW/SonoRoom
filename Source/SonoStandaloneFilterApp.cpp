@@ -611,17 +611,16 @@ public:
                     sonoproc->setRoomServerAddress(RoomServerAddress::Address { cmdlineConnInfo.serverHost,
                                                                                cmdlineConnInfo.serverPort }.toString());
                     DBG("CONNECTING HEADLESS INITIAL");
-                    sonoproc->connectToServer(cmdlineConnInfo.serverHost, cmdlineConnInfo.serverPort, cmdlineConnInfo.userName, cmdlineConnInfo.userPassword);
-
-                    // HACK FOR NOW - todo add listener
-                    Thread::sleep(500);
-
                     cmdlineConnInfo.timestamp = Time::getCurrentTime().toMilliseconds();
+                    if (cmdlineConnInfo.userName.length() > AooServerConnectionInfo::maxNicknameLength
+                        || cmdlineConnInfo.groupName.isEmpty()
+                        || cmdlineConnInfo.groupName.length() > AooServerConnectionInfo::maxRoomNameLength
+                        || !sonoproc->connectAndJoinRoom(cmdlineConnInfo)) {
+                        std::cerr << "Could not start the requested room connection." << std::endl;
+                        quit();
+                        return;
+                    }
                     sonoproc->addRecentServerConnectionInfo(cmdlineConnInfo);
-
-                    sonoproc->setWatchPublicGroups(false);
-
-                    sonoproc->joinServerGroup(cmdlineConnInfo.groupName, cmdlineConnInfo.groupPassword, cmdlineConnInfo.groupIsPublic);
                 }
             }
 
