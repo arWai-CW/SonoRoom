@@ -222,8 +222,8 @@ def main():
     p.add_argument("--outage-ms", type=int, choices=range(1, 101), metavar="1..100",
                    help="drop all packets arriving at the receiver during a Stress trial with a fixed 15 ms buffer")
     args = p.parse_args()
-    if args.outage_ms and (args.profiles != ["stress"] or args.apps != ["sonoroom"]):
-        p.error("--outage-ms requires --profiles stress --apps sonoroom")
+    if args.outage_ms and args.profiles != ["stress"]:
+        p.error("--outage-ms requires --profiles stress")
     args.out.mkdir()
     sampler = args.out / "jack_probe"
     run("cc", "-O2", "-Wall", "-Wextra", "-Werror", str(BASE / "jack_probe.c"), "-ljack", "-o", str(sampler))
@@ -232,6 +232,8 @@ def main():
             apps = args.apps if index % 2 else reversed(args.apps)
             for app in apps:
                 name = f"{profile}-{app}-{index}"
+                if args.outage_ms:
+                    name += f"-outage-{args.outage_ms}ms"
                 builds = [(name, getattr(args, app))]
                 if args.baseline and app == "sonoroom":
                     builds.append((f"{name}-baseline", args.baseline))
