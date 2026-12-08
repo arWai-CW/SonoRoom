@@ -1248,7 +1248,9 @@ bool source_desc::add_packet(const sink& s, const data_packet& d){
     if (!block){
         if (s.playout_concealment() && blockqueue_.full()
             && blockqueue_.front().sequence == next_ && blockqueue_.front().complete()){
-            process_blocks(s);
+            if (d.sequence > blockqueue_.back().sequence){
+                process_blocks(s);
+            }
             if (blockqueue_.full()){
                 return false;
             }
