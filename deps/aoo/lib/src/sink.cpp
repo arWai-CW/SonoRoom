@@ -1142,8 +1142,9 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
                                                            packet_frames, packet_rate, numsampleframes,
                                                            callback_rate, jitter_us_.load(std::memory_order_relaxed));
             cut_ready = sustained && contiguous >= 2
-                && int64_t(contiguous - 1) * packet_frames * callback_rate
-                    + int64_t(pcm_frames) * packet_rate >= int64_t(numsampleframes) * packet_rate;
+                && sonoroom_playout::splice_covers_callback(resampler_.input_available() / nchannels,
+                                                           packet_frames, packet_rate,
+                                                           numsampleframes, callback_rate);
         } else {
             reserve_drain_ = {};
         }
@@ -1189,11 +1190,13 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     const double nomSrcSr = decoder_->samplerate() > 0 ? static_cast<double>(decoder_->samplerate()) : 48000.0;
     const double nomSinkSr = s.samplerate() > 0 ? static_cast<double>(s.samplerate()) : 48000.0;
     const double clampedSrcSr = std::isfinite(samplerate_) && samplerate_ > 0.0
-        ? std::max(nomSrcSr * 0.99, std::min(nomSrcSr * 1.01, samplerate_))
+        ? std::clamp(samplerate_, nomSrcSr * sonoroom_playout::min_resampler_rate_factor,
+                     nomSrcSr * sonoroom_playout::max_resampler_rate_factor)
         : nomSrcSr;
     const double rawSinkSr = s.real_samplerate();
     const double clampedSinkSr = std::isfinite(rawSinkSr) && rawSinkSr > 0.0
-        ? std::max(nomSinkSr * 0.99, std::min(nomSinkSr * 1.01, rawSinkSr))
+        ? std::clamp(rawSinkSr, nomSinkSr * sonoroom_playout::min_resampler_rate_factor,
+                     nomSinkSr * sonoroom_playout::max_resampler_rate_factor)
         : nomSinkSr;
     resampler_.update(clampedSrcSr, clampedSinkSr);
     // read samples from resampler
