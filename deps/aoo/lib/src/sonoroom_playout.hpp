@@ -48,6 +48,7 @@ namespace sonoroom_playout {
         void reset() {
             last_frames_ = 0;
             concealed_ = 0;
+            last_frame_used_codec_ = false;
         }
 
         bool can_conceal() const {
@@ -60,10 +61,11 @@ namespace sonoroom_playout {
         int32_t samplerate() const { return samplerate_; }
 
         void conceal(Sample* output, int32_t frames, const Sample* plc = nullptr) {
+            const auto codec_blend_start = short_limit_ - blend_;
             for (int32_t frame = 0; frame < frames; ++frame){
                 const auto position = concealed_ + frame;
                 const auto mix = plc ? Sample(0.75) * std::clamp(
-                    Sample(position - short_limit_ + blend_) / blend_, Sample(0), Sample(1)) : Sample(0);
+                    Sample(position - codec_blend_start) / blend_, Sample(0), Sample(1)) : Sample(0);
                 for (int32_t channel = 0; channel < channels_; ++channel){
                     const auto index = frame * channels_ + channel;
                     const auto codec = plc ? plc[index] * tail_gain(position) : Sample(0);
@@ -72,6 +74,9 @@ namespace sonoroom_playout {
                 }
             }
             concealed_ += frames;
+            if (frames > 0){
+                last_frame_used_codec_ = plc && concealed_ - 1 > codec_blend_start;
+            }
         }
 
         void remember_and_blend(Sample* samples, int32_t frames) {
@@ -85,7 +90,7 @@ namespace sonoroom_playout {
                     const auto mix = Sample(frame + 1) / blend;
                     for (int32_t channel = 0; channel < channels_; ++channel){
                         auto& sample = samples[frame * channels_ + channel];
-                        const auto previous = concealed_ >= short_limit_ ? last_concealed_[channel]
+                        const auto previous = (last_frame_used_codec_ || concealed_ >= short_limit_) ? last_concealed_[channel]
                             : reflected(concealed_ + frame, channel);
                         sample = sample * mix + (1 - mix) * previous;
                     }
@@ -116,5 +121,6 @@ namespace sonoroom_playout {
         int32_t blend_ = 1;
         int32_t last_frames_ = 0;
         int32_t concealed_ = 0;
+        bool last_frame_used_codec_ = false;
     };
 }

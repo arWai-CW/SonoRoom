@@ -119,6 +119,32 @@ int main()
     playout.reset();
     ok &= check(!playout.can_conceal(), "Reset discards pre-disconnect audio");
 
+    {
+        constexpr int callback_frames = 128;
+        constexpr int recovery_frames = 96;
+        sonoroom_playout::short_gap_concealer<float> transition;
+        float pcm[callback_frames];
+        float plc[callback_frames];
+        float output[callback_frames];
+        std::fill_n(plc, callback_frames, -0.75f);
+        for (const float* codec : {static_cast<const float*>(plc), static_cast<const float*>(nullptr)}){
+            transition.setup(callback_frames, 1, 48000);
+            std::fill_n(pcm, callback_frames, 0.25f);
+            transition.remember_and_blend(pcm, callback_frames);
+            for (int i = 0; i < 7; ++i){
+                transition.conceal(output, callback_frames, transition.needs_codec(callback_frames) ? codec : nullptr);
+            }
+            const auto expected_tail = codec ? 0.0078125f : 0.25f;
+            std::fill_n(pcm, callback_frames, 0.5f);
+            transition.remember_and_blend(pcm, callback_frames);
+            ok &= check(nearlyEqual(output[callback_frames - 1], expected_tail)
+                        && nearlyEqual(pcm[0], expected_tail * (1.0f - 1.0f / recovery_frames)
+                                              + 0.5f / recovery_frames)
+                        && pcm[recovery_frames - 1] == 0.5f,
+                        "Recovery during the 18–20 ms crossfade starts from the emitted concealment");
+        }
+    }
+
     ok &= check(!playout.setup(4, 2, 1000, true), "A format change cannot bridge without history");
     playout.remember_and_blend(history, 4);
     ok &= check(playout.setup(4, 2, 1000, true), "A live codec change keeps compatible PCM history");
