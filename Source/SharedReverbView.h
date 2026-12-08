@@ -1,12 +1,14 @@
 #pragma once
 
+#include "RoomSharedReverbSend.h"
+#include "RoomStyle.h"
 #include "SonobusPluginProcessor.h"
 
 class SharedReverbWindow final : public juce::DocumentWindow
 {
 public:
     explicit SharedReverbWindow(const juce::String& title)
-        : DocumentWindow(title, juce::Colours::darkgrey, closeButton)
+        : DocumentWindow(title, roomstyle::inkBg, closeButton)
     {
         setUsingNativeTitleBar(true);
     }
@@ -19,7 +21,16 @@ class SharedReverbView final : public juce::Component, private juce::Timer
 public:
     explicit SharedReverbView(SonobusAudioProcessor& p) : processor(p)
     {
+        setLookAndFeel(&roomLookAndFeel);
+        status.setFont(roomstyle::roomFont(13.5f, juce::Font::bold));
+        status.setColour(juce::Label::textColourId, roomstyle::textPrimary);
+        detail.setFont(roomstyle::roomFont(12.5f));
+        detail.setColour(juce::Label::textColourId, roomstyle::textMuted);
+        mute.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
+        wetOnly.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         formats.addDefaultFormats();
+        scanGuard = getPluginScanGuardFile();
+        loadCachedPluginList();
         scan.setButtonText(TRANS("Scan installed plugins"));
         edit.setButtonText(TRANS("Open plugin editor"));
         enable.setButtonText(TRANS("Start hosting"));
@@ -29,6 +40,10 @@ public:
         level.setValue(processor.sharedReverbLevel.get(), juce::dontSendNotification);
         level.setTextBoxStyle(juce::Slider::TextBoxRight, false, 105, 24);
         mute.setButtonText(TRANS("Hear shared reverb"));
+        sendMute.setButtonText(TRANS("Mute shared reverb send"));
+        sendMute.onClick = [this] { processor.setSharedReverbSendMuted(sendMute.getToggleState()); };
+        for (auto* label : { &hostLevelLabel, &sendLevelLabel })
+            label->setFont(roomstyle::roomFont(12.5f));
         mute.setToggleState(level.getValue() > 0.0, juce::dontSendNotification);
         mute.onClick = [this] {
             if (!mute.getToggleState()) {
@@ -53,11 +68,23 @@ public:
         if (auto* plugin = processor.getSharedReverbPlugin())
             choices.setTextWhenNothingSelected(plugin->getName());
         for (auto* control : std::initializer_list<juce::Component*>{
-                &status, &scan, &choices, &edit, &wetOnly, &enable, &mute, &level, &detail})
+                &status, &scan, &choices, &edit, &wetOnly, &enable, &sendMute, &hostLevelLabel,
+                &hostMeter, &sendLevelLabel, &sendMeter, &mute, &level, &detail})
             addAndMakeVisible(control);
         setSize(420, 276);
         updateControls();
         startTimerHz(8);
+    }
+
+    ~SharedReverbView() override
+    {
+        stopTimer();
+        setLookAndFeel(nullptr);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(roomstyle::inkBg);
     }
 
     void resized() override
@@ -71,6 +98,15 @@ public:
         edit.setBounds(editorRow.removeFromLeft(166).reduced(2));
         wetOnly.setBounds(editorRow.reduced(2));
         enable.setBounds(area.removeFromTop(32).reduced(2));
+        if (sendMute.isVisible()) {
+            auto hostRow = area.removeFromTop(26);
+            hostLevelLabel.setBounds(hostRow.removeFromLeft(162));
+            hostMeter.setBounds(hostRow.reduced(2));
+            auto sendRow = area.removeFromTop(26);
+            sendLevelLabel.setBounds(sendRow.removeFromLeft(162));
+            sendMeter.setBounds(sendRow.reduced(2));
+            sendMute.setBounds(area.removeFromTop(32));
+        }
         mute.setBounds(area.removeFromTop(32));
         level.setBounds(area.removeFromTop(34));
         detail.setBounds(area.removeFromTop(38));
@@ -96,6 +132,51 @@ private:
         if (nextFormat < formats.getNumFormats())
             return;
         scanning = false;
+        refreshPluginChoices();
+        saveCachedPluginList();
+        detail.setText(choices.getNumItems() == 0 ? TRANS("No compatible plugins found.") : juce::String(),
+                       juce::dontSendNotification);
+    }
+
+    static juce::File getPluginScanGuardFile()
+    {
+        return getPluginScanDirectory().getChildFile("shared-reverb-scan.txt");
+    }
+
+    static juce::File getPluginListCacheFile()
+    {
+        return getPluginScanDirectory().getChildFile("shared-reverb-plugins.xml");
+    }
+
+    static juce::File getPluginScanDirectory()
+    {
+        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("SonoRoom");
+    }
+
+    void loadCachedPluginList()
+    {
+        if (auto xml = juce::parseXML(getPluginListCacheFile()))
+            known.recreateFromXml(*xml);
+        refreshPluginChoices();
+    }
+
+    void saveCachedPluginList()
+    {
+        const auto cacheFile = getPluginListCacheFile();
+        cacheFile.getParentDirectory().createDirectory();
+        if (auto xml = known.createXml()) {
+            juce::TemporaryFile temporary(cacheFile);
+            if (auto out = std::unique_ptr<juce::FileOutputStream>(temporary.getFile().createOutputStream())) {
+                xml->writeTo(*out);
+                out.reset();
+                temporary.overwriteTargetFileWithTemporary();
+            }
+        }
+    }
+
+    void refreshPluginChoices()
+    {
         descriptions = known.getTypes();
         choices.clear(juce::dontSendNotification);
         int id = 0;
@@ -104,14 +185,11 @@ private:
             if (!desc.isInstrument)
                 choices.addItem(desc.name + " (" + desc.pluginFormatName + ")", id);
         }
-        detail.setText(choices.getNumItems() == 0 ? TRANS("No compatible plugins found.") : juce::String(),
-                       juce::dontSendNotification);
     }
 
     void beginScan()
     {
-        scanGuard = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                        .getChildFile("SonoRoom").getChildFile("shared-reverb-scan.txt");
+        scanGuard = getPluginScanGuardFile();
         scanGuard.getParentDirectory().createDirectory();
         juce::PluginDirectoryScanner::applyBlacklistingsFromDeadMansPedal(known, scanGuard);
         scanning = true;
@@ -176,6 +254,30 @@ private:
         choices.setEnabled(free && !scanning && !loading);
         edit.setEnabled((free || hosting) && havePlugin && !loading);
         wetOnly.setEnabled(free && havePlugin && !loading);
+        const bool sendMuted = processor.isSharedReverbSendMuted();
+        const bool micMuted = processor.getValueTreeState()
+            .getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0.0f;
+        sendMute.setToggleState(sendMuted, juce::dontSendNotification);
+        hostLevelLabel.setText(micMuted ? TRANS("Host send (muted)") : TRANS("Host send"), juce::dontSendNotification);
+        sendLevelLabel.setText(TRANS("Shared reverb send"), juce::dontSendNotification);
+        const int sendChannels = processor.getSendChannels();
+        const int hostChannels = roomsharedreverb::hostMeterChannelCount(
+            sendChannels > 0 ? sendChannels : processor.getActiveSendChannelCount());
+        hostMeter.setFixedNumChannels(juce::jmax(1, hostChannels));
+        const bool showHostLevel = hosting && !micMuted && hostChannels > 0;
+        const bool showSendLevel = hosting && !sendMuted;
+        if (hostMeterActive != showHostLevel) {
+            hostMeterActive = showHostLevel;
+            hostMeter.setMeterSource(hostMeterActive ? &processor.getSharedReverbHostMeterSource() : nullptr);
+        }
+        if (sendMeterActive != showSendLevel) {
+            sendMeterActive = showSendLevel;
+            sendMeter.setMeterSource(sendMeterActive ? &processor.getSharedReverbSendMeterSource() : nullptr);
+        }
+        for (auto* control : std::initializer_list<juce::Component*>{
+                &sendMute, &hostLevelLabel, &hostMeter, &sendLevelLabel, &sendMeter})
+            control->setVisible(hosting);
+        setSize(420, hosting ? 360 : 276);
         if (scanning && !free && !hosting) {
             scanner.reset();
             scanning = false;
@@ -184,10 +286,13 @@ private:
             editor.reset();
     }
 
+    roomstyle::RoomLookAndFeel roomLookAndFeel;
     SonobusAudioProcessor& processor;
-    juce::Label status, detail;
+    juce::Label status, detail, hostLevelLabel, sendLevelLabel;
     juce::TextButton scan, edit, enable;
-    juce::ToggleButton wetOnly, mute;
+    juce::ToggleButton wetOnly, mute, sendMute;
+    inline static const auto meterFlags = foleys::LevelMeter::Horizontal | foleys::LevelMeter::Minimal;
+    foleys::LevelMeter hostMeter { meterFlags }, sendMeter { meterFlags };
     juce::Slider level;
     juce::ComboBox choices;
     juce::AudioPluginFormatManager formats;
@@ -198,5 +303,6 @@ private:
     std::unique_ptr<SharedReverbWindow> editor;
     int nextFormat = 0;
     bool scanning = false, loading = false;
+    bool hostMeterActive = false, sendMeterActive = false;
     float previousLevel = 0.5f;
 };

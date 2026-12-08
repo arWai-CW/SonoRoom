@@ -190,6 +190,10 @@ public:
     };
     
     int32 getCurrSamplesPerBlock() const { return currSamplesPerBlock; }
+    // SonoRoom: audio thread heartbeat and safety telemetry
+    std::int64_t getLastProcessBlockMs() const noexcept { return mLastProcessBlockMs.load(std::memory_order_relaxed); }
+    std::uint64_t getSafetyNonFiniteCount() const noexcept { return mSafetyNonFiniteCount.load(std::memory_order_relaxed); }
+    std::uint64_t getSafetySoftClipCount() const noexcept { return mSafetySoftClipCount.load(std::memory_order_relaxed); }
     
     void changeListenerCallback (ChangeBroadcaster* source) override;
 
@@ -236,7 +240,7 @@ public:
 
 
     void getStateInformationWithOptions(MemoryBlock& destData, bool includecache=true, bool includeInputGroups = true, bool xmlformat=false);
-    void setStateInformationWithOptions (const void* data, int sizeInBytes, bool includecache=true, bool includeInputGroups = true, bool xmlformat=false);
+    void setStateInformationWithOptions (const void* data, int sizeInBytes, bool includecache=true, bool includeInputGroups = true, bool xmlformat=false, bool allowAutoReconnect=true);
 
     bool saveCurrentAsDefaultPluginSettings();
     void resetDefaultPluginSettings();
@@ -304,6 +308,7 @@ public:
     int getUseSpecificUdpPort() const { return mUseSpecificUdpPort; }
     
     bool connectToServer(const String & host, int port, const String & username, const String & passwd="");
+    bool connectAndJoinRoom(const AooServerConnectionInfo & info);
     bool isConnectedToServer() const;
     bool isRetryingServerConnection() const { return mRecoveringFromServerLoss.get(); }
     bool disconnectFromServer();
@@ -320,6 +325,10 @@ public:
     void requestSharedReverb(bool enable);
     bool setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin);
     AudioPluginInstance* getSharedReverbPlugin() const { return sharedReverbPlugin.get(); }
+    void setSharedReverbSendMuted(bool muted);
+    bool isSharedReverbSendMuted() const { return sharedReverbSendMuted.get(); }
+    foleys::LevelMeterSource& getSharedReverbHostMeterSource() { return sharedReverbHostMeter; }
+    foleys::LevelMeterSource& getSharedReverbSendMeterSource() { return sharedReverbSendMeter; }
     Atomic<float> sharedReverbLevel { 0.5f };
     bool setWatchPublicGroups(bool flag);
     bool getWatchPublicGroups() const { return mWatchPublicGroups; }
@@ -682,7 +691,7 @@ public:
     bool getPatchMatrixValue(int srcindex, int destindex) const;
     void setPatchMatrixValue(int srcindex, int destindex, bool value);
 
-    int getActiveSendChannelCount() const { return mActiveSendChannels; }
+    int getActiveSendChannelCount() const { return mActiveSendChannels.get(); }
 
     foleys::LevelMeterSource & getInputMeterSource() { return inputMeterSource; }
     void setMicTestLoopback(bool enabled) { mMicTestLoopback = enabled; }
@@ -990,7 +999,6 @@ private:
     void moveOldMisplacedFiles();
     
     bool reconnectToMostRecent();
-    bool reconnectToSavedRoom(const AooServerConnectionInfo & info);
     bool sendServerConnect(const String & host, int port, const String & username, const String & passwd);
     bool sendServerGroupJoin(const String & group, const String & password, bool isPublic);
 
@@ -1019,7 +1027,11 @@ private:
     String sharedReverbRoom, sharedReverbHost;
     bool sharedReverbAvailable = false;
     bool sharedReverbHosting = false;
+    bool sharedReverbSourceRunning = false;
+    Atomic<bool> sharedReverbSendMuted { false };
+    foleys::LevelMeterSource sharedReverbHostMeter, sharedReverbSendMeter;
     void setSharedReverbStatus(const String& room, const String& host);
+    bool canSendSharedReverbTo(const RemotePeer& peer) const;
     void updateSharedReverbDestinations();
     void setupSharedReverbSource(double sampleRate, int blockSize);
     void prepareSharedReverbPlugin(double sampleRate, int blockSize);
@@ -1055,7 +1067,7 @@ private:
     Atomic<float>   mMainReverbDamping  { 0.5f };
     Atomic<float>   mMainReverbPreDelay  { 20.0f }; // ms
     Atomic<int>   mMainReverbModel  { ReverbModelMVerb };
-    Atomic<bool>   mDynamicResampling  { false };
+    Atomic<bool>   mDynamicResampling  { true }; // SonoRoom: default ON to prevent clock-drift glitches
     Atomic<bool>   mAutoReconnectLast  { false };
     Atomic<float>   mDefUserLevel    { 1.0f };
     Atomic<bool>   mSyncMetToHost  { false };
@@ -1131,7 +1143,7 @@ private:
     int mPluginWindowHeight = 600;
 
 
-    int mActiveSendChannels = 0;
+    Atomic<int> mActiveSendChannels { 0 };
 
     PeerDisplayMode mPeerDisplayMode = PeerDisplayModeFull;
     
@@ -1167,8 +1179,6 @@ private:
     String mRoomServerAddress;
 
     double mPrevSampleRate = 0.0;
-    Atomic<bool> mPendingUnmute {false}; // jlc
-    uint32 mPendingUnmuteAtStamp = 0;
 
     // we will add sinks for any peer we invite, as part of a RemoteSource
     
@@ -1231,6 +1241,10 @@ private:
     int mDefaultAudioFormatIndex = 5; // Opus 128 kbps/ch
     Atomic<bool> automaticSafeCodec { false };
     int getSafeCodecFormat(int formatIndex) const;
+    // SonoRoom: RT heartbeat and safety telemetry
+    std::atomic<std::int64_t> mLastProcessBlockMs { 0 };
+    std::atomic<std::uint64_t> mSafetyNonFiniteCount { 0 };
+    std::atomic<std::uint64_t> mSafetySoftClipCount { 0 };
     
     RangedAudioParameter * mDefaultAudioFormatParam;
 

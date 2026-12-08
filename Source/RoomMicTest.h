@@ -1,10 +1,18 @@
 #pragma once
 
+#include "RoomStyle.h"
+
 class RoomMicTest : public juce::Component
 {
 public:
     explicit RoomMicTest(SonobusAudioProcessor& p) : processor(p)
     {
+        setLookAndFeel(&roomLookAndFeel);
+        level.setFont(roomstyle::roomFont(13.5f, juce::Font::bold));
+        level.setColour(juce::Label::textColourId, roomstyle::textSecondary);
+        monitor.setColour(juce::ToggleButton::textColourId, roomstyle::textPrimary);
+        hint.setFont(roomstyle::roomFont(12.5f));
+        hint.setColour(juce::Label::textColourId, roomstyle::textMuted);
         meter.setMeterSource(&processor.getInputMeterSource());
         monitor.onClick = [this] { processor.setMicTestLoopback(monitor.getToggleState()); };
         for (auto* child : std::initializer_list<juce::Component*> { &level, &meter, &monitor, &hint })
@@ -12,7 +20,11 @@ public:
         setSize(500, 144);
     }
 
-    ~RoomMicTest() override { processor.setMicTestLoopback(false); }
+    ~RoomMicTest() override
+    {
+        processor.setMicTestLoopback(false);
+        setLookAndFeel(nullptr);
+    }
 
     void visibilityChanged() override
     {
@@ -32,6 +44,7 @@ public:
     }
 
 private:
+    roomstyle::RoomLookAndFeel roomLookAndFeel;
     SonobusAudioProcessor& processor;
     juce::Label level { {}, TRANS("Microphone input level") };
     foleys::LevelMeter meter { foleys::LevelMeter::Horizontal | foleys::LevelMeter::Minimal };

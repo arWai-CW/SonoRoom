@@ -1260,6 +1260,7 @@ public:
     int getCurrentBitDepth() override                   { return internal->bitDepth; }
     int getCurrentBufferSizeSamples() override          { return internal->getBufferSize(); }
     int getXRunCount() const noexcept override          { return internal->xruns; }
+    AudioDeviceID getDeviceID() const noexcept          { return internal->deviceID; }
 
     int getIndexOfDevice (bool asInput) const           { return deviceType->getDeviceNames (asInput).indexOf (getName()); }
 
@@ -2052,6 +2053,7 @@ private:
         }
 
         bool isInput() const { return input; }
+        AudioDeviceID getDeviceID() const noexcept { return device->getDeviceID(); }
 
         std::atomic<std::uint64_t> sampleTime { invalidSampleTime };
 
@@ -2330,5 +2332,23 @@ private:
 };
 
 #undef JUCE_COREAUDIOLOG
+
+bool coreAudioDevicesOverlap (const AudioIODevice* output, const AudioIODevice* primary)
+{
+    const auto* stream = dynamic_cast<const CoreAudioClasses::CoreAudioIODevice*> (output);
+    if (stream == nullptr)
+        return false;
+
+    const auto id = stream->getDeviceID();
+    if (const auto* single = dynamic_cast<const CoreAudioClasses::CoreAudioIODevice*> (primary))
+        return single->getDeviceID() == id;
+
+    if (const auto* combined = dynamic_cast<const CoreAudioClasses::AudioIODeviceCombiner*> (primary))
+        for (const auto* endpoint : combined->getDeviceWrappers())
+            if (endpoint->getDeviceID() == id)
+                return true;
+
+    return false;
+}
 
 } // namespace juce

@@ -7,22 +7,35 @@
 
 #include <utility>
 
+using namespace roomstyle;
+
 SoundboardEditView::SoundboardEditView(std::function<void (String)> callback, const Soundboard* soundboard)
         : editModeEnabled(soundboard != nullptr),
           initialName(soundboard == nullptr ? "" : soundboard->getName()),
           submitCallback(std::move(callback))
 {
     setOpaque(true);
+    setLookAndFeel(&roomLookAndFeel);
 
     mMessageLabel = std::make_unique<Label>("messageLabel", TRANS("Name of the soundboard:"));
     mMessageLabel->setJustificationType(Justification::left);
-    mMessageLabel->setFont(Font(12, Font::plain));
-    mMessageLabel->setColour(Label::textColourId, Colour(0xeeffffff));
+    mMessageLabel->setFont(roomFont(12.5f, Font::bold).withExtraKerningFactor(0.05f));
+    mMessageLabel->setColour(Label::textColourId, textSecondary);
     addAndMakeVisible(mMessageLabel.get());
 
     mInputField = std::make_unique<TextEditor>("nameInput");
     mInputField->setText(initialName);
     mInputField->setTitle(TRANS("Name"));
+    mInputField->setColour(TextEditor::backgroundColourId, fieldBg);
+    mInputField->setColour(TextEditor::textColourId, textPrimary);
+    mInputField->setColour(TextEditor::outlineColourId, edge);
+    mInputField->setColour(TextEditor::focusedOutlineColourId, violetAccent);
+    mInputField->setColour(TextEditor::highlightColourId, Colour(0x669d86e0));
+    mInputField->setColour(TextEditor::highlightedTextColourId, textPrimary);
+    mInputField->setColour(CaretComponent::caretColourId, violetAccent);
+    mInputField->setFont(roomFont(15.0f));
+    mInputField->setIndents(10, 8);
+    mInputField->applyFontToAllText(roomFont(15.0f), true);
     mInputField->onReturnKey = [this]() {
         submitDialog();
     };
@@ -32,12 +45,20 @@ SoundboardEditView::SoundboardEditView(std::function<void (String)> callback, co
     addAndMakeVisible(mInputField.get());
 
     mSubmitButton = std::make_unique<SonoTextButton>(isEditMode() ? TRANS("Rename Soundboard") : TRANS("Create Soundboard"));
+    mSubmitButton->setColour(SonoTextButton::buttonColourId, violetDeep);
+    mSubmitButton->setColour(SonoTextButton::outlineColourId, Colours::transparentBlack);
+    mSubmitButton->setColour(TextButton::textColourOffId, textPrimary);
+    mSubmitButton->setColour(TextButton::textColourOnId, textPrimary);
     mSubmitButton->onClick = [this]() {
         submitDialog();
     };
     addAndMakeVisible(mSubmitButton.get());
 
     mCancelButton = std::make_unique<SonoTextButton>(TRANS("Cancel"));
+    mCancelButton->setColour(SonoTextButton::buttonColourId, surfaceHigh);
+    mCancelButton->setColour(SonoTextButton::outlineColourId, edge);
+    mCancelButton->setColour(TextButton::textColourOffId, textPrimary);
+    mCancelButton->setColour(TextButton::textColourOnId, textPrimary);
     mCancelButton->onClick = [this]() {
         dismissDialog();
     };
@@ -75,15 +96,21 @@ String SoundboardEditView::getInputName() const
     return mInputField->getText();
 }
 
+SoundboardEditView::~SoundboardEditView()
+{
+    setLookAndFeel(nullptr);
+}
+
 void SoundboardEditView::submitDialog()
 {
     auto inputtedName = mInputField->getText().trim();
     if (inputtedName.isEmpty()) {
-        mInputField->setColour(TextEditor::backgroundColourId, Colour(0xcc911707));
+        mInputField->setColour(TextEditor::backgroundColourId, redDestruct.withAlpha(0.35f));
         return;
     }
 
     this->initialName = inputtedName;
+    mInputField->setColour(TextEditor::backgroundColourId, fieldBg);
 
     submitCallback(inputtedName);
     dismissDialog();
@@ -99,7 +126,7 @@ void SoundboardEditView::dismissDialog()
 
 void SoundboardEditView::paint(Graphics& g)
 {
-    g.fillAll(Colour(0xff131313));
+    g.fillAll(surface);
 }
 
 void SoundboardEditView::resized()

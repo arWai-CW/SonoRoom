@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+CXX="${CXX:-clang++}"
+CXXFLAGS="-std=c++17 -Wall -Wextra -Werror"
+
+TESTS=(
+    "test_room_shared_reverb_send.cpp"
+    "test_room_device_buffer.cpp"
+    "test_room_jitter_tuning.cpp"
+    "test_room_safety_guard.cpp"
+    "test_room_audio_watchdog.cpp"
+    "test_room_codec_policy.cpp"
+    "test_room_net_qos.cpp"
+    "test_room_stream_bridge.cpp"
+    "test_room_peer_transfer_rate.cpp"
+    "test_room_peer_network_history.cpp"
+)
+
+for test_file in "${TESTS[@]}"; do
+    src="$ROOT_DIR/scripts/$test_file"
+    bin="$TMP_DIR/${test_file%.cpp}"
+    echo "[test] compiling $test_file"
+    "$CXX" $CXXFLAGS "$src" -o "$bin"
+    echo "[test] running   $test_file"
+    "$bin"
+done
+
+echo "All SonoRoom unit tests passed."

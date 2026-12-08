@@ -996,6 +996,11 @@ public:
         if (hasScanned)
             return;
 
+        rescanForDevices();
+    }
+
+    void rescanForDevices()
+    {
         hasScanned = true;
         inputNames.clear();
         inputIds.clear();
@@ -1018,6 +1023,14 @@ public:
         jassert (hasScanned); // need to call scanForDevices() before doing this
 
         return wantInputNames ? inputNames : outputNames;
+    }
+
+    StringArray getOutputIDs() const { return outputIds; }
+
+    AudioIODevice* createOutputForID (const String& id)
+    {
+        const auto index = outputIds.indexOf (id);
+        return index >= 0 ? new ALSAAudioIODevice (outputNames[index], getTypeName(), {}, id) : nullptr;
     }
 
     int getDefaultDeviceIndex (bool forInput) const
@@ -1298,6 +1311,26 @@ static inline AudioIODeviceType* createAudioIODeviceType_ALSA_Soundcards()
 static inline AudioIODeviceType* createAudioIODeviceType_ALSA_PCMDevices()
 {
     return new ALSAAudioIODeviceType (false, "ALSA");
+}
+
+StringArray scanAlsaOutputIDs (AudioIODeviceType& type)
+{
+    if (auto* alsa = dynamic_cast<ALSAAudioIODeviceType*> (&type))
+    {
+        alsa->rescanForDevices();
+        return alsa->getOutputIDs();
+    }
+    return {};
+}
+
+AudioIODevice* createAlsaOutputForID (AudioIODeviceType& type, const String& id)
+{
+    if (auto* alsa = dynamic_cast<ALSAAudioIODeviceType*> (&type))
+    {
+        alsa->rescanForDevices();
+        return alsa->createOutputForID (id);
+    }
+    return nullptr;
 }
 
 } // namespace juce

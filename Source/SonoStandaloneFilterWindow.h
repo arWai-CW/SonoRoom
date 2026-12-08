@@ -36,12 +36,17 @@
 
 // HACK
 #include "SonobusPluginEditor.h"
+#include "RoomStyle.h"
 
 #include <limits>
 #include <algorithm>
 
 #include "RoomAudioFormat.h"
+#include "RoomAudioWatchdog.h"
 #include "RoomDeviceBuffer.h"
+#if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+#include "RoomStreamOutput.h"
+#endif
 
 namespace juce
 {
@@ -89,7 +94,7 @@ public:
                            #else
                             bool shouldAutoOpenMidiDevices = false
                            #endif
-                            )
+                            , bool allowAutoReconnect = true)
 
         : settings (settingsToUse, takeOwnershipOfSettings),
           channelConfiguration (channels),
@@ -99,6 +104,7 @@ public:
           shouldMuteInput (var(false)),    
 #endif
           autoOpenMidiDevices (shouldAutoOpenMidiDevices),
+          allowAutoReconnectOnLoad (allowAutoReconnect),
           shouldOverrideSampleRate (var(true)),
           allowBluetoothInput (var(false)),
           shouldCheckForNewVersion (var(true))
@@ -132,6 +138,12 @@ public:
         reloadPluginState();
         updateSafeLatencyCodec();
         startPlaying();
+
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        if (settings != nullptr)
+            streamOutput.restore (*settings);
+        streamOutput.service (deviceManager);
+       #endif
 
         startTimer (500);
     }
@@ -329,7 +341,11 @@ public:
                                                           maxNumInputs,
                                                           minNumOutputs,
                                                           maxNumOutputs));
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        o.content->setSize (500, 600);
+       #else
         o.content->setSize (500, 550);
+       #endif
 
         //o.dialogTitle                   = TRANS("Audio/MIDI Settings");
         o.dialogTitle                   = TRANS("Audio Settings");
@@ -469,6 +485,18 @@ public:
         }
        #endif
 
+        // SonoRoom: prefer 48000 Hz when automatic safe latency manages the device and
+        // no explicit sample rate override is set, avoiding 44.1k<->48k resampling for Opus.
+        if (automaticSafeLatency && ! (bool) shouldOverrideSampleRate.getValue())
+            if (auto* device = deviceManager.getCurrentAudioDevice())
+                if (device->getAvailableSampleRates().contains (48000.0)
+                    && device->getCurrentSampleRate() != 48000.0)
+                {
+                    auto setup = deviceManager.getAudioDeviceSetup();
+                    setup.sampleRate = 48000.0;
+                    deviceManager.setAudioDeviceSetup (setup, true);
+                }
+
 #if JUCE_IOS
         // get current audio device and change a setting if necessary
         if (auto device = dynamic_cast<iOSAudioIODevice*> (deviceManager.getCurrentAudioDevice())) {
@@ -519,13 +547,17 @@ public:
                 String filtxml = settings->getValue ("filterStateXML");
                 data.replaceWith(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
                 if (data.getSize() > 0) {
-                    sonobusprocessor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), true, true, true);
+                    sonobusprocessor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), true, true, true, allowAutoReconnectOnLoad);
                     return;
                 }
             }
 
-            if (data.fromBase64Encoding (settings->getValue ("filterState")) && data.getSize() > 0)
-                processor->setStateInformation (data.getData(), (int) data.getSize());
+            if (data.fromBase64Encoding (settings->getValue ("filterState")) && data.getSize() > 0) {
+                if (sonobusprocessor != nullptr)
+                    sonobusprocessor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), true, true, false, allowAutoReconnectOnLoad);
+                else
+                    processor->setStateInformation (data.getData(), (int) data.getSize());
+            }
         }
     }
 
@@ -576,6 +608,7 @@ public:
     Value shouldMuteInput;
     AudioBuffer<float> emptyBuffer;
     bool autoOpenMidiDevices;
+    const bool allowAutoReconnectOnLoad;
 
     Value shouldOverrideSampleRate;
     Value allowBluetoothInput;
@@ -588,6 +621,9 @@ public:
     StringArray lastMidiDevices;
 
 private:
+#if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+    roomstream::Output streamOutput;
+#endif
     Component::SafePointer<DialogWindow> audioSettingsDialog;
     bool automaticSafeLatency = true;
     bool explicitSendFormat = false;
@@ -597,6 +633,27 @@ private:
     int observedXRuns = 0;
     uint32 lastXRunTime = 0;
     bool bufferNeedsIncrease = false;
+    RoomAudioWatchdog::State audioWatchdogState;
+
+    void checkAudioWatchdog()
+    {
+        auto* sono = dynamic_cast<SonobusAudioProcessor*>(processor.get());
+        auto* device = deviceManager.getCurrentAudioDevice();
+        const bool playing = device != nullptr && device->isPlaying();
+        const bool settingsOpen = audioSettingsDialog != nullptr && audioSettingsDialog->isShowing();
+        if (!sono || !playing)
+        {
+            RoomAudioWatchdog::reset(audioWatchdogState);
+            return;
+        }
+        const auto nowMs = static_cast<std::int64_t>(Time::getMillisecondCounter());
+        if (RoomAudioWatchdog::checkAndAdvance(audioWatchdogState, playing, settingsOpen,
+                                               nowMs, sono->getLastProcessBlockMs()))
+        {
+            const auto setup = deviceManager.getAudioDeviceSetup();
+            deviceManager.setAudioDeviceSetup(setup, true);
+        }
+    }
 
     void updateSafeLatencyCodec()
     {
@@ -758,15 +815,22 @@ private:
                               false, // show MIDI input
                               (pluginHolder.processor.get() != nullptr && pluginHolder.processor->producesMidi()),
                               false, false),
+             #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+              streamControls (owner.streamOutput, deviceManagerToUse, owner.settings.get()),
+             #endif
               shouldMuteLabel  ({}, TRANS("Feedback Loop:")),
               shouldMuteButton (TRANS("Mute audio input"))
         {
             setOpaque (true);
+            setLookAndFeel(&roomLookAndFeel);
 
             shouldMuteButton.setClickingTogglesState (true);
             shouldMuteButton.getToggleStateValue().referTo (owner.shouldMuteInput);
 
             addAndMakeVisible (deviceSelector);
+           #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+            addAndMakeVisible (streamControls);
+           #endif
             automaticLatencyButton.setButtonText(TRANS("Automatic safe latency"));
             automaticLatencyButton.setToggleState(owner.automaticSafeLatency, dontSendNotification);
             automaticLatencyButton.setTooltip(TRANS("Tunes the audio-device buffer while idle. Peer jitter uses its own Auto or Manual setting."));
@@ -833,6 +897,10 @@ private:
             if (sendFormat.isVisible())
                 sendFormat.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
 
+           #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+            streamControls.setBounds (r.removeFromTop (streamControls.getNumRows() * deviceSelector.getItemHeight()));
+           #endif
+
             if (owner.getProcessorHasPotentialFeedbackLoop())
             {
                 auto itemHeight = deviceSelector.getItemHeight();
@@ -848,10 +916,21 @@ private:
             deviceSelector.setBounds (r);
         }
 
+        ~SettingsComponent() override
+        {
+            setLookAndFeel(nullptr);
+        }
+
     private:
         //==============================================================================
+        // Dark-room look and feel shared with the room surface, so the audio
+        // settings dialog no longer looks like a foreign control panel.
+        roomstyle::RoomLookAndFeel roomLookAndFeel;
         StandalonePluginHolder& owner;
         AudioDeviceSelectorComponent deviceSelector;
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        roomstream::Controls streamControls;
+       #endif
         Label shouldMuteLabel;
         ToggleButton shouldMuteButton;
         ToggleButton automaticLatencyButton;
@@ -880,6 +959,9 @@ private:
 
         player.audioDeviceIOCallbackWithContext (inputChannelData, numInputChannels,
                                       outputChannelData, numOutputChannels, numSamples, context);
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        streamOutput.push (outputChannelData, numOutputChannels, numSamples);
+       #endif
     }
 
     void audioDeviceAboutToStart (AudioIODevice* device) override
@@ -895,6 +977,9 @@ private:
         }
         player.audioDeviceAboutToStart (device);
         player.setMidiOutput (deviceManager.getDefaultMidiOutput());
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        streamOutput.sourceStarted (device);
+       #endif
         
 #if JUCE_IOS
         if (auto iosdevice = dynamic_cast<iOSAudioIODevice*> (deviceManager.getCurrentAudioDevice())) {
@@ -910,6 +995,9 @@ private:
 
     void audioDeviceStopped() override
     {
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        streamOutput.sourceStopped();
+       #endif
         player.setMidiOutput (nullptr);
         player.audioDeviceStopped();
         emptyBuffer.setSize (0, 0);
@@ -937,7 +1025,11 @@ private:
 
     void timerCallback() override
     {
+        checkAudioWatchdog();
         updateDeviceBuffer();
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        streamOutput.service (deviceManager);
+       #endif
         if (!autoOpenMidiDevices)
             return;
         auto newMidiDevices = MidiInput::getDevices();

@@ -9,6 +9,7 @@
 #include "time.hpp"
 #include "sync.hpp"
 
+#include <algorithm>
 #include <vector>
 #include <array>
 #include <memory>
@@ -29,6 +30,7 @@ public:
     int32_t write_available();
     void write(const aoo_sample* data, int32_t n);
     int32_t read_available();
+    double input_available() const { return balance_; }
     void read(aoo_sample* data, int32_t n);
 private:
     std::vector<aoo_sample> buffer_;
@@ -102,6 +104,10 @@ public:
     int32_t reset() {
         return codec_->decoder_reset(obj_);
     }
+
+#if USE_CODEC_OPUS
+    bool copy_opus_state_to(decoder& target) const;
+#endif
 };
 
 class codec {
@@ -169,6 +175,13 @@ class block_queue {
 public:
     void clear();
     void resize(int32_t n);
+    void resize_preserving(int32_t n, int32_t keep) {
+        if (size_ > keep) {
+            std::move(end() - keep, end(), begin());
+            size_ = keep;
+        }
+        blocks_.resize(n);
+    }
     bool empty() const;
     bool full() const;
     int32_t size() const;

@@ -7,8 +7,9 @@ shared return. An older server cannot grant the host slot.
 
 1. Join the room and open **Effects → Shared reverb**.
 2. **Scan installed plugins** and choose a stereo reverb. SonoRoom hosts VST3
-   on desktop, AU on macOS, and LV2 on Linux. Only the person hosting needs
-   to install and license the plugin.
+   on desktop, AU on macOS, and LV2 on Linux. Scan results are remembered
+   across restarts and app updates; scan again after installing or updating
+   plugins. Only the person hosting needs to install and license the plugin.
 3. Use **Open plugin editor** to set the plugin output to 100% wet, then
    confirm **Plugin is set to 100% wet** and **Start hosting**. Plugins do not
    have a common wet/dry parameter, so SonoRoom cannot set or verify this

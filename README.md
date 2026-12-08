@@ -88,6 +88,29 @@ There are packages available for Debian-based Linux distributions as well as a S
 
 Or if you prefer, you can build it yourself following the [build instructions](#on-linux) below.
 
+## Send your mix to OBS
+
+Keep your headphones or interface selected as the main output in the desktop app's
+**Audio Settings**. Under **Stream output**, select a separate stereo destination:
+
+- **Windows:** if VB-CABLE is not installed, click **Get VB-CABLE** next to
+  **Stream output** to open the [official download page](https://vb-audio.com/Cable/).
+  After installing, reopen Audio Settings or restart SonoRoom. Keep your ASIO
+  interface as the main device and select **CABLE Input (Windows Audio)** under
+  **Stream output**. In OBS, add **CABLE Output** as an **Audio Input Capture**
+  source. The stream uses shared-mode WASAPI independently of the ASIO device.
+- **macOS:** install a virtual device such as BlackHole 2ch. Select it in SonoRoom
+  and add the same device as an **Audio Input Capture** source in OBS.
+- **Linux:** select an ALSA loopback playback device or a JACK capture client
+  (for example, an OBS JACK Input Client with two channels). For ALSA, capture
+  the corresponding loopback input in OBS.
+
+SonoRoom does not install a virtual audio driver. The stream includes the first
+two channels of your main mix, including peers and any local input you monitor.
+It follows your existing levels, mute and solo settings. Use headphones and
+leave OBS monitoring off to avoid echo or feedback. Select **Off** to stop
+streaming audio to the device.
+
 # Building
 
 The original GitHub repository for this project is at

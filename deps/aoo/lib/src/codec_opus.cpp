@@ -4,6 +4,7 @@
 
 #include "aoo/aoo_opus.h"
 #include "aoo/aoo_utils.hpp"
+#include "common.hpp"
 
 #include <cassert>
 #include <cstring>
@@ -165,16 +166,26 @@ int32_t encoder_setformat(void *enc, aoo_format *f){
         opus_multistream_encoder_destroy(c->state);
     }
     // setup channel mapping
-    // only use decoupled streams (what's the point of coupled streams?)
     auto nchannels = fmt->header.nchannels;
     unsigned char mapping[256];
     for (int i = 0; i < nchannels; ++i){
         mapping[i] = i;
     }
     memset(mapping + nchannels, 255, 256 - nchannels);
+    // SonoRoom: use Opus coupled stereo for 2 channels (better quality per
+    // bit at low latency); keep decoupled streams for mono and multichannel
+    // so wire compatibility with existing peers is preserved.
+    int streams = nchannels;
+    int coupled_streams = 0;
+    if (nchannels == 2){
+        streams = 1;
+        coupled_streams = 1;
+        mapping[0] = 0;
+        mapping[1] = 1;
+    }
     // create state
     c->state = opus_multistream_encoder_create(fmt->header.samplerate,
-                                       nchannels, nchannels, 0, mapping,
+                                       nchannels, streams, coupled_streams, mapping,
                                        fmt->application_type, &error);
     if (error == OPUS_OK){
         assert(c->state != nullptr);
@@ -195,6 +206,9 @@ int32_t encoder_setformat(void *enc, aoo_format *f){
         // signal type
         opus_multistream_encoder_ctl(c->state, OPUS_SET_SIGNAL(fmt->signal_type));
         opus_multistream_encoder_ctl(c->state, OPUS_GET_SIGNAL(&fmt->signal_type));
+        // SonoRoom: disable DTX to avoid silence-suppression dropouts on
+        // quiet musical passages.
+        opus_multistream_encoder_ctl(c->state, OPUS_SET_DTX(0));
     } else {
         LOG_ERROR("Opus: opus_encoder_create() failed with error code " << error);
         return 0;
@@ -292,6 +306,7 @@ struct decoder : codec {
         }
     }
     OpusMSDecoder * state = nullptr;
+    int32_t state_size = 0;
 };
 
 void *decoder_new(){
@@ -327,7 +342,6 @@ bool decoder_dosetformat(decoder *c, aoo_format_opus& f){
     }
     int error = 0;
     // setup channel mapping
-    // only use decoupled streams (what's the point of coupled streams?)
 
     // validate nchannels (we might not call validate_format())
     // the rest is validated by opus
@@ -341,12 +355,23 @@ bool decoder_dosetformat(decoder *c, aoo_format_opus& f){
         mapping[i] = i;
     }
     memset(mapping + nchannels, 255, 256 - nchannels);
+    // SonoRoom: match encoder-side coupled stereo layout for 2 channels;
+    // keep decoupled streams for mono and multichannel compatibility.
+    int streams = nchannels;
+    int coupled_streams = 0;
+    if (nchannels == 2){
+        streams = 1;
+        coupled_streams = 1;
+        mapping[0] = 0;
+        mapping[1] = 1;
+    }
     // create state
     c->state = opus_multistream_decoder_create(f.header.samplerate,
-                                       nchannels, nchannels, 0, mapping,
+                                       nchannels, streams, coupled_streams, mapping,
                                        &error);
     if (error == OPUS_OK){
         assert(c->state != nullptr);
+        c->state_size = opus_multistream_decoder_get_size(streams, coupled_streams);
         // these are actually encoder settings and do anything on the decoder
     #if 0
         // complexity
@@ -454,3 +479,18 @@ void aoo_codec_opus_setup(aoo_codec_registerfn fn){
     fn(AOO_CODEC_OPUS, &codec_class);
 }
 
+bool aoo::decoder::copy_opus_state_to(aoo::decoder& target) const {
+    if (codec_ != &codec_class || target.codec_ != codec_ ||
+        target.nchannels() != nchannels() || target.samplerate() != samplerate()){
+        return false;
+    }
+    auto source = static_cast<::decoder*>(obj_);
+    auto destination = static_cast<::decoder*>(target.obj_);
+    if (!source->state || !destination->state ||
+        source->state_size != destination->state_size){
+        return false;
+    }
+    // Opus multistream decoder state is contiguous and can be copied.
+    std::memcpy(destination->state, source->state, source->state_size);
+    return true;
+}
