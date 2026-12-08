@@ -752,6 +752,8 @@ countries: tw hk mo
 "Waiting for the main audio device." = "正在等待主音訊裝置。"
 "Stream output stopped." = "串流輸出已停止。"
 "Stream device not found." = "找不到串流輸出裝置。"
+"Choose the ALSA stream device again." = "請重新選擇 ALSA 串流裝置。"
+"Unavailable" = "無法使用"
 "Stream output needs a stereo device and supported sample rates." = "串流輸出需要立體聲裝置及支援的取樣率。"
 "Could not start stream output." = "無法啟動串流輸出。"
 "Streaming your main mix." = "正在輸出主混音。"

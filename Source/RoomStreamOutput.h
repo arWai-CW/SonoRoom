@@ -11,6 +11,12 @@ namespace juce
 {
 bool coreAudioDevicesOverlap (const AudioIODevice* output, const AudioIODevice* primary);
 }
+#elif JUCE_LINUX && JUCE_ALSA
+namespace juce
+{
+StringArray scanAlsaOutputIDs (AudioIODeviceType&);
+AudioIODevice* createAlsaOutputForID (AudioIODeviceType&, const String&);
+}
 #endif
 
 namespace roomstream
@@ -20,15 +26,19 @@ class Output final : private juce::AudioIODeviceCallback
 public:
     struct Destination
     {
-        juce::String type, name;
-        bool operator== (const Destination& other) const { return type == other.type && name == other.name; }
+        juce::String type, name, id;
+        bool operator== (const Destination& other) const
+        {
+            return type == other.type && (id.isEmpty() && other.id.isEmpty() ? name == other.name : id == other.id);
+        }
     };
 
     ~Output() override { close(); }
 
     void restore (const juce::PropertySet& settings)
     {
-        selected = {settings.getValue ("streamOutputType"), settings.getValue ("streamOutputDevice")};
+        selected = {settings.getValue ("streamOutputType"), settings.getValue ("streamOutputDevice"),
+                    settings.getValue ("streamOutputDeviceId")};
     }
 
     void select (Destination destination, juce::PropertySet* settings)
@@ -40,6 +50,7 @@ public:
         {
             settings->setValue ("streamOutputType", selected.type);
             settings->setValue ("streamOutputDevice", selected.name);
+            settings->setValue ("streamOutputDeviceId", selected.id);
         }
     }
 
@@ -58,9 +69,19 @@ public:
         std::vector<Destination> result;
         for (auto* type : deviceTypes())
         {
+           #if JUCE_LINUX && JUCE_ALSA
+            if (type->getTypeName() == "ALSA")
+            {
+                const auto ids = juce::scanAlsaOutputIDs (*type);
+                const auto names = type->getDeviceNames (false);
+                for (int i = 0; i < ids.size(); ++i)
+                    result.push_back ({type->getTypeName(), names[i], ids[i]});
+                continue;
+            }
+           #endif
             type->scanForDevices();
             for (const auto& name : type->getDeviceNames (false))
-                result.push_back ({type->getTypeName(), name});
+                result.push_back ({type->getTypeName(), name, {}});
         }
         return result;
     }
@@ -181,16 +202,10 @@ private:
           #elif JUCE_MAC
             add (juce::AudioIODeviceType::createAudioIODeviceType_CoreAudio());
           #elif JUCE_LINUX
+            add (juce::AudioIODeviceType::createAudioIODeviceType_ALSA());
             add (juce::AudioIODeviceType::createAudioIODeviceType_JACK());
           #endif
         }
-       #if JUCE_LINUX
-        // ALSA scans once per type, and its devices retain no reference to the type.
-        if (! types.isEmpty() && types[0]->getTypeName() == "ALSA")
-            types.remove (0);
-        if (auto* alsa = juce::AudioIODeviceType::createAudioIODeviceType_ALSA())
-            types.insert (0, alsa);
-       #endif
         return types;
     }
 
@@ -200,6 +215,15 @@ private:
         {
             if (type->getTypeName() != selected.type)
                 continue;
+           #if JUCE_LINUX && JUCE_ALSA
+            if (selected.type == "ALSA")
+            {
+                if (selected.id.isEmpty())
+                    return TRANS ("Choose the ALSA stream device again.");
+                device.reset (juce::createAlsaOutputForID (*type, selected.id));
+                break;
+            }
+           #endif
             type->scanForDevices();
             device.reset (type->createDevice (selected.name, {}));
             break;
@@ -334,14 +358,20 @@ public:
         chooser.setTooltip (TRANS ("Sends the first two main output channels to a separate device for OBS."));
         chooser.addItem (TRANS ("Off"), 1);
         const auto& selected = stream.selection();
-        if (selected.name.isNotEmpty() && std::find (list.begin(), list.end(), selected) == list.end())
+        const auto needsUnavailableItem = selected.name.isNotEmpty()
+                                       && std::find (list.begin(), list.end(), selected) == list.end();
+        if (needsUnavailableItem)
             list.push_back (selected);
 
         int selectedId = 1;
         for (size_t i = 0; i < list.size(); ++i)
         {
             const auto id = static_cast<int> (i) + 2;
-            chooser.addItem (list[i].name + " (" + list[i].type + ")", id);
+            const auto& destination = list[i];
+            auto text = destination.name + " (" + destination.type + ")";
+            if (needsUnavailableItem && i + 1 == list.size() && selected.type == "ALSA")
+                text += " — " + TRANS ("Unavailable");
+            chooser.addItem (text, id);
             if (list[i] == selected)
                 selectedId = id;
         }
