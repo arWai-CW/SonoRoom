@@ -45,7 +45,13 @@ public:
 
     const Destination& selection() const { return selected; }
     const juce::String& status() const { return message; }
-    bool needsReselection() const { return attempted && device == nullptr; }
+    bool canRetry() const { return attempted && device == nullptr; }
+
+    void retry()
+    {
+        if (canRetry())
+            attempted = false;
+    }
 
     std::vector<Destination> destinations()
     {
@@ -93,7 +99,7 @@ public:
         if (sink.rate == 0 || ! device->isPlaying())
         {
             close();
-            message = TRANS ("Stream output stopped. Reselect the device to reconnect.");
+            message = TRANS ("Stream output stopped.");
         }
         else if (source != preparedSource || sink != preparedSink)
         {
@@ -326,7 +332,6 @@ public:
         label.attachToComponent (&chooser, true);
         chooser.setTitle (label.getText());
         chooser.setTooltip (TRANS ("Sends the first two main output channels to a separate device for OBS."));
-        chooser.setTextWhenNothingSelected (TRANS ("Choose a stream device"));
         chooser.addItem (TRANS ("Off"), 1);
         const auto& selected = stream.selection();
         if (selected.name.isNotEmpty() && std::find (list.begin(), list.end(), selected) == list.end())
@@ -340,18 +345,28 @@ public:
             if (list[i] == selected)
                 selectedId = id;
         }
-        chooser.setSelectedId (stream.needsReselection() ? 0 : selectedId, dontSendNotification);
+        chooser.setSelectedId (selectedId, dontSendNotification);
         chooser.onChange = [this, &primary, settings]
         {
             const auto id = chooser.getSelectedId();
-            stream.select (id < 2 ? Output::Destination{} : list[static_cast<size_t> (id - 2)], settings);
+            if (id == 0)
+                return;
+            stream.select (id == 1 ? Output::Destination{} : list[static_cast<size_t> (id - 2)], settings);
             stream.service (primary);
             timerCallback();
         };
 
+        reconnect.setButtonText (TRANS ("Reconnect"));
+        reconnect.onClick = [this, &primary]
+        {
+            stream.retry();
+            stream.service (primary);
+            timerCallback();
+        };
         addAndMakeVisible (label);
         addAndMakeVisible (chooser);
         addAndMakeVisible (detail);
+        addChildComponent (reconnect);
         detail.setFont (roomstyle::roomFont (12.5f));
         detail.setColour (Label::textColourId, roomstyle::textMuted);
         detail.setTooltip (TRANS ("In OBS, add the matching Audio Input Capture device."));
@@ -363,14 +378,20 @@ public:
     {
         auto bounds = getLocalBounds().withTrimmedLeft (138).reduced (8, 0);
         chooser.setBounds (bounds.removeFromTop (bounds.getHeight() / 2));
+        reconnect.setBounds (bounds.withTrimmedLeft (juce::jmax (0, bounds.getWidth() - 96)).reduced (2));
+        if (reconnect.isVisible())
+            bounds.removeFromRight (96);
         detail.setBounds (bounds);
     }
 
 private:
     void timerCallback() override
     {
-        if (stream.needsReselection())
-            chooser.setSelectedId (0, juce::dontSendNotification);
+        if (reconnect.isVisible() != stream.canRetry())
+        {
+            reconnect.setVisible (stream.canRetry());
+            resized();
+        }
 
         detail.setText (stream.status().isNotEmpty() ? stream.status()
                                                     : TRANS ("Choose a virtual audio device to send your mix to OBS."),
@@ -381,6 +402,7 @@ private:
     std::vector<Output::Destination> list;
     juce::Label label, detail;
     juce::ComboBox chooser;
+    juce::TextButton reconnect;
 };
 #pragma pop_macro("Component")
 }
