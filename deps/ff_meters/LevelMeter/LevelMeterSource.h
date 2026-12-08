@@ -189,12 +189,14 @@ public:
      Call this method to measure a block af levels to be displayed in the meters
      */
     template<typename FloatType>
-    void measureBlock (const juce::AudioBuffer<FloatType>& buffer, int startSample=0, int numSamples=0)
+    void measureBlock (const juce::AudioBuffer<FloatType>& buffer, int startSample=0, int numSamples=0,
+                       int maxChannels=-1)
     {
         lastMeasurement = juce::Time::currentTimeMillis();
         if (! suspended)
         {
-            const int         numChannels = buffer.getNumChannels ();
+            const int         numChannels = maxChannels < 0 ? buffer.getNumChannels()
+                                                           : std::min (maxChannels, buffer.getNumChannels());
             numSamples  = numSamples <= 0 ? buffer.getNumSamples () : numSamples;
 
 #if FF_AUDIO_ALLOW_ALLOCATIONS_IN_MEASURE_BLOCK
