@@ -118,6 +118,12 @@ int main()
                 "A live format change bridges with previous PCM rather than zeros");
     ok &= check(!playout.setup(4, 1, 1000, true) && !playout.can_conceal(),
                 "A channel layout change cannot replay incompatible PCM history");
+    const sonoroom_playout::source_layout opus_layout{2, 48000, 120};
+    ok &= check(opus_layout.matches({2, 48000, 120}), "A bitrate-only change keeps the source layout");
+    ok &= check(!opus_layout.matches({1, 48000, 120})
+                && !opus_layout.matches({2, 24000, 120})
+                && !opus_layout.matches({2, 48000, 240}),
+                "Channel count, source sample rate, and packet duration changes require recovery");
 
     aoo::lockfree::queue<int> queue;
     queue.resize(4, 2);

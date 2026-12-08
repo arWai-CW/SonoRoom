@@ -851,8 +851,13 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
 
     salt_ = salt;
 
+    const bool same_codec = decoder_ && !strcmp(decoder_->name(), f.codec);
+    const auto previous_layout = same_codec
+        ? sonoroom_playout::source_layout{decoder_->nchannels(), decoder_->samplerate(), decoder_->blocksize()}
+        : sonoroom_playout::source_layout{};
+
     // create/change decoder if needed
-    if (!decoder_ || strcmp(decoder_->name(), f.codec)){
+    if (!same_codec){
         auto c = aoo::find_codec(f.codec);
         if (c){
             decoder_ = c->create_decoder();
@@ -870,14 +875,16 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
     protocol_flags_ = (0xFF & version);
     
     // read format
-    decoder_->read_format(f, settings, size);
+    const auto format_result = decoder_->read_format(f, settings, size);
 
     // user format
     if (userformat) {
         userformat_.assign(userformat, userformat+ufsize);
     }
 
-    do_update(s, true);
+    const sonoroom_playout::source_layout new_layout{
+        decoder_->nchannels(), decoder_->samplerate(), decoder_->blocksize()};
+    do_update(s, same_codec && format_result >= 0 && previous_layout.matches(new_layout));
 
     // push event
     event e;

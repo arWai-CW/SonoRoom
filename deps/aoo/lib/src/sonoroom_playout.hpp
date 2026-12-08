@@ -15,6 +15,17 @@ namespace sonoroom_playout {
             >= static_cast<int64_t>(callback_frames) * packet_rate;
     }
 
+    struct source_layout {
+        int32_t channels;
+        int32_t samplerate;
+        int32_t block_frames;
+
+        bool matches(const source_layout& other) const {
+            return channels == other.channels && samplerate == other.samplerate
+                && block_frames == other.block_frames;
+        }
+    };
+
     template <class Sample>
     class short_gap_concealer {
     public:
