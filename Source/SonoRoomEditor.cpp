@@ -154,7 +154,7 @@ private:
 class ParticipantTile : public Component, private Timer
 {
 public:
-    static constexpr int minimumHeight = 232;
+    static constexpr int minimumHeight = 260;
 
     ParticipantTile(SonobusAudioProcessor& processor, int index)
         : meter(processor, index),
@@ -187,7 +187,7 @@ public:
             }
         };
         meter.setInterceptsMouseClicks(false, false);
-        for (auto* child : std::initializer_list<Component*> { &name, &networkStats, &meter, &volume, &peerMute })
+        for (auto* child : std::initializer_list<Component*> { &name, &connectionBadge, &networkStats, &meter, &volume, &peerMute })
             addAndMakeVisible(child);
 
         revealMs = Time::getMillisecondCounterHiRes();
@@ -202,9 +202,10 @@ public:
     {
         const auto currentUserName = processor.getRemotePeerUserName(index);
         if (userName != currentUserName)
-            networkStats.resetRates();
+            networkStats.reset();
         userName = currentUserName;
         const auto displayName = processor.getRemotePeerDisplayName(index);
+        const bool nameChanged = name.getText() != displayName;
         name.setText(displayName, dontSendNotification);
         initial = displayName.isNotEmpty() ? displayName.substring(0, 1).toUpperCase() : "?";
         uint32 h = 5381;
@@ -215,9 +216,11 @@ public:
         avatarHue = hues[h % 10];
 
         if (processor.isRemotePeerAwaitingRoomRoster(index) || processor.isRemotePeerRetrying(index)) {
+            connectionBadge.setText({}, dontSendNotification);
             networkStats.setStatus(TRANS("Reconnecting..."));
             quality = 2;
         } else if (processor.getRemotePeerConnected(index)) {
+            connectionBadge.setText(processor.getRemotePeerRelayed(index) ? TRANS("Relayed") : TRANS("Direct"), dontSendNotification);
             SonobusAudioProcessor::LatencyInfo latency;
             processor.getRemotePeerLatencyInfo(index, latency);
             const bool haveLatency = RoomPeerNetworkStats::available(latency.pingMs)
@@ -226,8 +229,14 @@ public:
             quality = haveLatency && latency.incomingMs + bufferMs > 130.0f ? 1 : 0;
             networkStats.update(processor, index, latency, bufferMs);
         } else {
+            connectionBadge.setText({}, dontSendNotification);
             networkStats.setStatus(TRANS("Connecting..."));
             quality = 2;
+        }
+        const bool showBadge = connectionBadge.getText().isNotEmpty();
+        if (nameChanged || showBadge != connectionBadge.isVisible()) {
+            connectionBadge.setVisible(showBadge);
+            resized();
         }
 
         const bool muted = !processor.getRemotePeerRecvAllow(index);
@@ -247,9 +256,24 @@ public:
         top.removeFromLeft(15);
         peerMute.setBounds(top.removeFromRight(28).translated(0, -2));
         top.removeFromRight(4);
-        name.setBounds(top);
+        if (connectionBadge.isVisible()) {
+            const int badgeWidth = connectionBadge.preferredWidth();
+            auto nameArea = top.removeFromLeft(jlimit(0, jmax(0, top.getWidth() - badgeWidth - 4),
+                                                     name.getFont().getStringWidth(name.getText()) + 10));
+            name.setBounds(nameArea);
+            top.removeFromLeft(4);
+            connectionBadge.setBounds(top.removeFromLeft(badgeWidth).reduced(0, 2));
+        } else {
+            name.setBounds(top);
+        }
         area.removeFromTop(2);
-        networkStats.setBounds(area.removeFromTop(RoomPeerNetworkStats::height).withTrimmedLeft(15));
+        if (area.getWidth() >= 430) {
+            auto statsArea = area.removeFromRight(jlimit(240, 290, area.getWidth() / 2));
+            networkStats.setBounds(statsArea.withSizeKeepingCentre(statsArea.getWidth(), RoomPeerNetworkStats::height));
+            area.removeFromRight(12);
+        } else {
+            networkStats.setBounds(area.removeFromTop(RoomPeerNetworkStats::height));
+        }
 
         // bottom row: speaker glyph + volume slider
         auto bottom = area.removeFromBottom(26);
@@ -429,6 +453,7 @@ private:
     String initial;
     float avatarHue = 0.7f;
     Label name;
+    RoomPeerConnectionBadge connectionBadge;
     RoomPeerNetworkStats networkStats;
     SimplePeerMeter meter;
     Slider volume;
