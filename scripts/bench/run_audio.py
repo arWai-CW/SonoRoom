@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import time
+
+import numpy as np
+
+from audio import measure, stimulus
+
+BASE = Path(__file__).resolve().parent
+A, B, SERVER = ("192.0.2.10", "192.0.2.20", "192.0.2.30")
+APP_NAMES = {"sonoroom": "SonoRoom", "sonobus": "SonoBus"}
+PROFILES = {
+    "city": ["delay", "18ms", "1ms", "distribution", "normal"],
+    "stress": ["delay", "28ms", "8ms", "distribution", "normal", "loss", "1%"],
+    "blocked": ["delay", "18ms", "1ms", "distribution", "normal"],
+}
+
+
+def run(*cmd, **kwargs):
+    return sp.run(cmd, check=True, text=True, **kwargs)
+
+
+def net(*cmd, **kwargs):
+    return run("sudo", "-n", *cmd, **kwargs)
+
+
+@contextlib.contextmanager
+def network(token, profile):
+    a, b, s, switch = [f"{token}{end}" for end in ("a", "b", "s", "w")]
+    created = []
+    try:
+        for ns in (a, b, s, switch):
+            net("ip", "netns", "add", ns)
+            created.append(ns)
+            net("ip", "-n", ns, "link", "set", "lo", "up")
+        net("ip", "-n", switch, "link", "add", "benchbr", "type", "bridge")
+        net("ip", "-n", switch, "link", "set", "benchbr", "up")
+        for index, (ns, address) in enumerate(zip((a, b, s), (A, B, SERVER))):
+            port = f"p{index}"
+            net("ip", "-n", ns, "link", "add", "eth0", "type", "veth", "peer", "name", port, "netns", switch)
+            net("ip", "-n", ns, "addr", "add", address + "/24", "dev", "eth0")
+            net("ip", "-n", ns, "link", "set", "eth0", "up")
+            net("ip", "-n", switch, "link", "set", port, "master", "benchbr")
+            net("ip", "-n", switch, "link", "set", port, "up")
+        for ns, port in ((a, "eth0"), (switch, "p0")):
+            net("ip", "netns", "exec", ns, "tc", "qdisc", "add", "dev", port, "root", "netem", *PROFILES[profile])
+        if profile == "blocked":
+            for ns, peer in ((a, B), (b, A)):
+                net("ip", "netns", "exec", ns, "iptables", "-I", "INPUT", "-i", "eth0",
+                    "-s", peer, "-p", "udp", "-j", "DROP")
+        yield a, b, s, switch
+    finally:
+        for ns in reversed(created):
+            net("ip", "netns", "delete", ns)
+
+
+@contextlib.contextmanager
+def process(cmd, env, log, ns=None):
+    if ns:
+        keys = ("DISPLAY", "HOME", "XDG_CONFIG_HOME", "JACK_DEFAULT_SERVER", "XAUTHORITY")
+        cmd = ["sudo", "-n", "ip", "netns", "exec", ns, "setpriv", "--reuid", str(os.getuid()),
+               "--regid", str(os.getgid()), "--init-groups", "env",
+               *[f"{key}={env[key]}" for key in keys if key in env], *cmd]
+    with log.open("w") as output:
+        child = sp.Popen(cmd, stdout=output, stderr=sp.STDOUT, env=env)
+        try:
+            yield child
+        finally:
+            if child.poll() is None:
+                if ns:
+                    pids = net("ip", "netns", "pids", ns, capture_output=True).stdout.split()
+                    if pids:
+                        net("kill", "-KILL", *pids)
+                else:
+                    child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except sp.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+
+
+def wait_for(probe, child, description):
+    until = time.monotonic() + 12
+    while time.monotonic() < until and child.poll() is None:
+        value = probe()
+        if value:
+            return value
+        time.sleep(0.2)
+    raise RuntimeError(f"{description} not ready (status {child.poll()}); see trial logs")
+
+
+def ports(env):
+    p = sp.run(["jack_lsp"], capture_output=True, text=True, env=env)
+    return set(p.stdout.splitlines()) if p.returncode == 0 else set()
+
+
+def run_trial(app, profile, index, binary, server, out, sampler, stem, display):
+    out.mkdir()
+    token = f"{stem}{app[-1]}{profile[0]}{index}"
+    env = dict(os.environ, JACK_DEFAULT_SERVER=token, DISPLAY=display)
+    authority = Path.home() / ".Xauthority"
+    if authority.is_file():
+        env.setdefault("XAUTHORITY", str(authority))
+    ref = stimulus()
+    recorded, input_file = out / "receive.f32", out / "stimulus.f32"
+    ref.tofile(input_file)
+    with network(token, profile) as (a, b, s, switch), contextlib.ExitStack() as jobs:
+        start = lambda cmd, log, env=env, ns=None: jobs.enter_context(process(cmd, env, out / log, ns))
+        jack = start(["jackd", "--no-realtime", "--name", token, "-d", "dummy", "-r", "48000", "-p", "128"], "jack.log")
+        wait_for(lambda: ports(env), jack, "JACK dummy")
+        server_proc = start([str(server)], "server.log", ns=s)
+        wait_for(lambda: "10998" in net("ip", "netns", "exec", s, "ss", "-ltn", capture_output=True).stdout,
+                 server_proc, "AOO server")
+        selected = []
+        for role, ns in (("send", a), ("recv", b)):
+            home = out / role
+            config = home / ".config" / "sonobus"
+            config.mkdir(parents=True)
+            (config / f"{APP_NAMES[app]}.settings").write_text(
+                '<PROPERTIES><VALUE name="audioSetup"><DEVICESETUP deviceType="JACK" '
+                'audioDeviceName="system" audioDeviceRate="48000" audioDeviceBufferSize="128"/>'
+                '</VALUE></PROPERTIES>', encoding="utf-8")
+            before = ports(env)
+            peer_env = dict(env, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"))
+            peer = start([str(binary), "--headless", f"--connectionserver={SERVER}",
+                          "--group=benchroom", f"--username={role}"], role + ".log", peer_env, ns)
+            selected.append(wait_for(lambda: sorted(ports(env) - before), peer, f"{role} JACK ports"))
+        time.sleep(12)
+        tx = [port for port in selected[0] if port.endswith((":in_1", ":in_2"))]
+        rx = [port for port in selected[1] if port.endswith(":out_1")]
+        if len(tx) != 2 or len(rx) != 1:
+            raise RuntimeError(f"Unexpected JACK port names: {selected}")
+        with (out / "routing.log").open("w") as routing:
+            run("jack_lsp", "-c", env=env, stdout=routing)
+            run(str(sampler), str(input_file), str(recorded), tx[0], rx[0], *tx[1:2], env=env)
+            for ns in (a, b):
+                net("ip", "netns", "exec", ns, "iptables", "-nvxL", "INPUT", stdout=routing)
+            for ns, port in ((a, "eth0"), (switch, "p0")):
+                net("ip", "netns", "exec", ns, "tc", "-s", "qdisc", "show", "dev", port, stdout=routing)
+    return measure(ref, np.fromfile(recorded, dtype=np.float32))
+
+
+def main():
+    p = argparse.ArgumentParser(description="Isolated two-peer JACK/netem audio benchmark")
+    for arg in ("sonoroom", "sonobus", "server", "out"):
+        p.add_argument("--" + arg, required=True, type=lambda path: Path(path).resolve())
+    p.add_argument("--trials", default=3, type=int, choices=range(1, 11))
+    p.add_argument("--profiles", nargs="+", choices=PROFILES, default=list(PROFILES))
+    p.add_argument("--apps", nargs="+", choices=APP_NAMES, default=list(APP_NAMES))
+    p.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
+    args = p.parse_args()
+    args.out.mkdir()
+    sampler = args.out / "jack_probe"
+    run("cc", "-O2", "-Wall", "-Wextra", "-Werror", str(BASE / "jack_probe.c"), "-ljack", "-o", str(sampler))
+    for index in range(1, args.trials + 1):
+        for profile in args.profiles:
+            apps = args.apps if index % 2 else reversed(args.apps)
+            for app in apps:
+                name = f"{profile}-{app}-{index}"
+                result = run_trial(app, profile, index, getattr(args, app), args.server, args.out / name,
+                                   sampler, f"sb{os.getpid()}", args.display)
+                print(json.dumps({"trial": name, **result}), flush=True)
+
+
+if __name__ == "__main__":
+    main()
