@@ -132,6 +132,7 @@ private:
         if (nextFormat < formats.getNumFormats())
             return;
         scanning = false;
+        removeMissingPluginTypes();
         refreshPluginChoices();
         saveCachedPluginList();
         detail.setText(choices.getNumItems() == 0 ? TRANS("No compatible plugins found.") : juce::String(),
@@ -156,8 +157,10 @@ private:
 
     void loadCachedPluginList()
     {
-        if (auto xml = juce::parseXML(getPluginListCacheFile()))
+        if (auto xml = juce::parseXML(getPluginListCacheFile())) {
             known.recreateFromXml(*xml);
+            removeMissingPluginTypes();
+        }
         refreshPluginChoices();
     }
 
@@ -171,6 +174,20 @@ private:
                 xml->writeTo(*out);
                 out.reset();
                 temporary.overwriteTargetFileWithTemporary();
+            }
+        }
+    }
+
+    void removeMissingPluginTypes()
+    {
+        for (const auto& desc : known.getTypes()) {
+            for (int i = 0; i < formats.getNumFormats(); ++i) {
+                auto* format = formats.getFormat(i);
+                if (format->getName() != desc.pluginFormatName)
+                    continue;
+                if (!format->doesPluginStillExist(desc))
+                    known.removeType(desc);
+                break;
             }
         }
     }
