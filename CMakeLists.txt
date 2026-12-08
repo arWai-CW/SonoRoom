@@ -36,7 +36,7 @@ endif()
 # `project()` command. `project()` sets up some helpful variables that describe source/binary
 # directories, and the current project version. This is a standard CMake command.
 
-project(SonoBus VERSION 1.7.8)
+project(SonoBus VERSION 1.8.0)
 
 set(BUILDVERSION 80)
 
@@ -647,6 +647,45 @@ sono_add_custom_plugin_target(SonoBus SonoRoom "${FormatsToBuild}" FALSE  "NBus"
 
 # add VSTi target
 sono_add_custom_plugin_target(SonoBusInst "SonoBusInstrument" "VST3" TRUE  "IBus")
+
+option(SONOROOM_BUILD_UI_PREVIEW "Build headless UI preview renderer" ON)
+if(SONOROOM_BUILD_UI_PREVIEW)
+    juce_add_gui_app(render_ui_preview
+        PRODUCT_NAME "SonoRoom UI Preview"
+        COMPANY_NAME "Sonosaurus"
+        MICROPHONE_PERMISSION_ENABLED FALSE
+        CAMERA_PERMISSION_ENABLED FALSE
+        ICON_BIG "images/sonobus_icon_mac_1024.png"
+        ICON_SMALL "images/sonobus_icon_mac_256.png")
+    juce_generate_juce_header(render_ui_preview)
+    target_sources(render_ui_preview PRIVATE
+        scripts/render_ui_preview.cpp
+        Source/SampleEditView.cpp
+        Source/SoundboardEditView.cpp
+        Source/Soundboard.cpp
+        Source/SonoTextButton.cpp
+        Source/SonoDrawableButton.cpp
+        Source/SonoMultiStateDrawableButton.cpp
+        Source/SoundSampleButtonColourPicker.cpp
+        Source/SonoLookAndFeel.cpp
+        Source/SonoCallOutBox.cpp
+    )
+    target_include_directories(render_ui_preview PRIVATE deps/aoo/lib deps/aoo/deps)
+    target_compile_definitions(render_ui_preview PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+        JUCE_STANDALONE_APPLICATION=1)
+    target_compile_features(render_ui_preview PRIVATE cxx_std_17)
+    target_link_libraries(render_ui_preview PRIVATE
+        juce::juce_gui_basics
+        juce::juce_gui_extra
+        juce::juce_audio_basics
+        juce::juce_audio_processors
+        ff_meters
+        SonoBus_SBData
+        juce::juce_recommended_config_flags)
+endif()
 
 option(SONOROOM_BUILD_TESTS "Build SonoRoom tests" OFF)
 if(SONOROOM_BUILD_TESTS)

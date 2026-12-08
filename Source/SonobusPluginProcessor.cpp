@@ -7,7 +7,10 @@
 #include "SonobusPluginEditor.h"
 
 #include "RunCumulantor.h"
+#include "RoomCodecPolicy.h"
 #include "RoomJitterTuning.h"
+#include "RoomNetQos.h"
+#include "RoomSafetyGuard.h"
 
 
 #include "aoo/aoo_net.h"
@@ -333,6 +336,7 @@ struct SonobusAudioProcessor::RemotePeer {
     double resetDroptime = 0;
     int64_t lastDropCount = 0;
     double lastNetBufDecrTime = 0;
+    double lastCodecChangeTime = 0; // SonoRoom: adaptive per-peer codec policy timestamp
     double netBufProbeCooldown = 10.0;
     float netBufAutoBaseline = 0.0f;
     bool autoNetbufInitCompleted = false;
@@ -997,6 +1001,8 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
     
     
     mUdpLocalPort = udpport;
+    // SonoRoom: mark real-time audio UDP socket with DSCP EF (46) for WMM/router low-latency queuing
+    sonoroom::applyLowLatencyDscp(mUdpSocket->getRawSocketHandle());
 
     //mLocalIPAddress = IPAddress::getLocalAddress();
 
@@ -4184,7 +4190,7 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                             const float droprate = (peer->dataPacketsDropped - peer->lastDropCount) / deltatime;
                             const float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
                             const float floor = peer->autosizeBufferMode == AutoNetBufferModeAutoFull
-                                ? RoomJitterTuning::jitterFloor(getMinimumRemotePeerBufferTime(), peer->smoothPingTime.s2xx)
+                                ? RoomJitterTuning::jitterFloor(getMinimumRemotePeerBufferTime(), peer->smoothPingTime.s2xx, peer->fillRatio.xbar)
                                 : getMinimumRemotePeerBufferTime();
                             const auto desired = peer->autosizeBufferMode == AutoNetBufferModeAutoFull
                                 ? RoomJitterTuning::afterLoss(peer->buffertimeMs, adjms, floor, deltatime, droprate, dropratethresh)
@@ -4318,7 +4324,7 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                 if (peer->autosizeBufferMode == AutoNetBufferModeAutoFull && !peer->latencyMatched) {
                     const float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
                     const auto floor = RoomJitterTuning::jitterFloor(
-                        jmax(peer->netBufAutoBaseline, getMinimumRemotePeerBufferTime()), peer->smoothPingTime.s2xx);
+                        jmax(peer->netBufAutoBaseline, getMinimumRemotePeerBufferTime()), peer->smoothPingTime.s2xx, peer->fillRatio.xbar);
                     const auto desired = RoomJitterTuning::probe(peer->buffertimeMs, adjms, floor, deltadroptime,
                         (nowtime - peer->lastNetBufDecrTime) * 1e-3, peer->netBufProbeCooldown);
                     if (desired != peer->buffertimeMs) {
@@ -4339,6 +4345,30 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                         peer->lastNetBufDecrTime = nowtime;
                     }
 
+                }
+
+                // SonoRoom: per-peer adaptive codec policy (auto PCM 16-bit on clean fast links, safe Opus 128/96 fallback)
+                if (automaticSafeCodec.get()) {
+                    const int currentFmt = getSafeCodecFormat(peer->formatIndex < 0 ? mDefaultAudioFormatIndex : peer->formatIndex);
+                    const double sinceFmtChange = peer->lastCodecChangeTime > 0.0
+                        ? (nowtime - peer->lastCodecChangeTime) * 1e-3
+                        : (nowtime - peer->resetDroptime) * 1e-3;
+                    RoomCodecPolicy::Metrics metrics;
+                    metrics.currentFormatIndex = currentFmt;
+                    metrics.activePeerCount = mRemotePeers.size();
+                    metrics.secondsSinceLastDrop = deltadroptime;
+                    metrics.secondsSinceFormatChange = sinceFmtChange;
+                    metrics.dropRatePerSec = peer->fastDropRate.xbar;
+                    metrics.rttMs = peer->smoothPingTime.xbar;
+                    metrics.rttStdDevMs = std::sqrt(std::max(0.0f, peer->smoothPingTime.s2xx));
+                    metrics.automaticEnabled = true;
+                    const int nextFmt = RoomCodecPolicy::recommendedFormat(metrics);
+                    if (nextFmt != currentFmt && isPositiveAndBelow(nextFmt, mAudioFormats.size())) {
+                        peer->formatIndex = nextFmt;
+                        peer->lastCodecChangeTime = nowtime;
+                        applyPeerSourceFormat(peer);
+                        sendRemotePeerInfoUpdate(-1, peer);
+                    }
                 }
             }
 
@@ -7542,6 +7572,8 @@ bool SonobusAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
 
 void SonobusAudioProcessor::ensureBuffers(int numSamples)
 {
+    // SonoRoom: pre-size working buffers so buffer-size probing never allocates on RT thread
+    numSamples = jmax(numSamples, 2048);
     auto mainBusNumInputChannels  = getTotalNumInputChannels(); // getMainBusNumInputChannels();
     auto mainBusNumOutputChannels = getTotalNumOutputChannels();
     auto maxchans = jmax(2, jmax(mainBusNumOutputChannels, mainBusNumInputChannels));
@@ -7659,6 +7691,8 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
 
 void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midiMessages)
 {
+    // SonoRoom: record RT heartbeat for audio watchdog
+    mLastProcessBlockMs.store((std::int64_t) Time::getMillisecondCounter(), std::memory_order_relaxed);
     ScopedNoDenormals noDenormals;
     auto totalInputChannels  = getTotalNumInputChannels();
     auto mainBusInputChannels  = getMainBusNumInputChannels();
@@ -8117,25 +8151,29 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     mLastInputReverbEnabled = inReverbEnabled;
 
 
+    // SonoRoom: sanitize outgoing send buffer before metering/encoding so NaN/Inf is never transmitted
+    RoomSafetyGuard::sanitizeBlock(sendWorkBuffer.getArrayOfWritePointers(), sendWorkBuffer.getNumChannels(), numSamples);
+
     // send meter post panning (and post file and met)
     sendMeterSource.measureBlock (sendWorkBuffer, 0, numSamples);
 
 
     bool hearlatencytest = mHearLatencyTest.get();
 
-    bool anysoloed = mMainMonitorSolo.get();
+    bool anysoloed = mAnythingSoloed.get();
     float sharedWetLevel = 0.0f;
 
 
     // push data for going out
     {
-        const ScopedReadLock sl (mCoreLock);        
+        // SonoRoom: never block the RT audio thread on mCoreLock
+        tempBuffer.clear(0, numSamples);
+        const ScopedTryReadLock sl (mCoreLock);
+        if (sl.isLocked()) {
         
         //mAooSource->process( buffer.getArrayOfReadPointers(), numSamples, t);
         
         anysoloed = hasActiveSolo();
-        
-        tempBuffer.clear(0, numSamples);
         
         int rindex = 0;
         
@@ -8148,10 +8186,10 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             }
 
             // just in case, should be exceedingly rare this is necessary
-            if (remote->workBuffer.getNumSamples() < currSamplesPerBlock
+            if (remote->workBuffer.getNumSamples() < jmax(currSamplesPerBlock, numSamples)
                 || remote->recvChannels > remote->workBuffer.getNumChannels()
                 || mainBusOutputChannels > remote->workBuffer.getNumChannels()) {
-                remote->workBuffer.setSize(jmax(2, jmax(mainBusOutputChannels, remote->recvChannels)), currSamplesPerBlock, false, false, true);
+                remote->workBuffer.setSize(jmax(2, jmax(mainBusOutputChannels, remote->recvChannels)), jmax(2048, jmax(currSamplesPerBlock, numSamples)), false, false, true);
             }
 
             remote->workBuffer.clear(0, numSamples);
@@ -8167,19 +8205,12 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
             
             {
-                // get audio data coming in from outside into tempbuf
-                const ScopedReadLock sl (remote->sinkLock); // not contended, should be able to get rid of
-
-                // just in case, should be exceedingly rare this is necessary
-                if (remote->workBuffer.getNumSamples() < currSamplesPerBlock
-                    || remote->recvChannels > remote->workBuffer.getNumChannels()
-                    || mainBusOutputChannels > remote->workBuffer.getNumChannels()) {
-                    remote->workBuffer.setSize(jmax(2, jmax(mainBusOutputChannels, remote->recvChannels)), currSamplesPerBlock, false, false, true);
+                // SonoRoom: never block the RT audio thread on remote->sinkLock
+                const ScopedTryReadLock sinkSl (remote->sinkLock);
+                if (sinkSl.isLocked()) {
+                    remote->workBuffer.clear(0, numSamples);
+                    remote->oursink->process((float **)remote->workBuffer.getArrayOfWritePointers(), numSamples, t);
                 }
-
-                remote->workBuffer.clear(0, numSamples);
-
-                remote->oursink->process((float **)remote->workBuffer.getArrayOfWritePointers(), numSamples, t);
             }
 
             
@@ -8461,6 +8492,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             }
             sharedWetLevel = sharedReverbLevel.get();
         }
+        } // SonoRoom: end if (sl.isLocked())
         
         // end scoped lock
     }
@@ -8798,6 +8830,14 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 buffer.clear(channel, 0, numSamples);
             }
         }
+    }
+    // SonoRoom: final zero-latency NaN/Inf sanitizer + transparent soft-clipping safety limiter
+    {
+        const auto guardStats = RoomSafetyGuard::sanitizeBlock(buffer.getArrayOfWritePointers(), totalOutputChannels, numSamples);
+        if (guardStats.nonFiniteSamples > 0)
+            mSafetyNonFiniteCount.fetch_add(guardStats.nonFiniteSamples, std::memory_order_relaxed);
+        if (guardStats.softClippedSamples > 0)
+            mSafetySoftClipCount.fetch_add(guardStats.softClippedSamples, std::memory_order_relaxed);
     }
     outputMeterSource.measureBlock(buffer, 0, numSamples);
 

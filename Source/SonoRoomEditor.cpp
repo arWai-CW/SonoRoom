@@ -6,294 +6,16 @@
 
 #include "PeersContainerView.h"
 #include "RoomInvite.h"
+#include "RoomStyle.h"
 
 #include <cmath>
 
 using namespace SonoAudio;
+using namespace roomstyle;
 
+// Shared room-surface design tokens and controls live in RoomStyle.h.
 namespace
 {
-// ---------------------------------------------------------------------------
-// "Dark room" palette: deep violet-tinged blacks, one violet accent,
-// green for the active speaker, red for destructive/muted states.
-// ---------------------------------------------------------------------------
-const Colour inkBg(0xff12101a);        // window background
-const Colour inkGlow(0xff241c38);      // radial ambience glow
-const Colour surface(0xff1e1a2b);      // tile / control bar surface
-const Colour surfaceHigh(0xff272135);  // hovered / raised surface
-const Colour edge(0x1fffffff);         // hairline border on dark
-const Colour textPrimary(0xfff1eef8);
-const Colour textSecondary(0xff9b93ad);
-const Colour textMuted(0xff635b76);
-const Colour violetAccent(0xff9d86e0); // primary action, meter
-const Colour violetDeep(0xff6c52b8);   // primary button fill
-const Colour greenSpeak(0xff40c98a);   // active speaker
-const Colour redDestruct(0xffe0585f);  // leave, muted accents
-const Colour redMutedText(0xffff8089);
-const Colour fieldBg(0xff1a1626);
-
-inline Font roomFont(float height, int style = Font::plain)
-{
-    return Font(height, style);
-}
-
-// ---------------------------------------------------------------------------
-// Look and feel for the simple room surface.
-// ---------------------------------------------------------------------------
-class SimpleRoomLookAndFeel : public SonoLookAndFeel
-{
-public:
-    SimpleRoomLookAndFeel()
-    {
-        setColour(TextButton::textColourOffId, textPrimary);
-        setColour(TextButton::textColourOnId, textPrimary);
-        setColour(TextButton::buttonOnColourId, surface);
-        setColour(PopupMenu::backgroundColourId, Colour(0xff221d31));
-        // dark tooltips so they read on the room surface
-        setColour(TooltipWindow::backgroundColourId, Colour(0xf22c2740));
-        setColour(TooltipWindow::textColourId, textPrimary);
-        setColour(TooltipWindow::outlineColourId, Colour(0x2effffff));
-        setColour(PopupMenu::textColourId, textPrimary);
-        setColour(PopupMenu::highlightedBackgroundColourId, Colour(0xff352c4e));
-        setColour(PopupMenu::highlightedTextColourId, textPrimary);
-        using Meter = foleys::LevelMeter;
-        setColour(Meter::lmBackgroundColour, Colours::transparentBlack);
-        setColour(Meter::lmMeterBackgroundColour, surface);
-        setColour(Meter::lmMeterOutlineColour, Colours::transparentBlack);
-        setColour(Meter::lmTicksColour, textMuted);
-        setColour(Meter::lmMeterGradientLowColour, greenSpeak);
-        setColour(Meter::lmMeterGradientMidColour, violetAccent);
-        setColour(Meter::lmMeterGradientMaxColour, redDestruct);
-        updateMeterGradients();
-    }
-
-    Typeface::Ptr getTypefaceForFont(const Font& font) override
-    {
-        // Always system-native typefaces in the simple room; CJK resolves to
-        // the platform default (PingFang / Microsoft JhengHei), which is a
-        // large part of the intended native feel. Deliberately bypasses the
-        // bundled GoNotoKurrent fallback in SonoLookAndFeel.
-        if (font.getTypefaceName() == Font::getDefaultSansSerifFontName() && languageCode.startsWith("zh")) {
-            Font f(font);
-#if JUCE_MAC || JUCE_IOS
-            f.setTypefaceName("PingFang TC");
-#elif JUCE_WINDOWS
-            f.setTypefaceName("Microsoft JhengHei");
-#else
-            f.setTypefaceName("Noto Sans CJK TC");
-#endif
-            if (auto typeface = Typeface::createSystemTypefaceFor(f))
-                return typeface;
-        }
-        return LookAndFeel_V4::getTypefaceForFont(font);
-    }
-
-    void drawMenuBarBackground(Graphics& g, int, int, bool, MenuBarComponent&) override
-    {
-        g.fillAll(inkBg);
-    }
-
-    Font getTextButtonFont(TextButton&, int) override
-    {
-        return roomFont(14.5f, Font::bold);
-    }
-
-    // Fallback flat-pill renderer; most buttons on the surface are RoomButtons
-    // which paint themselves.
-    void drawButtonBackground(Graphics& g, Button& button, const Colour& colour,
-                              bool hovered, bool pressed) override
-    {
-        auto bounds = button.getLocalBounds().toFloat().reduced(0.5f);
-        g.setColour(!button.isEnabled() ? colour.withMultipliedAlpha(0.4f)
-                   : pressed ? colour.brighter(0.12f) : hovered ? colour.brighter(0.06f) : colour);
-        g.fillRoundedRectangle(bounds, bounds.getHeight() * 0.5f);
-    }
-
-    void fillTextEditorBackground(Graphics& g, int width, int height, TextEditor& editor) override
-    {
-        g.setColour(editor.findColour(TextEditor::backgroundColourId));
-        g.fillRoundedRectangle(Rectangle<float>(0.5f, 0.5f, width - 1.0f, height - 1.0f), 10.0f);
-    }
-
-    void drawTextEditorOutline(Graphics& g, int width, int height, TextEditor& editor) override
-    {
-        const bool focused = editor.hasKeyboardFocus(true);
-        g.setColour(editor.findColour(focused ? TextEditor::focusedOutlineColourId : TextEditor::outlineColourId));
-        g.drawRoundedRectangle(Rectangle<float>(0.5f, 0.5f, width - 1.0f, height - 1.0f), 10.0f,
-                               focused ? 1.5f : 1.0f);
-    }
-
-    void drawLinearSlider(Graphics& g, int x, int y, int width, int height,
-                          float sliderPos, float, float,
-                          const Slider::SliderStyle, Slider& slider) override
-    {
-        auto track = Rectangle<float>((float)x, (float)y + height * 0.5f - 1.5f, (float)width, 3.0f);
-        g.setColour(Colour(0x2affffff));
-        g.fillRoundedRectangle(track, 1.5f);
-        const float fillW = jlimit(0.0f, (float)width, sliderPos - (float)x);
-        if (fillW > 0.5f) {
-            g.setColour(violetAccent.withAlpha(slider.isEnabled() ? 1.0f : 0.4f));
-            g.fillRoundedRectangle(track.withWidth(fillW), 1.5f);
-        }
-        const float cx = x + fillW;
-        const float cy = y + height * 0.5f;
-        g.setColour(Colour(0x55000000));
-        g.fillEllipse(cx - 6.0f, cy - 5.0f, 12.0f, 12.0f);
-        g.setColour(Colour(0xfff4f0ff).withAlpha(slider.isEnabled() ? 1.0f : 0.5f));
-        g.fillEllipse(cx - 5.0f, cy - 6.0f, 10.0f, 10.0f);
-    }
-
-    int getSliderThumbRadius(Slider&) override { return 5; }
-};
-
-// ---------------------------------------------------------------------------
-// Smooth-animated push button. Handles its own hover/press fade so state
-// changes never snap.
-// ---------------------------------------------------------------------------
-class RoomButton : public TextButton, private Timer
-{
-public:
-    enum class Style { primary, ghost, pill, danger };
-
-    explicit RoomButton(Style styleIn = Style::pill) : style(styleIn)
-    {
-        setWantsKeyboardFocus(true);
-        startTimerHz(60);
-    }
-
-    void setAccentColour(Colour c) { accent = c; repaint(); }
-
-    void paintButton(Graphics& g, bool hovered, bool pressed) override
-    {
-        hover = hover + ((hovered ? 1.0f : 0.0f) - hover) * 0.32f;
-        hoverSpin = hover;
-        press = press + ((pressed ? 1.0f : 0.0f) - press) * 0.45f;
-        auto bounds = getLocalBounds().toFloat().reduced(0.5f);
-        const float radius = style == Style::ghost ? 8.0f : bounds.getHeight() * 0.5f;
-        const float depth = press * 0.5f; // pressed: shift down half a pixel
-        bounds = bounds.translated(0.0f, depth);
-
-        const float alpha = isEnabled() ? 1.0f : 0.45f;
-
-        if (style == Style::primary) {
-            auto fill = violetDeep.brighter(0.10f + hover * 0.12f - press * 0.04f);
-            DropShadow(Colour(0x66000000), 8, { 0, 3 }).drawForRectangle(g, bounds.getSmallestIntegerContainer());
-            g.setColour(fill.withMultipliedAlpha(alpha));
-            g.fillRoundedRectangle(bounds, radius);
-        } else if (style == Style::danger) {
-            g.setColour(Colour(0x2ae0585f).withMultipliedAlpha(alpha * (1.0f + hover * 0.8f)));
-            g.fillRoundedRectangle(bounds, radius);
-            g.setColour(Colour(0x66e0585f).withMultipliedAlpha(alpha));
-            g.drawRoundedRectangle(bounds, radius, 1.0f);
-        } else if (style == Style::pill) {
-            g.setColour(surface.interpolatedWith(surfaceHigh, hover).withMultipliedAlpha(alpha));
-            g.fillRoundedRectangle(bounds, radius);
-            g.setColour(edge.withMultipliedAlpha(alpha));
-            g.drawRoundedRectangle(bounds, radius, 1.0f);
-        } else { // ghost
-            if (hover > 0.02f) {
-                g.setColour(Colour(0x14ffffff).withMultipliedAlpha(hover * alpha));
-                g.fillRoundedRectangle(bounds, radius);
-            }
-        }
-
-        const Colour textColour = style == Style::ghost ? textSecondary.interpolatedWith(textPrimary, hover)
-                                : style == Style::danger ? redMutedText
-                                : textPrimary;
-        g.setColour(textColour.withMultipliedAlpha(alpha));
-        g.setFont(roomFont(getHeight() >= 40 ? 15.5f : 14.0f, Font::bold));
-
-        if (iconOnly) {
-            const float iconSize = 22.0f;
-            Graphics::ScopedSaveState rotateState(g);
-            if (icon == Icon::gear)
-                g.addTransform(AffineTransform::rotation(hoverSpin * 0.5f, bounds.getCentreX(), bounds.getCentreY()));
-            const auto iconColour = textSecondary.interpolatedWith(textPrimary, hover);
-            drawIcon(g, icon, Rectangle<float>(bounds.getCentreX() - iconSize * 0.5f,
-                                               bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize),
-                     iconColour.withMultipliedAlpha(alpha));
-            return;
-        }
-        auto textArea = bounds.reduced(6.0f, 0.0f);
-        float textWidth = textArea.getWidth();
-        if (icon != Icon::none) {
-            const float iconSize = 16.0f;
-            const float gap = 7.0f;
-            const float total = iconSize + gap + (float)g.getCurrentFont().getStringWidth(getButtonText());
-            float ix = bounds.getCentreX() - total * 0.5f;
-            drawIcon(g, icon, Rectangle<float>(ix, bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize), textColour.withMultipliedAlpha(alpha));
-            textArea = Rectangle<float>(ix + iconSize + gap - 4.0f, bounds.getY(), bounds.getRight() - ix - iconSize - gap, bounds.getHeight());
-            textWidth = textArea.getWidth();
-        }
-        g.drawFittedText(getButtonText(), textArea.toNearestInt(), Justification::centred, 1);
-    }
-
-    enum class Icon { none, mic, micMuted, gear };
-    void setIcon(Icon i) { icon = i; repaint(); }
-    void setIconOnly(bool only) { iconOnly = only; repaint(); }
-
-    float hoverSpin = 0.0f;
-
-    static void drawIcon(Graphics& g, Icon icon, Rectangle<float> area, Colour colour)
-    {
-        g.setColour(colour);
-        if (icon == Icon::mic || icon == Icon::micMuted) {
-            const float cx = area.getCentreX();
-            const float top = area.getY() + 1.0f;
-            Path capsule;
-            capsule.addRoundedRectangle(cx - 3.0f, top, 6.0f, 8.5f, 3.0f);
-            g.fillPath(capsule);
-            Path cradle;
-            cradle.startNewSubPath(cx - 5.0f, top + 6.0f);
-            cradle.cubicTo(cx - 5.0f, top + 12.0f, cx + 5.0f, top + 12.0f, cx + 5.0f, top + 6.0f);
-            g.strokePath(cradle, PathStrokeType(1.4f, PathStrokeType::curved, PathStrokeType::rounded));
-            g.fillRect(cx - 0.7f, top + 11.5f, 1.4f, 3.0f);
-            g.fillRect(cx - 3.2f, top + 14.5f, 6.4f, 1.4f);
-            if (icon == Icon::micMuted) {
-                g.setColour(redMutedText);
-                g.drawLine(area.getX() + 1.0f, area.getBottom() - 1.0f, area.getRight() - 1.0f, area.getY() + 1.0f, 1.8f);
-            }
-        } else if (icon == Icon::gear) {
-            // classic settings gear: thick squared teeth, chunky ring, large centre hole
-            const float cx = area.getCentreX(), cy = area.getCentreY();
-            const float R = area.getWidth() * 0.47f;   // tooth tip radius
-            const float rHub = R * 0.64f;              // ring outer edge (teeth base)
-            const float rHole = R * 0.38f;             // generous centre hole
-            Path gear;
-            const int teeth = 10;
-            const float step = MathConstants<float>::twoPi / teeth;
-            for (int i = 0; i < teeth; ++i) {
-                const float a = i * step + step * 0.5f; // offset so a tooth sits at top
-                const float toothHalf = step * 0.22f;   // wide, flat-topped tooth
-                gear.startNewSubPath(cx + rHub * std::cos(a - toothHalf), cy + rHub * std::sin(a - toothHalf));
-                gear.lineTo(cx + R * std::cos(a - toothHalf), cy + R * std::sin(a - toothHalf));
-                gear.lineTo(cx + R * std::cos(a + toothHalf), cy + R * std::sin(a + toothHalf));
-                gear.lineTo(cx + rHub * std::cos(a + toothHalf), cy + rHub * std::sin(a + toothHalf));
-                gear.closeSubPath();
-            }
-            gear.addEllipse(cx - rHub, cy - rHub, rHub * 2.0f, rHub * 2.0f);
-            gear.addEllipse(cx - rHole, cy - rHole, rHole * 2.0f, rHole * 2.0f);
-            gear.setUsingNonZeroWinding(false);
-            g.fillPath(gear);
-        }
-    }
-
-private:
-    void timerCallback() override
-    {
-        const float targetHover = isMouseOver(true) ? 1.0f : 0.0f;
-        const float targetPress = isMouseButtonDown(true) ? 1.0f : 0.0f;
-        if (std::abs(targetHover - hover) > 0.01f || std::abs(targetPress - press) > 0.01f)
-            repaint();
-    }
-
-    Style style;
-    Icon icon = Icon::none;
-    bool iconOnly = false;
-    Colour accent;
-    float hover = 0.0f, press = 0.0f;
-};
-
 // ---------------------------------------------------------------------------
 // Self-animating horizontal level bar with peak-hold. Used for peer input on
 // tiles and for the user's own input in the control bar.
@@ -913,6 +635,11 @@ public:
         g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
         g.setColour(edge);
         g.drawRoundedRectangle(b, b.getHeight() * 0.5f, 1.0f);
+        // The chip label itself is a child and is painted before this pass,
+        // so the near-opaque pill above would erase it. Redraw the text on top.
+        g.setColour(chip.findColour(Label::textColourId));
+        g.setFont(chip.getFont());
+        g.drawFittedText(chip.getText(), b.toNearestInt(), Justification::centred, 1);
     }
 
     void paintControlsBackground(Graphics& g, Rectangle<int> bounds)
@@ -1244,7 +971,7 @@ public:
     }
 
     // ---- child components -------------------------------------------------
-    SimpleRoomLookAndFeel look;
+    RoomLookAndFeel look;
     Label intro { {}, TRANS("MUSIC TOGETHER, LIVE") };
     Label title { {}, TRANS("SonoRoom") };
     Label subtitle { {}, TRANS("Create a room or join a friend to start playing.") };

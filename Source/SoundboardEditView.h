@@ -6,6 +6,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "RoomStyle.h"
 #include "Soundboard.h"
 #include "SonoTextButton.h"
 
@@ -33,6 +34,8 @@ public:
      * @param soundboard The soundboard that must be edited, or null when a new soundboard must be created.
      */
     explicit SoundboardEditView(std::function<void (String)> callback, const Soundboard* soundboard = nullptr);
+
+    ~SoundboardEditView() override;
 
     /**
      * @return The soundboard name that was entered.
@@ -91,6 +94,12 @@ private:
      * Wrapper for soundboard UI contents.
      */
     FlexBox contentBox;
+
+    /**
+     * Dark-room look and feel shared with the room surface. Declared before
+     * the controls so it is destroyed after them.
+     */
+    roomstyle::RoomLookAndFeel roomLookAndFeel;
 
     /**
      * Box for the dialog buttons.

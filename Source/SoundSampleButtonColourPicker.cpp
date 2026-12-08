@@ -5,7 +5,7 @@
 
 #include <JuceHeader.h>
 #include "SoundSampleButtonColourPicker.h"
-#include "SonoPlaybackProgressButton.h"
+#include "SoundboardButtonColors.h"
 #include "SonoTextButton.h"
 
 void SoundSampleButtonColourPicker::show(const Rectangle<int>& bounds)

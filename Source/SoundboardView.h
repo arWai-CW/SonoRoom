@@ -6,6 +6,7 @@
 
 #include <JuceHeader.h>
 
+#include "RoomStyle.h"
 #include "SonobusPluginProcessor.h"
 #include "SonoDrawableButton.h"
 #include "SonoPlaybackProgressButton.h"
@@ -24,6 +25,8 @@ class SoundboardView : public Component,
 {
 public:
     explicit SoundboardView(SonobusAudioProcessor& audioproc, SoundboardChannelProcessor* channelProcessor, File supportDir);
+
+    ~SoundboardView() override;
 
     void paint(Graphics&) override;
 
@@ -149,6 +152,12 @@ private:
      * Look and feel for dashed buttons.
      */
     SonoDashedBorderButtonLookAndFeel dashedButtonLookAndFeel;
+
+    /**
+     * Dark-room look and feel shared with the room surface. Declared before
+     * the controls so it is destroyed after them.
+     */
+    roomstyle::RoomLookAndFeel roomLookAndFeel;
 
     /**
      * The parent directory of the last chosen browse directory.

@@ -1,12 +1,13 @@
 #pragma once
 
+#include "RoomStyle.h"
 #include "SonobusPluginProcessor.h"
 
 class SharedReverbWindow final : public juce::DocumentWindow
 {
 public:
     explicit SharedReverbWindow(const juce::String& title)
-        : DocumentWindow(title, juce::Colours::darkgrey, closeButton)
+        : DocumentWindow(title, roomstyle::inkBg, closeButton)
     {
         setUsingNativeTitleBar(true);
     }
@@ -19,6 +20,13 @@ class SharedReverbView final : public juce::Component, private juce::Timer
 public:
     explicit SharedReverbView(SonobusAudioProcessor& p) : processor(p)
     {
+        setLookAndFeel(&roomLookAndFeel);
+        status.setFont(roomstyle::roomFont(13.5f, juce::Font::bold));
+        status.setColour(juce::Label::textColourId, roomstyle::textPrimary);
+        detail.setFont(roomstyle::roomFont(12.5f));
+        detail.setColour(juce::Label::textColourId, roomstyle::textMuted);
+        mute.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
+        wetOnly.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         formats.addDefaultFormats();
         scan.setButtonText(TRANS("Scan installed plugins"));
         edit.setButtonText(TRANS("Open plugin editor"));
@@ -58,6 +66,17 @@ public:
         setSize(420, 276);
         updateControls();
         startTimerHz(8);
+    }
+
+    ~SharedReverbView() override
+    {
+        stopTimer();
+        setLookAndFeel(nullptr);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(roomstyle::inkBg);
     }
 
     void resized() override
@@ -184,6 +203,7 @@ private:
             editor.reset();
     }
 
+    roomstyle::RoomLookAndFeel roomLookAndFeel;
     SonobusAudioProcessor& processor;
     juce::Label status, detail;
     juce::TextButton scan, edit, enable;

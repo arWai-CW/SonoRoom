@@ -1068,8 +1068,17 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
 
 
     }
-    // update resampler
-    resampler_.update(samplerate_, s.real_samplerate());
+    // update resampler (SonoRoom: clamp dynamic resampling rates within +/-1% of nominal to prevent runaway pitch/glitches)
+    const double nomSrcSr = decoder_->samplerate() > 0 ? static_cast<double>(decoder_->samplerate()) : 48000.0;
+    const double nomSinkSr = s.samplerate() > 0 ? static_cast<double>(s.samplerate()) : 48000.0;
+    const double clampedSrcSr = std::isfinite(samplerate_) && samplerate_ > 0.0
+        ? std::max(nomSrcSr * 0.99, std::min(nomSrcSr * 1.01, samplerate_))
+        : nomSrcSr;
+    const double rawSinkSr = s.real_samplerate();
+    const double clampedSinkSr = std::isfinite(rawSinkSr) && rawSinkSr > 0.0
+        ? std::max(nomSinkSr * 0.99, std::min(nomSinkSr * 1.01, rawSinkSr))
+        : nomSinkSr;
+    resampler_.update(clampedSrcSr, clampedSinkSr);
     // read samples from resampler
     
     //LOG_VERBOSE("s.blocksize: " << s.blocksize() << "  size: " << numsampleframes << "  stride: " << stride << " readsamp: " << readsamples << " ravail: " << resampler_.read_available() << " wavail: " << resampler_.write_available());
@@ -1260,29 +1269,13 @@ bool source_desc::add_packet(const sink& s, const data_packet& d){
             // first we check if the first (complete) block is about to be read next,
             // which means that we have a buffer overflow (the source is too fast)
             if (old == next_ && blockqueue_.front().complete()){
-                // clear the block queue and fill audio buffer with zeros.
-                blockqueue_.clear();
-                ack_list_.clear();
-                // push empty blocks to keep the buffer full, but leave room for one block!
-                int count = 0;
-                auto nsamples = audioqueue_.blocksize();
-                while (audioqueue_.read_available() + 1 < target_buffer_blocks_ && infoqueue_.write_available() > 1){
-                    auto ptr = audioqueue_.write_data();
-                    decoder_->decode(nullptr, 0, ptr, nsamples);
-                    audioqueue_.write_commit();
-                    // push nominal samplerate + current channel
-                    block_info i;
-                    i.sr = decoder_->samplerate();
-                    i.channel = channel_;
-                    infoqueue_.write(i);
-
-                    count++;
-                }
-                // record dropped blocks
-                streamstate_.add_lost(blockqueue_.size());
-                // update 'next'!
-                next_ = d.sequence;
-                LOG_VERBOSE("dropped " << count << " blocks to handle buffer overrun");
+                // SonoRoom: on buffer overrun, drop only the oldest block instead of flushing the entire queue into silence
+                blockqueue_.pop_front();
+                ack_list_.remove(old);
+                streamstate_.add_lost(1);
+                next_ = old + 1;
+                nextneedsfadein_ = next_;
+                LOG_VERBOSE("dropped oldest block " << old << " to handle buffer overrun smoothly");
             } else {
                 if (audioqueue_.read_available() < target_buffer_blocks_ && infoqueue_.write_available()){
                     auto ptr = audioqueue_.write_data();
@@ -1303,6 +1296,7 @@ bool source_desc::add_packet(const sink& s, const data_packet& d){
                 if (next_ <= old){
                     next_ = old + 1;
                 }
+                nextneedsfadein_ = next_;
                 LOG_VERBOSE("dropped block " << old << " (queue full)");
             }
         }
@@ -1385,8 +1379,13 @@ void source_desc::process_blocks(const sink& s, int32_t before){
         // decode audio data
         if (decoder_->decode(data, size, ptr, nsamples) < 0){
             LOG_WARNING("aoo_sink: couldn't decode block!");
-            // decoder failed - fill with zeros
+            // decoder failed - fill with zeros and fade in next valid block
             std::fill(ptr, ptr + nsamples, 0);
+            nextneedsfadein_ = next;
+        }
+        else if (data == nullptr) {
+            // SonoRoom: ensure smooth fade-in on next valid block after a dropped/PLC block
+            nextneedsfadein_ = next;
         }
         else if (dofadein) {
             // fade the samples in
