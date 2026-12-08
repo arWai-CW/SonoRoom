@@ -7,6 +7,9 @@
 
 #include <algorithm>
 #include <cmath>
+#if USE_CODEC_OPUS
+#include "aoo/aoo_opus.h"
+#endif
 
 /*//////////////////// aoo_sink /////////////////////*/
 
@@ -815,6 +818,23 @@ void source_desc::do_update(const sink &s){
         resampler_.setup(decoder_->blocksize(), s.blocksize(),
                             decoder_->samplerate(), s.samplerate(), decoder_->nchannels());
         playout_.setup(s.playout_concealment() ? s.blocksize() : 0, decoder_->nchannels(), s.samplerate());
+#if USE_CODEC_OPUS
+        playout_decoder_.reset();
+        plc_active_ = false;
+        if (s.playout_concealment() && !strcmp(decoder_->name(), AOO_CODEC_OPUS)){
+            aoo_format_storage format;
+            if (decoder_->get_format(format)){
+                auto fallback = aoo::find_codec(AOO_CODEC_OPUS)->create_decoder();
+                if (fallback && fallback->set_format(format.header)){
+                    playout_decoder_ = std::move(fallback);
+                    playout_resampler_.setup(decoder_->blocksize(), s.blocksize(),
+                                            decoder_->samplerate(), s.samplerate(), decoder_->nchannels());
+                    plc_block_.resize(nsamples);
+                    plc_output_.resize(s.blocksize() * decoder_->nchannels());
+                }
+            }
+        }
+#endif
         // resize block queue
         blockqueue_.resize(nbuffers + 8); // (32) extra capacity for network jitter (allows lower buffersizes) (should be option?)
         newest_ = 0;
@@ -1077,6 +1097,11 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     const bool have_audio = resampler_.read_available() >= readsamples;
     const bool conceal = !have_audio && s.playout_concealment() && playout_.can_conceal()
                          && streamstate_.get_state() == AOO_SOURCE_STATE_PLAY;
+#if USE_CODEC_OPUS
+    if (!conceal){
+        plc_active_ = false;
+    }
+#endif
     if (have_audio || conceal){
         auto buf = (aoo_sample *)alloca(readsamples * sizeof(aoo_sample));
         if (have_audio){
@@ -1085,7 +1110,13 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
                 playout_.remember_and_blend(buf, numsampleframes);
             }
         } else {
-            playout_.conceal(buf, numsampleframes);
+            const aoo_sample* plc = nullptr;
+#if USE_CODEC_OPUS
+            if (playout_.needs_codec(numsampleframes)){
+                plc = render_playout_plc(readsamples);
+            }
+#endif
+            playout_.conceal(buf, numsampleframes, plc);
         }
 
         // sum source into sink (interleaved -> non-interleaved),
@@ -1154,6 +1185,43 @@ int32_t source_desc::handle_events(aoo_eventhandler fn, void *user){
     return n;
 }
 
+int32_t source_desc::decode_block(const char* data, int32_t size, aoo_sample* output, int32_t samples){
+#if USE_CODEC_OPUS
+    if (playout_decoder_){
+        scoped_lock<spinlock> lock(decoder_lock_);
+        return decoder_->decode(data, size, output, samples);
+    }
+#endif
+    return decoder_->decode(data, size, output, samples);
+}
+
+#if USE_CODEC_OPUS
+const aoo_sample* source_desc::render_playout_plc(int32_t samples){
+    if (!playout_decoder_ || samples > static_cast<int32_t>(plc_output_.size())){
+        return nullptr;
+    }
+    if (!plc_active_){
+        std::unique_lock<spinlock> lock(decoder_lock_, std::try_to_lock);
+        if (!lock || !decoder_->copy_opus_state_to(*playout_decoder_)){
+            return nullptr;
+        }
+        playout_resampler_.clear();
+        playout_resampler_.update(playout_decoder_->samplerate(), playout_.samplerate());
+        plc_active_ = true;
+    }
+    const int32_t block_samples = plc_block_.size();
+    while (playout_resampler_.read_available() < samples){
+        if (playout_resampler_.write_available() < block_samples ||
+            playout_decoder_->decode(nullptr, 0, plc_block_.data(), block_samples) != playout_decoder_->blocksize()){
+            return nullptr;
+        }
+        playout_resampler_.write(plc_block_.data(), block_samples);
+    }
+    playout_resampler_.read(plc_output_.data(), samples);
+    return plc_output_.data();
+}
+#endif
+
 bool source_desc::check_packet(const data_packet &d){
     if (d.sequence < next_){
         // block too old, discard!
@@ -1209,7 +1277,7 @@ bool source_desc::check_packet(const data_packet &d){
         auto nsamples = audioqueue_.blocksize();
         while (audioqueue_.read_available() + 1 < target_buffer_blocks_ && infoqueue_.write_available() > 1){
             auto ptr = audioqueue_.write_data();
-            if (!decoder_->decode(nullptr, 0, ptr, nsamples)) {
+            if (!decode_block(nullptr, 0, ptr, nsamples)) {
                 LOG_WARNING("decode failed nsamples: " << nsamples << " audioqavail: " << audioqueue_.write_available());
             }
             audioqueue_.write_commit();
@@ -1268,7 +1336,7 @@ bool source_desc::add_packet(const sink& s, const data_packet& d){
                 auto nsamples = audioqueue_.blocksize();
                 while (audioqueue_.read_available() + 1 < target_buffer_blocks_ && infoqueue_.write_available() > 1){
                     auto ptr = audioqueue_.write_data();
-                    decoder_->decode(nullptr, 0, ptr, nsamples);
+                    decode_block(nullptr, 0, ptr, nsamples);
                     audioqueue_.write_commit();
                     // push nominal samplerate + current channel
                     block_info i;
@@ -1287,7 +1355,7 @@ bool source_desc::add_packet(const sink& s, const data_packet& d){
                 if (audioqueue_.read_available() < target_buffer_blocks_ && infoqueue_.write_available()){
                     auto ptr = audioqueue_.write_data();
                     auto nsamples = audioqueue_.blocksize();
-                    decoder_->decode(nullptr, 0, ptr, nsamples);
+                    decode_block(nullptr, 0, ptr, nsamples);
                     audioqueue_.write_commit();
                     // push nominal samplerate + current channel
                     block_info i;
@@ -1383,7 +1451,7 @@ void source_desc::process_blocks(const sink& s, int32_t before){
         auto ptr = audioqueue_.write_data();
         auto nsamples = audioqueue_.blocksize();
         // decode audio data
-        if (decoder_->decode(data, size, ptr, nsamples) < 0){
+        if (decode_block(data, size, ptr, nsamples) < 0){
             LOG_WARNING("aoo_sink: couldn't decode block!");
             // decoder failed - fill with zeros
             std::fill(ptr, ptr + nsamples, 0);

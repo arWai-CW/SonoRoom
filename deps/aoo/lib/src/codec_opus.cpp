@@ -4,6 +4,7 @@
 
 #include "aoo/aoo_opus.h"
 #include "aoo/aoo_utils.hpp"
+#include "common.hpp"
 
 #include <cassert>
 #include <cstring>
@@ -454,3 +455,17 @@ void aoo_codec_opus_setup(aoo_codec_registerfn fn){
     fn(AOO_CODEC_OPUS, &codec_class);
 }
 
+bool aoo::decoder::copy_opus_state_to(aoo::decoder& target) const {
+    if (codec_ != &codec_class || target.codec_ != codec_ ||
+        target.nchannels() != nchannels() || target.samplerate() != samplerate()){
+        return false;
+    }
+    auto source = static_cast<::decoder*>(obj_)->state;
+    auto destination = static_cast<::decoder*>(target.obj_)->state;
+    if (!source || !destination){
+        return false;
+    }
+    // Opus multistream decoder state is contiguous and can be copied.
+    std::memcpy(destination, source, opus_multistream_decoder_get_size(nchannels(), 0));
+    return true;
+}
