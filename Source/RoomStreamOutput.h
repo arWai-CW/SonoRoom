@@ -63,11 +63,12 @@ public:
         const auto mainType = primary.getCurrentAudioDeviceType();
         const auto sameType = mainType == selected.type
                           || (mainType.startsWith ("Windows Audio") && selected.type.startsWith ("Windows Audio"));
-        if (sameType && primary.getAudioDeviceSetup().outputDeviceName == selected.name)
+        const auto mainSetup = primary.getAudioDeviceSetup();
+        if (sameType && (matchesMainDevice (mainSetup.outputDeviceName) || matchesMainDevice (mainSetup.inputDeviceName)))
         {
             close();
             attempted = false;
-            message = TRANS ("Choose a different device from your main output.");
+            message = TRANS ("Choose a device not used for main audio input or output.");
             return;
         }
 
@@ -109,6 +110,30 @@ public:
     }
 
 private:
+    bool matchesMainDevice (const juce::String& mainName) const
+    {
+        if (mainName == selected.name)
+            return true;
+
+       #if JUCE_MAC
+        // CoreAudio numbers duplicate names independently in the input and output lists.
+        const auto baseName = [] (const juce::String& name)
+        {
+            const auto suffix = name.lastIndexOf (" (");
+            if (suffix >= 0 && name.endsWithChar (')'))
+            {
+                const auto number = name.substring (suffix + 2, name.length() - 1);
+                if (number.isNotEmpty() && number.containsOnly ("0123456789"))
+                    return name.substring (0, suffix);
+            }
+            return name;
+        };
+        return mainName.isNotEmpty() && baseName (mainName) == baseName (selected.name);
+       #else
+        return false;
+       #endif
+    }
+
     struct Format
     {
         int rate = 0, block = 0;

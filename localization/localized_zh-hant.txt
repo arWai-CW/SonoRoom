@@ -747,7 +747,7 @@ countries: tw hk mo
 "Automatic safe latency" = "自動調整至穩定延遲"
 "Stream output" = "串流輸出"
 "Off" = "關閉"
-"Choose a different device from your main output." = "請選擇與主輸出不同的裝置。"
+"Choose a device not used for main audio input or output." = "請選擇未用於主要音訊輸入或輸出的裝置。"
 "Waiting for the main audio device." = "正在等待主音訊裝置。"
 "Stream output stopped. Reselect the device to reconnect." = "串流輸出已停止。請重新選擇裝置以連線。"
 "Stream device not found." = "找不到串流輸出裝置。"
