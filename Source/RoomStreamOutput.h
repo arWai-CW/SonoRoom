@@ -178,10 +178,16 @@ private:
           #elif JUCE_MAC
             add (juce::AudioIODeviceType::createAudioIODeviceType_CoreAudio());
           #elif JUCE_LINUX
-            add (juce::AudioIODeviceType::createAudioIODeviceType_ALSA());
             add (juce::AudioIODeviceType::createAudioIODeviceType_JACK());
           #endif
         }
+       #if JUCE_LINUX
+        // ALSA scans once per type, and its devices retain no reference to the type.
+        if (! types.isEmpty() && types[0]->getTypeName() == "ALSA")
+            types.remove (0);
+        if (auto* alsa = juce::AudioIODeviceType::createAudioIODeviceType_ALSA())
+            types.insert (0, alsa);
+       #endif
         return types;
     }
 
