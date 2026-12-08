@@ -357,6 +357,22 @@ public:
         chooser.setTitle (label.getText());
         chooser.setTooltip (TRANS ("Sends the first two main output channels to a separate device for OBS."));
         chooser.addItem (TRANS ("Off"), 1);
+        if ((SystemStats::getOperatingSystemType() & SystemStats::Windows) != 0
+            && std::none_of (list.begin(), list.end(), [] (const auto& destination)
+            {
+                return destination.name.equalsIgnoreCase ("CABLE Input")
+                    || destination.name.startsWithIgnoreCase ("CABLE Input (");
+            }))
+        {
+            getVbCable = std::make_unique<roomstyle::RoomButton>();
+            getVbCable->setButtonText (TRANS ("Get VB-CABLE"));
+            getVbCable->onClick = [] { URL ("https://vb-audio.com/Cable/").launchInDefaultBrowser(); };
+            cableHint.setText (TRANS ("After installing, reopen Audio Settings or restart SonoRoom. Select CABLE Input here and CABLE Output as Audio Input Capture in OBS."), dontSendNotification);
+            cableHint.setFont (roomstyle::roomFont (12.5f));
+            cableHint.setColour (Label::textColourId, roomstyle::textMuted);
+            addAndMakeVisible (*getVbCable);
+            addAndMakeVisible (cableHint);
+        }
         const auto& selected = stream.selection();
         const auto needsUnavailableItem = selected.name.isNotEmpty()
                                        && std::find (list.begin(), list.end(), selected) == list.end();
@@ -404,10 +420,20 @@ public:
         startTimer (500);
     }
 
+    int getNumRows() const { return getVbCable != nullptr ? 4 : 2; }
+
     void resized() override
     {
         auto bounds = getLocalBounds().withTrimmedLeft (138).reduced (8, 0);
-        chooser.setBounds (bounds.removeFromTop (bounds.getHeight() / 2));
+        const auto rowHeight = bounds.getHeight() / getNumRows();
+        auto chooserRow = bounds.removeFromTop (rowHeight);
+        if (getVbCable != nullptr)
+        {
+            getVbCable->setBounds (chooserRow.removeFromRight (112).reduced (2));
+            chooserRow.removeFromRight (4);
+            cableHint.setBounds (bounds.removeFromBottom (2 * rowHeight));
+        }
+        chooser.setBounds (chooserRow);
         reconnect.setBounds (bounds.withTrimmedLeft (juce::jmax (0, bounds.getWidth() - 96)).reduced (2));
         if (reconnect.isVisible())
             bounds.removeFromRight (96);
@@ -430,9 +456,10 @@ private:
 
     Output& stream;
     std::vector<Output::Destination> list;
-    juce::Label label, detail;
+    juce::Label label, detail, cableHint;
     juce::ComboBox chooser;
     juce::TextButton reconnect;
+    std::unique_ptr<roomstyle::RoomButton> getVbCable;
 };
 #pragma pop_macro("Component")
 }

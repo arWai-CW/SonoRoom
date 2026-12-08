@@ -892,7 +892,7 @@ private:
                 sendFormat.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
 
            #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
-            streamControls.setBounds (r.removeFromTop (2 * deviceSelector.getItemHeight()));
+            streamControls.setBounds (r.removeFromTop (streamControls.getNumRows() * deviceSelector.getItemHeight()));
            #endif
 
             if (owner.getProcessorHasPotentialFeedbackLoop())
