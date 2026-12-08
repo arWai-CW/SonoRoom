@@ -5675,9 +5675,10 @@ void SonobusAudioProcessor::setRemotePeerBufferTime(int index, float bufferMs)
         RemotePeer * remote = mRemotePeers.getUnchecked(index);
         remote->buffertimeMs = jmax(getMinimumRemotePeerBufferTime(), bufferMs);
         remote->totalEstLatency = remote->smoothPingTime.xbar + 2*remote->buffertimeMs + (1e3*currSamplesPerBlock/getSampleRate());
-        remote->oursink->set_buffersize(remote->buffertimeMs); // ms
-        remote->echosink->set_buffersize(remote->buffertimeMs);
-        remote->latencysink->set_buffersize(remote->buffertimeMs);
+        int32_t buffer = remote->buffertimeMs;
+        remote->oursink->set_option(aoo_opt_buffersize_rebuffer, AOO_ARG(buffer));
+        remote->echosink->set_option(aoo_opt_buffersize_rebuffer, AOO_ARG(buffer));
+        remote->latencysink->set_option(aoo_opt_buffersize_rebuffer, AOO_ARG(buffer));
         remote->fillRatioSlow.reset();
         remote->fillRatio.reset();
         remote->netBufAutoBaseline = getMinimumRemotePeerBufferTime();

@@ -145,13 +145,18 @@ int32_t aoo::sink::set_option(int32_t opt, void *ptr, int32_t size)
         break;
     // buffer size
     case aoo_opt_buffersize:
+    case aoo_opt_buffersize_rebuffer:
     {
         CHECKARG(int32_t);
         auto bufsize = std::max<int32_t>(0, as<int32_t>(ptr));
         if (bufsize != buffersize_){
             buffersize_ = bufsize;
             for (auto& src : sources_){
-                src.update_buffer_size(*this);
+                if (opt == aoo_opt_buffersize_rebuffer){
+                    src.update(*this);
+                } else {
+                    src.update_buffer_size(*this);
+                }
             }
         }
         break;
