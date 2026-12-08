@@ -304,6 +304,7 @@ public:
     int getUseSpecificUdpPort() const { return mUseSpecificUdpPort; }
     
     bool connectToServer(const String & host, int port, const String & username, const String & passwd="");
+    bool connectAndJoinRoom(const AooServerConnectionInfo & info);
     bool isConnectedToServer() const;
     bool isRetryingServerConnection() const { return mRecoveringFromServerLoss.get(); }
     bool disconnectFromServer();
@@ -990,7 +991,6 @@ private:
     void moveOldMisplacedFiles();
     
     bool reconnectToMostRecent();
-    bool reconnectToSavedRoom(const AooServerConnectionInfo & info);
     bool sendServerConnect(const String & host, int port, const String & username, const String & passwd);
     bool sendServerGroupJoin(const String & group, const String & password, bool isPublic);
 
