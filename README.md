@@ -93,8 +93,10 @@ Or if you prefer, you can build it yourself following the [build instructions](#
 Keep your headphones or interface selected as the main output in the desktop app's
 **Audio Settings**. Under **Stream output**, select a separate stereo destination:
 
-- **Windows:** install a virtual cable such as VB-CABLE. Select **CABLE Input** in
-  SonoRoom and add **CABLE Output** as an **Audio Input Capture** source in OBS.
+- **Windows:** install a virtual cable such as VB-CABLE. Keep your ASIO interface
+  as the main device and select **CABLE Input (Windows Audio)** under **Stream
+  output** in SonoRoom. Add **CABLE Output** as an **Audio Input Capture** source
+  in OBS. The stream uses shared-mode WASAPI independently of the ASIO device.
 - **macOS:** install a virtual device such as BlackHole 2ch. Select it in SonoRoom
   and add the same device as an **Audio Input Capture** source in OBS.
 - **Linux:** select an ALSA loopback playback device or a JACK capture client
