@@ -169,10 +169,12 @@ class block_queue {
 public:
     void clear();
     void resize(int32_t n);
-    void grow_preserving(int32_t n) {
-        if (n > capacity()) {
-            blocks_.resize(n);
+    void resize_preserving(int32_t n) {
+        if (size_ > n) {
+            std::move(end() - n, end(), begin());
+            size_ = n;
         }
+        blocks_.resize(n);
     }
     bool empty() const;
     bool full() const;

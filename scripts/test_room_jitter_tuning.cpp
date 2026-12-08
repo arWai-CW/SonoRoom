@@ -57,8 +57,7 @@ int main()
         if (i == 1)
             queue.read_commit();
     }
-    queue.grow_preserving(2);
-    queue.grow_preserving(8);
+    queue.resize_preserving(8);
     ok &= check(queue.read_available() == 2 && queue.write_available() == 2, "Growth retains both queued blocks");
     queue.write_data()[0] = 4;
     queue.write_data()[1] = -4;
@@ -68,5 +67,30 @@ int main()
         ok &= check(data[0] == i && data[1] == -i, "Growth preserves wrapped block order and channel alignment");
         queue.read_commit();
     }
+    aoo::lockfree::queue<int> info;
+    info.resize(4, 1);
+    for (int i = 5; i <= 8; ++i) {
+        auto data = queue.write_data();
+        data[0] = i;
+        data[1] = -i;
+        queue.write_commit();
+        info.write(i);
+    }
+    queue.resize_preserving(4);
+    info.resize_preserving(2);
+    ok &= check(queue.read_available() == 2 && queue.write_available() == 0
+                && info.read_available() == 2 && info.write_available() == 0,
+                "Shrinking a full receive buffer applies the new capacity immediately");
+    for (int i = 7; i <= 8; ++i) {
+        int metadata = 0;
+        info.read(metadata);
+        const auto data = queue.read_data();
+        ok &= check(data[0] == i && data[1] == -i && metadata == i,
+                    "Shrinking a wrapped receive buffer keeps the newest audio and matching metadata");
+        queue.read_commit();
+    }
+    queue.write_data()[0] = 9;
+    queue.write_commit();
+    ok &= check(queue.read_data()[0] == 9, "A queue shrunk while full wraps the write head correctly");
     return ok ? 0 : 1;
 }

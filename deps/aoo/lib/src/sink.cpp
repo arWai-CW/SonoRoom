@@ -768,9 +768,14 @@ void source_desc::update_buffer_size(const sink& s){
     unique_lock lock(mutex_);
     if (target_buffer_blocks_ > 0 && decoder_ && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
         target_buffer_blocks_ = buffer_blocks(s);
-        audioqueue_.grow_preserving(target_buffer_blocks_ * audioqueue_.blocksize());
-        infoqueue_.grow_preserving(target_buffer_blocks_);
-        blockqueue_.grow_preserving(target_buffer_blocks_ + 8);
+        audioqueue_.resize_preserving(target_buffer_blocks_ * audioqueue_.blocksize());
+        infoqueue_.resize_preserving(target_buffer_blocks_);
+        const auto packet_capacity = target_buffer_blocks_ + 8;
+        if (blockqueue_.size() > packet_capacity){
+            next_ = blockqueue_[blockqueue_.size() - packet_capacity - 1].sequence + 1;
+            ack_list_.remove_before(next_);
+        }
+        blockqueue_.resize_preserving(packet_capacity);
     }
 }
 
