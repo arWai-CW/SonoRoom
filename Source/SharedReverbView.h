@@ -217,6 +217,9 @@ private:
         sendLevelLabel.setText(TRANS("Shared reverb send"), juce::dontSendNotification);
         const bool showHostLevel = hosting && !micMuted;
         const bool showSendLevel = hosting && !sendMuted;
+        const int sendChannels = processor.getSendChannels();
+        hostMeter.setFixedNumChannels(juce::jlimit(1, MAX_CHANNELS,
+            sendChannels > 0 ? sendChannels : processor.getActiveSendChannelCount()));
         if (hostMeterActive != showHostLevel) {
             hostMeterActive = showHostLevel;
             hostMeter.setMeterSource(hostMeterActive ? &processor.getSharedReverbHostMeterSource() : nullptr);

@@ -6499,7 +6499,7 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         retpeer->oursink->set_option(aoo_opt_protocol_flags, &flags, sizeof(int32_t));
 
         retpeer->nominalSendChannels = mSendChannels.get();
-        retpeer->sendChannels =  mSendChannels.get() <= 0 ?  mActiveSendChannels : mSendChannels.get();
+        retpeer->sendChannels =  mSendChannels.get() <= 0 ?  getActiveSendChannelCount() : mSendChannels.get();
 
         setupSourceFormat(retpeer, retpeer->oursource.get());
         float sendbufsize = jmax(10.0, SENDBUFSIZE_SCALAR * 1000.0f * currSamplesPerBlock / getSampleRate());
@@ -7461,12 +7461,12 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     postinputMeterSource.resize (totsendchans, meterRmsWindow);
     metMeterSource.resize (1, 2*meterRmsWindow);
     filePlaybackMeterSource.resize (fileplaychans, meterRmsWindow);
+    sharedReverbHostMeter.resize(MAX_CHANNELS, meterRmsWindow);
+    sharedReverbSendMeter.resize(2, meterRmsWindow);
 
     if (sendMeterSource.getNumChannels() < realsendchans) {
         sendMeterSource.resize (realsendchans, meterRmsWindow);
-        sharedReverbHostMeter.resize(realsendchans, meterRmsWindow);
     }
-    sharedReverbSendMeter.resize(2, meterRmsWindow);
 
     setupSourceFormatsForAll();
 
@@ -7518,7 +7518,7 @@ void SonobusAudioProcessor::setupSourceFormatsForAll()
         const SpinLock::ScopedLockType lock(sharedReverbPluginLock);
         setupSharedReverbSource(sampleRate, currSamplesPerBlock);
     }
-    int inchannels = mActiveSendChannels; // getTotalNumInputChannels(); // getMainBusNumInputChannels();
+    int inchannels = getActiveSendChannelCount(); // getTotalNumInputChannels(); // getMainBusNumInputChannels();
     int outchannels = getMainBusNumOutputChannels();
 
     int i=0;
@@ -7670,7 +7670,7 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
     }
 
     bool needpeersendupdate = false;
-    if (mActiveSendChannels != totsendchans) {
+    if (getActiveSendChannelCount() != totsendchans) {
         mActiveSendChannels = totsendchans;
         needpeersendupdate = true;
     }
@@ -7682,7 +7682,6 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
 
     if (sendMeterSource.getNumChannels() < realsendchans) {
         sendMeterSource.resize (realsendchans, meterRmsWindow);
-        sharedReverbHostMeter.resize(realsendchans, meterRmsWindow);
     }
 
     if (filePlaybackMeterSource.getNumChannels() < fileplaychans) {

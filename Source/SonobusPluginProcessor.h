@@ -690,7 +690,7 @@ public:
     bool getPatchMatrixValue(int srcindex, int destindex) const;
     void setPatchMatrixValue(int srcindex, int destindex, bool value);
 
-    int getActiveSendChannelCount() const { return mActiveSendChannels; }
+    int getActiveSendChannelCount() const { return mActiveSendChannels.get(); }
 
     foleys::LevelMeterSource & getInputMeterSource() { return inputMeterSource; }
     void setMicTestLoopback(bool enabled) { mMicTestLoopback = enabled; }
@@ -1143,7 +1143,7 @@ private:
     int mPluginWindowHeight = 600;
 
 
-    int mActiveSendChannels = 0;
+    Atomic<int> mActiveSendChannels { 0 };
 
     PeerDisplayMode mPeerDisplayMode = PeerDisplayModeFull;
     
