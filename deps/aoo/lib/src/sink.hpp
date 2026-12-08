@@ -204,7 +204,7 @@ private:
 
     bool add_packet(const data_packet& d);
 
-    void process_blocks(const sink& s);
+    void process_blocks();
 
     void check_outdated_blocks();
 

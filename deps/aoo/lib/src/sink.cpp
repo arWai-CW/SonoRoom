@@ -3,7 +3,6 @@
  * WARRANTIES, see the file, "LICENSE.txt," in this distribution.  */
 
 #include "sink.hpp"
-#include "sonoroom_playout.hpp"
 #include "aoo/aoo_utils.hpp"
 
 #include <algorithm>
@@ -903,7 +902,7 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
     }
 
     // process blocks and send audio
-    process_blocks(s);
+    process_blocks();
 
 #if 1
     check_outdated_blocks();
@@ -1289,7 +1288,7 @@ bool source_desc::add_packet(const data_packet& d){
     return true;
 }
 
-void source_desc::process_blocks(const sink& s){
+void source_desc::process_blocks(){
     // Transfer all consecutive complete blocks as long as
     // no previous (expected) blocks are missing.
     if (blockqueue_.empty()){
@@ -1314,10 +1313,8 @@ void source_desc::process_blocks(const sink& s){
             i.channel = b->channel;
 
             b++;
-        } else if ((blockqueue_.back().sequence > next &&
-                    !sonoroom_playout::can_wait_for_resend(audioqueue_.read_available(),
-                                                          decoder_->blocksize(), s.blocksize())) ||
-                   !ack_list_.get(next).remaining()){
+        } else if (!ack_list_.get(next).remaining()){
+            // block won't be resent, just drop it
             data = nullptr;
             size = 0;
             i.sr = decoder_->samplerate();
@@ -1328,7 +1325,6 @@ void source_desc::process_blocks(const sink& s){
             }
 
             LOG_VERBOSE("dropped block " << next);
-            ack_list_.remove(next);
             streamstate_.add_lost(1);
         } else {
             // wait for block

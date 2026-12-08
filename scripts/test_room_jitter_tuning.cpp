@@ -1,6 +1,5 @@
 #include "../Source/RoomJitterTuning.h"
 #include "../deps/aoo/lib/src/lockfree.hpp"
-#include "../deps/aoo/lib/src/sonoroom_playout.hpp"
 #include <iostream>
 
 int main()
@@ -25,11 +24,6 @@ int main()
     ok &= check(probe(20, 2, variableFloor, 12, 2, 5) == 20, "No decrease during probe cooldown");
     ok &= check(probe(20, 2, variableFloor, 12, 9, 5) == 18, "Stable stream steps down to the jitter floor");
     ok &= check(probe(18, 2, jitterFloor(6, 0), 12, 9, 5) == 16, "Recovery probes downward one block at a time");
-    using sonoroom_playout::can_wait_for_resend;
-    ok &= check(!can_wait_for_resend(0, 128, 128), "An empty playout queue cannot wait for retransmission");
-    ok &= check(!can_wait_for_resend(1, 120, 128), "A partial callback cannot wait for retransmission");
-    ok &= check(can_wait_for_resend(2, 120, 128), "A queued callback can wait for retransmission");
-
     aoo::lockfree::queue<int> queue;
     queue.resize(4, 2);
     for (int i = 1; i <= 3; ++i) {
