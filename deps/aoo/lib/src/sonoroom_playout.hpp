@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -25,6 +26,87 @@ namespace sonoroom_playout {
                 && block_frames == other.block_frames;
         }
     };
+
+    class packet_arrival_jitter {
+    public:
+        void observe(int64_t arrival_us, int32_t sequence, int32_t packet_frames, int32_t rate) {
+            if (sequence <= sequence_){
+                return;
+            }
+            if (sequence_ >= 0){
+                const auto extra = arrival_us - arrival_us_ - int64_t(packet_frames) * 1000000 / rate;
+                const auto bucket = std::clamp<int64_t>((extra + bucket_us - 1) / bucket_us, 0,
+                                                        histogram_.size() - 1);
+                if (count_ == history_.size()){
+                    --histogram_[history_[index_]];
+                } else {
+                    ++count_;
+                }
+                history_[index_] = static_cast<uint8_t>(bucket);
+                ++histogram_[bucket];
+                index_ = (index_ + 1) % history_.size();
+                if (count_ == history_.size() && index_ % 32 == 0){
+                    auto rank = (99 * count_ + 99) / 100;
+                    for (size_t i = 0; i < histogram_.size(); ++i){
+                        if (rank <= histogram_[i]){
+                            p99_us_ = static_cast<int32_t>(i) * bucket_us;
+                            break;
+                        }
+                        rank -= histogram_[i];
+                    }
+                }
+            }
+            arrival_us_ = arrival_us;
+            sequence_ = sequence;
+        }
+
+        int32_t p99_us() const { return p99_us_; }
+
+    private:
+        static constexpr int32_t bucket_us = 250;
+        std::array<uint8_t, 256> history_{};
+        std::array<uint16_t, 256> histogram_{};
+        size_t index_ = 0;
+        size_t count_ = 0;
+        int64_t arrival_us_ = 0;
+        int32_t sequence_ = -1;
+        int32_t p99_us_ = -1;
+    };
+
+    class reserve_drain {
+    public:
+        bool advance(int32_t packets, int32_t pcm_frames, int32_t packet_frames, int32_t packet_rate,
+                     int32_t callback_frames, int32_t callback_rate, int32_t jitter_us) {
+            cooldown_ = std::max(0, cooldown_ - callback_frames);
+            const auto reserve = int64_t(packets - 1) * packet_frames * callback_rate
+                + int64_t(pcm_frames) * packet_rate;
+            const auto target = int64_t(callback_frames) * packet_rate
+                + (int64_t(jitter_us) * callback_rate * packet_rate + 999999) / 1000000;
+            const bool excess = jitter_us >= 0 && reserve >= target;
+            sustained_ = excess ? std::min(callback_rate / 10, sustained_ + callback_frames) : 0;
+            return sustained_ >= callback_rate / 10 && cooldown_ == 0;
+        }
+
+        void cut(int32_t rate) { cooldown_ = rate / 32; }
+
+    private:
+        int32_t sustained_ = 0;
+        int32_t cooldown_ = 0;
+    };
+
+    template <class Sample>
+    void splice_packet(const Sample* head, const Sample* next, Sample* output,
+                       int32_t frames, int32_t overlap, int32_t channels) {
+        for (int32_t frame = 0; frame < overlap; ++frame){
+            const auto mix = Sample(frame) / (overlap - 1);
+            for (int32_t channel = 0; channel < channels; ++channel){
+                const auto i = frame * channels + channel;
+                output[i] = (1 - mix) * head[i] + mix * next[i];
+            }
+        }
+        std::copy(next + overlap * channels, next + frames * channels,
+                  output + overlap * channels);
+    }
 
     template <class Sample>
     class short_gap_concealer {
@@ -54,6 +136,8 @@ namespace sonoroom_playout {
         bool can_conceal() const {
             return last_frames_ > 0 && concealed_ < limit_;
         }
+
+        bool recovering() const { return concealed_ > 0; }
 
         bool needs_codec(int32_t frames) const {
             return concealed_ + frames > short_limit_ - blend_;

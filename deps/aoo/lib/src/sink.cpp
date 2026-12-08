@@ -6,6 +6,7 @@
 #include "aoo/aoo_utils.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #if USE_CODEC_OPUS
 #include "aoo/aoo_opus.h"
@@ -173,6 +174,10 @@ int32_t aoo::sink::set_option(int32_t opt, void *ptr, int32_t size)
         CHECKARG(int32_t);
         playout_concealment_ = as<int32_t>(ptr) != 0;
         break;
+    case aoo_opt_drain_playout_reserve:
+        CHECKARG(int32_t);
+        drain_playout_reserve_ = as<int32_t>(ptr) != 0;
+        break;
     // timefilter bandwidth
     case aoo_opt_timefilter_bandwidth:
         CHECKARG(float);
@@ -235,6 +240,10 @@ int32_t aoo::sink::get_option(int32_t opt, void *ptr, int32_t size)
     case aoo_opt_playout_concealment:
         CHECKARG(int32_t);
         as<int32_t>(ptr) = playout_concealment_;
+        break;
+    case aoo_opt_drain_playout_reserve:
+        CHECKARG(int32_t);
+        as<int32_t>(ptr) = drain_playout_reserve_;
         break;
     // id
     case aoo_opt_id:
@@ -787,6 +796,7 @@ void source_desc::update_buffer_size(const sink& s){
             ack_list_.remove_before(next_);
         }
         blockqueue_.resize_preserving(packet_capacity, keep);
+        last_contiguous_sequence_ = -1;
     }
 }
 
@@ -800,6 +810,11 @@ void source_desc::do_update(const sink &s, bool format_change){
             format_change && s.playout_concealment() && streamstate_.get_state() == AOO_SOURCE_STATE_PLAY);
         // resize audio buffer and prefill with zeros only when not bridging.
         auto nsamples = decoder_->nchannels() * decoder_->blocksize();
+        arrival_jitter_ = {};
+        reserve_drain_ = {};
+        jitter_us_ = -1;
+        last_contiguous_sequence_ = -1;
+        splice_.resize(s.playout_concealment() ? nsamples : 0);
         audioqueue_.resize(nbuffers * nsamples, nsamples);
         infoqueue_.resize(nbuffers, 1);
         int count = 0;
@@ -946,8 +961,21 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
         nextneedsfadein_ = next_;
     }
 
+    const bool measure_arrival = s.drain_playout_reserve();
+    if (measure_arrival){
+        if (d.totalsize > 0 && d.nframes == 1){
+            const auto now = std::chrono::steady_clock::now().time_since_epoch();
+            arrival_jitter_.observe(std::chrono::duration_cast<std::chrono::microseconds>(now).count(),
+                                    d.sequence, decoder_->blocksize(), decoder_->samplerate());
+            jitter_us_.store(arrival_jitter_.p99_us(), std::memory_order_relaxed);
+        }
+    }
+
     // check data packet
     if (!check_packet(d)){
+        if (!d.totalsize){
+            last_contiguous_sequence_.store(-1, std::memory_order_relaxed);
+        }
         return 0;
     }
 
@@ -962,6 +990,17 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
 #if 1
     check_outdated_blocks(s);
 #endif
+
+    if (measure_arrival){
+        auto sequence = next_;
+        for (const auto &block : blockqueue_){
+            if (block.sequence != sequence || !block.complete()){
+                break;
+            }
+            ++sequence;
+        }
+        last_contiguous_sequence_.store(sequence - 1, std::memory_order_relaxed);
+    }
 
     // check and resend missing blocks
     check_missing_blocks(s);
@@ -1079,6 +1118,39 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     // we need to respect the sample frame size passed in this method
     // because it may be less than the sink blocksize
     auto readsamples = numsampleframes * nchannels;
+    const auto packet_frames = decoder_->blocksize();
+    const auto packet_rate = decoder_->samplerate();
+    const auto callback_rate = s.samplerate();
+    const auto pcm_frames = resampler_.read_available() / nchannels;
+    const auto decoded = std::min(audioqueue_.read_available(), infoqueue_.read_available());
+    bool cut_ready = false;
+    int32_t contiguous = 0;
+    if (s.drain_playout_reserve() && s.playout_concealment() && !playout_.recovering()
+        && decoded > 0 && packet_frames >= 2 && !splice_.empty()
+        && streamstate_.get_state() == AOO_SOURCE_STATE_PLAY){
+        const auto first = infoqueue_.peek(0);
+        while (first->sequence >= 0 && contiguous < decoded){
+            auto info = infoqueue_.peek(contiguous);
+            if (info->sequence != int64_t(first->sequence) + contiguous || info->channel != first->channel){
+                break;
+            }
+            ++contiguous;
+        }
+        if (contiguous > 0){
+            const auto encoded_end = last_contiguous_sequence_.load(std::memory_order_relaxed);
+            const auto reserve = std::max<int64_t>(contiguous, int64_t(encoded_end) - first->sequence + 1);
+            const auto sustained = reserve_drain_.advance(static_cast<int32_t>(reserve), pcm_frames,
+                                                           packet_frames, packet_rate, numsampleframes,
+                                                           callback_rate, jitter_us_.load(std::memory_order_relaxed));
+            cut_ready = sustained && contiguous >= 2
+                && int64_t(contiguous - 1) * packet_frames * callback_rate
+                    + int64_t(pcm_frames) * packet_rate >= int64_t(numsampleframes) * packet_rate;
+        } else {
+            reserve_drain_ = {};
+        }
+    } else {
+        reserve_drain_ = {};
+    }
 
 #if 0
     auto capacity = audioqueue_.capacity() / audioqueue_.blocksize();
@@ -1088,6 +1160,19 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     while (audioqueue_.read_available() && infoqueue_.read_available()
            && readsamples > resampler_.read_available() && resampler_.write_available() >= nsamples){
 
+        auto pcm = audioqueue_.read_data();
+        if (cut_ready){
+            const auto overlap = std::clamp(packet_rate / 1000, 2, packet_frames);
+            sonoroom_playout::splice_packet(pcm, audioqueue_.peek(1), splice_.data(), packet_frames,
+                                           overlap, nchannels);
+            block_info skipped;
+            infoqueue_.read(skipped);
+            audioqueue_.read_commit();
+            pcm = splice_.data();
+            reserve_drain_.cut(callback_rate);
+        }
+        cut_ready = false;
+
         // get block info and set current channel + samplerate
         block_info info;
         infoqueue_.read(info);
@@ -1095,7 +1180,7 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
         samplerate_ = info.sr;
 
         // write audio into resampler
-        resampler_.write(audioqueue_.read_data(), nsamples);
+        resampler_.write(pcm, nsamples);
 
         audioqueue_.read_commit();
 
@@ -1483,6 +1568,8 @@ void source_desc::process_blocks(const sink& s, int32_t before){
             }                   
             
             nextneedsfadein_ = -1;
+        } else {
+            i.sequence = next - 1;
         }
         audioqueue_.write_commit();
 

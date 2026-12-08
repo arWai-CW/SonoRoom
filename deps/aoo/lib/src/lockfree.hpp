@@ -97,6 +97,11 @@ class queue {
         return &data_[rdhead_];
     }
 
+    const T* peek(int32_t offset) const {
+        assert(offset >= 0 && offset < read_available());
+        return &data_[(rdhead_ + offset * stride_) % capacity()];
+    }
+
     void read_commit() {
         rdhead_ = (rdhead_ + stride_) % capacity();
         balance_ -= stride_;
