@@ -21,8 +21,8 @@ namespace sonoroom_playout {
             concealed_ = 0;
         }
 
-        bool can_conceal(int32_t jitter_buffer_ms) const {
-            return jitter_buffer_ms >= gap_limit_ms && last_frames_ > 0 && concealed_ < limit_;
+        bool can_conceal() const {
+            return last_frames_ > 0 && concealed_ < limit_;
         }
 
         void conceal(Sample* output, int32_t frames) {

@@ -1062,7 +1062,7 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     //LOG_VERBOSE("s.blocksize: " << s.blocksize() << "  size: " << numsampleframes << "  stride: " << stride << " readsamp: " << readsamples << " ravail: " << resampler_.read_available() << " wavail: " << resampler_.write_available());
     
     const bool have_audio = resampler_.read_available() >= readsamples;
-    const bool conceal = !have_audio && s.playout_concealment() && playout_.can_conceal(s.buffersize())
+    const bool conceal = !have_audio && s.playout_concealment() && playout_.can_conceal()
                          && streamstate_.get_state() == AOO_SOURCE_STATE_PLAY;
     if (have_audio || conceal){
         auto buf = (aoo_sample *)alloca(readsamples * sizeof(aoo_sample));
