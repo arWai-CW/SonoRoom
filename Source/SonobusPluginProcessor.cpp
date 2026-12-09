@@ -10,6 +10,7 @@
 #include "RoomAudioBufferCapacity.h"
 #include "RoomCodecPolicy.h"
 #include "RoomJitterTuning.h"
+#include "RoomMixerPan.h"
 #include "RoomNetQos.h"
 #include "RoomSafetyGuard.h"
 #include "RoomSharedReverbSend.h"
@@ -347,7 +348,7 @@ struct SonobusAudioProcessor::RemotePeer {
     int64_t lastDropCount = 0;
     double lastNetBufDecrTime = 0;
     double lastCodecChangeTime = 0; // SonoRoom: adaptive per-peer codec policy timestamp
-    double netBufProbeCooldown = 5.0; // SonoRoom: lower than upstream (10s); probe steps are now proportional to excess and the cooldown relaxes on stable links
+    double netBufProbeCooldown = 10.0;
     float netBufAutoBaseline = 0.0f;
     bool autoNetbufInitCompleted = false;
     bool latencyMatched = false;
@@ -390,6 +391,7 @@ struct SonobusAudioProcessor::RemotePeer {
     foleys::LevelMeterSource sendMeterSource;
     foleys::LevelMeterSource recvMeterSource;
     std::atomic<float> recvMeterPeak { 0.0f };
+    std::atomic<float> mixerMeterPeak { 0.0f };
     bool viewExpanded = false;
     int orderPriority = -1;
 
@@ -4020,20 +4022,6 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int
 
 }
 
-// SonoRoom: read the sink's measured p99 packet arrival jitter for this peer, in ms.
-// Returns a negative value when no measurement exists yet (or drain measurement is off),
-// in which case the buffer sizing logic falls back to the RTT variance estimate.
-static float getMeasuredArrivalJitterMs(const SonobusAudioProcessor::RemotePeer * peer)
-{
-    if (!peer->oursink || peer->remoteSourceId == AOO_ID_NONE)
-        return -1.0f;
-    int32_t jitterUs = -1;
-    if (peer->oursink->get_sourceoption(peer->endpoint, peer->remoteSourceId,
-                                        aoo_opt_jitter, &jitterUs, sizeof(jitterUs)) > 0 && jitterUs >= 0)
-        return jitterUs * 0.001f;
-    return -1.0f;
-}
-
 int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32_t n, int32_t sinkId)
 {
     for (int i = 0; i < n; ++i){
@@ -4250,10 +4238,8 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                         if (deltatime > adjustlimit) {
                             const float droprate = (peer->dataPacketsDropped - peer->lastDropCount) / deltatime;
                             const float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
-                            // use sink-measured arrival jitter when available (falls back to RTT variance inside jitterFloor)
-                            const float measuredJitterMs = getMeasuredArrivalJitterMs(peer);
                             const float floor = peer->autosizeBufferMode == AutoNetBufferModeAutoFull
-                                ? RoomJitterTuning::jitterFloor(getMinimumRemotePeerBufferTime(), peer->smoothPingTime.s2xx, peer->fillRatio.xbar, measuredJitterMs)
+                                ? RoomJitterTuning::jitterFloor(getMinimumRemotePeerBufferTime(), peer->smoothPingTime.s2xx, peer->fillRatio.xbar)
                                 : getMinimumRemotePeerBufferTime();
                             const auto desired = peer->autosizeBufferMode == AutoNetBufferModeAutoFull
                                 ? RoomJitterTuning::afterLoss(peer->buffertimeMs, adjms, floor, deltatime, droprate, dropratethresh)
@@ -4278,7 +4264,7 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
 
                                     const float timesincedecrthresh = 2.0;
                                     if (peer->lastNetBufDecrTime > 0 && (nowtime - peer->lastNetBufDecrTime)*1e-3 < timesincedecrthresh ) {
-                                        peer->netBufProbeCooldown = jmin(30.0, 2.0 * peer->netBufProbeCooldown);
+                                        peer->netBufProbeCooldown = jmin(120.0, 2.0 * peer->netBufProbeCooldown);
                                     }
                                 }
 
@@ -4386,15 +4372,12 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
 
                 if (peer->autosizeBufferMode == AutoNetBufferModeAutoFull && !peer->latencyMatched) {
                     const float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
-                    // use sink-measured arrival jitter when available (falls back to RTT variance inside jitterFloor)
-                    const float measuredJitterMs = getMeasuredArrivalJitterMs(peer);
                     const auto floor = RoomJitterTuning::jitterFloor(
-                        jmax(peer->netBufAutoBaseline, getMinimumRemotePeerBufferTime()), peer->smoothPingTime.s2xx, peer->fillRatio.xbar, measuredJitterMs);
+                        jmax(peer->netBufAutoBaseline, getMinimumRemotePeerBufferTime()), peer->smoothPingTime.s2xx, peer->fillRatio.xbar);
                     const auto desired = RoomJitterTuning::probe(peer->buffertimeMs, adjms, floor, deltadroptime,
                         (nowtime - peer->lastNetBufDecrTime) * 1e-3, peer->netBufProbeCooldown);
                     if (desired != peer->buffertimeMs) {
-                        const bool shrunk = desired < peer->buffertimeMs;
-                        if (shrunk)
+                        if (desired < peer->buffertimeMs)
                             peer->lastNetBufDecrTime = nowtime;
                         peer->buffertimeMs = desired;
                         peer->totalEstLatency = peer->smoothPingTime.xbar + 2*peer->buffertimeMs + adjms;
@@ -4407,10 +4390,6 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                         if (peer->hasRealLatency)
                             peer->totalEstLatency = peer->totalLatency + (peer->buffertimeMs - peer->bufferTimeAtRealLatency);
                         sendRemotePeerInfoUpdate(-1, peer);
-                        // shrinking without drops means the network is stable again, so
-                        // relax the probe cooldown back down (it gets doubled after drops)
-                        if (shrunk)
-                            peer->netBufProbeCooldown = jmax(3.0, 0.75 * peer->netBufProbeCooldown);
                     } else if (peer->lastNetBufDecrTime <= 0) {
                         peer->lastNetBufDecrTime = nowtime;
                     }
@@ -5347,6 +5326,71 @@ String SonobusAudioProcessor::getRemotePeerDisplayName(int index) const
     return {};
 }
 
+std::vector<SonobusAudioProcessor::MixerPeer> SonobusAudioProcessor::getMixerPeers() const
+{
+    const ScopedReadLock lock(mCoreLock);
+    std::vector<MixerPeer> result;
+    result.reserve(static_cast<size_t>(mRemotePeers.size()));
+    for (int i = 0; i < mRemotePeers.size(); ++i) {
+        auto* peer = mRemotePeers.getUnchecked(i);
+        if (peer->awaitingRoomRoster
+            || (!peer->connected && peer->userName.isEmpty() && peer->recvAllow))
+            continue;
+        const bool canPan = peer->recvChannels > 0 && peer->numChanGroups > 0;
+        const auto pan = canPan ? roommixer::getParticipantPan(peer->numChanGroups,
+            [&](int group) { return peer->chanGroups[group].params.numChannels; },
+            [&](int group, int channel) { return getRemotePeerChannelPan(i, group, channel); }) : 0.0f;
+        const auto peak = peer->mixerMeterPeak.exchange(0.0f, std::memory_order_relaxed);
+        result.push_back({ peer->receiveInsert, getRemotePeerDisplayName(i), peer->gain,
+                           pan, peer->recvAllow ? peak : 0.0f,
+                           canPan, !peer->recvAllow, peer->soloed });
+    }
+    return result;
+}
+
+void SonobusAudioProcessor::setMixerPeerControl(const std::weak_ptr<roompeerreceive::Insert>& target,
+                                               MixerControl control, double value)
+{
+    const auto apply = [&](int i) {
+        switch (control) {
+            case MixerControl::gain: setRemotePeerLevelGain(i, static_cast<float>(value)); break;
+            case MixerControl::pan: {
+                const auto* peer = mRemotePeers.getUnchecked(i);
+                if (peer->recvChannels > 0) {
+                    roommixer::setParticipantPan(static_cast<float>(value), peer->numChanGroups,
+                        [&](int group) { return peer->chanGroups[group].params.numChannels; },
+                        [&](int group, int channel) { return getRemotePeerChannelPan(i, group, channel); },
+                        [&](int group, int channel, float pan) { setRemotePeerChannelPan(i, group, channel, pan); });
+                }
+                break;
+            }
+            case MixerControl::mute:
+                if (value != 0.0)
+                    setRemotePeerRecvAllow(i, false);
+                else
+                    setRemotePeerRecvActive(i, true);
+                break;
+            case MixerControl::solo: setRemotePeerSoloed(i, value != 0.0); break;
+        }
+    };
+    const auto findAndApply = [&] {
+        for (int i = 0; i < mRemotePeers.size(); ++i) {
+            const auto& insert = mRemotePeers.getUnchecked(i)->receiveInsert;
+            if (!target.owner_before(insert) && !insert.owner_before(target)) {
+                apply(i);
+                return;
+            }
+        }
+    };
+    if (control == MixerControl::solo) {
+        const ScopedWriteLock lock(mCoreLock);
+        findAndApply();
+    } else {
+        const ScopedReadLock lock(mCoreLock);
+        findAndApply();
+    }
+}
+
 bool SonobusAudioProcessor::isRemotePeerAwaitingRoomRoster(int index) const
 {
     const ScopedReadLock sl (mCoreLock);
@@ -5972,16 +6016,7 @@ void SonobusAudioProcessor::setRemotePeerSoloed(int index, bool soloed)
 
 bool SonobusAudioProcessor::hasActiveSolo() const
 {
-    // SonoRoom RT fix: this is called from processBlock() on the audio thread, where a
-    // blocking ScopedReadLock on mCoreLock can stall for as long as a UI-thread writer
-    // holds the write lock. Use a try-lock and fall back to the last cached solo state
-    // (mAnythingSoloed, kept up to date by the non-RT call sites) when contended.
-    // const_cast required: JUCE ScopedTryReadLock needs a non-const lock ref, but
-    // this method is const; the lock object itself is never truly const here.
-    const ScopedTryReadLock sl (const_cast<ReadWriteLock&> (mCoreLock));
-    if (!sl.isLocked()) {
-        return mAnythingSoloed.get();
-    }
+    const ScopedReadLock sl (mCoreLock);
     return mMainMonitorSolo.get()
         || std::any_of(mRemotePeers.begin(), mRemotePeers.end(), [](const RemotePeer* peer) {
             return peer->soloed && (peer->recvActive || !peer->awaitingRoomRoster);
@@ -6819,20 +6854,7 @@ bool SonobusAudioProcessor::formatInfoToAooFormat(const AudioCodecFormatInfo & i
         else if (info.codec == CodecOpus) {
             aoo_format_opus *fmt = (aoo_format_opus *)&retformat;
             fmt->header.codec = AOO_CODEC_OPUS;
-            // SonoRoom: Opus frame = largest legal size (2.5/5/10/20 ms, i.e.
-            // powers of two of samplerate/400, capped at 20 ms) that is <=
-            // max(host block, preferred floor). One packet per host callback
-            // for normal buffers, small frames for small buffers, and never
-            // above the 20 ms RESTRICTED_LOWDELAY limit.
-            int effsr = getSampleRate();
-            if (effsr != 8000 && effsr != 12000 && effsr != 16000 && effsr != 24000)
-                effsr = 48000; // matches codec_opus validate_format
-            int minframe = effsr / 400;
-            int opusTarget = jmax<int>(currSamplesPerBlock, info.min_preferred_blocksize);
-            int opusFrame = minframe;
-            while (opusFrame * 2 <= opusTarget && opusFrame * 2 <= minframe * 8)
-                opusFrame *= 2;
-            fmt->header.blocksize = opusFrame;
+            fmt->header.blocksize = currSamplesPerBlock >= info.min_preferred_blocksize ? currSamplesPerBlock : info.min_preferred_blocksize;
             fmt->header.samplerate = getSampleRate();
             fmt->header.nchannels = channels;
             fmt->bitrate = info.bitrate * fmt->header.nchannels;
@@ -7795,11 +7817,6 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
     if (metBuffer.getNumSamples() < numSamples || metBuffer.getNumChannels() != maxchans) {
         metBuffer.setSize(maxchans, numSamples, false, false, true);
     }
-    // SonoRoom: pre-size the shared reverb work buffer here too, so the RT callback
-    // never has to grow it in processBlock().
-    if (sharedReverbBuffer.getNumSamples() < numSamples) {
-        sharedReverbBuffer.setSize(2, numSamples, false, false, true);
-    }
     if (mainFxBuffer.getNumSamples() < numSamples || mainFxBuffer.getNumChannels() != maxchans) {
         mainFxBuffer.setSize(maxchans, numSamples, false, false, true);
     }
@@ -8464,6 +8481,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
             remote->recvMeterSource.measureBlock (remote->workBuffer, 0, numSamples);
             const auto blockPeak = remote->workBuffer.getMagnitude(0, numSamples);
+            remote->mixerMeterPeak.store(blockPeak, std::memory_order_relaxed);
             auto pendingPeak = remote->recvMeterPeak.load(std::memory_order_relaxed);
             while (pendingPeak < blockPeak) {
                 if (remote->recvMeterPeak.compare_exchange_weak(pendingPeak, blockPeak, std::memory_order_relaxed))

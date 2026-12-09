@@ -2,6 +2,14 @@
 
 namespace roompeerreceive
 {
+template <typename Slots, typename Enabled, typename Process>
+void processChain(Slots& slots, Enabled&& enabled, Process&& process)
+{
+    for (auto& slot : slots)
+        if (enabled(slot))
+            process(slot);
+}
+
 template <typename Buffer, typename Effect>
 Buffer& localAudio(Buffer& networkAudio, Buffer& scratch, int channels, int samples, Effect&& effect)
 {

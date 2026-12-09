@@ -42,5 +42,29 @@ int main()
     const auto mustNotRun = [](Buffer&, int, int) { assert(false); };
     assert(&roompeerreceive::localAudio(network, scratch, 2, 5, mustNotRun) == &network);
     assert(&roompeerreceive::localAudio(network, scratch, 0, 4, mustNotRun) == &network);
+
+    struct Effect { float gain, offset; bool bypassed = false; };
+    std::array<Effect, 3> chain {{{ 1, 1 }, { 2, 0 }, { 1, 3 }}};
+    const auto render = [&] {
+        return roompeerreceive::localAudio(network, scratch, 2, 4,
+            [&](Buffer& audio, int chans, int samples) {
+                roompeerreceive::processChain(chain, [](const auto& effect) { return !effect.bypassed; },
+                    [&](const auto& effect) {
+                        for (int ch = 0; ch < chans; ++ch)
+                            for (int i = 0; i < samples; ++i)
+                                audio.data[ch][i] = audio.data[ch][i] * effect.gain + effect.offset;
+                    });
+            }).data;
+    };
+    assert(render()[0][0] == 7);
+    std::swap(chain[0], chain[1]);
+    assert(render()[0][0] == 6);
+    std::swap(chain[0], chain[1]);
+    chain[1].bypassed = true;
+    const auto bypassed = render();
+    assert(bypassed[0][0] == 5 && bypassed[1][0] == 9);
+    assert(bypassed[2] == original[2]);
+    assert(network.data == original);
+    std::cout << "Receive chain order, middle-slot bypass and source isolation passed.\n";
     std::cout << "Receive insert isolation passed for mono, stereo and oversized blocks.\n";
 }

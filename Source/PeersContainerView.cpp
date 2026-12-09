@@ -550,20 +550,14 @@ PeerViewInfo * PeersContainerView::createPeerViewInfo()
     pvf->formatChoiceButton->setTitle(TRANS("Send Quality"));
     pvf->formatChoiceButton->addChoiceListener(this);
     int numformats = processor.getNumberAudioCodecFormats();
-    // SonoRoom: list PCM (uncompressed) formats first so they are easy to find.
-    // Item idents still carry the format index, so saved settings are unaffected.
-    for (int codecPass = 0; codecPass < 2; ++codecPass) {
-        for (int i=0; i < numformats; ++i) {
-            SonobusAudioProcessor::AudioCodecFormatInfo finfo;
-            processor.getAudioCodeFormatInfo(i, finfo);
-            if ((finfo.codec == SonobusAudioProcessor::CodecPCM) != (codecPass == 0))
-                continue;
-            auto name = finfo.name;
-            if (finfo.hasBassDropoutRisk()) {
-                name += String(" (*)");
-            }
-            pvf->formatChoiceButton->addItem(name, i);
+    for (int i=0; i < numformats; ++i) {
+        SonobusAudioProcessor::AudioCodecFormatInfo finfo;
+        processor.getAudioCodeFormatInfo(i, finfo);
+        auto name = finfo.name;
+        if (finfo.hasBassDropoutRisk()) {
+            name += String(" (*)");
         }
+        pvf->formatChoiceButton->addItem(name, i);
     }
     pvf->formatChoiceButton->addItem("(*) " + TRANS("Bass dropouts reported. Try Opus 96 or PCM 16 bit."), -2, true, true);
 
@@ -576,17 +570,13 @@ PeerViewInfo * PeersContainerView::createPeerViewInfo()
     pvf->remoteSendFormatChoiceButton->addChoiceListener(this);
     pvf->remoteSendFormatChoiceButton->setTitle(TRANS("Preferred Receive Quality"));
     pvf->remoteSendFormatChoiceButton->addItem(TRANS("No Preference"), -1);
-    for (int codecPass = 0; codecPass < 2; ++codecPass) {
-        for (int i=0; i < numformats; ++i) {
-            SonobusAudioProcessor::AudioCodecFormatInfo finfo;
-            processor.getAudioCodeFormatInfo(i, finfo);
-            if ((finfo.codec == SonobusAudioProcessor::CodecPCM) != (codecPass == 0))
-                continue;
-            auto name = finfo.name;
-            if (finfo.hasBassDropoutRisk())
-                name += " (*)";
-            pvf->remoteSendFormatChoiceButton->addItem(name, i);
-        }
+    for (int i=0; i < numformats; ++i) {
+        SonobusAudioProcessor::AudioCodecFormatInfo finfo;
+        processor.getAudioCodeFormatInfo(i, finfo);
+        auto name = finfo.name;
+        if (finfo.hasBassDropoutRisk())
+            name += " (*)";
+        pvf->remoteSendFormatChoiceButton->addItem(name, i);
     }
     pvf->remoteSendFormatChoiceButton->addItem("(*) " + TRANS("Bass dropouts reported. Try Opus 96 or PCM 16 bit."), -2, true, true);
 
@@ -1859,7 +1849,7 @@ void PeersContainerView::updatePeerViews(int specific)
         
         
         int formatindex = processor.getRemotePeerAudioCodecFormat(i);
-        pvf->formatChoiceButton->setSelectedId(formatindex >= 0 ? formatindex : processor.getDefaultAudioCodecFormat(), dontSendNotification);
+        pvf->formatChoiceButton->setSelectedItemIndex(formatindex >= 0 ? formatindex : processor.getDefaultAudioCodecFormat(), dontSendNotification);
         String sendqual;
         sendqual << processor.getRemotePeerActualSendChannelCount(i) << "ch " << processor.getAudioCodeFormatName(formatindex);
         pvf->sendQualityLabel->setText(sendqual, dontSendNotification);

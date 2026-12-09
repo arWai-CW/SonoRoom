@@ -476,26 +476,12 @@ public:
                                   prefSetupOptions.get());
 
        #if JUCE_WINDOWS
-        if (deviceManager.getCurrentAudioDevice() == nullptr)
+        if (deviceManager.getCurrentAudioDevice() == nullptr
+            && deviceManager.getCurrentAudioDeviceType() != "Windows Audio")
         {
-            // On first launch prefer WASAPI low-latency mode; it keeps the shared
-            // engine but requests the smallest period the endpoint allows.
-            const char* fallbackType = "Windows Audio";
-            if (! savedState)
-                for (auto* type : deviceManager.getAvailableDeviceTypes())
-                    if (type->getTypeName() == "Windows Audio (Low Latency Mode)"
-                        && ! type->getDeviceNames().isEmpty())
-                    {
-                        fallbackType = "Windows Audio (Low Latency Mode)";
-                        break;
-                    }
-
-            if (deviceManager.getCurrentAudioDeviceType() != fallbackType)
-            {
-                deviceManager.setCurrentAudioDeviceType (fallbackType, false);
-                deviceManager.initialise (enableAudioInput ? totalInChannels : 0,
-                                          totalOutChannels, nullptr, true);
-            }
+            deviceManager.setCurrentAudioDeviceType ("Windows Audio", false);
+            deviceManager.initialise (enableAudioInput ? totalInChannels : 0,
+                                      totalOutChannels, nullptr, true);
         }
        #endif
 
@@ -861,23 +847,17 @@ private:
                 sendFormat.setTitle(sendFormatLabel.getText());
                 sendFormatLabel.attachToComponent(&sendFormat, true);
                 sendFormat.setTooltip(TRANS("Estimated audio bandwidth per channel, before network overhead. (*) Bass dropouts have been reported with this format."));
-                // SonoRoom: list PCM (uncompressed) formats first so they are easy
-                // to find. Item ids still carry the format index + 1.
-                for (int codecPass = 0; codecPass < 2; ++codecPass) {
-                    for (int i = 0; i < sono->getNumberAudioCodecFormats(); ++i) {
-                        SonobusAudioProcessor::AudioCodecFormatInfo format;
-                        if (!sono->getAudioCodeFormatInfo(i, format))
-                            continue;
-                        if ((format.codec == SonobusAudioProcessor::CodecPCM) != (codecPass == 0))
-                            continue;
-                        auto label = format.name;
-                        if (format.codec == SonobusAudioProcessor::CodecPCM)
-                            label += " (" + String(RoomAudioFormat::bandwidthKbps(0, format.bitdepth, 48000.0), 0)
-                                + " " + TRANS("kbps/ch") + " @ 48 kHz)";
-                        if (format.hasBassDropoutRisk())
-                            label += " (*)";
-                        sendFormat.addItem(label, i + 1);
-                    }
+                for (int i = 0; i < sono->getNumberAudioCodecFormats(); ++i) {
+                    SonobusAudioProcessor::AudioCodecFormatInfo format;
+                    if (!sono->getAudioCodeFormatInfo(i, format))
+                        continue;
+                    auto label = format.name;
+                    if (format.codec == SonobusAudioProcessor::CodecPCM)
+                        label += " (" + String(RoomAudioFormat::bandwidthKbps(0, format.bitdepth, 48000.0), 0)
+                            + " " + TRANS("kbps/ch") + " @ 48 kHz)";
+                    if (format.hasBassDropoutRisk())
+                        label += " (*)";
+                    sendFormat.addItem(label, i + 1);
                 }
                 sendFormat.setSelectedId(sono->getDefaultAudioCodecFormat() + 1, dontSendNotification);
                 sendFormat.onChange = [this, sono] {
