@@ -2,7 +2,7 @@
 
 SonoRoom is a GPLv3 fork of [SonoBus](https://github.com/sonosaurus/sonobus) by Jesse Chappell and contributors. It keeps SonoBus's low-latency audio engine, but reshapes the product around self-hosted online rehearsal rooms: fast joining, clearer room state, relay recovery, and network diagnostics for musicians playing together in real time.
 
-![SonoRoom dark-room rehearsal interface illustration](images/sonoroom-readme-hero.png)
+![SonoRoom dark-room rehearsal interface](images/sonoroom-readme-hero.png)
 
 ## How SonoRoom differs from SonoBus
 
