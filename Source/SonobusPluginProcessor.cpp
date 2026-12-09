@@ -8068,7 +8068,8 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     int sendPanChannels = jmin(sendWorkBuffer.getNumChannels(), realsendchans);
     //int panChannels = jmin(inputBuffer.getNumChannels(), jmax(mainBusOutputChannels, sendCh));
     // if sending as mono, split the difference about applying gain attenuation for the number of input channels
-    float tgain = sendPanChannels == 1 && inputPostBuffer.getNumChannels() > 0 ? (1.0f/std::max(1.0f, (float)(inputPostBuffer.getNumChannels() * 0.5f))) : 1.0f;
+    const int mixedInputChannels = jmin(inputChannels, inputPostBuffer.getNumChannels());
+    const float tgain = sendPanChannels == 1 ? 1.0f / jmax(1.0f, mixedInputChannels * 0.5f) : 1.0f;
 
     sendWorkBuffer.clear(0, numSamples);
 

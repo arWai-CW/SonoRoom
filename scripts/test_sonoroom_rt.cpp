@@ -115,7 +115,13 @@ int main()
         std::cerr << "Could not create the local test peer\n";
         return 1;
     }
-    run(128);
+    auto* sendChannels = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramSendChannels);
+    auto* sendFile = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramSendFileAudio);
+    sendChannels->setValueNotifyingHost(0.5f);
+    sendFile->setValueNotifyingHost(0.0f);
+    run(128, 0.25f);
+    run(128, 0.25f);
+    const float monoPeakBeforeGrowth = processor.getSendMeterSource().getMaxOverallLevel(0);
     run(8192, 0.25f);
     if (audio.getMagnitude(4096, 4096) != 0.0f) {
         std::cerr << "Oversized callback did not clear the unprocessed output tail\n";
@@ -124,8 +130,8 @@ int main()
 
     if (!processor.loadURLIntoTransport(juce::URL(playbackFile.getFile())))
         return 1;
-    processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramSendChannels)->setValueNotifyingHost(0.0f);
-    processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramSendFileAudio)->setValueNotifyingHost(1.0f);
+    sendChannels->setValueNotifyingHost(0.0f);
+    sendFile->setValueNotifyingHost(1.0f);
     processor.getTransportSource().start();
     run(8192);
 
@@ -142,6 +148,17 @@ int main()
     std::uniform_int_distribution<int> blockSize(64, 8192);
     for (int i = 0; i < 10000; ++i)
         run(blockSize(random));
+
+    sendChannels->setValueNotifyingHost(0.5f);
+    sendFile->setValueNotifyingHost(0.0f);
+    processor.getSendMeterSource().clearMaxNum(0);
+    run(128, 0.25f);
+    run(128, 0.25f);
+    if (monoPeakBeforeGrowth <= 0.0f
+        || std::abs(processor.getSendMeterSource().getMaxOverallLevel(0) - monoPeakBeforeGrowth) > 0.0001f) {
+        std::cerr << "Mono send gain changed after growing scratch capacity\n";
+        return 1;
+    }
 
     processor.releaseResources();
 }
