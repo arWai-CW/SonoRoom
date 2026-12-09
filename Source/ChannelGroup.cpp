@@ -155,7 +155,7 @@ void ChannelGroup::setMonitoringDelayEnabled(bool enabled, int numchans)
 {
     if (enabled) {
         if (!monitorDelayLine) {
-            const ScopedLock lock(_monitorDelayLock);
+            const SpinLock::ScopedLockType lock(_monitorDelayLock);
             // need to initialize it
             monitorDelayLine = std::make_unique<juce::dsp::DelayLine<float,juce::dsp::DelayLineInterpolationTypes::None> >(MAX_DELAY_SAMPLES);
             monitorDelayLine->setDelay(_monitorDelayTimeSamples);
@@ -168,7 +168,7 @@ void ChannelGroup::setMonitoringDelayEnabled(bool enabled, int numchans)
         }
         else if (_monitorDelayChans != numchans) {
             //
-            const ScopedLock lock(_monitorDelayLock);
+            const SpinLock::ScopedLockType lock(_monitorDelayLock);
 
             juce::dsp::ProcessSpec delayspec = { sampleRate, 4096, (juce::uint32) numchans };
             monitorDelayLine->prepare(delayspec);
@@ -411,7 +411,7 @@ void ChannelGroup::processMonitor (AudioBuffer<float>& frombuffer, int fromStart
     auto useFromNumChan = fromNumChan;
 
     if (domondelay || _monitorDelayLastActive != domondelay) {
-        const ScopedTryLock lock(_monitorDelayLock);
+        const SpinLock::ScopedTryLockType lock(_monitorDelayLock);
         if (lock.isLocked() && numSamples <= delayWorkBuffer.getNumSamples()) {
 
             // transition between delayed and not

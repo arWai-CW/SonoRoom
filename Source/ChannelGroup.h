@@ -172,7 +172,7 @@ public:
     bool  _monitorDelayTimeChanging = false;
     std::atomic<bool>  _monitorDelayActive  { false };
     bool   _monitorDelayLastActive = false;
-    CriticalSection _monitorDelayLock;
+    SpinLock _monitorDelayLock;
 
     AudioBuffer<float> delayWorkBuffer;
 

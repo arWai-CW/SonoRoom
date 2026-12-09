@@ -2,6 +2,7 @@
 // Copyright (C) 2020 Jesse Chappell
 
 #include "SoundboardChannelProcessor.h"
+#include "RoomAudioBufferCapacity.h"
 
 SamplePlaybackManager::SamplePlaybackManager(SoundSample* sample_, SoundboardChannelProcessor* channelProcessor_)
     : sample(sample_), channelProcessor(channelProcessor_)
@@ -285,9 +286,11 @@ void SoundboardChannelProcessor::setDestStartAndCount(int start, int count)
 void SoundboardChannelProcessor::setChannelGroupParams(const SonoAudio::ChannelGroupParams & other)
 {
     channelGroup.params = other;
+    channelGroup.params.numChannels = getFileSourceNumberOfChannels();
     channelGroup.commitAllParams();
     
     recordChannelGroup.params = other;
+    recordChannelGroup.params.numChannels = getFileSourceNumberOfChannels();
     recordChannelGroup.commitAllParams();
 }
 
@@ -366,6 +369,8 @@ void SoundboardChannelProcessor::processMonitor(AudioBuffer<float>& otherBuffer,
 
 bool SoundboardChannelProcessor::processAudioBlock(int numSamples)
 {
+    if (!roomaudio::fits(buffer, getFileSourceNumberOfChannels(), numSamples))
+        return false;
     AudioSourceChannelInfo info(&buffer, 0, numSamples);
     mixer.getNextAudioBlock(info);
 
@@ -373,13 +378,7 @@ bool SoundboardChannelProcessor::processAudioBlock(int numSamples)
         return false;
     }
 
-    meterSource.measureBlock(buffer);
-
-    int sourceChannels = getFileSourceNumberOfChannels();
-    channelGroup.params.numChannels = sourceChannels;
-    channelGroup.commitMonitorDelayParams();
-    recordChannelGroup.params.numChannels = sourceChannels;
-    recordChannelGroup.commitMonitorDelayParams();
+    meterSource.measureBlock(buffer, 0, numSamples);
 
     return true;
 }

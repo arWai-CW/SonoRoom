@@ -120,7 +120,7 @@ namespace roompeerreceive { class Insert; }
 //==============================================================================
 /**
 */
-class SonobusAudioProcessor  : public AudioProcessor, public AudioProcessorValueTreeState::Listener, public ChangeListener
+class SonobusAudioProcessor  : public AudioProcessor, public AudioProcessorValueTreeState::Listener, public ChangeListener, private Timer
 {
 public:
     //==============================================================================
@@ -984,6 +984,7 @@ private:
     int findFormatIndex(AudioCodecFormatCodec codec, int bitrate, int bitdepth) const;
 
     void ensureBuffers(int samples);
+    void timerCallback() override;
 
     void commitCacheForPeer(RemotePeer * peer);
     bool findAndLoadCacheForPeer(RemotePeer * peer);
@@ -1040,8 +1041,12 @@ private:
     void prepareSharedReverbPlugin(double sampleRate, int blockSize);
     AudioSampleBuffer inputRevBuffer;
     AudioSampleBuffer silentBuffer; // only ever has one channel
-    int mTempBufferSamples = 0;
-    int mTempBufferChannels = 0;
+    SpinLock mAudioBufferLock;
+    std::atomic<bool> mBuffersResizeNeeded { false };
+    std::atomic<int> mRequestedBufferSamples { 0 };
+    std::atomic<int> mPlaybackChannels { 2 };
+    int mTransportBlockSize = 2048;
+    bool mPlaybackLoaded = false;
     
     Atomic<float>   mInGain    { 1.0 };
     Atomic<float>   mInMonMonoPan    {   0.0 };
@@ -1121,7 +1126,7 @@ private:
     int mSinkBlocksize = 1024;
     int mSourceBlocksize = 1024;
     
-    int currSamplesPerBlock = 256;
+    std::atomic<int> currSamplesPerBlock { 256 };
     int lastSamplesPerBlock = 256;
 
     int blocksizeCounter = -1;
@@ -1263,10 +1268,7 @@ private:
     bool mRemoteSendMatrix[MAX_PEERS][MAX_PEERS];
     
     
-    void notifySendThread() {
-        mNeedSendSentinel += 1;
-        mSendWaitable.signal();
-    }
+    void notifySendThread();
     
     WaitableEvent  mSendWaitable;
     Atomic<int>   mNeedSendSentinel  { 0 };
@@ -1318,7 +1320,7 @@ private:
     URL mDefaultRecordDir;
     String mLastError;
     int mSelfRecordChannels = 2;
-    int mActiveInputChannels = 2;
+    std::atomic<int> mActiveInputChannels { 2 };
     String mLastBrowseDir;
 
     std::atomic<bool> writingPossible = { false };
