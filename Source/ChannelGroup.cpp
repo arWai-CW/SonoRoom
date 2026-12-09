@@ -60,7 +60,7 @@ void ChannelGroup::copyParametersFrom(const ChannelGroup& other)
     expanderParamsChanged = true;
     eqParamsChanged = true;
     limiterParamsChanged = true;
-    monitorDelayParamsChanged = true;
+    commitMonitorDelayParams();
 
 }
 
@@ -403,19 +403,6 @@ void ChannelGroup::processMonitor (AudioBuffer<float>& frombuffer, int fromStart
     auto & revprocstate = orevprocstate != nullptr ? *orevprocstate : revProcState;
 
 
-    if (monitorDelayParamsChanged) {
-        // RT-AUDIT: commitMonitorDelayParams() -> setMonitoringDelayEnabled() allocates the
-        // delay line (make_unique<dsp::DelayLine>, prepare()) and takes a blocking ScopedLock
-        // on _monitorDelayLock. Normally params are committed from the UI thread
-        // (setInputMonitorDelayParams etc. call commitMonitorDelayParams() directly), but
-        // copyParametersFrom() also sets monitorDelayParamsChanged and is only applied lazily
-        // here on the audio thread, so enabling/copying monitor-delay to a group can allocate
-        // on the RT path. Proper fix: pre-allocate the delay line in prepareToPlay/init, or
-        // commit the params synchronously wherever copyParametersFrom() is called.
-        commitMonitorDelayParams();
-        monitorDelayParamsChanged = false;
-    }
-
     bool domondelay = _monitorDelayActive.load();
     int mondelayfade = 0;
 
@@ -425,7 +412,7 @@ void ChannelGroup::processMonitor (AudioBuffer<float>& frombuffer, int fromStart
 
     if (domondelay || _monitorDelayLastActive != domondelay) {
         const ScopedTryLock lock(_monitorDelayLock);
-        if (lock.isLocked()) {
+        if (lock.isLocked() && numSamples <= delayWorkBuffer.getNumSamples()) {
 
             // transition between delayed and not
             if (_monitorDelayLastActive != domondelay) {
@@ -858,5 +845,3 @@ void ChannelGroup::commitMonitorDelayParams()
     setMonitoringDelayTimeMs(params.monitorDelayParams.delayTimeMs);
     setMonitoringDelayEnabled(params.monitorDelayParams.enabled, params.numChannels);
 }
-
-

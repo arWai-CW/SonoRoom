@@ -116,6 +116,7 @@ public:
     void processReverbSend (AudioBuffer<float>& frombuffer, int fromStartChan, int fromNumChans, AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans, int numSamples, bool revEnabled, bool inSend, float gainfactor=1.0f, ProcessState * procstate = nullptr);
 
     // shallow copy of parameters and state
+    // Non-realtime: commits monitor delay and may allocate.
     void copyParametersFrom(const ChannelGroup& other);
 
     void commitAllParams();
@@ -165,7 +166,6 @@ public:
 
     // monitoring delay
     std::unique_ptr<juce::dsp::DelayLine<float,juce::dsp::DelayLineInterpolationTypes::None> > monitorDelayLine;
-    bool monitorDelayParamsChanged = false;
     double _monitorDelayTimeSamples = 0.0;
     int _monitorDelayChans = 0;
     std::atomic<bool>  _monitorDelayTimeChanged { false };
