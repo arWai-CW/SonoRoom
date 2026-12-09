@@ -127,9 +127,6 @@ public:
     void commitEqParams();
     void commitMonitorDelayParams();
 
-    void setMonitoringDelayEnabled(bool enabled, int numchans);
-    void setMonitoringDelayTimeMs(double delayms);
-
     ChannelGroupParams params;
 
     ProcessState mainProcState;
@@ -165,6 +162,8 @@ public:
     bool _lastLimiterEnabled = false;
 
     // monitoring delay
+    void setMonitoringDelayEnabled(bool enabled, int numchans);
+    void setMonitoringDelayTimeMs(double delayms);
     std::unique_ptr<juce::dsp::DelayLine<float,juce::dsp::DelayLineInterpolationTypes::None> > monitorDelayLine;
     double _monitorDelayTimeSamples = 0.0;
     int _monitorDelayChans = 0;
