@@ -566,8 +566,13 @@ int32_t aoo::source::process(const aoo_sample **data, int32_t n, uint64_t t){
     
     
     // the mutex should be uncontended most of the time.
-    // NOTE: We could use try_lock() and skip the block if we couldn't aquire the lock.
-    shared_lock lock(update_mutex_);
+    // SonoRoom RT fix: use try_lock and skip the block if the lock is contended.
+    // Blocking here stalls the audio thread while update()/set_format() holds the
+    // writer lock and reallocates queues; dropping one block is far cheaper.
+    shared_lock lock(update_mutex_, std::try_to_lock);
+    if (!lock.owns_lock()){
+        return 0;
+    }
 
     if (!encoder_){
         return 0;

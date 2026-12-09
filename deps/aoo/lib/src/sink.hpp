@@ -160,6 +160,9 @@ public:
     
     int32_t get_buffer_fill_ratio(float &ratio);
 
+    // recent p99 packet arrival jitter in microseconds, or -1 if unknown
+    int32_t get_arrival_jitter_us(int32_t &jitter_us);
+
     int32_t get_userformat(char * buf, int32_t size);
 
     int32_t get_current_salt() const { return salt_; }

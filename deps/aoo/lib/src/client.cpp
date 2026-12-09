@@ -109,7 +109,8 @@ void * copy_sockaddr(const void * sa){
 }
 
 void free_sockaddr(const void * sa){
-    delete static_cast<const sockaddr *>(sa);
+    // allocated with new char[] in copy_sockaddr() - must use delete[]
+    delete[] static_cast<const char *>(sa);
 }
 
 } // net
@@ -1465,9 +1466,6 @@ void peer::send(time_tag now){
     auto elapsed_time = time_tag::duration(start_time_, now);
     auto delta = elapsed_time - last_pingtime_;
 
-    if (relayed_){
-        return;
-    }
     auto real_addr = address_.load();
     if (real_addr){
         // send regular ping if it is time, or if we have never sent one (handles race condition on initial peer join)
@@ -1481,33 +1479,55 @@ void peer::send(time_tag now){
 
             last_pingtime_ = elapsed_time;
         }
-    } else if (!timeout_) {
-        // try to establish UDP connection with peer
-        if (relay_id_ && elapsed_time > client_->request_timeout()
-            && elapsed_time < client_->request_timeout() + 8.0){
-            if (delta >= client_->request_interval()){
-                constexpr char hello = 1;
-                client_->send_relay(relay_id_, &hello, 1);
-                last_pingtime_ = elapsed_time;
-            }
-            return;
+        return;
+    }
+    if (relayed_ || timeout_){
+        // direct connection failed or we are going through the server relay.
+        // keep probing for a direct connection at a low rate in the background;
+        // if it succeeds, handle_message() will upgrade us back to direct
+        // (using only the original ping protocol, so old peers work too).
+        if (elapsed_time - last_probetime_ >= 2.0){
+            char buf[80];
+            osc::OutboundPacketStream msg(buf, sizeof(buf));
+            msg << osc::BeginMessage(AOONET_MSG_PEER_PING) << client_->get_token() << osc::EndMessage;
+
+            client_->send_message_udp(msg.Data(), (int32_t) msg.Size(), local_address_);
+            client_->send_message_udp(msg.Data(), (int32_t) msg.Size(), public_address_);
+
+            last_probetime_ = elapsed_time;
         }
-        if (elapsed_time > client_->request_timeout()){
-            // couldn't establish peer connection!
-            LOG_ERROR("aoo_client: couldn't establish UDP connection to "
-                      << *this << "; timed out after "
-                      << client_->request_timeout() << " seconds");
-            timeout_ = true;
+        // if the peer never got relayed at all (e.g. relay negotiation
+        // lost in the fixed window), retry the relay handshake at a low rate.
+        if (relay_id_ && !relayed_ && elapsed_time - last_probetime_ < 0.1){
+            constexpr char hello = 1;
+            client_->send_relay(relay_id_, &hello, 1);
+        }
+        return;
+    }
+    // try to establish UDP connection with peer
+    if (relay_id_ && elapsed_time > client_->request_timeout()
+        && elapsed_time < client_->request_timeout() + 8.0){
+        if (delta >= client_->request_interval()){
+            constexpr char hello = 1;
+            client_->send_relay(relay_id_, &hello, 1);
+            last_pingtime_ = elapsed_time;
+        }
+    } else if (elapsed_time > client_->request_timeout()){
+        // couldn't establish peer connection!
+        LOG_ERROR("aoo_client: couldn't establish UDP connection to "
+                  << *this << "; timed out after "
+                  << client_->request_timeout() << " seconds");
+        timeout_ = true;
 
 
-            // this at least lets us present to the user that a particular user@group failed to establish
-            auto e = std::make_unique<client::peer_event>(
-                        AOONET_CLIENT_PEER_JOINFAIL_EVENT,
-                        group().c_str(), user().c_str(), nullptr, 0);
-            client_->push_event(std::move(e));
-           
-            return;
-        }
+        // this at least lets us present to the user that a particular user@group failed to establish
+        auto e = std::make_unique<client::peer_event>(
+                    AOONET_CLIENT_PEER_JOINFAIL_EVENT,
+                    group().c_str(), user().c_str(), nullptr, 0);
+        client_->push_event(std::move(e));
+       
+        return;
+    } else {
         // send handshakes in fast succession to *both* addresses
         // until we get a reply from one of them (see handle_message())
         if (delta >= client_->request_interval()){
@@ -1526,7 +1546,10 @@ void peer::send(time_tag now){
 }
 
 void peer::handle_relay_ping(char value){
-    if ((value != 1 && value != 2) || address_.load() || timeout_
+    // NOTE: we do *not* reject pings when timeout_ is set: relay negotiation
+    // retries (see peer::send) happen after the timeout was already reported,
+    // and the timeout only means "no direct connection", not "no relay".
+    if ((value != 1 && value != 2) || address_.load()
         || time_tag::duration(start_time_, time_tag::now()) <= client_->request_timeout()){
         return;
     }
@@ -1545,9 +1568,10 @@ void peer::handle_relay_ping(char value){
 void peer::handle_message(const osc::ReceivedMessage &msg, int onset,
                           const ip_address& addr)
 {
-    if (relayed_){
-        return;
-    }
+    // NOTE: even when relayed_ we must still process peer pings, so that the
+    // background direct probes (see peer::send) can upgrade us back to a
+    // direct connection: answer pings carrying our token and accept an empty
+    // confirmation ping from one of our known addresses.
     auto pattern = msg.AddressPattern() + onset;
     try {
         if (!strcmp(pattern, AOONET_MSG_PING)){
@@ -1570,6 +1594,14 @@ void peer::handle_message(const osc::ReceivedMessage &msg, int onset,
                     LOG_ERROR("aoo_client: bug in peer::handle_message");
                     return;
                 }
+
+                if (relayed_){
+                    // upgraded from relay to direct connection!
+                    LOG_VERBOSE("aoo_client: upgraded " << *this
+                                << " from relay to direct connection");
+                    relayed_ = false;
+                }
+                timeout_ = false;
 
                 // push event
                 auto e = std::make_unique<client::peer_event>(

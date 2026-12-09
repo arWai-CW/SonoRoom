@@ -82,6 +82,7 @@ private:
     std::atomic<ip_address *> address_{nullptr};
     time_tag start_time_;
     double last_pingtime_ = 0;
+    double last_probetime_ = 0;
     bool timeout_ = false;
 };
 

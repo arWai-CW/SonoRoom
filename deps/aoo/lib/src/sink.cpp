@@ -337,6 +337,9 @@ int32_t aoo::sink::get_sourceoption(void *endpoint, int32_t id,
         case aoo_opt_buffer_fill_ratio:
             CHECKARG(float);
             return src->get_buffer_fill_ratio(as<float>(p));
+        case aoo_opt_jitter:
+            CHECKARG(int32_t);
+            return src->get_arrival_jitter_us(as<int32_t>(p));
         case aoo_opt_userformat:
             return src->get_userformat(static_cast<char*>(p), size);
         // unsupported
@@ -756,6 +759,14 @@ int32_t source_desc::get_buffer_fill_ratio(float &ratio){
     return 1;
 }
 
+int32_t source_desc::get_arrival_jitter_us(int32_t &jitter_us){
+    // jitter_us_ is atomic, so a shared lock is sufficient even though
+    // the measurement itself is only written from handle_data().
+    shared_lock lock(mutex_);
+    jitter_us = jitter_us_.load(std::memory_order_relaxed);
+    return 1;
+}
+
 int32_t source_desc::get_userformat(char *buf, int32_t size){
     shared_lock lock(mutex_);
     if (userformat_.empty()) return 0;
@@ -1061,9 +1072,13 @@ bool source_desc::send(const sink& s){
 
 bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int32_t numsampleframes){
     // synchronize with handle_format() and update()!
-    // the mutex should be uncontended most of the time.
-    // NOTE: We could use try_lock() and skip the block if we couldn't aquire the lock.
-    shared_lock lock(mutex_);
+    // SonoRoom RT fix: use try_lock and skip the block if the lock is contended.
+    // Blocking here stalls the audio thread while update()/handle_format() holds the
+    // writer lock and reallocates queues; a single block of silence is far cheaper.
+    shared_lock lock(mutex_, std::try_to_lock);
+    if (!lock.owns_lock()){
+        return false;
+    }
 
     if (!decoder_){
         return false;

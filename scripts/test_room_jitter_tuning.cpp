@@ -60,7 +60,10 @@ int main()
     ok &= check(afterLoss(12, 2, variableFloor, 1, 5, 1) == 14, "Loss burst raises the buffer");
     ok &= check(afterLoss(14, 2, variableFloor, 0.1, 5, 1) == 14, "Loss adjustments are rate limited");
     ok &= check(afterLoss(14, 2, variableFloor, 1, 0.5f, 1) == 14, "Sporadic loss does not force growth");
-    ok &= check(afterLoss(120, 2, variableFloor, 1, 100, 1) == 120, "Persistent losses cannot grow the buffer indefinitely");
+    // Growth is capped by maxAutoBufferMs (1000 ms); with a floor below current,
+    // each adjustment adds exactly one block, even at extreme drop rates
+    ok &= check(afterLoss(120, 2, variableFloor, 1, 100, 1) == 122, "Persistent losses grow by exactly one block per adjustment");
+    ok &= check(afterLoss(999, 2, variableFloor, 1, 100, 1) == 1000, "Loss growth is capped at maxAutoBufferMs");
     // A floor above 120 ms is honored as-is (the ceiling is max(120, floor)),
     // but such floors cannot occur in practice because the variance allowance is capped at 60 ms
     ok &= check(afterLoss(6, 2, 200.0f, 1, 5, 1) == 200, "Floors above the ceiling raise the ceiling rather than exceed it");
@@ -71,11 +74,15 @@ int main()
 
     // --- Faster downward probing: 5 s without loss is enough ---
     ok &= check(probe(20, 2, variableFloor, 3, 9, 5) == 20, "No decrease immediately after loss");
-    ok &= check(probe(20, 2, variableFloor, 5.0, 9, 5) == 20, "Exactly 5 s since loss is not enough to probe down");
-    ok &= check(nearlyEqual(probe(20, 2, variableFloor, 6.0, 9, 5), 18.0f), "Clean link for more than 5 s probes downward");
+    ok &= check(probe(20, 2, variableFloor, 3.0, 9, 5) == 20, "Exactly 3 s since loss is not enough to probe down");
+    ok &= check(nearlyEqual(probe(20, 2, variableFloor, 4.0, 9, 5), 17.333333f), "Clean link for more than 3 s probes downward by a third of the excess");
     ok &= check(probe(20, 2, variableFloor, 12, 2, 5) == 20, "No decrease during probe cooldown");
-    ok &= check(probe(20, 2, variableFloor, 12, 9, 5) == 18, "Stable stream steps down one block per probe");
-    ok &= check(probe(18, 2, jitterFloor(6, 0), 12, 9, 5) == 16, "Recovery probes downward one block at a time");
+    ok &= check(nearlyEqual(probe(20, 2, variableFloor, 12, 9, 5), 17.333333f), "Stable stream steps down a third of the excess per probe");
+    // At least one full block is removed per probe, so convergence is still fast near the floor
+    ok &= check(nearlyEqual(probe(18, 2, jitterFloor(6, 0), 12, 9, 5), 14.0f), "Recovery probes remove at least one block at a time");
+    // Hysteresis: within half a block of the floor the probe freezes, so the buffer
+    // never bobbles around the floor and never goes below it
+    ok &= check(probe(13, 2, variableFloor, 12, 9, 5) == 13, "Hysteresis freezes probing within half a block of the floor");
     ok &= check(probe(12, 2, variableFloor, 12, 9, 5) == 12, "Probe never goes below the jitter floor");
     // Predictive cushion raises the floor, so probing stops higher while the buffer runs low
     const auto cushionedFloor = jitterFloor(6, 64, 0.0f);

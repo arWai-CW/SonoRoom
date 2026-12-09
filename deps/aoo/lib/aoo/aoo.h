@@ -361,7 +361,13 @@ typedef enum aoo_option
     aoo_opt_userformat,
     aoo_opt_playout_concealment,
     aoo_opt_buffersize_rebuffer,
-    aoo_opt_drain_playout_reserve
+    aoo_opt_drain_playout_reserve,
+    // measured packet arrival jitter (int32_t, microseconds)
+    // ---
+    // Read-only, for sink::get_sourceoption(). Gives the p99 of the recent
+    // inter-arrival jitter histogram measured by the sink, or -1 when no
+    // measurement is available yet. Internal API only - no wire format impact.
+    aoo_opt_jitter
 } aoo_option;
 
 #define AOO_ARG(x) &x, sizeof(x)

@@ -41,9 +41,11 @@ void Metronome::processMix (int nframes, float * inOutDataL, float * inOutDataR,
 	    return;
     }
     
-    // just in case, shouldn't ever happen
-    if (tempBuffer.getNumSamples() < nframes) {
-        tempBuffer.setSize(1, nframes);
+    // SonoRoom RT fix: tempBuffer is pre-sized to 8192 frames in setSampleRate() (called
+    // from prepareToPlay), so never allocate here. If a host ever delivers a larger block,
+    // skip the metronome for this block instead of reallocating on the audio thread.
+    if (nframes > tempBuffer.getNumSamples()) {
+        return;
     }
     
     tempBuffer.clear(0, nframes);
