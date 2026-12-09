@@ -643,6 +643,11 @@ endfunction()
 # most of the targets
 sono_add_custom_plugin_target(SonoBus SonoRoom "${FormatsToBuild}" FALSE  "NBus")
 
+option(SONOROOM_BUILD_RT_TEST "Build the RealtimeSanitizer audio callback test" OFF)
+if(SONOROOM_BUILD_RT_TEST)
+    include(scripts/RealtimeSanitizer.cmake)
+endif()
+
 # Mobile targets
 #sono_add_custom_plugin_target(SonoBusMobile "AUv3 Standalone" FALSE "NBus")
 

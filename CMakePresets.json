@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "rt-sanitize",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/rt-sanitize",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "SONOROOM_BUILD_RT_TEST": "ON"
+      }
+    }
+  ]
+}

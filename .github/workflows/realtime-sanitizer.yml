@@ -1,0 +1,36 @@
+name: Audio realtime sanitizer
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  realtime-sanitizer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install Clang and Linux audio dependencies
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key |
+            sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo 'deb [signed-by=/etc/apt/trusted.gpg.d/apt.llvm.org.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-20 main' |
+            sudo tee /etc/apt/sources.list.d/llvm-20.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y clang-20 libclang-rt-20-dev llvm-20 ninja-build xvfb xauth \
+            libasound2-dev libjack-jackd2-dev libopus-dev libfreetype6-dev libfontconfig1-dev \
+            libgl1-mesa-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxcomposite-dev
+      - name: Build the callback harness
+        env:
+          CC: clang-20
+          CXX: clang++-20
+          CMAKE_BUILD_PARALLEL_LEVEL: 3
+        run: |
+          cmake --preset rt-sanitize
+          cmake --build build/rt-sanitize --target sonoroom_rt_test
+      - name: Exercise variable-size realtime audio callbacks
+        run: xvfb-run -a ctest --test-dir build/rt-sanitize --output-on-failure -R '^sonoroom_rt$'

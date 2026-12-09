@@ -1,0 +1,13 @@
+# Existing callback violations outside the three buffer/delay fixes under test.
+# Keep these limited to the affected callees; do not suppress processBlock.
+call-stack-contains:SonoAudio::ChannelGroup::commitCompressorParams
+call-stack-contains:SonoAudio::ChannelGroup::commitExpanderParams
+call-stack-contains:SonoAudio::ChannelGroup::commitEqParams
+call-stack-contains:SonoAudio::ChannelGroup::commitLimiterParams
+call-stack-contains:juce::ReadWriteLock::tryEnterRead
+call-stack-contains:juce::ReadWriteLock::exitRead
+call-stack-contains:juce::MixerAudioSource::getNextAudioBlock
+call-stack-contains:SonobusAudioProcessor::notifySendThread
+call-stack-contains:aoo::sink::get_sourceoption
+call-stack-contains:aoo::sink::process
+call-stack-contains:aoo::source::process
