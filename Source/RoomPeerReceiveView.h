@@ -28,7 +28,7 @@ public:
         if (auto xml = juce::parseXML(roomplugins::cacheFile()))
             known.recreateFromXml(*xml);
 
-        scope.setText(TRANS("Receive inserts · Local mix and stream only"), juce::dontSendNotification);
+        scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")), juce::dontSendNotification);
         scan.setButtonText(TRANS("Scan installed plugins"));
         edit.setButtonText(TRANS("Edit"));
         remove.setButtonText(TRANS("Remove"));
@@ -134,7 +134,7 @@ private:
             scanProcess.reset();
             detail.setText(TRANS("Could not start the plugin scan."), juce::dontSendNotification);
         } else {
-            detail.setText(TRANS("Scanning installed plugins…"), juce::dontSendNotification);
+            detail.setText(TRANS(juce::String::fromUTF8("Scanning installed plugins\xE2\x80\xA6")), juce::dontSendNotification);
         }
         refresh();
     }
@@ -174,7 +174,7 @@ private:
         loading = true;
         const int index = selectedSlot();
         const auto expected = slot->getPlugin(index);
-        detail.setText(TRANS("Loading plugin…"), juce::dontSendNotification);
+        detail.setText(TRANS(juce::String::fromUTF8("Loading plugin\xE2\x80\xA6")), juce::dontSendNotification);
         refresh();
         juce::Component::SafePointer<View> safe(this);
         formats->createPluginInstanceAsync(descriptions.getReference(selected), playback.rate, playback.blockSize,
@@ -192,7 +192,7 @@ private:
                         if (safe->editor && safe->editor->plugin == expected)
                             safe->editor.reset();
                         safe->detail.setText(target->install(index, std::move(plugin)) ? juce::String()
-                            : TRANS("The effect must support this participant’s mono or stereo layout."),
+                            : TRANS(juce::String::fromUTF8("The effect must support this participant\xE2\x80\x99s mono or stereo layout.")),
                             juce::dontSendNotification);
                     }
                 } else {
@@ -248,9 +248,9 @@ private:
                 ++count;
                 label += item.plugin->getName() + "  |  " + latency(item.latencySamples);
                 if (item.bypassed)
-                    label += "  ·  " + TRANS("Bypassed");
+                    label += juce::String::fromUTF8("  \xC2\xB7  ") + TRANS("Bypassed");
                 else if (item.channels != channels)
-                    label += "  ·  " + TRANS("Inactive");
+                    label += juce::String::fromUTF8("  \xC2\xB7  ") + TRANS("Inactive");
                 else if (playback.rate > 0)
                     totalLatency += item.latencySamples;
                 if (editor && editor->plugin == item.plugin)
@@ -269,7 +269,9 @@ private:
         rows[index].setToggleState(true, juce::dontSendNotification);
         const auto& selected = chain[index];
         choices.setEnabled(slot && supported && playback.rate > 0 && !busy);
-        choices.setTextWhenNothingSelected(selected.plugin ? TRANS("Replace selected plugin…") : TRANS("Add plugin…"));
+        choices.setTextWhenNothingSelected(selected.plugin
+            ? TRANS(juce::String::fromUTF8("Replace selected plugin\xE2\x80\xA6"))
+            : TRANS(juce::String::fromUTF8("Add plugin\xE2\x80\xA6")));
         bypass.setEnabled(selected.plugin != nullptr && !loading);
         edit.setEnabled(selected.plugin != nullptr && !loading);
         remove.setEnabled(selected.plugin != nullptr && !loading);
@@ -282,7 +284,7 @@ private:
             editor.reset();
             message = TRANS("Participant disconnected.");
         } else if (channels == 0) {
-            message = TRANS("Waiting for the participant’s audio format.");
+            message = TRANS(juce::String::fromUTF8("Waiting for the participant\xE2\x80\x99s audio format."));
         } else if (!supported) {
             message = TRANS("Receive plugins require mono or stereo audio.");
         } else if (playback.rate <= 0)
