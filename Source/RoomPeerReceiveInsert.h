@@ -22,13 +22,11 @@ public:
         const juce::SpinLock::ScopedLockType guard(lock);
         for (auto& slot : slots)
             releasePlugin(slot);
-        {
-            const juce::SpinLock::ScopedLockType stateGuard(stateLock);
-            rate = newRate;
-            blockSize = newBlockSize;
-        }
-        if (rate > 0 && blockSize > 0) {
-            scratch.setSize(maxChannels, blockSize);
+        rate.store(newRate, std::memory_order_release);
+        blockSize.store(newBlockSize, std::memory_order_release);
+        deviceActive.store(newRate > 0 && newBlockSize > 0, std::memory_order_release);
+        if (newRate > 0 && newBlockSize > 0) {
+            scratch.setSize(maxChannels, std::max(scratch.getNumSamples(), newBlockSize), false, false, true);
             midi.ensureSize(2048);
             for (auto& slot : slots)
                 preparePlugin(slot);
@@ -40,10 +38,14 @@ public:
         const juce::SpinLock::ScopedLockType guard(lock);
         for (auto& slot : slots)
             releasePlugin(slot);
-        const juce::SpinLock::ScopedLockType stateGuard(stateLock);
-        rate = 0;
-        blockSize = 0;
+        // Keep the last valid rate/blockSize: scratch stays sized for them,
+        // and withLocalAudio() on the audio thread reads blockSize to guard
+        // its bounds. Only the active flag changes, so a later prepare() or
+        // the processor-side resync can re-activate the chain.
+        deviceActive.store(false, std::memory_order_release);
     }
+
+    bool isDeviceActive() const { return deviceActive.load(std::memory_order_acquire); }
 
     bool install(int index, std::unique_ptr<juce::AudioPluginInstance> candidate)
     {
@@ -51,7 +53,10 @@ public:
             return false;
 
         const int channels = receiveChannels.load();
-        if (channels != 1 && channels != 2)
+        if (channels != 0 && channels != 1 && channels != 2)
+            return false;
+
+        if (rate.load() <= 0 || blockSize.load() <= 0)
             return false;
 
         auto layout = candidate->getBusesLayout();
@@ -59,6 +64,9 @@ public:
             bus = juce::AudioChannelSet::disabled();
         for (auto& bus : layout.outputBuses)
             bus = juce::AudioChannelSet::disabled();
+        // While the peer format is unknown (0), optimistically prepare as
+        // stereo; the slot stays inactive until setReceiveChannels() reports
+        // the real layout, and mono peers trigger a re-layout there.
         const auto set = channels == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
         layout.inputBuses.getReference(0) = layout.outputBuses.getReference(0) = set;
         if (!candidate->setBusesLayout(layout))
@@ -118,11 +126,35 @@ public:
 
     Playback getPlayback() const
     {
-        const juce::SpinLock::ScopedLockType guard(stateLock);
-        return { rate, blockSize };
+        return { rate.load(std::memory_order_acquire), blockSize.load(std::memory_order_acquire) };
     }
 
-    void setReceiveChannels(int channels) { receiveChannels = channels; }
+    void setReceiveChannels(int channels)
+    {
+        if (receiveChannels.exchange(channels) == channels)
+            return;
+        // slots installed optimistically while the format was still unknown
+        // (slot.channels == 0) now get their real layout, if possible.
+        if (channels != 1 && channels != 2)
+            return;
+        const juce::SpinLock::ScopedLockType guard(lock);
+        const auto wanted = channels == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
+        for (auto& slot : slots) {
+            if (!slot.plugin || slot.channels != 0)
+                continue;
+            releasePlugin(slot);
+            bool layoutOk = true;
+            if (slot.plugin->getBusesLayout().getMainInputChannelSet() != wanted) {
+                auto layout = slot.plugin->getBusesLayout();
+                layout.inputBuses.getReference(0) = layout.outputBuses.getReference(0) = wanted;
+                layoutOk = slot.plugin->setBusesLayout(layout);
+            }
+            if (layoutOk)
+                preparePlugin(slot);
+            const juce::SpinLock::ScopedLockType stateGuard(stateLock);
+            slot.channels = channels; // re-laid out when possible; otherwise stays inactive
+        }
+    }
     int getReceiveChannels() const { return receiveChannels.load(); }
     struct SlotStatus
     {
@@ -157,7 +189,8 @@ public:
         const auto enabled = [channels](const Slot& slot) {
             return slot.prepared && !slot.bypassed && slot.channels == channels && !slot.plugin->isSuspended();
         };
-        if (!guard.isLocked() || networkAudio.getNumChannels() > maxChannels || samples > blockSize
+        if (!guard.isLocked() || networkAudio.getNumChannels() > maxChannels
+            || samples > blockSize.load(std::memory_order_acquire)
             || std::none_of(slots.begin(), slots.end(), enabled)) {
             use(networkAudio);
             return;
@@ -210,9 +243,11 @@ private:
 
     void preparePlugin(Slot& slot)
     {
-        if (slot.plugin && rate > 0 && blockSize > 0) {
-            slot.plugin->setRateAndBufferSizeDetails(rate, blockSize);
-            slot.plugin->prepareToPlay(rate, blockSize);
+        const double r = rate.load(std::memory_order_acquire);
+        const int bs = blockSize.load(std::memory_order_acquire);
+        if (slot.plugin && r > 0 && bs > 0 && deviceActive.load(std::memory_order_acquire)) {
+            slot.plugin->setRateAndBufferSizeDetails(r, bs);
+            slot.plugin->prepareToPlay(r, bs);
             latency[&slot - slots.data()].store(slot.plugin->getLatencySamples());
             slot.prepared = true;
         }
@@ -227,7 +262,8 @@ private:
     juce::AudioBuffer<float> scratch;
     juce::MidiBuffer midi;
     std::atomic<int> receiveChannels { 0 };
-    double rate = 0;
-    int blockSize = 0;
+    std::atomic<double> rate { 0 };
+    std::atomic<int> blockSize { 0 };
+    std::atomic<bool> deviceActive { false };
 };
 }

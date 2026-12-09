@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RoomPluginPicker.h"
 #include "RoomPluginScan.h"
 #include "RoomSharedReverbSend.h"
 #include "RoomStyle.h"
@@ -57,8 +58,10 @@ public:
             processor.sharedReverbLevel = (float)level.getValue();
             mute.setToggleState(level.getValue() > 0.0, juce::dontSendNotification);
         };
-        choices.setTextWhenNothingSelected(TRANS("Choose a reverb plugin"));
-        choices.onChange = [this] { loadSelection(); };
+        picker.setPlaceholder(TRANS("Filter plugins..."));
+        picker.setEmptyText(TRANS("No compatible plugins found."));
+        picker.setActionButtonText(TRANS("Load"));
+        picker.onActivate = [this](const juce::PluginDescription& desc) { loadPlugin(desc); };
         scan.onClick = [this] { beginScan(); };
         edit.onClick = [this] { openEditor(); };
         enable.onClick = [this] {
@@ -66,14 +69,14 @@ public:
             processor.requestSharedReverb(host.isEmpty() && wetOnly.getToggleState());
         };
         if (auto* plugin = processor.getSharedReverbPlugin())
-            choices.setTextWhenNothingSelected(plugin->getName());
+            picker.setSelectedIdentifier(plugin->getPluginDescription().createIdentifierString());
         for (auto* control : std::initializer_list<juce::Component*>{
-                &status, &scan, &choices, &edit, &wetOnly, &enable, &sendMute, &hostLevelLabel,
+                &status, &scan, &picker, &edit, &wetOnly, &enable, &sendMute, &hostLevelLabel,
                 &hostMeter, &sendLevelLabel, &sendMeter, &mute, &level, &detail})
             addAndMakeVisible(control);
         addChildComponent(scanProgressBar);
         scanProgressBar.setPercentageDisplay(false);
-        setSize(420, 276);
+        setSize(420, 380);
         updateControls();
         startTimerHz(8);
     }
@@ -93,9 +96,8 @@ public:
     {
         auto area = getLocalBounds().reduced(12);
         status.setBounds(area.removeFromTop(30));
-        auto pluginRow = area.removeFromTop(32);
-        scan.setBounds(pluginRow.removeFromLeft(166).reduced(2));
-        choices.setBounds(pluginRow.reduced(2));
+        scan.setBounds(area.removeFromTop(32).reduced(2));
+        picker.setBounds(area.removeFromTop(130));
         auto editorRow = area.removeFromTop(34);
         edit.setBounds(editorRow.removeFromLeft(166).reduced(2));
         wetOnly.setBounds(editorRow.reduced(2));
@@ -145,7 +147,7 @@ private:
         }
         refreshPluginChoices();
         saveCachedPluginList();
-        finishScan(choices.getNumItems() == 0 ? TRANS("No compatible plugins found.") : TRANS("Plugin scan complete."));
+        finishScan(descriptions.isEmpty() ? TRANS("No compatible plugins found.") : TRANS("Plugin scan complete."));
     }
 
     void showScanProgress(const roomplugins::Progress& progress)
@@ -189,14 +191,11 @@ private:
     void refreshPluginChoices()
     {
         known.sort(juce::KnownPluginList::sortAlphabetically, true);
-        descriptions = known.getTypes();
-        choices.clear(juce::dontSendNotification);
-        int id = 0;
-        for (const auto& desc : descriptions) {
-            ++id;
+        descriptions.clear();
+        for (const auto& desc : known.getTypes())
             if (!desc.isInstrument)
-                choices.addItem(desc.name + " (" + desc.pluginFormatName + ")", id);
-        }
+                descriptions.add(desc);
+        picker.setPlugins(descriptions);
     }
 
     void beginScan()
@@ -221,16 +220,12 @@ private:
         updateControls();
     }
 
-    void loadSelection()
+    void loadPlugin(const juce::PluginDescription& description)
     {
-        const auto id = choices.getSelectedId();
-        if (id <= 0 || id > descriptions.size())
-            return;
         editor.reset();
         wetOnly.setToggleState(false, juce::dontSendNotification);
         loading = true;
         updateControls();
-        const auto& description = descriptions.getReference(id - 1);
        #if JUCE_PLUGINHOST_LV2
         for (auto* format : formats.getFormats()) {
             if (auto* lv2 = dynamic_cast<juce::LV2PluginFormat*>(format)) {
@@ -248,6 +243,9 @@ private:
                     return;
                 safe->loading = false;
                 const bool ok = instance && safe->processor.setSharedReverbPlugin(std::move(instance));
+                if (ok)
+                    if (auto* plugin = safe->processor.getSharedReverbPlugin())
+                        safe->picker.setSelectedIdentifier(plugin->getPluginDescription().createIdentifierString());
                 safe->detail.setText(ok ? TRANS("Set the plugin's output to 100% wet.")
                                         : error.isNotEmpty() ? error : TRANS("This slot requires a stereo effect."),
                                      juce::dontSendNotification);
@@ -285,7 +283,7 @@ private:
         enable.setButtonText(hosting ? TRANS("Stop hosting") : TRANS("Start hosting"));
         enable.setEnabled(hosting || (available && free && havePlugin && !loading && wetOnly.getToggleState()));
         scan.setEnabled(free && !scanning && !loading);
-        choices.setEnabled(free && !scanning && !loading);
+        picker.setPickerEnabled(free && !scanning && !loading);
         edit.setEnabled((free || hosting) && havePlugin && !loading);
         wetOnly.setEnabled(free && havePlugin && !loading);
         const bool sendMuted = processor.isSharedReverbSendMuted();
@@ -311,7 +309,7 @@ private:
         for (auto* control : std::initializer_list<juce::Component*>{
                 &sendMute, &hostLevelLabel, &hostMeter, &sendLevelLabel, &sendMeter})
             control->setVisible(hosting);
-        setSize(420, hosting ? 360 : 276);
+        setSize(420, hosting ? 464 : 380);
         if (scanning && !free && !hosting)
             finishScan(TRANS("Plugin scan stopped because another player started hosting."));
         if (!free && !hosting)
@@ -326,7 +324,7 @@ private:
     inline static const auto meterFlags = foleys::LevelMeter::Horizontal | foleys::LevelMeter::Minimal;
     foleys::LevelMeter hostMeter { meterFlags }, sendMeter { meterFlags };
     juce::Slider level;
-    juce::ComboBox choices;
+    roomplugins::PluginPicker picker;
     double scanProgress = -1.0;
     juce::ProgressBar scanProgressBar { scanProgress };
     juce::AudioPluginFormatManager formats;

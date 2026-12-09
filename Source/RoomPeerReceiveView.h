@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RoomPeerReceiveInsert.h"
+#include "RoomPluginPicker.h"
 #include "RoomPluginScan.h"
 #include "RoomStyle.h"
 
@@ -41,9 +42,12 @@ public:
         up.setButtonText(TRANS("Move up"));
         down.setButtonText(TRANS("Move down"));
         bypass.setButtonText(TRANS("Bypass"));
-        choices.setTextWhenNothingSelected(TRANS("Choose a VST3 or Audio Unit effect"));
+        picker.setPlaceholder(TRANS("Filter plugins..."));
+        picker.setEmptyText(TRANS("No compatible plugins found."));
+        picker.setActionButtonText(TRANS("Insert"));
+        picker.setPickerEnabled(false);
         scan.onClick = [this] { startScan(); };
-        choices.onChange = [this] { loadSelection(); };
+        picker.onActivate = [this](const juce::PluginDescription& desc) { loadPlugin(desc); };
         edit.onClick = [this] { openEditor(); };
         remove.onClick = [this] {
             editor.reset();
@@ -71,12 +75,12 @@ public:
 
         setLookAndFeel(&lookAndFeel);
         for (auto* control : std::initializer_list<juce::Component*>{
-                &scope, &status, &detail, &scan, &choices, &bypass, &edit, &remove, &up, &down})
+                &scope, &status, &detail, &scan, &picker, &bypass, &edit, &remove, &up, &down})
             addAndMakeVisible(control);
 
         refreshChoices();
         refresh();
-        setSize(368, 398);
+        setSize(368, 490);
         startTimerHz(5);
     }
 
@@ -94,7 +98,7 @@ public:
         for (auto& row : rows)
             row.setBounds(area.removeFromTop(25).reduced(0, 1));
         status.setBounds(area.removeFromTop(24));
-        choices.setBounds(area.removeFromTop(28));
+        picker.setBounds(area.removeFromTop(132));
         scan.setBounds(area.removeFromTop(26));
         auto buttons = area.removeFromTop(30);
         bypass.setBounds(buttons.removeFromLeft(76));
@@ -123,13 +127,11 @@ private:
         roomplugins::removeMissingTypes(known, *formats);
         known.sort(juce::KnownPluginList::sortAlphabetically, true);
         descriptions.clear();
-        choices.clear(juce::dontSendNotification);
         for (const auto& desc : known.getTypes()) {
-            if (!desc.isInstrument && (desc.pluginFormatName == "VST3" || desc.pluginFormatName == "AudioUnit")) {
+            if (!desc.isInstrument && (desc.pluginFormatName == "VST3" || desc.pluginFormatName == "AudioUnit"))
                 descriptions.add(desc);
-                choices.addItem(desc.name + " (" + desc.pluginFormatName + ")", descriptions.size());
-            }
         }
+        picker.setPlugins(descriptions);
     }
 
     void startScan()
@@ -168,11 +170,10 @@ private:
         refresh();
     }
 
-    void loadSelection()
+    void loadPlugin(const juce::PluginDescription& description)
     {
         auto slot = insert.lock();
-        const int selected = choices.getSelectedId() - 1;
-        if (!slot || !juce::isPositiveAndBelow(selected, descriptions.size()))
+        if (!slot)
             return;
         const auto playback = slot->getPlayback();
         if (playback.rate <= 0 || playback.blockSize <= 0)
@@ -183,13 +184,12 @@ private:
         detail.setText(TRANS(juce::String::fromUTF8("Loading plugin\xE2\x80\xA6")), juce::dontSendNotification);
         refresh();
         juce::Component::SafePointer<View> safe(this);
-        formats->createPluginInstanceAsync(descriptions.getReference(selected), playback.rate, playback.blockSize,
+        formats->createPluginInstanceAsync(description, playback.rate, playback.blockSize,
             [safe, manager = formats, index, expected](std::unique_ptr<juce::AudioPluginInstance> plugin, const juce::String& error) {
                 juce::ignoreUnused(manager);
                 if (!safe)
                     return;
                 safe->loading = false;
-                safe->choices.setSelectedId(0, juce::dontSendNotification);
                 auto target = safe->insert.lock();
                 if (target && plugin) {
                     if (target->getPlugin(index) != expected) {
@@ -294,10 +294,11 @@ private:
         selectedIndex = index;
         rows[index].setToggleState(true, juce::dontSendNotification);
         const auto& selected = chain[index];
-        choices.setEnabled(slot && supported && playback.rate > 0 && !busy);
-        choices.setTextWhenNothingSelected(selected.plugin
-            ? TRANS(juce::String::fromUTF8("Replace selected plugin\xE2\x80\xA6"))
-            : TRANS(juce::String::fromUTF8("Add plugin\xE2\x80\xA6")));
+        picker.setPickerEnabled(slot && playback.rate > 0 && playback.blockSize > 0 && !busy);
+        if (selected.plugin)
+            picker.setSelectedIdentifier(selected.plugin->getPluginDescription().createIdentifierString());
+        else
+            picker.setSelectedIdentifier({});
         bypass.setEnabled(selected.plugin != nullptr && !loading);
         edit.setEnabled(selected.plugin != nullptr && !loading);
         remove.setEnabled(selected.plugin != nullptr && !loading);
@@ -345,7 +346,7 @@ private:
     juce::Label scope, status, detail;
     juce::TextButton scan, edit, remove, up, down;
     juce::ToggleButton bypass;
-    juce::ComboBox choices;
+    roomplugins::PluginPicker picker;
     std::array<juce::TextButton, Insert::capacity> rows;
     int selectedIndex = 0;
     bool loading = false;

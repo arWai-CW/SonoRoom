@@ -359,6 +359,7 @@ struct SonobusAudioProcessor::RemotePeer {
     bool resetSafetyMuted = true;
     float pingTime = 0.0f; // ms
     double lastSendPingTimeMs = -1;
+    double lastFormatRetryMs = -3000.0; // start eligible for an early retry once connected
     std::atomic<double> lastPingAckMs { 0.0 };
     double nextPeerRetryMs = 0.0;
     double peerRetryDelayMs = 1000.0;
@@ -3591,8 +3592,11 @@ void SonobusAudioProcessor::handleEvents()
             ProcessorIdPair pp(this, dummy);
             remote->echosource->handle_events(gHandleSourceEvents, &pp);
         }
-        
+
     }
+
+    // recover stuck receive inserts (lost format events, stale playback state)
+    resyncReceiveInserts();
 
 }
 
@@ -4022,6 +4026,153 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int
 
 }
 
+// Applies a peer's incoming audio format to its sink state. Called from the
+// AOO format event handler and from the periodic receive-insert resync
+// watchdog. Expects mCoreLock to be at least read-held by the caller.
+void SonobusAudioProcessor::applySourceSinkFormat(RemotePeer * peer, void * sourceEndpoint, int32_t sourceId,
+                                                  aoo_format_storage & f)
+{
+    const ScopedWriteLock sinkLock(peer->sinkLock);
+    peer->recvMeterSource.resize(jmin(MAX_PANNERS, f.header.nchannels), meterRmsWindow);
+
+    // check for layout
+    bool gotuserformat = false;
+    char userfmtdata[1024];
+    int32_t retsize = peer->oursink->get_sourceoption(sourceEndpoint, sourceId, aoo_opt_userformat, userfmtdata, sizeof(userfmtdata));
+    if (retsize > 0) {
+        ValueTree tree = ValueTree::readFromData (userfmtdata, retsize);
+
+        if (tree.isValid()) {
+            applyLayoutFormatToPeer(peer, tree);
+            gotuserformat = true;
+        }
+        else {
+            DBG("Error parsing userformat");
+        }
+    }
+    else {
+        DBG("No userformat: " << retsize);
+    }
+
+    const int newRecvChannels = std::min(MAX_PANNERS, f.header.nchannels);
+    if (peer->recvChannels != newRecvChannels) {
+
+        {
+            peer->recvChannels = newRecvChannels;
+            peer->workBufferReady.store(false, std::memory_order_relaxed);
+            peer->receiveInsert->setReceiveChannels(peer->recvChannels);
+
+            // set up this sink with new channel count
+
+            int sinkchan = std::max(getMainBusNumOutputChannels(), peer->recvChannels);
+
+            const int blockSize = currSamplesPerBlock;
+            peer->prepareWorkBuffer(sinkchan, blockSize);
+            peer->oursink->setup(getSampleRate(), blockSize, sinkchan);
+        }
+
+        // for now if > 2, all on own changroup (by default)
+
+        if (!gotuserformat && !peer->recvdChanLayout) {
+            if (peer->recvChannels > 2) {
+                if (!peer->modifiedChanGroups) {
+                    for (int cgi=0; cgi < peer->recvChannels; ++cgi) {
+                        peer->chanGroups[cgi].params.chanStartIndex = cgi;
+                        peer->chanGroups[cgi].params.numChannels = 1;
+                    }
+                    peer->numChanGroups = peer->recvChannels;
+                }
+            }
+            else {
+                peer->chanGroups[0].params.numChannels = peer->recvChannels;
+                peer->numChanGroups = 1;
+
+                if (peer->recvChannels == 1) {
+                    peer->viewExpanded = false;
+                }
+            }
+        }
+
+        if (peer->recvChannels == 1) {
+            peer->viewExpanded = false;
+        }
+    }
+    else {
+        // channel count unchanged, but the insert may have missed the earlier
+        // event (or been rebuilt) - keep it in sync regardless.
+        if (peer->receiveInsert->getReceiveChannels() != peer->recvChannels)
+            peer->receiveInsert->setReceiveChannels(peer->recvChannels);
+    }
+
+
+
+    AudioCodecFormatCodec codec = String(f.header.codec) == AOO_CODEC_OPUS ? CodecOpus : CodecPCM;
+    if (codec == CodecOpus) {
+        aoo_format_opus *fmt = (aoo_format_opus *)&f;
+        peer->recvFormat = AudioCodecFormatInfo(fmt->bitrate/fmt->header.nchannels, fmt->complexity, fmt->signal_type);
+        //peer->recvFormatIndex = findFormatIndex(codec, fmt->bitrate / fmt->header.nchannels, 0);
+    } else {
+        aoo_format_pcm *fmt = (aoo_format_pcm *)&f;
+        int bitdepth = fmt->bitdepth == AOO_PCM_INT16 ? 2 : fmt->bitdepth == AOO_PCM_INT24  ? 3  : fmt->bitdepth == AOO_PCM_FLOAT32 ? 4 : fmt->bitdepth == AOO_PCM_FLOAT64  ? 8 : 2;
+        peer->recvFormat = AudioCodecFormatInfo(bitdepth);
+        //peer->recvFormatIndex = findFormatIndex(codec, 0, fmt->bitdepth);
+    }
+
+    clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerChangedState, this, "format");
+}
+
+// Periodic receive-insert resync watchdog, run on the event thread (never the
+// audio thread). Recovers the cases where the insert chain stays unusable:
+//  - playback state missing/stale (device restart, peer connected before the
+//    device was configured, release() racing a reconnect)
+//  - format event lost for a peer that never streams (muted) or whose initial
+//    format answer UDP packet was dropped: the sink re-requests format only
+//    once, so without this it would wait forever. Pulls the format directly,
+//    and if the sink never got one, resets the invite handshake (throttled)
+//    so a fresh format request goes out.
+void SonobusAudioProcessor::resyncReceiveInserts()
+{
+    const double rate = getSampleRate();
+    const int blockSize = currSamplesPerBlock;
+    const double nowMs = Time::getMillisecondCounterHiRes();
+    for (auto* peer : mRemotePeers) {
+        if (!peer->oursink || !peer->receiveInsert)
+            continue;
+
+        // 1. playback state repair. Only when rate/blockSize actually
+        // diverge - otherwise a stopped device would make this fight with
+        // releaseResources() and re-prepare plugins forever.
+        if (rate > 0 && blockSize > 0) {
+            const auto playback = peer->receiveInsert->getPlayback();
+            if (playback.rate != rate || playback.blockSize != blockSize)
+                peer->receiveInsert->prepare(rate, blockSize);
+        }
+
+        if (peer->remoteSourceId == AOO_ID_NONE)
+            continue;
+
+        // 2. channel count desync (shouldn't normally happen, cheap to check)
+        if (peer->recvChannels > 0 && peer->receiveInsert->getReceiveChannels() != peer->recvChannels)
+            peer->receiveInsert->setReceiveChannels(peer->recvChannels);
+
+        // 3. format never arrived: try pulling it, else re-handshake throttled
+        if (peer->recvChannels == 0 && peer->recvAllow) {
+            aoo_format_storage f;
+            if (peer->oursink->get_source_format(peer->endpoint, peer->remoteSourceId, f) > 0) {
+                DBG("Resync: pulling missed source format from " << peer->endpoint->ipaddr << ":" << peer->endpoint->port
+                    << " channels: " << f.header.nchannels);
+                applySourceSinkFormat(peer, peer->endpoint, peer->remoteSourceId, f);
+            }
+            else if (nowMs - peer->lastFormatRetryMs > 3000.0) {
+                peer->lastFormatRetryMs = nowMs;
+                DBG("Resync: re-inviting source for missing format from " << peer->endpoint->ipaddr << ":" << peer->endpoint->port);
+                peer->oursink->uninvite_source(peer->endpoint, peer->remoteSourceId, endpoint_send);
+                peer->oursink->invite_source(peer->endpoint, peer->remoteSourceId, endpoint_send);
+            }
+        }
+    }
+}
+
 int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32_t n, int32_t sinkId)
 {
     for (int i = 0; i < n; ++i){
@@ -4084,108 +4235,12 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                 aoo_format_storage f;
                 if (peer->oursink->get_source_format(e->endpoint, e->id, f) > 0) {
                     DBG("Got source format event from " << es->ipaddr << ":" << es->port << "  " <<  e->id  << "  channels: " << f.header.nchannels);
-                    const ScopedWriteLock sinkLock(peer->sinkLock);
-                    peer->recvMeterSource.resize(jmin(MAX_PANNERS, f.header.nchannels), meterRmsWindow);
-
-                    // check for layout
-                    bool gotuserformat = false;
-                    char userfmtdata[1024];
-                    int32_t retsize = peer->oursink->get_sourceoption(e->endpoint, e->id, aoo_opt_userformat, userfmtdata, sizeof(userfmtdata));
-                    if (retsize > 0) {
-                        ValueTree tree = ValueTree::readFromData (userfmtdata, retsize);
-
-                        if (tree.isValid()) {
-                            applyLayoutFormatToPeer(peer, tree);
-                            gotuserformat = true;
-                        }
-                        else {
-                            DBG("Error parsing userformat");
-                        }
-                    }
-                    else {
-                        DBG("No userformat: " << retsize);
-                    }
-
-                    if (peer->recvChannels != f.header.nchannels) {
-
-                        {
-                            peer->recvChannels = std::min(MAX_PANNERS, f.header.nchannels);
-                            peer->workBufferReady.store(false, std::memory_order_relaxed);
-                            peer->receiveInsert->setReceiveChannels(peer->recvChannels);
-
-                            // set up this sink with new channel count
-
-                            int sinkchan = std::max(getMainBusNumOutputChannels(), peer->recvChannels);
-
-                            const int blockSize = currSamplesPerBlock;
-                            peer->prepareWorkBuffer(sinkchan, blockSize);
-                            peer->oursink->setup(getSampleRate(), blockSize, sinkchan);
-                        }
-
-                        // for now if > 2, all on own changroup (by default)
-
-                        if (!gotuserformat && !peer->recvdChanLayout) {
-                            if (peer->recvChannels > 2) {
-                                if (!peer->modifiedChanGroups) {
-                                    for (int cgi=0; cgi < peer->recvChannels; ++cgi) {
-                                        peer->chanGroups[cgi].params.chanStartIndex = cgi;
-                                        peer->chanGroups[cgi].params.numChannels = 1;
-                                    }
-                                    peer->numChanGroups = peer->recvChannels;
-                                }
-                            }
-                            else {
-                                peer->chanGroups[0].params.numChannels = peer->recvChannels;
-                                peer->numChanGroups = 1;
-
-                                if (peer->recvChannels == 1) {
-                                    peer->viewExpanded = false;
-                                }
-                            }
-                        }
-
-                        if (peer->recvChannels == 1) {
-                            peer->viewExpanded = false;
-                        }
-
-                        /*
-                        if (peer->recvChannels == 1) {
-                            // center pan
-                            peer->recvPan[0] = 0.0f;
-                        } else if (peer->recvChannels == 2) {
-                            // Left/Right
-                            peer->recvStereoPan[0] = -1.0f;
-                            peer->recvStereoPan[1] = 1.0f;
-                        } else if (peer->recvChannels > 2) {
-                            peer->recvStereoPan[0] = -1.0f;
-                            peer->recvStereoPan[1] = 1.0f;
-                            for (int i=2; i < peer->recvChannels; ++i) {
-                                peer->recvPan[i] = 0.0f;
-                            }
-                        }
-                         */
-                    }
-
-
-                    
-                    AudioCodecFormatCodec codec = String(f.header.codec) == AOO_CODEC_OPUS ? CodecOpus : CodecPCM;
-                    if (codec == CodecOpus) {
-                        aoo_format_opus *fmt = (aoo_format_opus *)&f;
-                        peer->recvFormat = AudioCodecFormatInfo(fmt->bitrate/fmt->header.nchannels, fmt->complexity, fmt->signal_type);
-                        //peer->recvFormatIndex = findFormatIndex(codec, fmt->bitrate / fmt->header.nchannels, 0);
-                    } else {
-                        aoo_format_pcm *fmt = (aoo_format_pcm *)&f;
-                        int bitdepth = fmt->bitdepth == AOO_PCM_INT16 ? 2 : fmt->bitdepth == AOO_PCM_INT24  ? 3  : fmt->bitdepth == AOO_PCM_FLOAT32 ? 4 : fmt->bitdepth == AOO_PCM_FLOAT64  ? 8 : 2;
-                        peer->recvFormat = AudioCodecFormatInfo(bitdepth);
-                        //peer->recvFormatIndex = findFormatIndex(codec, 0, fmt->bitdepth);
-                    }
-                    
-                    clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerChangedState, this, "format");
-                }                
+                    applySourceSinkFormat(peer, e->endpoint, e->id, f);
+                }
             }
-            else { 
+            else {
                 DBG("format event to unknown " << e->id);
-                
+
             }
             
             break;

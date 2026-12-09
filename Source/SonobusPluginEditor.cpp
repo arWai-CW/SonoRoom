@@ -1223,16 +1223,7 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
     mEffectsContainer->addAndMakeVisible(mReverbPreDelayLabel.get());
     mEffectsContainer->addAndMakeVisible(mReverbPreDelaySlider.get());
     mSharedReverbButton.setButtonText(TRANS("Shared reverb"));
-    mSharedReverbButton.onClick = [this] {
-        if (!mSharedReverbWindow) {
-            mSharedReverbWindow = std::make_unique<SharedReverbWindow>(TRANS("Shared reverb"));
-            mSharedReverbWindow->setAlwaysOnTop(true);
-            mSharedReverbWindow->setContentOwned(new SharedReverbView(processor), true);
-            mSharedReverbWindow->centreWithSize(mSharedReverbWindow->getWidth(), mSharedReverbWindow->getHeight());
-        }
-        mSharedReverbWindow->setVisible(true);
-        mSharedReverbWindow->toFront(true);
-    };
+    mSharedReverbButton.onClick = [this] { showSharedReverb(); };
     mEffectsContainer->addAndMakeVisible(mSharedReverbButton);
     
     
@@ -2953,17 +2944,27 @@ void SonobusAudioProcessorEditor::showMetConfig(bool flag)
     }
 }
 
+void SonobusAudioProcessorEditor::showSharedReverb()
+{
+    if (!mSharedReverbWindow) {
+        mSharedReverbWindow = std::make_unique<SharedReverbWindow>(TRANS("Shared reverb"));
+        mSharedReverbWindow->setAlwaysOnTop(true);
+        mSharedReverbWindow->setContentOwned(new SharedReverbView(processor), true);
+        mSharedReverbWindow->centreWithSize(mSharedReverbWindow->getWidth(), mSharedReverbWindow->getHeight());
+    }
+    mSharedReverbWindow->setVisible(true);
+    mSharedReverbWindow->toFront(true);
+}
+
 void SonobusAudioProcessorEditor::showMixer()
 {
     if (!mMixerWindow) {
-        mEffectsContainer->setSize(260, 184);
-        effectsBox.performLayout(mEffectsContainer->getLocalBounds());
-        auto headbgbounds = mReverbEnabledButton->getBounds().withRight(mReverbModelChoice->getRight()).expanded(2);
-        mReverbHeaderBg->setRectangle(headbgbounds.toFloat());
         mMixerWindow = std::make_unique<roompeerreceive::Window>(TRANS("Mixer"));
-        mMixerWindow->setContentOwned(new roommixer::View(processor, *mEffectsContainer), true);
+        mMixerWindow->setContentOwned(new roommixer::View(processor, [this] { showSharedReverb(); }), true);
         mMixerWindow->setResizable(true, false);
-        mMixerWindow->setResizeLimits(400, 360, 2400, 1000);
+        // The bus bay alone needs ~440 px wide, and strips are 583 px tall
+        // plus the native title bar and padding; vertical scrolling is off.
+        mMixerWindow->setResizeLimits(700, 640, 2400, 1000);
         const auto display = Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
         const auto available = display ? display->userArea : Rectangle<int>(0, 0, 690, 670);
         mMixerWindow->centreAroundComponent(this, jmin(available.getWidth(), mMixerWindow->getWidth()),

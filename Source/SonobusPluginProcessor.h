@@ -323,6 +323,7 @@ public:
     bool leaveServerGroup(const String & group);
     String getCurrentJoinedGroup() const ;
     bool isSharedReverbAvailable() const;
+    bool isSharedReverbHosting() const { return sharedReverbHosting; }
     String getSharedReverbHost() const;
     void requestSharedReverb(bool enable);
     bool setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin);
@@ -985,6 +986,8 @@ private:
     ValueTree getSendUserFormatLayoutTree();
 
     void applyLayoutFormatToPeer(RemotePeer * remote, const ValueTree & valtree);
+    void applySourceSinkFormat(RemotePeer * peer, void * sourceEndpoint, int32_t sourceId, aoo_format_storage & f);
+    void resyncReceiveInserts();
     void restoreLayoutFormatForPeer(RemotePeer * remote, bool resetmulti=false);
 
 

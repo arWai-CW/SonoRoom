@@ -195,6 +195,7 @@ private:
     void showPatchbay(bool flag);
     void showMetConfig(bool flag);
     void showMixer();
+    void showSharedReverb();
 
     void showGroupMenu(bool show);
 

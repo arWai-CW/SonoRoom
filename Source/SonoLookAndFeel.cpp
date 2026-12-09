@@ -1034,8 +1034,8 @@ void SonoLookAndFeel::drawTickBox (Graphics& g, Component& component,
 void SonoLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int width, int height, float sliderPos,
                                        const float rotaryStartAngle, const float rotaryEndAngle, Slider& slider)
 {
-    const auto outline = findColour (Slider::rotarySliderOutlineColourId);
-    const auto fill    = findColour (Slider::rotarySliderFillColourId);
+    const auto outline = slider.findColour (Slider::rotarySliderOutlineColourId);
+    const auto fill    = slider.findColour (Slider::rotarySliderFillColourId);
     
     const auto bounds = Rectangle<int> (x, y, width, height).toFloat().reduced (3);
     
@@ -1086,7 +1086,7 @@ void SonoLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int width, in
     const Point<float> thumbPoint (bounds.getCentreX() + arcRadius * std::cos (toAngle - MathConstants<float>::pi * 0.5f),
                                    bounds.getCentreY() + arcRadius * std::sin (toAngle - MathConstants<float>::pi * 0.5f));
     
-    g.setColour (findColour (Slider::thumbColourId));
+    g.setColour (slider.findColour (Slider::thumbColourId));
     g.fillEllipse (Rectangle<float> (thumbWidth, thumbWidth).withCentre (thumbPoint));
 }
 
