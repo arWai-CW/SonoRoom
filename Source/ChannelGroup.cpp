@@ -404,14 +404,6 @@ void ChannelGroup::processMonitor (AudioBuffer<float>& frombuffer, int fromStart
 
 
     if (monitorDelayParamsChanged) {
-        // RT-AUDIT: commitMonitorDelayParams() -> setMonitoringDelayEnabled() allocates the
-        // delay line (make_unique<dsp::DelayLine>, prepare()) and takes a blocking ScopedLock
-        // on _monitorDelayLock. Normally params are committed from the UI thread
-        // (setInputMonitorDelayParams etc. call commitMonitorDelayParams() directly), but
-        // copyParametersFrom() also sets monitorDelayParamsChanged and is only applied lazily
-        // here on the audio thread, so enabling/copying monitor-delay to a group can allocate
-        // on the RT path. Proper fix: pre-allocate the delay line in prepareToPlay/init, or
-        // commit the params synchronously wherever copyParametersFrom() is called.
         commitMonitorDelayParams();
         monitorDelayParamsChanged = false;
     }

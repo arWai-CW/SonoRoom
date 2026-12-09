@@ -17,7 +17,7 @@ namespace SonoAudio
         
         //void processData (int nframes, const signed short int *indata);
         
-        void setSampleRate(double rate) { sampleRate = rate; tempBuffer.setSize(1, 8192, false, false, true); }
+        void setSampleRate(double rate) { sampleRate = rate; }
         double getSampleRate() const { return sampleRate; }
         
         // the timestamp passed in should be relative to time zero for the current tempo

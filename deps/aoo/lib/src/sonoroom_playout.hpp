@@ -57,12 +57,7 @@ namespace sonoroom_playout {
                 history_[index_] = static_cast<uint8_t>(bucket);
                 ++histogram_[bucket];
                 index_ = (index_ + 1) % history_.size();
-                // Recompute p99 every 32 packets once a minimum sample count is
-                // reached. Previously this required a full 256-sample window, which
-                // meant ~5 s of no jitter reading after a stream (re)start; with 64
-                // samples the estimate is already stable enough for buffer sizing
-                // and becomes available much sooner.
-                if (count_ >= 64 && index_ % 32 == 0){
+                if (count_ == history_.size() && index_ % 32 == 0){
                     auto rank = (99 * count_ + 99) / 100;
                     for (size_t i = 0; i < histogram_.size(); ++i){
                         if (rank <= histogram_[i]){
