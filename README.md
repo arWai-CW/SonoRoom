@@ -1,38 +1,46 @@
-
 # SonoRoom
 
-SonoRoom is a GPLv3 fork of [SonoBus](https://github.com/sonosaurus/sonobus) by Jesse Chappell and contributors.
+SonoRoom is a GPLv3 fork of [SonoBus](https://github.com/sonosaurus/sonobus) by Jesse Chappell and contributors. It keeps SonoBus's low-latency audio engine, but reshapes the product around self-hosted online rehearsal rooms: fast joining, clearer room state, relay recovery, and network diagnostics for musicians playing together in real time.
+
+![SonoRoom dark-room rehearsal interface](images/sonoroom-readme-hero.png)
+
+## How SonoRoom differs from SonoBus
+
+| Area | SonoRoom | Upstream SonoBus |
+| --- | --- | --- |
+| Focus | Online band rehearsal and jam sessions, with bass and other low instruments in mind | General-purpose low-latency audio for music, podcasts, sessions, and remote recording |
+| Joining a room | A room code or `sonoroom://join/...` link carries both the room and its server, so invitees can paste or open it without copying network settings | Group name or link, normally using the default connection server |
+| Server model | No default server: the host enters `host[:port]` explicitly; port `10998` is assumed when omitted | Built-in public connection server by default, with optional custom servers |
+| NAT and relay | Direct peer audio first, with hardened fallback through a compatible UDP relay when direct UDP cannot connect | Peer-to-peer audio first, with relay support dependent on the connection server and deployment |
+| Latency and loss | Opus 128 kbps/ch by default, adaptive jitter buffering driven by measured variation and loss, packet-reorder tolerance, brief-loss concealment, and automatic reconnection | Opus 96 kbps/ch by default, manual and automatic latency controls, and the upstream packet recovery behavior |
+| Room interface | A simple dark-room surface with participant tiles, live meters, mute and volume controls, connection badges, per-peer latency/jitter, and a mic test | The full mixer and connection-oriented interface up front |
+| Shared effects | One room member can host a shared stereo reverb plugin for the whole room; listeners control their own wet level | Each client uses its local master reverb |
+| Streaming | Optional stereo stream output for OBS without giving up the main monitoring device | No dedicated OBS stream-output path |
+| Language and platform polish | Traditional Chinese room UI text, desktop audio-device settings, Windows/macOS installers, update checks, and deep-link registration | Broader upstream platform and plugin coverage, including mobile releases |
+
+SonoRoom is not a drop-in replacement for every SonoBus use case. If you want the upstream mobile apps, the public SonoBus server, or the exact upstream interface, use [sonobus.net](https://sonobus.net).
+
+## What remains SonoBus underneath
+
+SonoRoom still uses the SonoBus audio core: high-quality peer-to-peer audio, uncompressed PCM or Opus compression, per-user quality and latency controls, input compression, noise gate, EQ, recording, soundboard playback, and detailed network statistics. It also keeps SonoBus's important constraints:
+
+- Use headphones with a live microphone. SonoRoom does not use echo cancellation or automatic noise reduction.
+- Wired ethernet is strongly recommended. WiFi jitter and packet loss require larger safety buffers.
+- Audio data is not encrypted. Audio goes directly between peers when possible, with relay fallback through the connection server when supported.
+
+## Room links and servers
 
 In the desktop app, enter your name and a **Server address** (for example, `your-server.example` or `your-server.example:10999`) before creating a room or opening the **Lobby**. SonoRoom remembers it and uses port `10998` if you omit the port. There is no default server.
 
 Choose **Create room**, then use **Copy code** (`room:CODE@your-server.example[:port]`) or **Copy link** (`sonoroom://join/CODE@your-server.example[:port]`). Invitees can paste either into SonoRoom to join without typing the address. Old codes and links without an address still use the **Server address** field. **Advanced** opens the full mixer and connection settings. macOS, the Linux desktop launcher, and the Windows installer register the link scheme.
 
-SonoBus is an easy to use application for streaming high-quality, low-latency peer-to-peer audio between devices over the internet or a local network.
+![SonoRoom connection model diagram](images/sonoroom-readme-connection.png)
 
-Simply choose a unique group name (with optional password), and instantly connect multiple people together to make music, remote sessions, podcasts, etc. Easily record the audio from everyone, as well as playback any audio content to the whole group.
+Technical details: [automatic audio relay and safe latency](doc/tokyo-relay.md) · [shared reverb](doc/shared-reverb.md)
 
-Connects multiple users together to send and receive audio among all in a group, with fine-grained control over latency, quality and overall mix. Includes optional input compression, noise gate, and EQ effects, along with a master reverb. All settings are dynamic, network statistics are clearly visible.
+## Measured network differences
 
-Works as a standalone application on macOS, Windows, iOS, and Linux, and as an audio plugin (AU, VST) on macOS and Windows. Use it on your desktop or in your DAW, or on your mobile device.
-
-Easy to setup and use, yet still provides all the details that audio nerds want to see. Audio quality can be instantly adjusted from full uncompressed PCM (16, 24, or 32 bit) or with various compressed bitrates (16-256 kbps per channel) using the low-latency Opus codec, and you can do this independently for any of the users you are connected with in a group.
-
-
-<img src="https://sonobus.net/assets/images/sonobus_screenshot.png" width="871" />
-
-**IMPORTANT TIPS**
-
-SonoBus does not use any echo cancellation, or automatic noise
-reduction in order to maintain the highest audio quality. As a result, if you have a live microphone signal you will need to also use headphones to prevent echos and/or feedback.
-
-For best results, and to achieve the lowest latencies, connect your computer with wired ethernet to your router if you can. Although it will work with WiFi, the added network jitter and packet loss will require you to use a bigger safety buffer to maintain a quality audio signal, which results in higher latencies.
-
-SonoBus does NOT currently use any encryption for the data
-communication, so while it is unlikely that it will be
-intercepted, please keep that in mind. Audio is sent directly between peers
-when possible, with a fallback through the connection server if it supports audio relay.
-
-
+The controlled Taipei–Tokyo VM benchmark compares pinned SonoRoom and SonoBus builds on the same local signalling server. In that fixture, SonoRoom reached the 38.5 ms City p95 target in 5/5 trials versus 3/5 for SonoBus, and delivered audio in 3/3 blocked-direct trials versus 0/3. These are not guarantees for residential connections, but they show which networking differences are intentional and testable. See [the full benchmark, methodology, and caveats](doc/benchmark-taipei-tokyo.md).
 
 # Installing
 
@@ -84,9 +92,7 @@ Upstream SonoBus builds are still available at [sonobus.net](https://sonobus.net
 
 ## Linux
 
-There are packages available for Debian-based Linux distributions as well as a Snap package. See installation instructions at [sonobus.net/linux.html](https://sonobus.net/linux.html).
-
-Or if you prefer, you can build it yourself following the [build instructions](#on-linux) below.
+SonoRoom does not currently publish a Linux binary release. Build it yourself following the [build instructions](#on-linux) below. The Debian and Snap packages at [sonobus.net/linux.html](https://sonobus.net/linux.html) are upstream SonoBus packages, not SonoRoom builds.
 
 ## Send your mix to OBS
 
@@ -113,7 +119,7 @@ streaming audio to the device.
 
 # Building
 
-The original GitHub repository for this project is at
+The upstream SonoBus repository is at
 [github.com/sonosaurus/sonobus](https://github.com/sonosaurus/sonobus).
 
 To build from source on macOS and Windows, all of the dependencies are a part of this GIT repository, including prebuilt Opus libraries. 
@@ -134,7 +140,7 @@ produced at `buildXcode/SonoBus.xcodeproj`.
 
 ### On Windows
 
-You will need [CMake](https://cmake.org) >= 3.15, and  Visual Studio 2017
+You will need [CMake](https://cmake.org) >= 3.15, and  Visual Studio 2022
 installed. You'll also need Cygwin installed if you want to use the scripts
 below, but you can also use CMake in other ways if you prefer.
 
@@ -159,12 +165,12 @@ further instructions.
 
 # License and 3rd Party Software
 
-SonoBus was written by Jesse Chappell, and it is licensed under the GPLv3, the full license text is in the LICENSE file. Some of the dependencies have their own more permissive licenses.
+SonoBus was written by Jesse Chappell and is licensed under the GPLv3; SonoRoom remains GPLv3 as a fork. The full license text is in the LICENSE file. Some dependencies have their own more permissive licenses.
 
-It is built using JUCE 6 (slightly modified on a public fork), and AOO (Audio over OSC), which also uses the Opus codec. I'm using the very handy tool `git-subrepo` to include the source code for my forks of those software libraries in this repository.
+It is built using JUCE 6 (slightly modified on a public fork) and AOO (Audio over OSC), which also uses the Opus codec. The source for those forks is included in this repository with `git-subrepo`.
 
 
-My github forks of these that are referenced via `git-subrepo` in this repository are:
+The upstream fork references are:
 
 > https://github.com/essej/JUCE  in the sono6good branch.
 
