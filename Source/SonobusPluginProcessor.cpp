@@ -6854,7 +6854,7 @@ bool SonobusAudioProcessor::formatInfoToAooFormat(const AudioCodecFormatInfo & i
         else if (info.codec == CodecOpus) {
             aoo_format_opus *fmt = (aoo_format_opus *)&retformat;
             fmt->header.codec = AOO_CODEC_OPUS;
-            fmt->header.blocksize = currSamplesPerBlock >= info.min_preferred_blocksize ? currSamplesPerBlock : info.min_preferred_blocksize;
+            fmt->header.blocksize = jmax<int>(currSamplesPerBlock, info.min_preferred_blocksize);
             fmt->header.samplerate = getSampleRate();
             fmt->header.nchannels = channels;
             fmt->bitrate = info.bitrate * fmt->header.nchannels;
