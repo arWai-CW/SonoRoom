@@ -368,6 +368,18 @@ struct SonobusAudioProcessor::RemotePeer {
     bool hasRealLatency = false;
     bool latencyDirty = false;
     AudioSampleBuffer workBuffer;
+    std::atomic<bool> workBufferReady { false };
+
+    void prepareWorkBuffer(int outputChannels, int blockSize)
+    {
+        const int channels = jmax(2, jmax(outputChannels, recvChannels));
+        const int samples = jmax(2048, blockSize);
+        if (workBuffer.getNumChannels() < channels || workBuffer.getNumSamples() < samples) {
+            workBuffer.setSize(jmax(channels, workBuffer.getNumChannels()),
+                               jmax(samples, workBuffer.getNumSamples()), false, false, true);
+            workBufferReady.store(false, std::memory_order_relaxed);
+        }
+    }
     float recvPanLast[MAX_PANNERS];
     // metering
     foleys::LevelMeterSource sendMeterSource;
@@ -4099,12 +4111,14 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                             const ScopedWriteLock sl (peer->sinkLock);
 
                             peer->recvChannels = std::min(MAX_PANNERS, f.header.nchannels);
+                            peer->workBufferReady.store(false, std::memory_order_relaxed);
                             peer->receiveInsert->setReceiveChannels(peer->recvChannels);
 
                             // set up this sink with new channel count
 
                             int sinkchan = std::max(getMainBusNumOutputChannels(), peer->recvChannels);
 
+                            peer->prepareWorkBuffer(sinkchan, currSamplesPerBlock);
                             peer->oursink->setup(getSampleRate(), currSamplesPerBlock, sinkchan);
                         }
                         peer->recvMeterSource.resize (peer->recvChannels, meterRmsWindow);
@@ -6566,7 +6580,7 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         retpeer->oursource->set_dynamic_resampling(mDynamicResampling.get() ? 1 : 0);
 
         
-        retpeer->workBuffer.setSize(2, currSamplesPerBlock, false, false, true);
+        retpeer->prepareWorkBuffer(getMainBusNumOutputChannels(), currSamplesPerBlock);
         retpeer->receiveInsert->prepare(getSampleRate(), currSamplesPerBlock);
 
         int outchannels = getMainBusNumOutputChannels();
@@ -7552,10 +7566,6 @@ void SonobusAudioProcessor::setupSourceFormatsForAll()
 
     int i=0;
     for (auto s : mRemotePeers) {
-        if (s->workBuffer.getNumSamples() < currSamplesPerBlock) {
-            s->workBuffer.setSize(jmax(2, s->recvChannels), currSamplesPerBlock, false, false, true);
-        }
-
         s->sendChannels = isAnythingRoutedToPeer(i) ? outchannels : s->nominalSendChannels <= 0 ? inchannels : s->nominalSendChannels;
         if (s->sendChannelsOverride > 0) {
             s->sendChannels = jmin(outchannels, s->sendChannelsOverride);
@@ -7573,6 +7583,7 @@ void SonobusAudioProcessor::setupSourceFormatsForAll()
         if (s->oursink) {
             const ScopedWriteLock sl (s->sinkLock);
             int sinkchan = jmax(outchannels, s->recvChannels);
+            s->prepareWorkBuffer(outchannels, currSamplesPerBlock);
             s->oursink->setup(sampleRate, currSamplesPerBlock, sinkchan);
             s->sharedWetSinkBlockSize = currSamplesPerBlock;
             s->sharedWetSink->setup(sampleRate, s->sharedWetSinkBlockSize, 2);
@@ -8285,24 +8296,19 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         
         for (auto & remote : mRemotePeers) 
         {
+            remote->workBufferReady.store(false, std::memory_order_relaxed);
+            const ScopedTryReadLock sinkSl (remote->sinkLock);
             
-            if (!remote->oursink) { 
+            if (!sinkSl.isLocked() || !remote->oursink) {
                 ++rindex;
                 continue;                
             }
 
-            // just in case, should be exceedingly rare this is necessary
-            // RT-AUDIT: growing remote->workBuffer here allocates on the audio thread. It
-            // normally never triggers because the buffer is pre-sized in
-            // setupSourceFormatsForAll(), but that only sizes for max(2, recvChannels) x
-            // currSamplesPerBlock; if the output bus has more channels than the peer's recv
-            // channels, or an oversized host block arrives before the buffers stabilize,
-            // this allocates on the RT path. Fix by also accounting for
-            // mainBusOutputChannels and the max host block size when pre-sizing.
-            if (remote->workBuffer.getNumSamples() < jmax(currSamplesPerBlock, numSamples)
-                || remote->recvChannels > remote->workBuffer.getNumChannels()
-                || mainBusOutputChannels > remote->workBuffer.getNumChannels()) {
-                remote->workBuffer.setSize(jmax(2, jmax(mainBusOutputChannels, remote->recvChannels)), jmax(2048, jmax(currSamplesPerBlock, numSamples)), false, false, true);
+            const int channels = jmax(mainBusOutputChannels, remote->recvChannels);
+            jassert(channels <= remote->workBuffer.getNumChannels());
+            if (numSamples > remote->workBuffer.getNumSamples() || channels > remote->workBuffer.getNumChannels()) {
+                ++rindex;
+                continue;
             }
 
             remote->workBuffer.clear(0, numSamples);
@@ -8317,14 +8323,8 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             }
 
             
-            {
-                // SonoRoom: never block the RT audio thread on remote->sinkLock
-                const ScopedTryReadLock sinkSl (remote->sinkLock);
-                if (sinkSl.isLocked()) {
-                    remote->workBuffer.clear(0, numSamples);
-                    remote->oursink->process((float **)remote->workBuffer.getArrayOfWritePointers(), numSamples, t);
-                }
-            }
+            remote->oursink->process((float **)remote->workBuffer.getArrayOfWritePointers(), numSamples, t);
+            remote->workBufferReady.store(true, std::memory_order_relaxed);
 
             
             // record individual tracks pre-compressor/level/pan, ignoring muting/solo, raw material
@@ -8465,8 +8465,11 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 int j=0;
                 for (auto & crossremote : mRemotePeers) 
                 {
-                    if (mRemoteSendMatrix[j][i]) {
-                        for (int channel = 0; channel < remote->sendChannels; ++channel) {
+                    if (mRemoteSendMatrix[j++][i]) {
+                        const ScopedTryReadLock crossSinkSl (crossremote->sinkLock);
+                        if (!crossSinkSl.isLocked() || !crossremote->workBufferReady.load(std::memory_order_relaxed))
+                            continue;
+                        for (int channel = 0; channel < sendchans; ++channel) {
 
                             // now apply panning
 
@@ -8489,14 +8492,13 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
                                     //remote->recvPanLast[ch] = pan;
                                 }
-                            } else {
+                            } else if (channel < crossremote->workBuffer.getNumChannels()) {
                                 
                                 workBuffer.addFrom(channel, 0, crossremote->workBuffer, channel, 0, numSamples);
                             }
                             
                         }                        
                     }                    
-                    ++j;
                 }
                 
                 
@@ -8578,6 +8580,9 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                     for (auto* peer : mRemotePeers) {
                         if (peer->groupName != sharedReverbRoom || !peer->recvAllow || !peer->recvActive
                             || mMainRecvMute.get())
+                            continue;
+                        const ScopedTryReadLock sinkLock(peer->sinkLock);
+                        if (!sinkLock.isLocked() || !peer->workBufferReady.load(std::memory_order_relaxed))
                             continue;
                         const int chans = jmin(peer->recvChannels, peer->workBuffer.getNumChannels());
                         for (int c = 0; c < chans; ++c)
