@@ -5309,7 +5309,7 @@ std::vector<SonobusAudioProcessor::MixerPeer> SonobusAudioProcessor::getMixerPee
     std::vector<MixerPeer> result;
     result.reserve(static_cast<size_t>(mRemotePeers.size()));
     for (int i = 0; i < mRemotePeers.size(); ++i) {
-        const auto* peer = mRemotePeers.getUnchecked(i);
+        auto* peer = mRemotePeers.getUnchecked(i);
         if (peer->awaitingRoomRoster
             || (!peer->connected && peer->userName.isEmpty() && peer->recvAllow))
             continue;
@@ -5321,8 +5321,9 @@ std::vector<SonobusAudioProcessor::MixerPeer> SonobusAudioProcessor::getMixerPee
             if (channels == 2)
                 rightPan = getRemotePeerChannelPan(i, 0, 1);
         }
+        const auto peak = peer->mixerMeterPeak.exchange(0.0f, std::memory_order_relaxed);
         result.push_back({ peer->receiveInsert, getRemotePeerDisplayName(i), peer->gain,
-                           pan, rightPan, peer->recvAllow ? peer->mixerMeterPeak.load(std::memory_order_relaxed) : 0.0f,
+                           pan, rightPan, peer->recvAllow ? peak : 0.0f,
                            channels, !peer->recvAllow, peer->soloed });
     }
     return result;
