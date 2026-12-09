@@ -2,12 +2,14 @@
 
 #include "RoomPeerReceiveAudio.h"
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <array>
 
 namespace roompeerreceive
 {
 class Insert
 {
 public:
+    static constexpr int capacity = 8;
     using Plugin = std::shared_ptr<juce::AudioPluginInstance>;
     struct Playback
     {
@@ -18,27 +20,34 @@ public:
     void prepare(double newRate, int newBlockSize)
     {
         const juce::SpinLock::ScopedLockType guard(lock);
-        releasePlugin();
+        for (auto& slot : slots)
+            releasePlugin(slot);
         {
             const juce::SpinLock::ScopedLockType stateGuard(stateLock);
             rate = newRate;
             blockSize = newBlockSize;
         }
-        preparePlugin();
+        if (rate > 0 && blockSize > 0) {
+            scratch.setSize(maxChannels, blockSize);
+            midi.ensureSize(2048);
+            for (auto& slot : slots)
+                preparePlugin(slot);
+        }
     }
 
     void release()
     {
         const juce::SpinLock::ScopedLockType guard(lock);
-        releasePlugin();
+        for (auto& slot : slots)
+            releasePlugin(slot);
         const juce::SpinLock::ScopedLockType stateGuard(stateLock);
         rate = 0;
         blockSize = 0;
     }
 
-    bool install(std::unique_ptr<juce::AudioPluginInstance> candidate)
+    bool install(int index, std::unique_ptr<juce::AudioPluginInstance> candidate)
     {
-        if (!candidate || candidate->getBusCount(true) == 0 || candidate->getBusCount(false) == 0)
+        if (index < 0 || index >= capacity || !candidate || candidate->getBusCount(true) == 0 || candidate->getBusCount(false) == 0)
             return false;
 
         const int channels = receiveChannels.load();
@@ -67,33 +76,44 @@ public:
         });
         {
             const juce::SpinLock::ScopedLockType guard(lock);
-            releasePlugin();
+            auto& slot = slots[index];
+            releasePlugin(slot);
             {
                 const juce::SpinLock::ScopedLockType stateGuard(stateLock);
-                plugin.swap(replacement);
-                pluginChannels = channels;
+                slot.plugin.swap(replacement);
+                slot.channels = channels;
+                slot.bypassed = false;
             }
-            bypassed = false;
-            preparePlugin();
+            preparePlugin(slot);
         }
         return true;
     }
 
-    void remove()
+    void remove(int index)
     {
         Plugin previous;
         {
             const juce::SpinLock::ScopedLockType guard(lock);
-            releasePlugin();
+            releasePlugin(slots[index]);
             const juce::SpinLock::ScopedLockType stateGuard(stateLock);
-            plugin.swap(previous);
+            slots[index].plugin.swap(previous);
+            for (int next = index + 1; next < capacity; ++next)
+                swapSlots(next - 1, next);
         }
     }
 
-    Plugin getPlugin() const
+    void move(int index, int destination)
+    {
+        const juce::SpinLock::ScopedLockType guard(lock);
+        const juce::SpinLock::ScopedLockType stateGuard(stateLock);
+        if (slots[index].plugin && slots[destination].plugin)
+            swapSlots(index, destination);
+    }
+
+    Plugin getPlugin(int index) const
     {
         const juce::SpinLock::ScopedLockType guard(stateLock);
-        return plugin;
+        return slots[index].plugin;
     }
 
     Playback getPlayback() const
@@ -104,64 +124,97 @@ public:
 
     void setReceiveChannels(int channels) { receiveChannels = channels; }
     int getReceiveChannels() const { return receiveChannels.load(); }
-    int getPluginChannels() const
+    struct SlotStatus
+    {
+        Plugin plugin;
+        int channels;
+        bool bypassed;
+        int latencySamples;
+    };
+
+    std::array<SlotStatus, capacity> getSlots() const
     {
         const juce::SpinLock::ScopedLockType guard(stateLock);
-        return pluginChannels;
+        std::array<SlotStatus, capacity> result;
+        for (int i = 0; i < capacity; ++i) {
+            const auto& slot = slots[i];
+            result[i] = { slot.plugin, slot.channels, slot.bypassed, latency[i].load() };
+        }
+        return result;
     }
-    void setBypassed(bool shouldBypass) { bypassed = shouldBypass; }
-    bool isBypassed() const { return bypassed.load(); }
-    int getLatencySamples() const { return latencySamples.load(); }
+
+    void setBypassed(int index, bool shouldBypass)
+    {
+        const juce::SpinLock::ScopedLockType guard(lock);
+        const juce::SpinLock::ScopedLockType stateGuard(stateLock);
+        slots[index].bypassed = shouldBypass;
+    }
 
     template <typename UseAudio>
     void withLocalAudio(juce::AudioBuffer<float>& networkAudio, int channels, int samples, UseAudio&& use)
     {
         const juce::SpinLock::ScopedTryLockType guard(lock);
-        if (!guard.isLocked() || !prepared || bypassed.load() || channels != pluginChannels
-            || networkAudio.getNumChannels() > maxChannels || samples > blockSize || plugin->isSuspended()) {
+        const auto enabled = [channels](const Slot& slot) {
+            return slot.prepared && !slot.bypassed && slot.channels == channels && !slot.plugin->isSuspended();
+        };
+        if (!guard.isLocked() || networkAudio.getNumChannels() > maxChannels || samples > blockSize
+            || std::none_of(slots.begin(), slots.end(), enabled)) {
             use(networkAudio);
             return;
         }
 
         juce::AudioBuffer<float> localBlock(scratch.getArrayOfWritePointers(), networkAudio.getNumChannels(), samples);
-        use(localAudio(networkAudio, localBlock, channels, samples, [this](auto& audio, int chans, int count)
+        use(localAudio(networkAudio, localBlock, channels, samples, [&](auto& audio, int chans, int count)
         {
             juce::AudioBuffer<float> block(audio.getArrayOfWritePointers(), chans, count);
-            midi.clear();
-            plugin->processBlock(block, midi);
-            latencySamples.store(plugin->getLatencySamples());
+            processChain(slots, enabled, [&](auto& slot) {
+                midi.clear();
+                slot.plugin->processBlock(block, midi);
+                latency[&slot - slots.data()].store(slot.plugin->getLatencySamples());
+            });
         }));
     }
 
     ~Insert()
     {
-        if (!prepared)
-            return;
         auto* messageManager = juce::MessageManager::getInstanceWithoutCreating();
-        if (messageManager && !messageManager->isThisTheMessageThread()
-            && juce::MessageManager::callAsync([instance = plugin] { instance->releaseResources(); }))
-            return;
-        plugin->releaseResources();
-    }
-
-private:
-    void releasePlugin()
-    {
-        if (prepared) {
-            plugin->releaseResources();
-            prepared = false;
+        for (auto& slot : slots) {
+            if (slot.prepared && messageManager && !messageManager->isThisTheMessageThread()
+                && juce::MessageManager::callAsync([instance = slot.plugin] { instance->releaseResources(); }))
+                continue;
+            releasePlugin(slot);
         }
     }
 
-    void preparePlugin()
+private:
+    void swapSlots(int first, int second)
     {
-        if (plugin && rate > 0 && blockSize > 0) {
-            scratch.setSize(maxChannels, blockSize);
-            midi.ensureSize(2048);
-            plugin->setRateAndBufferSizeDetails(rate, blockSize);
-            plugin->prepareToPlay(rate, blockSize);
-            latencySamples.store(plugin->getLatencySamples());
-            prepared = true;
+        std::swap(slots[first], slots[second]);
+        latency[first].store(latency[second].exchange(latency[first].load()));
+    }
+
+    struct Slot
+    {
+        Plugin plugin;
+        int channels = 0;
+        bool bypassed = false, prepared = false;
+    };
+
+    void releasePlugin(Slot& slot)
+    {
+        if (slot.prepared) {
+            slot.plugin->releaseResources();
+            slot.prepared = false;
+        }
+    }
+
+    void preparePlugin(Slot& slot)
+    {
+        if (slot.plugin && rate > 0 && blockSize > 0) {
+            slot.plugin->setRateAndBufferSizeDetails(rate, blockSize);
+            slot.plugin->prepareToPlay(rate, blockSize);
+            latency[&slot - slots.data()].store(slot.plugin->getLatencySamples());
+            slot.prepared = true;
         }
     }
 
@@ -169,14 +222,12 @@ private:
     static constexpr int maxChannels = 31;
     juce::SpinLock lock;
     mutable juce::SpinLock stateLock;
-    Plugin plugin;
+    std::array<Slot, capacity> slots;
+    std::array<std::atomic<int>, capacity> latency {};
     juce::AudioBuffer<float> scratch;
     juce::MidiBuffer midi;
     std::atomic<int> receiveChannels { 0 };
-    std::atomic<int> latencySamples { 0 };
-    std::atomic<bool> bypassed { false };
     double rate = 0;
-    int blockSize = 0, pluginChannels = 0;
-    bool prepared = false;
+    int blockSize = 0;
 };
 }
