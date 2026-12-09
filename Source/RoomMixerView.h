@@ -56,7 +56,8 @@ public:
         pan.setEnabled(peer.canPan);
         if (!pan.isMouseButtonDown(true))
             pan.setValue(peer.pan, juce::dontSendNotification);
-        if (!gain.isMouseButtonDown(true) && !dynamic_cast<juce::TextEditor*>(getCurrentlyFocusedComponent()))
+        const auto* focusedEditor = dynamic_cast<juce::TextEditor*>(getCurrentlyFocusedComponent());
+        if (!gain.isMouseButtonDown(true) && !gain.isParentOf(focusedEditor))
             gain.setValue(peer.gain, juce::dontSendNotification);
         mute.setToggleState(peer.muted, juce::dontSendNotification);
         solo.setToggleState(peer.soloed, juce::dontSendNotification);
