@@ -10268,11 +10268,13 @@ void SonobusAudioProcessor::clearTransportURL()
 {
     // unload the previous file source and delete it..
     mTransportSource.stop();
-    const SpinLock::ScopedLockType bufferLock(mAudioBufferLock);
+    {
+        const SpinLock::ScopedLockType bufferLock(mAudioBufferLock);
+        mPlaybackLoaded = false;
+        mPlaybackChannels.store(2, std::memory_order_relaxed);
+    }
     mTransportSource.setSource (nullptr);
     mCurrentAudioFileSource.reset();
-    mPlaybackLoaded = false;
-    mPlaybackChannels.store(2, std::memory_order_relaxed);
     mCurrTransportURL = URL();
 }
 
@@ -10328,15 +10330,7 @@ bool SonobusAudioProcessor::loadURLIntoTransport (const URL& audioURL)
 
         mCurrentAudioFileSource.reset (new AudioFormatReaderSource (reader, true));
 
-        const SpinLock::ScopedLockType bufferLock(mAudioBufferLock);
-        mTransportBlockSize = jmax(2048, tempBuffer.getNumSamples());
-        mTransportSource.prepareToPlay(mTransportBlockSize, getSampleRate());
         const int channels = jmin(MAX_CHANNELS, static_cast<int>(reader->numChannels));
-        mPlaybackChannels.store(channels, std::memory_order_relaxed);
-        mFilePlaybackChannelGroup.params.numChannels = channels;
-        mFilePlaybackChannelGroup.commitMonitorDelayParams();
-        mRecFilePlaybackChannelGroup.params.numChannels = channels;
-        mRecFilePlaybackChannelGroup.commitMonitorDelayParams();
 
         // ..and plug it into our transport source
         mTransportSource.setSource (mCurrentAudioFileSource.get(),
@@ -10344,6 +10338,13 @@ bool SonobusAudioProcessor::loadURLIntoTransport (const URL& audioURL)
                                     &mDiskThread,                 // this is the background thread to use for reading-ahead
                                     reader->sampleRate,     // allows for sample rate correction
                                     channels);
+
+        const SpinLock::ScopedLockType bufferLock(mAudioBufferLock);
+        mPlaybackChannels.store(channels, std::memory_order_relaxed);
+        mFilePlaybackChannelGroup.params.numChannels = channels;
+        mFilePlaybackChannelGroup.commitMonitorDelayParams();
+        mRecFilePlaybackChannelGroup.params.numChannels = channels;
+        mRecFilePlaybackChannelGroup.commitMonitorDelayParams();
         mPlaybackLoaded = reader->lengthInSamples > 0;
 
         return true;
