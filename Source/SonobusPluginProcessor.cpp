@@ -9,6 +9,7 @@
 #include "RunCumulantor.h"
 #include "RoomCodecPolicy.h"
 #include "RoomJitterTuning.h"
+#include "RoomMixerPan.h"
 #include "RoomNetQos.h"
 #include "RoomSafetyGuard.h"
 #include "RoomSharedReverbSend.h"
@@ -5313,18 +5314,14 @@ std::vector<SonobusAudioProcessor::MixerPeer> SonobusAudioProcessor::getMixerPee
         if (peer->awaitingRoomRoster
             || (!peer->connected && peer->userName.isEmpty() && peer->recvAllow))
             continue;
-        int channels = 0;
-        float pan = 0.0f, rightPan = 1.0f;
-        if (peer->recvChannels > 0 && peer->numChanGroups > 0) {
-            channels = peer->chanGroups[0].params.numChannels == 2 ? 2 : 1;
-            pan = getRemotePeerChannelPan(i, 0, 0);
-            if (channels == 2)
-                rightPan = getRemotePeerChannelPan(i, 0, 1);
-        }
+        const bool canPan = peer->recvChannels > 0 && peer->numChanGroups > 0;
+        const auto pan = canPan ? roommixer::getParticipantPan(peer->numChanGroups,
+            [&](int group) { return peer->chanGroups[group].params.numChannels; },
+            [&](int group, int channel) { return getRemotePeerChannelPan(i, group, channel); }) : 0.0f;
         const auto peak = peer->mixerMeterPeak.exchange(0.0f, std::memory_order_relaxed);
         result.push_back({ peer->receiveInsert, getRemotePeerDisplayName(i), peer->gain,
-                           pan, rightPan, peer->recvAllow ? peak : 0.0f,
-                           channels, !peer->recvAllow, peer->soloed });
+                           pan, peer->recvAllow ? peak : 0.0f,
+                           canPan, !peer->recvAllow, peer->soloed });
     }
     return result;
 }
@@ -5335,8 +5332,15 @@ void SonobusAudioProcessor::setMixerPeerControl(const std::weak_ptr<roompeerrece
     const auto apply = [&](int i) {
         switch (control) {
             case MixerControl::gain: setRemotePeerLevelGain(i, static_cast<float>(value)); break;
-            case MixerControl::pan: setRemotePeerChannelPan(i, 0, 0, static_cast<float>(value)); break;
-            case MixerControl::rightPan: setRemotePeerChannelPan(i, 0, 1, static_cast<float>(value)); break;
+            case MixerControl::pan: {
+                const auto* peer = mRemotePeers.getUnchecked(i);
+                if (peer->recvChannels > 0) {
+                    roommixer::setParticipantPan(static_cast<float>(value), peer->numChanGroups,
+                        [&](int group) { return peer->chanGroups[group].params.numChannels; },
+                        [&](int group, int channel, float pan) { setRemotePeerChannelPan(i, group, channel, pan); });
+                }
+                break;
+            }
             case MixerControl::mute:
                 if (value != 0.0)
                     setRemotePeerRecvAllow(i, false);

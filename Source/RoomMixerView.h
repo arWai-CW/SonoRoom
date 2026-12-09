@@ -22,11 +22,7 @@ public:
         pan.setRange(-1, 1, 0.01);
         pan.setDoubleClickReturnValue(true, 0.0);
         pan.setTitle(TRANS("Pan"));
-        pan.setTooltip(TRANS("Pan"));
-        rightPan.setRange(-1, 1, 0.01);
-        rightPan.setDoubleClickReturnValue(true, 1.0);
-        rightPan.setTitle(TRANS("Right pan"));
-        rightPan.setTooltip(TRANS("Right pan"));
+        pan.setTooltip(TRANS("Pan all channels for this participant"));
         gain.setRange(0.0, 2.0);
         gain.setSkewFactor(0.4);
         gain.setDoubleClickReturnValue(true, 1.0);
@@ -39,12 +35,11 @@ public:
             return juce::Decibels::decibelsToGain(text.getDoubleValue());
         };
         pan.onValueChange = [this] { change(Control::pan, pan.getValue()); };
-        rightPan.onValueChange = [this] { change(Control::rightPan, rightPan.getValue()); };
         gain.onValueChange = [this] { change(Control::gain, gain.getValue()); };
         mute.onClick = [this] { change(Control::mute, mute.getToggleState()); };
         solo.onClick = [this] { change(Control::solo, solo.getToggleState()); };
         for (auto* control : std::initializer_list<juce::Component*>{
-                &name, &inserts, &panLabel, &pan, &rightPan, &gain, &mute, &solo})
+                &name, &inserts, &panLabel, &pan, &gain, &mute, &solo})
             addAndMakeVisible(control);
         panLabel.setText(TRANS("Pan"), juce::dontSendNotification);
         refresh(peer);
@@ -58,13 +53,9 @@ public:
     void refresh(const Peer& peer)
     {
         name.setText(peer.name, juce::dontSendNotification);
-        pan.setEnabled(peer.panChannels > 0);
-        pan.setDoubleClickReturnValue(true, peer.panChannels == 2 ? -1.0 : 0.0);
-        rightPan.setVisible(peer.panChannels == 2);
+        pan.setEnabled(peer.canPan);
         if (!pan.isMouseButtonDown(true))
             pan.setValue(peer.pan, juce::dontSendNotification);
-        if (!rightPan.isMouseButtonDown(true))
-            rightPan.setValue(peer.rightPan, juce::dontSendNotification);
         if (!gain.isMouseButtonDown(true) && !dynamic_cast<juce::TextEditor*>(getCurrentlyFocusedComponent()))
             gain.setValue(peer.gain, juce::dontSendNotification);
         mute.setToggleState(peer.muted, juce::dontSendNotification);
@@ -94,7 +85,6 @@ public:
         auto pans = area.removeFromTop(34);
         panLabel.setBounds(pans.removeFromLeft(44));
         pan.setBounds(pans.removeFromLeft(130));
-        rightPan.setBounds(pans.removeFromLeft(130));
         auto buttons = area.removeFromBottom(28);
         mute.setBounds(buttons.removeFromLeft(90));
         solo.setBounds(buttons.removeFromLeft(85));
@@ -111,7 +101,6 @@ private:
     roompeerreceive::View inserts;
     juce::Label name, panLabel;
     juce::Slider pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
-    juce::Slider rightPan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     juce::Slider gain { juce::Slider::LinearVertical, juce::Slider::TextBoxRight };
     juce::ToggleButton mute, solo;
     juce::Rectangle<int> meter;

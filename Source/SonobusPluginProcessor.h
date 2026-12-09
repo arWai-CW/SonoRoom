@@ -413,11 +413,10 @@ public:
     {
         std::weak_ptr<roompeerreceive::Insert> insert;
         String name;
-        float gain, pan, rightPan, peak;
-        int panChannels;
-        bool muted, soloed;
+        float gain, pan, peak;
+        bool canPan, muted, soloed;
     };
-    enum class MixerControl { gain, pan, rightPan, mute, solo };
+    enum class MixerControl { gain, pan, mute, solo };
     std::vector<MixerPeer> getMixerPeers() const;
     void setMixerPeerControl(const std::weak_ptr<roompeerreceive::Insert>& target, MixerControl control, double value);
     bool isRemotePeerAwaitingRoomRoster(int index) const;
