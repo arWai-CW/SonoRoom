@@ -52,6 +52,7 @@ public:
     std::unique_ptr<SonoChoiceButton> formatChoiceButton;
     std::unique_ptr<ToggleButton> changeAllFormatButton;
     std::unique_ptr<TextButton> optionsResetDropButton;
+    std::unique_ptr<TextButton> receivePluginButton;
     std::unique_ptr<TextButton> optionsRemoveButton;
     std::unique_ptr<TextButton> optionsBlockButton;
     std::unique_ptr<SonoChoiceButton> remoteSendFormatChoiceButton;
@@ -293,6 +294,7 @@ protected:
 
     OwnedArray<PeerViewInfo> mPeerViews;
     SonobusAudioProcessor& processor;
+    std::unique_ptr<juce::DocumentWindow> receivePluginWindow;
 
     // key is username, value is priority (lower is first)
     std::map<String, int> mPeerPriorityOrdering;
@@ -323,6 +325,8 @@ protected:
     
     WeakReference<Component> pannerCalloutBox;
     WeakReference<Component> recvOptionsCalloutBox;
+    std::weak_ptr<roompeerreceive::Insert> recvOptionsInsert;
+    String recvOptionsInsertName;
     WeakReference<Component> sendOptionsCalloutBox;
     WeakReference<Component> effectsCalloutBox;
 

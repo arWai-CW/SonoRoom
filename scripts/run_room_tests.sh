@@ -19,6 +19,7 @@ TESTS=(
     "test_room_stream_bridge.cpp"
     "test_room_peer_transfer_rate.cpp"
     "test_room_peer_network_history.cpp"
+    "test_room_peer_receive_audio.cpp"
 )
 
 for test_file in "${TESTS[@]}"; do

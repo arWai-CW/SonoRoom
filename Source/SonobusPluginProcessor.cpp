@@ -12,6 +12,7 @@
 #include "RoomNetQos.h"
 #include "RoomSafetyGuard.h"
 #include "RoomSharedReverbSend.h"
+#include "RoomPeerReceiveInsert.h"
 
 
 #include "aoo/aoo_net.h"
@@ -287,6 +288,7 @@ struct SonobusAudioProcessor::RemotePeer {
     Atomic<bool> sharedReverbSinkReady { false };
     aoo::isink::pointer oursink;
     aoo::isource::pointer oursource;
+    std::shared_ptr<roompeerreceive::Insert> receiveInsert = std::make_shared<roompeerreceive::Insert>();
 
     aoo::isink::pointer latencysink;
     aoo::isource::pointer latencysource;
@@ -4086,6 +4088,7 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                             const ScopedWriteLock sl (peer->sinkLock);
 
                             peer->recvChannels = std::min(MAX_PANNERS, f.header.nchannels);
+                            peer->receiveInsert->setReceiveChannels(peer->recvChannels);
 
                             // set up this sink with new channel count
 
@@ -5271,6 +5274,17 @@ bool SonobusAudioProcessor::getRemotePeerRelayed(int index) const
 {
     const ScopedReadLock sl (mCoreLock);
     return isPositiveAndBelow(index, mRemotePeers.size()) && mRemotePeers.getUnchecked(index)->endpoint->relayId != 0;
+}
+
+std::weak_ptr<roompeerreceive::Insert> SonobusAudioProcessor::getRemotePeerReceiveInsert(int index, String& displayName) const
+{
+    const ScopedReadLock lock(mCoreLock);
+    if (isPositiveAndBelow(index, mRemotePeers.size())) {
+        displayName = getRemotePeerDisplayName(index);
+        return mRemotePeers.getUnchecked(index)->receiveInsert;
+    }
+    displayName.clear();
+    return {};
 }
 
 String SonobusAudioProcessor::getRemotePeerDisplayName(int index) const
@@ -6524,6 +6538,7 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
 
         
         retpeer->workBuffer.setSize(2, currSamplesPerBlock, false, false, true);
+        retpeer->receiveInsert->prepare(getSampleRate(), currSamplesPerBlock);
 
         int outchannels = getMainBusNumOutputChannels();
         
@@ -7307,6 +7322,8 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
 
     const ScopedReadLock sl (mCoreLock);        
     prepareSharedReverbPlugin(sampleRate, samplesPerBlock);
+    for (auto* peer : mRemotePeers)
+        peer->receiveInsert->prepare(sampleRate, samplesPerBlock);
     
     mMetronome->setSampleRate(sampleRate);
     mMainReverb->setSampleRate(sampleRate);
@@ -7565,6 +7582,9 @@ void SonobusAudioProcessor::releaseResources()
     // spare memory, etc.
     mTransportSource.releaseResources();
     soundboardChannelProcessor->releaseResources();
+    const ScopedReadLock lock(mCoreLock);
+    for (auto* peer : mRemotePeers)
+        peer->receiveInsert->release();
 }
 
 #ifndef JucePlugin_PreferredChannelConfigurations
@@ -8344,20 +8364,21 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             tgain *= usegain; // handles main solo
 
 
-            for (auto i = 0; i < remote->numChanGroups; ++i)
-            {
-                // apply solo muting to the gain here
-                float adjgain = anysubsolo && !remote->chanGroups[i].params.soloed ? 0.0f : tgain;
-                // todo change dest ch target
-                int dstch = remote->chanGroups[i].params.panDestStartIndex;
-                int dstcnt = jmin(totalOutputChannels, remote->chanGroups[i].params.panDestChannels);
-                remote->chanGroups[i].processPan(remote->workBuffer, remote->chanGroups[i].params.chanStartIndex, tempBuffer, dstch, dstcnt, numSamples, adjgain);
+            remote->receiveInsert->withLocalAudio(remote->workBuffer, remote->recvChannels, numSamples, [&](auto& localAudio) {
+                for (auto i = 0; i < remote->numChanGroups; ++i)
+                {
+                    // apply solo muting to the gain here
+                    float adjgain = anysubsolo && !remote->chanGroups[i].params.soloed ? 0.0f : tgain;
+                    // todo change dest ch target
+                    int dstch = remote->chanGroups[i].params.panDestStartIndex;
+                    int dstcnt = jmin(totalOutputChannels, remote->chanGroups[i].params.panDestChannels);
+                    remote->chanGroups[i].processPan(localAudio, remote->chanGroups[i].params.chanStartIndex, tempBuffer, dstch, dstcnt, numSamples, adjgain);
 
-                if (doreverb) {
-                    remote->chanGroups[i].processReverbSend(remote->workBuffer, remote->chanGroups[i].params.chanStartIndex, remote->chanGroups[i].params.numChannels, mainFxBuffer, 0, fxchannels, numSamples, mainReverbEnabled, false, adjgain);
+                    if (doreverb) {
+                        remote->chanGroups[i].processReverbSend(localAudio, remote->chanGroups[i].params.chanStartIndex, remote->chanGroups[i].params.numChannels, mainFxBuffer, 0, fxchannels, numSamples, mainReverbEnabled, false, adjgain);
+                    }
                 }
-
-            }
+            });
 
         }
         

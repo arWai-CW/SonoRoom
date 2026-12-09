@@ -115,6 +115,8 @@ inline bool operator<(const AooServerConnectionInfo& lhs, const AooServerConnect
 }
 
 
+namespace roompeerreceive { class Insert; }
+
 //==============================================================================
 /**
 */
@@ -406,6 +408,7 @@ public:
     String getRemotePeerUserName(int index) const;
     bool getRemotePeerRelayed(int index) const;
     String getRemotePeerDisplayName(int index) const;
+    std::weak_ptr<roompeerreceive::Insert> getRemotePeerReceiveInsert(int index, String& displayName) const;
     bool isRemotePeerAwaitingRoomRoster(int index) const;
     bool isRemotePeerRetrying(int index) const;
 

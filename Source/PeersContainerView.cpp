@@ -3,6 +3,7 @@
 
 #include "PeersContainerView.h"
 #include "JitterBufferMeter.h"
+#include "RoomPeerReceiveView.h"
 #include <set>
 
 using namespace SonoAudio;
@@ -662,6 +663,12 @@ PeerViewInfo * PeersContainerView::createPeerViewInfo()
     pvf->optionsResetDropButton = std::make_unique<TextButton>(TRANS("Reset Dropped"));
     pvf->optionsResetDropButton->addListener(this);
     pvf->optionsResetDropButton->setLookAndFeel(&pvf->medLnf);
+   #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+    if (JUCEApplicationBase::isStandaloneApp()) {
+        pvf->receivePluginButton = std::make_unique<TextButton>(TRANS("Receive Plugin…"));
+        pvf->receivePluginButton->addListener(this);
+    }
+   #endif
 
     pvf->optionsRemoveButton = std::make_unique<TextButton>(TRANS("Remove"));
     pvf->optionsRemoveButton->addListener(this);
@@ -908,6 +915,8 @@ void PeersContainerView::rebuildPeerViews()
         pvf->recvOptionsContainer->addAndMakeVisible(pvf->bufferTimeSlider.get());
         pvf->recvOptionsContainer->addAndMakeVisible(pvf->bufferMinButton.get());
         pvf->recvOptionsContainer->addAndMakeVisible(pvf->optionsResetDropButton.get());
+        if (pvf->receivePluginButton)
+            pvf->recvOptionsContainer->addAndMakeVisible(*pvf->receivePluginButton);
         pvf->recvOptionsContainer->addAndMakeVisible(pvf->remoteSendFormatChoiceButton.get());
         pvf->recvOptionsContainer->addAndMakeVisible(pvf->staticRemoteSendFormatChoiceLabel.get());
         pvf->recvOptionsContainer->addAndMakeVisible(pvf->changeAllRecvFormatButton.get());
@@ -1227,6 +1236,8 @@ void PeersContainerView::updateLayout()
         pvf->optionsbuttbox.flexDirection = FlexBox::Direction::row;
         pvf->optionsbuttbox.items.add(FlexItem(12, 12).withFlex(1));
         pvf->optionsbuttbox.items.add(FlexItem(100, minitemheight, *pvf->optionsResetDropButton).withMargin(0).withFlex(0));
+        if (pvf->receivePluginButton)
+            pvf->optionsbuttbox.items.add(FlexItem(128, minitemheight, *pvf->receivePluginButton).withMargin(FlexItem::Margin(0, 0, 0, 6)).withFlex(0));
         pvf->optionsbuttbox.items.add(FlexItem(12, 12).withFlex(1));
         
         
@@ -2134,6 +2145,24 @@ void PeersContainerView::buttonClicked (Button* buttonThatWasClicked)
             }
             return;
         }
+        else if (pvf->receivePluginButton.get() == buttonThatWasClicked) {
+            auto target = recvOptionsInsert;
+            if (target.expired())
+                return;
+            auto* existing = receivePluginWindow
+                ? dynamic_cast<roompeerreceive::View*>(receivePluginWindow->getContentComponent()) : nullptr;
+            if (!existing || !existing->matches(target)) {
+                receivePluginWindow.reset();
+                receivePluginWindow = std::make_unique<roompeerreceive::Window>(
+                    TRANS("Receive Plugin") + " — " + recvOptionsInsertName);
+                receivePluginWindow->setContentOwned(new roompeerreceive::View(std::move(target)), true);
+                receivePluginWindow->centreWithSize(receivePluginWindow->getWidth(), receivePluginWindow->getHeight());
+            }
+            showRecvOptions(di, false);
+            receivePluginWindow->setVisible(true);
+            receivePluginWindow->toFront(true);
+            return;
+        }
         else if (pvf->optionsResetDropButton.get() == buttonThatWasClicked) {
             processor.resetRemotePeerPacketStats(i);
             return;
@@ -2247,6 +2276,11 @@ void PeersContainerView::showRecvOptions(int dindex, bool flag, Component * from
         wrap->setSize(jmin(defWidth, dw->getWidth() - 20), jmin(defHeight, dw->getHeight() - 24));
         
         auto * pvf = mPeerViews.getUnchecked(dindex);
+
+        if (pvf->receivePluginButton) {
+            recvOptionsInsert = processor.getRemotePeerReceiveInsert(mPeerUpdateOrdering[dindex], recvOptionsInsertName);
+            pvf->receivePluginButton->setEnabled(!recvOptionsInsert.expired());
+        }
 
         pvf->addrClicked = false;
         
