@@ -5337,6 +5337,7 @@ void SonobusAudioProcessor::setMixerPeerControl(const std::weak_ptr<roompeerrece
                 if (peer->recvChannels > 0) {
                     roommixer::setParticipantPan(static_cast<float>(value), peer->numChanGroups,
                         [&](int group) { return peer->chanGroups[group].params.numChannels; },
+                        [&](int group, int channel) { return getRemotePeerChannelPan(i, group, channel); },
                         [&](int group, int channel, float pan) { setRemotePeerChannelPan(i, group, channel, pan); });
                 }
                 break;
