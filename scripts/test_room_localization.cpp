@@ -32,9 +32,15 @@ int main(int argc, char** argv)
                             "Estimated incoming audio latency", "Copy code", "Code copied.", "Est. audio RTT",
                             "Audio RTT", "Network ping (RTT)", "Fixed", "Initial Auto",
                             "Dropped", "Resent", "Est. latency", "Recent lost blocks", "Up", "Down",
-                            "Get VB-CABLE",
+                            "Get VB-CABLE", "Mixer", "Master / FX", "Main output level",
+                            "Join a room to see participant strips.", "Pan all channels for this participant",
+                            "Receive Plugin", "Move up", "Move down", "Bypassed", "Total latency:",
                             "After installing, reopen Audio Settings or restart SonoRoom. Select CABLE Input here and CABLE Output as Audio Input Capture in OBS." })
         ok &= check(strings.translate(key) != key, key);
+
+    const auto receivePlugin = juce::String::fromUTF8("Receive Plugin\xE2\x80\xA6");
+    ok &= check(strings.translate(receivePlugin) == juce::String::fromUTF8("接收插件…"), "UTF-8 receive plugin label");
+    ok &= check(strings.translate("Up") != strings.translate("Move up"), "receive reordering differs from upload");
 
     return ok ? 0 : 1;
 }
