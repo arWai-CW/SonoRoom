@@ -19,8 +19,11 @@ public:
     {
         const juce::SpinLock::ScopedLockType guard(lock);
         releasePlugin();
-        rate = newRate;
-        blockSize = newBlockSize;
+        {
+            const juce::SpinLock::ScopedLockType stateGuard(stateLock);
+            rate = newRate;
+            blockSize = newBlockSize;
+        }
         preparePlugin();
     }
 
@@ -28,6 +31,7 @@ public:
     {
         const juce::SpinLock::ScopedLockType guard(lock);
         releasePlugin();
+        const juce::SpinLock::ScopedLockType stateGuard(stateLock);
         rate = 0;
         blockSize = 0;
     }
@@ -64,8 +68,11 @@ public:
         {
             const juce::SpinLock::ScopedLockType guard(lock);
             releasePlugin();
-            plugin.swap(replacement);
-            pluginChannels = channels;
+            {
+                const juce::SpinLock::ScopedLockType stateGuard(stateLock);
+                plugin.swap(replacement);
+                pluginChannels = channels;
+            }
             bypassed = false;
             preparePlugin();
         }
@@ -78,19 +85,20 @@ public:
         {
             const juce::SpinLock::ScopedLockType guard(lock);
             releasePlugin();
+            const juce::SpinLock::ScopedLockType stateGuard(stateLock);
             plugin.swap(previous);
         }
     }
 
     Plugin getPlugin() const
     {
-        const juce::SpinLock::ScopedLockType guard(lock);
+        const juce::SpinLock::ScopedLockType guard(stateLock);
         return plugin;
     }
 
     Playback getPlayback() const
     {
-        const juce::SpinLock::ScopedLockType guard(lock);
+        const juce::SpinLock::ScopedLockType guard(stateLock);
         return { rate, blockSize };
     }
 
@@ -98,7 +106,7 @@ public:
     int getReceiveChannels() const { return receiveChannels.load(); }
     int getPluginChannels() const
     {
-        const juce::SpinLock::ScopedLockType guard(lock);
+        const juce::SpinLock::ScopedLockType guard(stateLock);
         return pluginChannels;
     }
     void setBypassed(bool shouldBypass) { bypassed = shouldBypass; }
@@ -159,7 +167,8 @@ private:
 
     // JUCE's non-owning AudioBuffer allocates its channel pointer table at 32 channels.
     static constexpr int maxChannels = 31;
-    mutable juce::SpinLock lock;
+    juce::SpinLock lock;
+    mutable juce::SpinLock stateLock;
     Plugin plugin;
     juce::AudioBuffer<float> scratch;
     juce::MidiBuffer midi;
