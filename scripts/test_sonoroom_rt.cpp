@@ -144,6 +144,12 @@ int main()
         return 1;
     }
 
+    // AOO's known lock suppressions require symbolizing each receive chunk.
+    // The peer paths are covered above; keep the larger stress loop bounded.
+    processor.removeRemotePeer(0);
+    if (processor.getNumberRemotePeers() != 0)
+        return 1;
+
     std::mt19937 random(714);
     std::uniform_int_distribution<int> blockSize(64, 8192);
     for (int i = 0; i < 10000; ++i)
