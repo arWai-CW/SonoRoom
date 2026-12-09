@@ -194,7 +194,7 @@ private:
 
     void showPatchbay(bool flag);
     void showMetConfig(bool flag);
-    void showEffectsConfig(bool flag);
+    void showMixer();
 
     void showGroupMenu(bool show);
 
@@ -456,7 +456,6 @@ private:
     WeakReference<Component> serverCalloutBox;
 
     WeakReference<Component> metCalloutBox;
-    WeakReference<Component> effectsCalloutBox;
 
     WeakReference<Component> monDelayCalloutBox;
 
@@ -686,6 +685,7 @@ private:
     FlexBox effectsBox;
     TextButton mSharedReverbButton;
     std::unique_ptr<SharedReverbWindow> mSharedReverbWindow;
+    std::unique_ptr<DocumentWindow> mMixerWindow;
     FlexBox reverbBox;
     FlexBox reverbKnobBox;
     FlexBox reverbCheckBox;

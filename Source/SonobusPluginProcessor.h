@@ -409,6 +409,17 @@ public:
     bool getRemotePeerRelayed(int index) const;
     String getRemotePeerDisplayName(int index) const;
     std::weak_ptr<roompeerreceive::Insert> getRemotePeerReceiveInsert(int index, String& displayName) const;
+    struct MixerPeer
+    {
+        std::weak_ptr<roompeerreceive::Insert> insert;
+        String name;
+        float gain, pan, rightPan, peak;
+        int panChannels;
+        bool muted, soloed;
+    };
+    enum class MixerControl { gain, pan, rightPan, mute, solo };
+    std::vector<MixerPeer> getMixerPeers() const;
+    void setMixerPeerControl(const std::weak_ptr<roompeerreceive::Insert>& target, MixerControl control, double value);
     bool isRemotePeerAwaitingRoomRoster(int index) const;
     bool isRemotePeerRetrying(int index) const;
 

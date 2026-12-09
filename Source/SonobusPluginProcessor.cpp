@@ -373,6 +373,7 @@ struct SonobusAudioProcessor::RemotePeer {
     foleys::LevelMeterSource sendMeterSource;
     foleys::LevelMeterSource recvMeterSource;
     std::atomic<float> recvMeterPeak { 0.0f };
+    std::atomic<float> mixerMeterPeak { 0.0f };
     bool viewExpanded = false;
     int orderPriority = -1;
 
@@ -5302,6 +5303,66 @@ String SonobusAudioProcessor::getRemotePeerDisplayName(int index) const
     return {};
 }
 
+std::vector<SonobusAudioProcessor::MixerPeer> SonobusAudioProcessor::getMixerPeers() const
+{
+    const ScopedReadLock lock(mCoreLock);
+    std::vector<MixerPeer> result;
+    result.reserve(static_cast<size_t>(mRemotePeers.size()));
+    for (int i = 0; i < mRemotePeers.size(); ++i) {
+        const auto* peer = mRemotePeers.getUnchecked(i);
+        if (peer->awaitingRoomRoster
+            || (!peer->connected && peer->userName.isEmpty() && peer->recvAllow))
+            continue;
+        int channels = 0;
+        float pan = 0.0f, rightPan = 1.0f;
+        if (peer->recvChannels > 0 && peer->numChanGroups > 0) {
+            channels = peer->chanGroups[0].params.numChannels == 2 ? 2 : 1;
+            pan = getRemotePeerChannelPan(i, 0, 0);
+            if (channels == 2)
+                rightPan = getRemotePeerChannelPan(i, 0, 1);
+        }
+        result.push_back({ peer->receiveInsert, getRemotePeerDisplayName(i), peer->gain,
+                           pan, rightPan, peer->recvAllow ? peer->mixerMeterPeak.load(std::memory_order_relaxed) : 0.0f,
+                           channels, !peer->recvAllow, peer->soloed });
+    }
+    return result;
+}
+
+void SonobusAudioProcessor::setMixerPeerControl(const std::weak_ptr<roompeerreceive::Insert>& target,
+                                               MixerControl control, double value)
+{
+    const auto apply = [&](int i) {
+        switch (control) {
+            case MixerControl::gain: setRemotePeerLevelGain(i, static_cast<float>(value)); break;
+            case MixerControl::pan: setRemotePeerChannelPan(i, 0, 0, static_cast<float>(value)); break;
+            case MixerControl::rightPan: setRemotePeerChannelPan(i, 0, 1, static_cast<float>(value)); break;
+            case MixerControl::mute:
+                if (value != 0.0)
+                    setRemotePeerRecvAllow(i, false);
+                else
+                    setRemotePeerRecvActive(i, true);
+                break;
+            case MixerControl::solo: setRemotePeerSoloed(i, value != 0.0); break;
+        }
+    };
+    const auto findAndApply = [&] {
+        for (int i = 0; i < mRemotePeers.size(); ++i) {
+            const auto& insert = mRemotePeers.getUnchecked(i)->receiveInsert;
+            if (!target.owner_before(insert) && !insert.owner_before(target)) {
+                apply(i);
+                return;
+            }
+        }
+    };
+    if (control == MixerControl::solo) {
+        const ScopedWriteLock lock(mCoreLock);
+        findAndApply();
+    } else {
+        const ScopedReadLock lock(mCoreLock);
+        findAndApply();
+    }
+}
+
 bool SonobusAudioProcessor::isRemotePeerAwaitingRoomRoster(int index) const
 {
     const ScopedReadLock sl (mCoreLock);
@@ -8339,6 +8400,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
             remote->recvMeterSource.measureBlock (remote->workBuffer, 0, numSamples);
             const auto blockPeak = remote->workBuffer.getMagnitude(0, numSamples);
+            remote->mixerMeterPeak.store(blockPeak, std::memory_order_relaxed);
             auto pendingPeak = remote->recvMeterPeak.load(std::memory_order_relaxed);
             while (pendingPeak < blockPeak) {
                 if (remote->recvMeterPeak.compare_exchange_weak(pendingPeak, blockPeak, std::memory_order_relaxed))
