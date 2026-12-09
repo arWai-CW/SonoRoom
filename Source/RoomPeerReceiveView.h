@@ -13,6 +13,7 @@ public:
         : DocumentWindow(title, roomstyle::inkBg, closeButton)
     {
         setUsingNativeTitleBar(true);
+        setAlwaysOnTop(true);
     }
 
     void closeButtonPressed() override { setVisible(false); }
@@ -228,6 +229,7 @@ private:
             : DocumentWindow(instance->getName(), roomstyle::inkBg, closeButton), plugin(std::move(instance))
         {
             setUsingNativeTitleBar(true);
+            setAlwaysOnTop(true);
             setContentOwned(content, true);
             centreWithSize(getWidth(), getHeight());
         }
