@@ -23,6 +23,7 @@
 #include "SuggestNewGroupView.h"
 #include "SonoCallOutBox.h"
 #include "SharedReverbView.h"
+#include "RoomMixerView.h"
 #include <sstream>
 
 #if JUCE_ANDROID
@@ -891,8 +892,8 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
     // effects
     
     mEffectsButton = std::make_unique<TextButton>("mainfx");
-    mEffectsButton->setButtonText(TRANS("FX"));
-    mEffectsButton->setTitle(TRANS("Main Effects"));
+    mEffectsButton->setButtonText(TRANS("Mixer"));
+    mEffectsButton->setTitle(TRANS("Mixer"));
     mEffectsButton->setLookAndFeel(&smallLNF);
     mEffectsButton->addListener(this);
     mEffectsButton->setColour(TextButton::buttonOnColourId, Colour::fromFloatRGBA(0.2, 0.5, 0.7, 0.5));
@@ -1223,9 +1224,9 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
     mEffectsContainer->addAndMakeVisible(mReverbPreDelaySlider.get());
     mSharedReverbButton.setButtonText(TRANS("Shared reverb"));
     mSharedReverbButton.onClick = [this] {
-        showEffectsConfig(false);
         if (!mSharedReverbWindow) {
             mSharedReverbWindow = std::make_unique<SharedReverbWindow>(TRANS("Shared reverb"));
+            mSharedReverbWindow->setAlwaysOnTop(true);
             mSharedReverbWindow->setContentOwned(new SharedReverbView(processor), true);
             mSharedReverbWindow->centreWithSize(mSharedReverbWindow->getWidth(), mSharedReverbWindow->getHeight());
         }
@@ -2086,11 +2087,7 @@ void SonobusAudioProcessorEditor::buttonClicked (Button* buttonThatWasClicked)
         }        
     }
     else if (buttonThatWasClicked == mEffectsButton.get()) {
-        if (!effectsCalloutBox) {
-            showEffectsConfig(true);
-        } else {
-            showEffectsConfig(false);
-        }        
+        showMixer();
     }
     else if (buttonThatWasClicked == mBufferMinButton.get()) {
         resetJitterBufferForAll();
@@ -2956,55 +2953,24 @@ void SonobusAudioProcessorEditor::showMetConfig(bool flag)
     }
 }
 
-void SonobusAudioProcessorEditor::showEffectsConfig(bool flag)
+void SonobusAudioProcessorEditor::showMixer()
 {
-    
-    if (flag && effectsCalloutBox == nullptr) {
-        
-        auto wrap = std::make_unique<Viewport>();
-
-        
-        Component* dw = this; 
-        
-#if JUCE_IOS || JUCE_ANDROID
-        const int defWidth = 260; 
-        const int defHeight = 184;
-#else
-        const int defWidth = 260; 
-        const int defHeight = 165;
-#endif
-        
-        
-        wrap->setSize(jmin(defWidth, dw->getWidth() - 20), jmin(defHeight, dw->getHeight() - 24));
-        
-        
-        mEffectsContainer->setBounds(Rectangle<int>(0,0,defWidth,defHeight));
-        
-        wrap->setViewedComponent(mEffectsContainer.get(), false);
-        mEffectsContainer->setVisible(true);
-        
+    if (!mMixerWindow) {
+        mEffectsContainer->setSize(260, 184);
         effectsBox.performLayout(mEffectsContainer->getLocalBounds());
-
         auto headbgbounds = mReverbEnabledButton->getBounds().withRight(mReverbModelChoice->getRight()).expanded(2);
-        mReverbHeaderBg->setRectangle (headbgbounds.toFloat());
-
-        
-        Rectangle<int> bounds =  dw->getLocalArea(nullptr, mEffectsButton->getScreenBounds());
-        DBG("callout bounds: " << bounds.toString());
-        effectsCalloutBox = & CallOutBox::launchAsynchronously (std::move(wrap), bounds , dw, false);
-        if (CallOutBox * box = dynamic_cast<CallOutBox*>(effectsCalloutBox.get())) {
-            box->setDismissalMouseClicksAreAlwaysConsumed(true);
-        }
-
-        mReverbEnabledButton->grabKeyboardFocus();
+        mReverbHeaderBg->setRectangle(headbgbounds.toFloat());
+        mMixerWindow = std::make_unique<roompeerreceive::Window>(TRANS("Mixer"));
+        mMixerWindow->setContentOwned(new roommixer::View(processor, *mEffectsContainer), true);
+        mMixerWindow->setResizable(true, false);
+        mMixerWindow->setResizeLimits(400, 360, 2400, 1000);
+        const auto display = Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
+        const auto available = display ? display->userArea : Rectangle<int>(0, 0, 690, 670);
+        mMixerWindow->centreAroundComponent(this, jmin(available.getWidth(), mMixerWindow->getWidth()),
+                                          jmin(available.getHeight(), mMixerWindow->getHeight()));
     }
-    else {
-        // dismiss it
-        if (CallOutBox * box = dynamic_cast<CallOutBox*>(effectsCalloutBox.get())) {
-            box->dismiss();
-            effectsCalloutBox = nullptr;
-        }
-    }
+    mMixerWindow->setVisible(true);
+    mMixerWindow->toFront(true);
 }
 
 
@@ -3634,7 +3600,6 @@ void SonobusAudioProcessorEditor::updateState(bool rebuildInputChannels)
     }
 
     mReverbModelChoice->setSelectedId(processor.getMainReverbModel(), dontSendNotification);
-    mEffectsButton->setToggleState(processor.getMainReverbEnabled(), dontSendNotification);
 
 
     if (mReverbEnabledButton->getToggleState()) {
@@ -4685,12 +4650,6 @@ void SonobusAudioProcessorEditor::resized()
 
 
     
-    Component* dw = this; 
-    
-    if (auto * callout = dynamic_cast<CallOutBox*>(effectsCalloutBox.get())) {
-        callout->updatePosition(dw->getLocalArea(nullptr, mEffectsButton->getScreenBounds()), dw->getLocalBounds());
-    }
-
 
     updateSliderSnap();
 

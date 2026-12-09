@@ -4,6 +4,12 @@
 #include "RoomPluginScan.h"
 #include "RoomStyle.h"
 
+#if JUCE_LINUX
+#include <cstdint>
+
+struct _XDisplay;
+#endif
+
 namespace roompeerreceive
 {
 class Window final : public juce::DocumentWindow
@@ -28,10 +34,12 @@ public:
         if (auto xml = juce::parseXML(roomplugins::cacheFile()))
             known.recreateFromXml(*xml);
 
-        scope.setText(TRANS("Only your local mix and stream output use this effect."), juce::dontSendNotification);
+        scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")), juce::dontSendNotification);
         scan.setButtonText(TRANS("Scan installed plugins"));
-        edit.setButtonText(TRANS("Open editor"));
+        edit.setButtonText(TRANS("Edit"));
         remove.setButtonText(TRANS("Remove"));
+        up.setButtonText(TRANS("Up"));
+        down.setButtonText(TRANS("Down"));
         bypass.setButtonText(TRANS("Bypass"));
         choices.setTextWhenNothingSelected(TRANS("Choose a VST3 or Audio Unit effect"));
         scan.onClick = [this] { startScan(); };
@@ -40,24 +48,35 @@ public:
         remove.onClick = [this] {
             editor.reset();
             if (auto slot = insert.lock())
-                slot->remove();
+                slot->remove(selectedSlot());
             detail.setText({}, juce::dontSendNotification);
             refresh();
         };
         bypass.onClick = [this] {
             if (auto slot = insert.lock())
-                slot->setBypassed(bypass.getToggleState());
+                slot->setBypassed(selectedSlot(), bypass.getToggleState());
             refresh();
         };
+        up.onClick = [this] { moveSlot(-1); };
+        down.onClick = [this] { moveSlot(1); };
+        for (int i = 0; i < Insert::capacity; ++i) {
+            rows[i].setRadioGroupId(1);
+            rows[i].setClickingTogglesState(true);
+            rows[i].onClick = [this, i] {
+                selectedIndex = i;
+                refresh();
+            };
+            addAndMakeVisible(rows[i]);
+        }
 
         setLookAndFeel(&lookAndFeel);
         for (auto* control : std::initializer_list<juce::Component*>{
-                &scope, &status, &detail, &scan, &choices, &bypass, &edit, &remove})
+                &scope, &status, &detail, &scan, &choices, &bypass, &edit, &remove, &up, &down})
             addAndMakeVisible(control);
 
         refreshChoices();
         refresh();
-        setSize(470, 164);
+        setSize(368, 398);
         startTimerHz(5);
     }
 
@@ -72,19 +91,33 @@ public:
     {
         auto area = getLocalBounds().reduced(12);
         scope.setBounds(area.removeFromTop(24));
-        auto picker = area.removeFromTop(30);
-        scan.setBounds(picker.removeFromRight(152));
-        picker.removeFromRight(6);
-        choices.setBounds(picker);
+        for (auto& row : rows)
+            row.setBounds(area.removeFromTop(25).reduced(0, 1));
         status.setBounds(area.removeFromTop(24));
+        choices.setBounds(area.removeFromTop(28));
+        scan.setBounds(area.removeFromTop(26));
         auto buttons = area.removeFromTop(30);
-        bypass.setBounds(buttons.removeFromLeft(88));
-        edit.setBounds(buttons.removeFromLeft(112).reduced(3, 0));
-        remove.setBounds(buttons.removeFromLeft(85).reduced(3, 0));
+        bypass.setBounds(buttons.removeFromLeft(76));
+        edit.setBounds(buttons.removeFromLeft(52).reduced(2, 2));
+        remove.setBounds(buttons.removeFromLeft(76).reduced(2, 2));
+        up.setBounds(buttons.removeFromLeft(50).reduced(2, 2));
+        down.setBounds(buttons.removeFromLeft(58).reduced(2, 2));
         detail.setBounds(area);
     }
 
 private:
+    int selectedSlot() const { return selectedIndex; }
+
+    void moveSlot(int direction)
+    {
+        const int from = selectedSlot(), to = from + direction;
+        if (auto slot = insert.lock(); slot && juce::isPositiveAndBelow(to, Insert::capacity)) {
+            slot->move(from, to);
+            selectedIndex = to;
+        }
+        refresh();
+    }
+
     void refreshChoices()
     {
         roomplugins::removeMissingTypes(known, *formats);
@@ -107,7 +140,7 @@ private:
             scanProcess.reset();
             detail.setText(TRANS("Could not start the plugin scan."), juce::dontSendNotification);
         } else {
-            detail.setText(TRANS("Scanning installed plugins…"), juce::dontSendNotification);
+            detail.setText(TRANS(juce::String::fromUTF8("Scanning installed plugins\xE2\x80\xA6")), juce::dontSendNotification);
         }
         refresh();
     }
@@ -145,11 +178,13 @@ private:
         if (playback.rate <= 0 || playback.blockSize <= 0)
             return;
         loading = true;
-        detail.setText(TRANS("Loading plugin…"), juce::dontSendNotification);
+        const int index = selectedSlot();
+        const auto expected = slot->getPlugin(index);
+        detail.setText(TRANS(juce::String::fromUTF8("Loading plugin\xE2\x80\xA6")), juce::dontSendNotification);
         refresh();
         juce::Component::SafePointer<View> safe(this);
         formats->createPluginInstanceAsync(descriptions.getReference(selected), playback.rate, playback.blockSize,
-            [safe, manager = formats](std::unique_ptr<juce::AudioPluginInstance> plugin, const juce::String& error) {
+            [safe, manager = formats, index, expected](std::unique_ptr<juce::AudioPluginInstance> plugin, const juce::String& error) {
                 juce::ignoreUnused(manager);
                 if (!safe)
                     return;
@@ -157,10 +192,15 @@ private:
                 safe->choices.setSelectedId(0, juce::dontSendNotification);
                 auto target = safe->insert.lock();
                 if (target && plugin) {
-                    safe->editor.reset();
-                    safe->detail.setText(target->install(std::move(plugin)) ? juce::String()
-                        : TRANS("The effect must support this participant’s mono or stereo layout."),
-                        juce::dontSendNotification);
+                    if (target->getPlugin(index) != expected) {
+                        safe->detail.setText(TRANS("The chain changed. Choose the plugin again."), juce::dontSendNotification);
+                    } else {
+                        if (safe->editor && safe->editor->plugin == expected)
+                            safe->editor.reset();
+                        safe->detail.setText(target->install(index, std::move(plugin)) ? juce::String()
+                            : TRANS(juce::String::fromUTF8("The effect must support this participant\xE2\x80\x99s mono or stereo layout.")),
+                            juce::dontSendNotification);
+                    }
                 } else {
                     safe->detail.setText(error, juce::dontSendNotification);
                 }
@@ -168,58 +208,115 @@ private:
             });
     }
 
+    void showEditorWindow(juce::Component& window)
+    {
+#if JUCE_LINUX
+        const auto child = reinterpret_cast<std::uintptr_t>(window.getWindowHandle());
+        const auto owner = reinterpret_cast<std::uintptr_t>(getTopLevelComponent()->getWindowHandle());
+        if (child && owner && child != owner) {
+            static juce::DynamicLibrary x11("libX11.so.6");
+            const auto open = reinterpret_cast<_XDisplay* (*)(const char*)>(x11.getFunction("XOpenDisplay"));
+            const auto setTransient = reinterpret_cast<int (*)(_XDisplay*, unsigned long, unsigned long)>(
+                x11.getFunction("XSetTransientForHint"));
+            const auto close = reinterpret_cast<int (*)(_XDisplay*)>(x11.getFunction("XCloseDisplay"));
+            if (open && setTransient && close) {
+                if (auto* display = open(nullptr)) {
+                    setTransient(display, child, owner);
+                    close(display);
+                }
+            }
+        }
+#endif
+        window.setVisible(true);
+        window.toFront(true);
+    }
+
     void openEditor()
     {
         auto slot = insert.lock();
-        auto plugin = slot ? slot->getPlugin() : Insert::Plugin();
+        auto plugin = slot ? slot->getPlugin(selectedSlot()) : Insert::Plugin();
         if (!plugin)
             return;
+        if (editor && editor->plugin != plugin)
+            editor.reset();
         if (!editor) {
+            if (auto* active = plugin->getActiveEditor()) {
+                showEditorWindow(*active->getTopLevelComponent());
+                return;
+            }
             auto* content = plugin->hasEditor() ? plugin->createEditorIfNeeded() : nullptr;
             if (!content)
                 content = new juce::GenericAudioProcessorEditor(*plugin);
             editor = std::make_unique<EffectEditor>(std::move(plugin), content);
         }
-        editor->setVisible(true);
-        editor->toFront(true);
+        showEditorWindow(*editor);
     }
 
     void refresh()
     {
         const auto slot = insert.lock();
-        const auto plugin = slot ? slot->getPlugin() : Insert::Plugin();
+        const auto chain = slot ? slot->getSlots() : std::array<Insert::SlotStatus, Insert::capacity> {};
         const auto channels = slot ? slot->getReceiveChannels() : 0;
         const auto playback = slot ? slot->getPlayback() : Insert::Playback {};
         const bool supported = channels == 1 || channels == 2;
         const bool busy = loading || scanProcess != nullptr;
         scan.setEnabled(slot && !busy);
+        int count = 0;
+        int totalLatency = 0;
+        bool editorStillLoaded = false;
+        const auto latency = [playback](int samples) {
+            return juce::String(playback.rate > 0 ? 1000.0 * samples / playback.rate : 0.0, 2) + " ms";
+        };
+        for (int i = 0; i < Insert::capacity; ++i) {
+            const auto& item = chain[i];
+            auto label = juce::String(i + 1) + ".  ";
+            if (item.plugin) {
+                ++count;
+                label += item.plugin->getName() + "  |  " + latency(item.latencySamples);
+                if (item.bypassed)
+                    label += juce::String::fromUTF8("  \xC2\xB7  ") + TRANS("Bypassed");
+                else if (item.channels != channels)
+                    label += juce::String::fromUTF8("  \xC2\xB7  ") + TRANS("Inactive");
+                else if (playback.rate > 0)
+                    totalLatency += item.latencySamples;
+                if (editor && editor->plugin == item.plugin)
+                    editorStillLoaded = true;
+            } else {
+                label += TRANS("Empty");
+            }
+            rows[i].setButtonText(label);
+            rows[i].setTooltip(label);
+            rows[i].setEnabled(slot && !loading && (item.plugin || i == count));
+        }
+        if (editor && !editorStillLoaded)
+            editor.reset();
+        const auto index = juce::jmin(selectedSlot(), juce::jmin(count, Insert::capacity - 1));
+        selectedIndex = index;
+        rows[index].setToggleState(true, juce::dontSendNotification);
+        const auto& selected = chain[index];
         choices.setEnabled(slot && supported && playback.rate > 0 && !busy);
-        bypass.setEnabled(plugin != nullptr);
-        edit.setEnabled(plugin != nullptr && !loading);
-        remove.setEnabled(plugin != nullptr && !loading);
-        bypass.setToggleState(slot && slot->isBypassed(), juce::dontSendNotification);
+        choices.setTextWhenNothingSelected(selected.plugin
+            ? TRANS(juce::String::fromUTF8("Replace selected plugin\xE2\x80\xA6"))
+            : TRANS(juce::String::fromUTF8("Add plugin\xE2\x80\xA6")));
+        bypass.setEnabled(selected.plugin != nullptr && !loading);
+        edit.setEnabled(selected.plugin != nullptr && !loading);
+        remove.setEnabled(selected.plugin != nullptr && !loading);
+        up.setEnabled(index > 0 && selected.plugin && !loading);
+        down.setEnabled(index + 1 < count && !loading);
+        bypass.setToggleState(selected.bypassed, juce::dontSendNotification);
 
         juce::String message;
         if (!slot) {
             editor.reset();
             message = TRANS("Participant disconnected.");
-        } else if (plugin) {
-            if (slot->getPluginChannels() != channels) {
-                message = plugin->getName() + " — " + TRANS("Inactive: receive channel layout changed.");
-            } else if (playback.rate <= 0) {
-                message = plugin->getName() + " — " + TRANS("Audio device stopped.");
-            } else {
-                const auto milliseconds = 1000.0 * slot->getLatencySamples() / playback.rate;
-                message = plugin->getName() + " — " + TRANS("Plugin latency:") + " "
-                    + juce::String(milliseconds, 1) + " ms";
-            }
         } else if (channels == 0) {
-            message = TRANS("Waiting for the participant’s audio format.");
+            message = TRANS(juce::String::fromUTF8("Waiting for the participant\xE2\x80\x99s audio format."));
         } else if (!supported) {
             message = TRANS("Receive plugins require mono or stereo audio.");
-        } else {
-            message = TRANS("No receive plugin loaded.");
-        }
+        } else if (playback.rate <= 0)
+            message = TRANS("Audio device stopped.");
+        else
+            message = TRANS("Total latency:") + " " + latency(totalLatency);
         status.setText(message, juce::dontSendNotification);
     }
 
@@ -246,9 +343,11 @@ private:
     std::unique_ptr<roomplugins::ScanProcess> scanProcess;
     std::unique_ptr<EffectEditor> editor;
     juce::Label scope, status, detail;
-    juce::TextButton scan, edit, remove;
+    juce::TextButton scan, edit, remove, up, down;
     juce::ToggleButton bypass;
     juce::ComboBox choices;
+    std::array<juce::TextButton, Insert::capacity> rows;
+    int selectedIndex = 0;
     bool loading = false;
 };
 }
