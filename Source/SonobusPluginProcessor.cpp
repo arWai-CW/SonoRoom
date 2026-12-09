@@ -301,7 +301,6 @@ struct SonobusAudioProcessor::RemotePeer {
     aoo::isource::pointer echosource;
     aoo::isink::pointer sharedWetSink;
     int sharedWetSinkBlockSize = 0;
-    int receiveBlockSize = 0;
     Atomic<bool> supportsSharedReverb { false };
     bool activeLatencyTest = false;
     std::unique_ptr<MTDM> latencyProcessor;
@@ -4130,9 +4129,9 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
 
                             int sinkchan = std::max(getMainBusNumOutputChannels(), peer->recvChannels);
 
-                            peer->receiveBlockSize = currSamplesPerBlock;
-                            peer->prepareWorkBuffer(sinkchan, peer->receiveBlockSize);
-                            peer->oursink->setup(getSampleRate(), peer->receiveBlockSize, sinkchan);
+                            const int blockSize = currSamplesPerBlock;
+                            peer->prepareWorkBuffer(sinkchan, blockSize);
+                            peer->oursink->setup(getSampleRate(), blockSize, sinkchan);
                         }
 
                         // for now if > 2, all on own changroup (by default)
@@ -6534,9 +6533,8 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         int32_t playoutConcealment = 1;
         retpeer->oursink->set_option(aoo_opt_playout_concealment, AOO_ARG(playoutConcealment));
         retpeer->updatePlayoutDrain();
-        retpeer->receiveBlockSize = currSamplesPerBlock;
-        retpeer->oursink->setup(getSampleRate(), retpeer->receiveBlockSize, getMainBusNumOutputChannels());
-        retpeer->sharedWetSinkBlockSize = retpeer->receiveBlockSize;
+        retpeer->sharedWetSinkBlockSize = currSamplesPerBlock;
+        retpeer->oursink->setup(getSampleRate(), retpeer->sharedWetSinkBlockSize, getMainBusNumOutputChannels());
         retpeer->sharedWetSink->setup(getSampleRate(), retpeer->sharedWetSinkBlockSize, 2);
         retpeer->sharedWetSink->set_buffersize(jmax(20, (int)retpeer->buffertimeMs));
         retpeer->oursink->set_buffersize(retpeer->buffertimeMs);
@@ -7600,7 +7598,6 @@ void SonobusAudioProcessor::setupSourceFormatsForAll()
             int sinkchan = jmax(outchannels, s->recvChannels);
             s->prepareWorkBuffer(outchannels, blockSize);
             s->oursink->setup(sampleRate, blockSize, sinkchan);
-            s->receiveBlockSize = blockSize;
             s->sharedWetSinkBlockSize = blockSize;
             s->sharedWetSink->setup(sampleRate, s->sharedWetSinkBlockSize, 2);
         }
@@ -8387,10 +8384,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             }
 
             
-            // AOO has its own scratch buffer sized to the configured sink block.
-            const int receiveSamples = jmin(numSamples, remote->receiveBlockSize);
-            if (receiveSamples > 0)
-                remote->oursink->process((float **)remote->workBuffer.getArrayOfWritePointers(), receiveSamples, t);
+            remote->oursink->process((float **)remote->workBuffer.getArrayOfWritePointers(), numSamples, t);
             remote->workBufferReady.store(true, std::memory_order_relaxed);
 
             

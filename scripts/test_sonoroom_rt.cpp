@@ -1,8 +1,57 @@
 #include "../Source/SonobusPluginProcessor.h"
+#include "aoo/aoo_pcm.h"
+#include <array>
 #include <iostream>
 #include <random>
 
 namespace {
+bool receivesPastConfiguredBlock()
+{
+    constexpr int blockSize = 128;
+    constexpr int sampleRate = 48000;
+    aoo::isource::pointer source(aoo::isource::create(1));
+    aoo::isink::pointer sink(aoo::isink::create(2));
+    struct Endpoint {
+        aoo::isource& source;
+        aoo::isink& sink;
+    } endpoint{*source, *sink};
+    const auto toSource = +[](void* user, const char* packet, int32_t bytes) {
+        auto& peer = *static_cast<Endpoint*>(user);
+        return peer.source.handle_message(packet, bytes, user, nullptr);
+    };
+    const auto toSink = +[](void* user, const char* packet, int32_t bytes) {
+        auto& peer = *static_cast<Endpoint*>(user);
+        return peer.sink.handle_message(packet, bytes, user, nullptr);
+    };
+    aoo_format_pcm format{{AOO_CODEC_PCM, 1, sampleRate, blockSize}, AOO_PCM_FLOAT32};
+    source->setup(sampleRate, blockSize, 1);
+    source->set_format(format.header);
+    source->add_sink(&endpoint, 2, toSink);
+    sink->setup(sampleRate, blockSize, 1);
+    sink->set_buffersize(10);
+    sink->invite_source(&endpoint, 1, toSource);
+    source->start();
+
+    std::array<aoo_sample, blockSize> audio;
+    audio.fill(0.25);
+    const aoo_sample* input[] {audio.data()};
+    std::array<aoo_sample, 2 * blockSize + 1> received{};
+    aoo_sample* output[] {received.data()};
+    const auto start = aoo_osctime_get();
+    const auto tick = aoo_osctime_fromseconds(double(blockSize) / sampleRate);
+    for (int block = 0; block < 32; ++block) {
+        source->process(input, blockSize, start + block * tick);
+        source->send();
+        if (block % 3 == 2) {
+            received.fill(0);
+            if (sink->process(output, static_cast<int>(received.size()), start + block * tick)
+                && received[blockSize] > 0.1 && received.back() > 0.1)
+                return true;
+        }
+    }
+    return false;
+}
+
 void runBlock(SonobusAudioProcessor& processor, juce::AudioBuffer<float>& audio,
               juce::MidiBuffer& midi) [[clang::nonblocking]]
 {
@@ -34,6 +83,10 @@ int main()
     const juce::TemporaryFile playbackFile(".wav");
     auto ownedProcessor = std::make_unique<SonobusAudioProcessor>();
     auto& processor = *ownedProcessor;
+    if (!receivesPastConfiguredBlock()) {
+        std::cerr << "AOO did not fill samples after its configured receive block\n";
+        return 1;
+    }
     processor.setRateAndBufferSizeDetails(48000.0, 128);
     processor.prepareToPlay(48000.0, 128);
     if (!makePlaybackFile(playbackFile.getFile()))

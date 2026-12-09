@@ -438,9 +438,9 @@ int32_t aoo_sink_process(aoo_sink *sink, aoo_sample **data,
 #define AOO_MAXNUMEVENTS 256
 
 int32_t aoo::sink::process(aoo_sample **data, int32_t nsampframes, uint64_t t){
-    // we need to respect the nframes passed in here, which may be smaller than
-    // the blocksize (the host may be splitting the processing, etc)
-    std::fill(buffer_.begin(), buffer_.end(), 0);
+    if (nsampframes <= 0 || blocksize_ <= 0){
+        return 0;
+    }
 
     bool didsomething = false;
 
@@ -478,31 +478,36 @@ int32_t aoo::sink::process(aoo_sample **data, int32_t nsampframes, uint64_t t){
     
     // the mutex is uncontended most of the time, but LATER we might replace
     // this with a lockless and/or waitfree solution
-    for (auto& src : sources_){
-        if (src.process(*this, buffer_.data(), blocksize_, nsampframes)){
-            didsomething = true;
-        }
-    }
-
-    if (didsomething){
-    #if AOO_CLIP_OUTPUT
-        for (auto it = buffer_.begin(); it != buffer_.end(); ++it){
-            if (*it > 1.0){
-                *it = 1.0;
-            } else if (*it < -1.0){
-                *it = -1.0;
+    // Keep one clock update per host callback, but reuse the configured scratch
+    // block when the host temporarily supplies more samples than expected.
+    for (int32_t offset = 0; offset < nsampframes;){
+        const auto frames = std::min(blocksize_, nsampframes - offset);
+        std::fill(buffer_.begin(), buffer_.end(), 0);
+        bool chunk_has_audio = false;
+        for (auto& src : sources_){
+            if (src.process(*this, buffer_.data(), blocksize_, frames)){
+                chunk_has_audio = true;
             }
         }
-    #endif
-        // copy buffers
-        for (int i = 0; i < nchannels_; ++i){
-            auto buf = &buffer_[i * blocksize_];
-            std::copy(buf, buf + nsampframes, data[i]);
+
+        if (chunk_has_audio || didsomething){
+            for (int32_t i = 0; i < nchannels_; ++i){
+                if (!didsomething && offset > 0){
+                    std::fill_n(data[i], offset, 0);
+                }
+                auto buf = &buffer_[i * blocksize_];
+            #if AOO_CLIP_OUTPUT
+                for (int32_t j = 0; j < frames; ++j){
+                    buf[j] = std::clamp<aoo_sample>(buf[j], -1, 1);
+                }
+            #endif
+                std::copy_n(buf, frames, data[i] + offset);
+            }
+            didsomething = true;
         }
-        return 1;
-    } else {
-        return 0;
+        offset += frames;
     }
+    return didsomething;
 }
 int32_t aoo_sink_events_available(aoo_sink *sink){
     return sink->events_available();
