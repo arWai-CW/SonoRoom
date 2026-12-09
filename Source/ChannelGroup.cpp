@@ -60,7 +60,7 @@ void ChannelGroup::copyParametersFrom(const ChannelGroup& other)
     expanderParamsChanged = true;
     eqParamsChanged = true;
     limiterParamsChanged = true;
-    monitorDelayParamsChanged = true;
+    commitMonitorDelayParams();
 
 }
 
@@ -155,7 +155,6 @@ void ChannelGroup::setMonitoringDelayEnabled(bool enabled, int numchans)
 {
     if (enabled) {
         if (!monitorDelayLine) {
-            const ScopedLock lock(_monitorDelayLock);
             // need to initialize it
             monitorDelayLine = std::make_unique<juce::dsp::DelayLine<float,juce::dsp::DelayLineInterpolationTypes::None> >(MAX_DELAY_SAMPLES);
             monitorDelayLine->setDelay(_monitorDelayTimeSamples);
@@ -167,9 +166,6 @@ void ChannelGroup::setMonitoringDelayEnabled(bool enabled, int numchans)
             delayWorkBuffer.setSize(numchans, 4096, false, false, true);
         }
         else if (_monitorDelayChans != numchans) {
-            //
-            const ScopedLock lock(_monitorDelayLock);
-
             juce::dsp::ProcessSpec delayspec = { sampleRate, 4096, (juce::uint32) numchans };
             monitorDelayLine->prepare(delayspec);
             monitorDelayLine->reset();
@@ -403,11 +399,6 @@ void ChannelGroup::processMonitor (AudioBuffer<float>& frombuffer, int fromStart
     auto & revprocstate = orevprocstate != nullptr ? *orevprocstate : revProcState;
 
 
-    if (monitorDelayParamsChanged) {
-        commitMonitorDelayParams();
-        monitorDelayParamsChanged = false;
-    }
-
     bool domondelay = _monitorDelayActive.load();
     int mondelayfade = 0;
 
@@ -416,8 +407,8 @@ void ChannelGroup::processMonitor (AudioBuffer<float>& frombuffer, int fromStart
     auto useFromNumChan = fromNumChan;
 
     if (domondelay || _monitorDelayLastActive != domondelay) {
-        const ScopedTryLock lock(_monitorDelayLock);
-        if (lock.isLocked()) {
+        const SpinLock::ScopedTryLockType lock(_monitorDelayLock);
+        if (lock.isLocked() && numSamples <= delayWorkBuffer.getNumSamples()) {
 
             // transition between delayed and not
             if (_monitorDelayLastActive != domondelay) {
@@ -847,8 +838,7 @@ void ChannelGroup::commitEqParams()
 
 void ChannelGroup::commitMonitorDelayParams()
 {
+    const SpinLock::ScopedLockType lock(_monitorDelayLock);
     setMonitoringDelayTimeMs(params.monitorDelayParams.delayTimeMs);
     setMonitoringDelayEnabled(params.monitorDelayParams.enabled, params.numChannels);
 }
-
-

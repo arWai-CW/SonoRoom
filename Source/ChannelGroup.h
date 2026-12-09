@@ -116,6 +116,7 @@ public:
     void processReverbSend (AudioBuffer<float>& frombuffer, int fromStartChan, int fromNumChans, AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans, int numSamples, bool revEnabled, bool inSend, float gainfactor=1.0f, ProcessState * procstate = nullptr);
 
     // shallow copy of parameters and state
+    // Non-realtime: commits monitor delay and may allocate.
     void copyParametersFrom(const ChannelGroup& other);
 
     void commitAllParams();
@@ -125,9 +126,6 @@ public:
     void commitLimiterParams();
     void commitEqParams();
     void commitMonitorDelayParams();
-
-    void setMonitoringDelayEnabled(bool enabled, int numchans);
-    void setMonitoringDelayTimeMs(double delayms);
 
     ChannelGroupParams params;
 
@@ -164,15 +162,16 @@ public:
     bool _lastLimiterEnabled = false;
 
     // monitoring delay
+    void setMonitoringDelayEnabled(bool enabled, int numchans);
+    void setMonitoringDelayTimeMs(double delayms);
     std::unique_ptr<juce::dsp::DelayLine<float,juce::dsp::DelayLineInterpolationTypes::None> > monitorDelayLine;
-    bool monitorDelayParamsChanged = false;
     double _monitorDelayTimeSamples = 0.0;
     int _monitorDelayChans = 0;
     std::atomic<bool>  _monitorDelayTimeChanged { false };
     bool  _monitorDelayTimeChanging = false;
     std::atomic<bool>  _monitorDelayActive  { false };
     bool   _monitorDelayLastActive = false;
-    CriticalSection _monitorDelayLock;
+    SpinLock _monitorDelayLock;
 
     AudioBuffer<float> delayWorkBuffer;
 
