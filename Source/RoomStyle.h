@@ -167,16 +167,18 @@ public:
                                               sliderPos, minSliderPos, maxSliderPos, style, slider);
             return;
         }
-        auto track = juce::Rectangle<float>((float)x, (float)y + height * 0.5f - 1.5f, (float)width, 3.0f);
+        const bool vertical = slider.isVertical();
+        const float cx = vertical ? x + width * 0.5f : jlimit((float)x, (float)(x + width), sliderPos);
+        const float cy = vertical ? jlimit((float)y, (float)(y + height), sliderPos) : y + height * 0.5f;
+        const auto track = vertical ? juce::Rectangle<float>(cx - 1.5f, (float)y, 3.0f, (float)height)
+                                    : juce::Rectangle<float>((float)x, cy - 1.5f, (float)width, 3.0f);
+        const auto fill = vertical ? track.withTop(cy) : track.withWidth(cx - x);
         g.setColour(Colour(0x2affffff));
         g.fillRoundedRectangle(track, 1.5f);
-        const float fillW = jlimit(0.0f, (float)width, sliderPos - (float)x);
-        if (fillW > 0.5f) {
+        if ((vertical ? fill.getHeight() : fill.getWidth()) > 0.5f) {
             g.setColour(violetAccent.withAlpha(slider.isEnabled() ? 1.0f : 0.4f));
-            g.fillRoundedRectangle(track.withWidth(fillW), 1.5f);
+            g.fillRoundedRectangle(fill, 1.5f);
         }
-        const float cx = x + fillW;
-        const float cy = y + height * 0.5f;
         g.setColour(Colour(0x55000000));
         g.fillEllipse(cx - 6.0f, cy - 5.0f, 12.0f, 12.0f);
         g.setColour(Colour(0xfff4f0ff).withAlpha(slider.isEnabled() ? 1.0f : 0.5f));
