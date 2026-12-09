@@ -38,8 +38,8 @@ public:
         scan.setButtonText(TRANS("Scan installed plugins"));
         edit.setButtonText(TRANS("Edit"));
         remove.setButtonText(TRANS("Remove"));
-        up.setButtonText(TRANS("Up"));
-        down.setButtonText(TRANS("Down"));
+        up.setButtonText(TRANS("Move up"));
+        down.setButtonText(TRANS("Move down"));
         bypass.setButtonText(TRANS("Bypass"));
         choices.setTextWhenNothingSelected(TRANS("Choose a VST3 or Audio Unit effect"));
         scan.onClick = [this] { startScan(); };

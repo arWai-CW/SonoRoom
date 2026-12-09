@@ -590,7 +590,7 @@ public:
         peers.getVerticalScrollBar().setColour(ScrollBar::thumbColourId, Colour(0x33ffffff));
 
         // Control bar owns the in-room call controls.
-        for (auto* item : std::initializer_list<Component*> { &reverb, &inputLabel, &meter, &mute, &leave, &audioSettings })
+        for (auto* item : std::initializer_list<Component*> { &mixer, &inputLabel, &meter, &mute, &leave, &audioSettings })
             controls.addAndMakeVisible(item);
 
         for (auto* item : std::initializer_list<Component*> { &intro, &title, &subtitle, &nameLabel,
@@ -911,7 +911,7 @@ public:
         c.removeFromRight(10);
         audioSettings.setBounds(c.removeFromRight(42).reduced(0, 11));
         c.removeFromRight(16);
-        reverb.setBounds(c.removeFromLeft(96).reduced(0, 13));
+        mixer.setBounds(c.removeFromLeft(96).reduced(0, 13));
         c.removeFromLeft(14);
         // own monogram: the user's presence in the room
         selfAvatarBounds = Rectangle<float>((float)c.getX() + 2.0f, (float)c.getCentreY() - 19.0f, 38.0f, 38.0f);
@@ -1014,7 +1014,7 @@ public:
     RoomButton copyCode { RoomButton::Style::pill };
     RoomButton leave { RoomButton::Style::danger };
     RoomButton mute { RoomButton::Style::pill };
-    RoomButton reverb { RoomButton::Style::pill };
+    RoomButton mixer { RoomButton::Style::pill };
 
     SendLevelMeter meter;
     Component participantList;
@@ -1067,7 +1067,7 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->copyCode.setButtonText(TRANS("Copy code"));
     roomHome->leave.setButtonText(TRANS("Leave"));
     roomHome->mute.setButtonText(TRANS("Mute"));
-    roomHome->reverb.setButtonText(TRANS("Reverb"));
+    roomHome->mixer.setButtonText(TRANS("Mixer"));
     roomHome->name.setText(processor.getCurrentUsername(), false);
     roomHome->name.onTextChange = [this] {
         const auto name = roomHome->name.getText().trim();
@@ -1112,7 +1112,7 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         roomHome->showChip({});
         updatePeerState(true);
     };
-    roomHome->reverb.onClick = mSharedReverbButton.onClick;
+    roomHome->mixer.onClick = [this] { showMixer(); };
     roomHome->advanced.onClick = [this] { showSimpleRoom(false); };
     roomHome->audioSettings.onClick = [this] {
         if (showStandaloneAudioSettings)

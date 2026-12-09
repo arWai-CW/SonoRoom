@@ -665,7 +665,7 @@ PeerViewInfo * PeersContainerView::createPeerViewInfo()
     pvf->optionsResetDropButton->setLookAndFeel(&pvf->medLnf);
    #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
     if (JUCEApplicationBase::isStandaloneApp()) {
-        pvf->receivePluginButton = std::make_unique<TextButton>(TRANS("Receive Plugin…"));
+        pvf->receivePluginButton = std::make_unique<TextButton>(TRANS(String::fromUTF8("Receive Plugin\xE2\x80\xA6")));
         pvf->receivePluginButton->addListener(this);
     }
    #endif
@@ -2154,7 +2154,7 @@ void PeersContainerView::buttonClicked (Button* buttonThatWasClicked)
             if (!existing || !existing->matches(target)) {
                 receivePluginWindow.reset();
                 receivePluginWindow = std::make_unique<roompeerreceive::Window>(
-                    TRANS("Receive Plugin") + " — " + recvOptionsInsertName);
+                    TRANS("Receive Plugin") + String::fromUTF8(" \xE2\x80\x94 ") + recvOptionsInsertName);
                 receivePluginWindow->setContentOwned(new roompeerreceive::View(std::move(target)), true);
                 receivePluginWindow->centreWithSize(receivePluginWindow->getWidth(), receivePluginWindow->getHeight());
             }
