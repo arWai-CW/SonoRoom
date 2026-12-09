@@ -30,4 +30,9 @@ for test_file in "${TESTS[@]}"; do
     "$bin"
 done
 
+if [[ $# -gt 0 ]]; then
+    echo "[test] running   test_room_plugin_scan.py"
+    CXX="$CXX" python3 "$ROOT_DIR/scripts/test_room_plugin_scan.py" "$1"
+fi
+
 echo "All SonoRoom unit tests passed."

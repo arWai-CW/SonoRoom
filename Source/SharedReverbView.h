@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RoomPluginScan.h"
 #include "RoomSharedReverbSend.h"
 #include "RoomStyle.h"
 #include "SonobusPluginProcessor.h"
@@ -29,7 +30,6 @@ public:
         mute.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         wetOnly.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         formats.addDefaultFormats();
-        scanGuard = getPluginScanGuardFile();
         loadCachedPluginList();
         scan.setButtonText(TRANS("Scan installed plugins"));
         edit.setButtonText(TRANS("Open plugin editor"));
@@ -71,6 +71,8 @@ public:
                 &status, &scan, &choices, &edit, &wetOnly, &enable, &sendMute, &hostLevelLabel,
                 &hostMeter, &sendLevelLabel, &sendMeter, &mute, &level, &detail})
             addAndMakeVisible(control);
+        addChildComponent(scanProgressBar);
+        scanProgressBar.setPercentageDisplay(false);
         setSize(420, 276);
         updateControls();
         startTimerHz(8);
@@ -109,7 +111,13 @@ public:
         }
         mute.setBounds(area.removeFromTop(32));
         level.setBounds(area.removeFromTop(34));
-        detail.setBounds(area.removeFromTop(38));
+        auto detailRow = area.removeFromTop(38);
+        if (scanProgressBar.isVisible()) {
+            detail.setBounds(detailRow.removeFromTop(22));
+            scanProgressBar.setBounds(detailRow.removeFromTop(12).reduced(2, 0));
+        } else {
+            detail.setBounds(detailRow);
+        }
     }
 
 private:
@@ -118,55 +126,59 @@ private:
         updateControls();
         if (!scanning)
             return;
-        if (!scanner && nextFormat < formats.getNumFormats()) {
-            auto* format = formats.getFormat(nextFormat++);
-            scanner = std::make_unique<juce::PluginDirectoryScanner>(
-                known, *format, format->getDefaultLocationsToSearch(), true, scanGuard);
+        if (scanProcess) {
+            if (scanProcess->running()) {
+                showScanProgress(scanProcess->progress());
+                return;
+            }
+            auto result = scanProcess->result();
+            scanProcess->saveGuard();
+            if (!result || !result->hasTagName("KNOWNPLUGINS")) {
+                finishScan(TRANS("Plugin scan stopped unexpectedly. Try scanning again."));
+                return;
+            }
+            known.recreateFromXml(*result);
+        } else if (localScan) {
+            if (localScan->step([this](const auto& progress) { showScanProgress(progress); }))
+                return;
+            roomplugins::removeMissingTypes(known, formats);
         }
-        juce::String name;
-        if (scanner && scanner->scanNextFile(true, name)) {
-            detail.setText(TRANS("Scanning: ") + name, juce::dontSendNotification);
-            return;
-        }
-        scanner.reset();
-        if (nextFormat < formats.getNumFormats())
-            return;
-        scanning = false;
-        removeMissingPluginTypes();
         refreshPluginChoices();
         saveCachedPluginList();
-        detail.setText(choices.getNumItems() == 0 ? TRANS("No compatible plugins found.") : juce::String(),
+        finishScan(choices.getNumItems() == 0 ? TRANS("No compatible plugins found.") : TRANS("Plugin scan complete."));
+    }
+
+    void showScanProgress(const roomplugins::Progress& progress)
+    {
+        scanProgress = progress.fraction;
+        detail.setText(progress.name.isEmpty() ? TRANS("Finding installed plugins...")
+                                               : TRANS("Scanning: ") + progress.name,
                        juce::dontSendNotification);
     }
 
-    static juce::File getPluginScanGuardFile()
+    void finishScan(const juce::String& message)
     {
-        return getPluginScanDirectory().getChildFile("shared-reverb-scan.txt");
-    }
-
-    static juce::File getPluginListCacheFile()
-    {
-        return getPluginScanDirectory().getChildFile("shared-reverb-plugins.xml");
-    }
-
-    static juce::File getPluginScanDirectory()
-    {
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile("SonoRoom");
+        scanProcess.reset();
+        localScan.reset();
+        scanning = false;
+        scanProgressBar.setVisible(false);
+        detail.setText(message, juce::dontSendNotification);
+        resized();
+        updateControls();
     }
 
     void loadCachedPluginList()
     {
-        if (auto xml = juce::parseXML(getPluginListCacheFile())) {
+        if (auto xml = juce::parseXML(roomplugins::cacheFile())) {
             known.recreateFromXml(*xml);
-            removeMissingPluginTypes();
+            roomplugins::removeMissingTypes(known, formats);
         }
         refreshPluginChoices();
     }
 
     void saveCachedPluginList()
     {
-        const auto cacheFile = getPluginListCacheFile();
+        const auto cacheFile = roomplugins::cacheFile();
         cacheFile.getParentDirectory().createDirectory();
         if (auto xml = known.createXml()) {
             xml->deleteAllChildElementsWithTagName("BLACKLISTED");
@@ -174,22 +186,9 @@ private:
         }
     }
 
-    void removeMissingPluginTypes()
-    {
-        for (const auto& desc : known.getTypes()) {
-            for (int i = 0; i < formats.getNumFormats(); ++i) {
-                auto* format = formats.getFormat(i);
-                if (format->getName() != desc.pluginFormatName)
-                    continue;
-                if (!format->doesPluginStillExist(desc))
-                    known.removeType(desc);
-                break;
-            }
-        }
-    }
-
     void refreshPluginChoices()
     {
+        known.sort(juce::KnownPluginList::sortAlphabetically, true);
         descriptions = known.getTypes();
         choices.clear(juce::dontSendNotification);
         int id = 0;
@@ -202,11 +201,23 @@ private:
 
     void beginScan()
     {
-        scanGuard = getPluginScanGuardFile();
-        scanGuard.getParentDirectory().createDirectory();
-        juce::PluginDirectoryScanner::applyBlacklistingsFromDeadMansPedal(known, scanGuard);
+        roomplugins::dataDirectory().createDirectory();
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        if (juce::JUCEApplicationBase::isStandaloneApp()) {
+            scanProcess = std::make_unique<roomplugins::ScanProcess>();
+            if (!scanProcess->start(known)) {
+                finishScan(TRANS("Could not start the plugin scan."));
+                return;
+            }
+        } else
+       #endif
+        {
+            localScan = std::make_unique<roomplugins::Scan>(known, formats, roomplugins::scanGuardFile());
+        }
         scanning = true;
-        nextFormat = 0;
+        showScanProgress({});
+        scanProgressBar.setVisible(true);
+        resized();
         updateControls();
     }
 
@@ -219,8 +230,18 @@ private:
         wetOnly.setToggleState(false, juce::dontSendNotification);
         loading = true;
         updateControls();
+        const auto& description = descriptions.getReference(id - 1);
+       #if JUCE_PLUGINHOST_LV2
+        for (auto* format : formats.getFormats()) {
+            if (auto* lv2 = dynamic_cast<juce::LV2PluginFormat*>(format)) {
+                if (lv2->getName() == description.pluginFormatName && !lv2->doesPluginStillExist(description))
+                    lv2->searchPathsForPlugins(lv2->getDefaultLocationsToSearch(), true, false);
+                break;
+            }
+        }
+       #endif
         auto safe = juce::Component::SafePointer<SharedReverbView>(this);
-        formats.createPluginInstanceAsync(descriptions.getReference(id - 1), processor.getSampleRate(),
+        formats.createPluginInstanceAsync(description, processor.getSampleRate(),
             processor.getCurrSamplesPerBlock(),
             [safe](std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String& error) {
                 if (!safe)
@@ -291,10 +312,8 @@ private:
                 &sendMute, &hostLevelLabel, &hostMeter, &sendLevelLabel, &sendMeter})
             control->setVisible(hosting);
         setSize(420, hosting ? 360 : 276);
-        if (scanning && !free && !hosting) {
-            scanner.reset();
-            scanning = false;
-        }
+        if (scanning && !free && !hosting)
+            finishScan(TRANS("Plugin scan stopped because another player started hosting."));
         if (!free && !hosting)
             editor.reset();
     }
@@ -308,13 +327,14 @@ private:
     foleys::LevelMeter hostMeter { meterFlags }, sendMeter { meterFlags };
     juce::Slider level;
     juce::ComboBox choices;
+    double scanProgress = -1.0;
+    juce::ProgressBar scanProgressBar { scanProgress };
     juce::AudioPluginFormatManager formats;
     juce::KnownPluginList known;
     juce::Array<juce::PluginDescription> descriptions;
-    juce::File scanGuard;
-    std::unique_ptr<juce::PluginDirectoryScanner> scanner;
+    std::unique_ptr<roomplugins::Scan> localScan;
+    std::unique_ptr<roomplugins::ScanProcess> scanProcess;
     std::unique_ptr<SharedReverbWindow> editor;
-    int nextFormat = 0;
     bool scanning = false, loading = false;
     bool hostMeterActive = false, sendMeterActive = false;
     float previousLevel = 0.5f;

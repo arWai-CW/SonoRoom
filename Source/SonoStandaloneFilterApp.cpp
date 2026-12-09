@@ -58,6 +58,7 @@ extern juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 #include "SonoLookAndFeel.h"
 
 #include "SonobusPluginEditor.h"
+#include "RoomPluginScan.h"
 
 #if JUCE_ANDROID
 #include "android/SonoBusActivity.h"
@@ -76,8 +77,12 @@ class SonobusStandaloneFilterApp  : public JUCEApplication, public Timer
 {
 public:
     SonobusStandaloneFilterApp()
+        : pluginScanDirectory(roomplugins::workerDirectory(getCommandLineParameterArray()))
     {
         PluginHostType::jucePlugInClientCurrentWrapperType = AudioProcessor::wrapperType_Standalone;
+
+        if (pluginScanDirectory.isNotEmpty())
+            return;
 
         PropertiesFile::Options options;
 
@@ -133,6 +138,8 @@ public:
     const String getApplicationVersion() override           { return JucePlugin_VersionString; }
     bool moreThanOneInstanceAllowed() override
     {
+        if (pluginScanDirectory.isNotEmpty())
+            return true;
        #if JUCE_WINDOWS
         const ArgumentList args (getApplicationName(), getCommandLineParameterArray());
         return args.containsOption ("-q|--headless")
@@ -503,7 +510,11 @@ public:
     //==============================================================================
     void initialise (const String&) override
     {
-
+        if (pluginScanDirectory.isNotEmpty()) {
+            setApplicationReturnValue(roomplugins::runWorker(File(pluginScanDirectory)));
+            quit();
+            return;
+        }
         handleCommandLine();
 
         if (doImmediateQuit) {
@@ -736,6 +747,8 @@ public:
 
     void shutdown() override
     {
+        if (pluginScanDirectory.isNotEmpty())
+            return;
         //DBG("shutdown");
         if (mainWindow.get() != nullptr) {
             mainWindow->pluginHolder->savePluginState();
@@ -941,6 +954,7 @@ protected:
 #endif
 
     std::unique_ptr<InterProcessLock> instanceSettingsLock;
+    const String pluginScanDirectory;
     String crashSentinelName = "SENTINEL";
     ApplicationProperties appProperties;
     std::unique_ptr<StandaloneFilterWindow> mainWindow;
