@@ -130,20 +130,14 @@ OptionsView::OptionsView(SonobusAudioProcessor& proc, std::function<AudioDeviceM
 
     mOptionsFormatChoiceDefaultChoice->addChoiceListener(this);
     int numformats = processor.getNumberAudioCodecFormats();
-    // SonoRoom: list PCM (uncompressed) formats first so they are easy to find.
-    // Item idents still carry the format index, so saved settings are unaffected.
-    for (int codecPass = 0; codecPass < 2; ++codecPass) {
-        for (int i=0; i < numformats; ++i) {
-            SonobusAudioProcessor::AudioCodecFormatInfo finfo;
-            processor.getAudioCodeFormatInfo(i, finfo);
-            if ((finfo.codec == SonobusAudioProcessor::CodecPCM) != (codecPass == 0))
-                continue;
-            auto name = finfo.name;
-            if (finfo.hasBassDropoutRisk()) {
-                name += String(" (*)");
-            }
-            mOptionsFormatChoiceDefaultChoice->addItem(name, i+1);
+    for (int i=0; i < numformats; ++i) {
+        SonobusAudioProcessor::AudioCodecFormatInfo finfo;
+        processor.getAudioCodeFormatInfo(i, finfo);
+        auto name = finfo.name;
+        if (finfo.hasBassDropoutRisk()) {
+            name += String(" (*)");
         }
+        mOptionsFormatChoiceDefaultChoice->addItem(name, i+1);
     }
     mOptionsFormatChoiceDefaultChoice->addItem("(*) " + TRANS("Bass dropouts reported. Try Opus 96 or PCM 16 bit."), -2, true, true);
 
@@ -635,7 +629,7 @@ void OptionsView::configEditor(TextEditor *editor, bool passwd)
 
 void OptionsView::updateState(bool ignorecheck)
 {
-    mOptionsFormatChoiceDefaultChoice->setSelectedId(processor.getDefaultAudioCodecFormat() + 1, dontSendNotification);
+    mOptionsFormatChoiceDefaultChoice->setSelectedItemIndex(processor.getDefaultAudioCodecFormat(), dontSendNotification);
     mOptionsAutosizeDefaultChoice->setSelectedId((int)processor.getDefaultAutoresizeBufferMode(), dontSendNotification);
 
     mOptionsChangeAllFormatButton->setToggleState(processor.getChangingDefaultAudioCodecSetsExisting(), dontSendNotification);
@@ -1275,7 +1269,7 @@ void OptionsView::buttonClicked (Button* buttonThatWasClicked)
 void OptionsView::choiceButtonSelected(SonoChoiceButton *comp, int index, int ident)
 {
     if (comp == mOptionsFormatChoiceDefaultChoice.get()) {
-        processor.setDefaultAudioCodecFormat(ident - 1);
+        processor.setDefaultAudioCodecFormat(index);
     }
     else if (comp == mOptionsAutosizeDefaultChoice.get()) {
         processor.setDefaultAutoresizeBufferMode((SonobusAudioProcessor::AutoNetBufferMode) ident);
