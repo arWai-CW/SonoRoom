@@ -4,6 +4,12 @@
 #include "RoomPluginScan.h"
 #include "RoomStyle.h"
 
+#if JUCE_LINUX
+#include <cstdint>
+
+struct _XDisplay;
+#endif
+
 namespace roompeerreceive
 {
 class Window final : public juce::DocumentWindow
@@ -202,6 +208,29 @@ private:
             });
     }
 
+    void showEditorWindow(juce::Component& window)
+    {
+#if JUCE_LINUX
+        const auto child = reinterpret_cast<std::uintptr_t>(window.getWindowHandle());
+        const auto owner = reinterpret_cast<std::uintptr_t>(getTopLevelComponent()->getWindowHandle());
+        if (child && owner && child != owner) {
+            static juce::DynamicLibrary x11("libX11.so.6");
+            const auto open = reinterpret_cast<_XDisplay* (*)(const char*)>(x11.getFunction("XOpenDisplay"));
+            const auto setTransient = reinterpret_cast<int (*)(_XDisplay*, unsigned long, unsigned long)>(
+                x11.getFunction("XSetTransientForHint"));
+            const auto close = reinterpret_cast<int (*)(_XDisplay*)>(x11.getFunction("XCloseDisplay"));
+            if (open && setTransient && close) {
+                if (auto* display = open(nullptr)) {
+                    setTransient(display, child, owner);
+                    close(display);
+                }
+            }
+        }
+#endif
+        window.setVisible(true);
+        window.toFront(true);
+    }
+
     void openEditor()
     {
         auto slot = insert.lock();
@@ -212,9 +241,7 @@ private:
             editor.reset();
         if (!editor) {
             if (auto* active = plugin->getActiveEditor()) {
-                auto* window = active->getTopLevelComponent();
-                window->setVisible(true);
-                window->toFront(true);
+                showEditorWindow(*active->getTopLevelComponent());
                 return;
             }
             auto* content = plugin->hasEditor() ? plugin->createEditorIfNeeded() : nullptr;
@@ -222,8 +249,7 @@ private:
                 content = new juce::GenericAudioProcessorEditor(*plugin);
             editor = std::make_unique<EffectEditor>(std::move(plugin), content);
         }
-        editor->setVisible(true);
-        editor->toFront(true);
+        showEditorWindow(*editor);
     }
 
     void refresh()
