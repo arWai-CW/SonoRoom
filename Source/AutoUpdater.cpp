@@ -6,15 +6,118 @@
 #include "ReleaseUpdate.h"
 #include <array>
 
+#if JUCE_MAC
+#include <spawn.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <errno.h>
+#include <unistd.h>
+extern char** environ;
+#endif
+
+#if JUCE_MAC
+namespace MacInPlaceUpdate
+{
+    inline int runProcessAndWait (const char* executable, const char* const argv[])
+    {
+        pid_t pid = -1;
+        if (posix_spawn (&pid, executable, nullptr, nullptr, const_cast<char* const*> (argv), environ) != 0)
+            return -1;
+
+        int status = 0;
+        while (waitpid (pid, &status, 0) < 0)
+        {
+            if (errno != EINTR)
+                return -1;
+        }
+        return WIFEXITED (status) ? WEXITSTATUS (status) : -1;
+    }
+
+    inline bool extractZip (const File& zip, const File& extractDir)
+    {
+        const char* argv[] = { "/usr/bin/ditto", "-x", "-k",
+                               zip.getFullPathName().toRawUTF8(),
+                               extractDir.getFullPathName().toRawUTF8(), nullptr };
+        return runProcessAndWait (argv[0], argv) == 0;
+    }
+
+    inline bool verifySignature (const File& appBundle)
+    {
+        const char* argv[] = { "/usr/bin/codesign", "--verify", "--deep", "--strict",
+                               appBundle.getFullPathName().toRawUTF8(), nullptr };
+        return runProcessAndWait (argv[0], argv) == 0;
+    }
+
+    inline bool writeHelperScript (const File& file)
+    {
+        file.deleteFile();
+        FileOutputStream output (file);
+        if (! output.openedOk())
+            return false;
+        // Raw ASCII/UTF-8 bytes — never writeText(), whose second parameter is
+        // asUTF16 and would produce a script /bin/sh cannot execute.
+        const char* script = ReleaseUpdate::macUpdateHelperScript();
+        if (! output.write (script, strlen (script)))
+            return false;
+        output.flush();
+        return output.getStatus().wasOk();
+    }
+
+    // Detached launch: the child enters its own session so it survives the
+    // quitting app and is never reaped or waited on by the parent.
+    inline bool launchHelperDetached (const File& script, pid_t appPid, const File& oldApp,
+                                      const File& newApp, const File& stageDir)
+    {
+        auto pidString = String (appPid);
+        const char* argv[] = { "/bin/sh",
+                               script.getFullPathName().toRawUTF8(),
+                               pidString.toRawUTF8(),
+                               oldApp.getFullPathName().toRawUTF8(),
+                               newApp.getFullPathName().toRawUTF8(),
+                               stageDir.getFullPathName().toRawUTF8(), nullptr };
+
+        posix_spawnattr_t attr;
+        if (posix_spawnattr_init (&attr) != 0)
+            return false;
+
+       #ifdef POSIX_SPAWN_SETSID
+        posix_spawnattr_setflags (&attr, POSIX_SPAWN_SETSID);
+       #endif
+
+        pid_t pid = -1;
+        const auto error = posix_spawn (&pid, "/bin/sh", nullptr, &attr,
+                                        const_cast<char* const*> (argv), environ);
+        posix_spawnattr_destroy (&attr);
+
+        if (error != 0)
+            return false;
+
+        if (pid > 0)
+        {
+            int status = 0;
+            waitpid (pid, &status, WNOHANG); // covers the instant-exit case; harmless otherwise
+        }
+        return true;
+    }
+}
+#endif
+
 class DownloadAndInstallThread final : private ThreadWithProgressWindow
 {
 public:
     explicit DownloadAndInstallThread (const VersionInfo::Asset& update)
         : ThreadWithProgressWindow (TRANS("Downloading SonoRoom"), true, true, 10000),
-          asset (update),
-          installer (File::getSpecialLocation (File::tempDirectory)
-                         .getChildFile ("SonoRoom-update-" + Uuid().toString() + ".exe"))
+          asset (update)
     {
+       #if JUCE_WINDOWS
+        installer = File::getSpecialLocation (File::tempDirectory)
+                        .getChildFile ("SonoRoom-update-" + Uuid().toString() + ".exe");
+       #elif JUCE_MAC
+        stageDir = File::getSpecialLocation (File::tempDirectory)
+                       .getChildFile ("SonoRoom-update-" + Uuid().toString());
+        installer = stageDir.getChildFile (ReleaseUpdate::macInstallerName);
+        stageDir.createDirectory();
+       #endif
         launchThread (Thread::Priority::low);
     }
 
@@ -22,7 +125,16 @@ public:
     {
         stopThread (10000);
         if (! launched)
+        {
             installer.deleteFile();
+           #if JUCE_MAC
+            if (stageDir.exists())
+            {
+                stageDir.setReadOnly (false, true);
+                stageDir.deleteRecursively();
+            }
+           #endif
+        }
     }
 
 private:
@@ -30,6 +142,13 @@ private:
     {
         setProgress (-1.0);
         result = download();
+
+       #if JUCE_MAC
+        if (result.wasOk() && ! threadShouldExit())
+            result = extractAndVerify();
+        if (result.wasOk() && ! threadShouldExit())
+            result = writeHelper();
+       #endif
     }
 
     Result download()
@@ -68,30 +187,84 @@ private:
         return Result::ok();
     }
 
+   #if JUCE_MAC
+    Result extractAndVerify()
+    {
+        extractDir = stageDir.getChildFile ("extracted");
+        if (! extractDir.createDirectory())
+            return Result::fail (TRANS("Could not prepare the update files."));
+
+        if (! MacInPlaceUpdate::extractZip (installer, extractDir))
+            return Result::fail (TRANS("Could not unpack the downloaded update."));
+
+        newApp = extractDir.getChildFile ("SonoRoom.app");
+        if (! newApp.isDirectory())
+            return Result::fail (TRANS("The downloaded update did not contain SonoRoom.app."));
+
+        if (! MacInPlaceUpdate::verifySignature (newApp))
+            return Result::fail (TRANS("The downloaded update failed its code signature check."));
+
+        return Result::ok();
+    }
+
+    Result writeHelper()
+    {
+        helperScriptFile = stageDir.getChildFile ("sonoroom-update-helper.sh");
+        if (! MacInPlaceUpdate::writeHelperScript (helperScriptFile))
+            return Result::fail (TRANS("Could not prepare the update helper."));
+        return Result::ok();
+    }
+   #endif
+
     void threadComplete (bool cancelled) override
     {
+        // Schedule the reset of the owning unique_ptr after this thread has
+        // fully finished running: deleting it right here (or blocking in its
+        // destructor's stopThread) would destroy an object whose method is
+        // still executing. Once quit() has been called these messages are
+        // simply discarded as the process exits.
+        auto resetInstaller = [] {
+            juce::Timer::callAfterDelay (1000, [] {
+                if (auto* updater = LatestVersionCheckerAndUpdater::getInstanceWithoutCreating())
+                    updater->releaseDownloadThread();
+            });
+        };
+
         if (cancelled)
         {
             installer.deleteFile();
+            resetInstaller();
             return;
         }
         if (result.wasOk())
         {
+           #if JUCE_WINDOWS
             launched = installer.startAsProcess ("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS");
+           #elif JUCE_MAC
+            const auto oldApp = File::getSpecialLocation (File::currentExecutableFile)
+                                    .getParentDirectory().getParentDirectory().getParentDirectory();
+            launched = MacInPlaceUpdate::launchHelperDetached (helperScriptFile, (pid_t) getpid(),
+                                                               oldApp, newApp, stageDir);
+           #endif
             if (launched)
             {
+                resetInstaller();
                 JUCEApplicationBase::quit();
                 return;
             }
             result = Result::fail (TRANS("Could not start the SonoRoom installer."));
         }
         installer.deleteFile();
+        resetInstaller();
         AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon, TRANS("SonoRoom update failed"),
                                           result.getErrorMessage() + "\n" + VersionInfo::getReleasePage().toString (false));
     }
 
     VersionInfo::Asset asset;
     File installer;
+   #if JUCE_MAC
+    File stageDir, extractDir, newApp, helperScriptFile;
+   #endif
     Result result = Result::fail (TRANS("Download did not finish."));
     bool launched = false;
 };
@@ -102,6 +275,11 @@ LatestVersionCheckerAndUpdater::~LatestVersionCheckerAndUpdater()
 {
     stopThread (10000);
     clearSingletonInstance();
+}
+
+void LatestVersionCheckerAndUpdater::releaseDownloadThread()
+{
+    installer.reset();
 }
 
 void LatestVersionCheckerAndUpdater::checkForNewVersion (bool showAlerts)
@@ -149,22 +327,55 @@ void LatestVersionCheckerAndUpdater::askUserAboutNewVersion (const VersionInfo& 
 {
     const auto title = TRANS("SonoRoom update available");
     const auto message = TRANS("SonoRoom %s is available.").replace ("%s", release.versionString);
+    const auto isStandalone = JUCEApplicationBase::isStandaloneApp();
 
    #if JUCE_WINDOWS
     const auto installedApp = File::getSpecialLocation (File::windowsLocalAppData)
                                   .getChildFile ("Programs").getChildFile ("SonoRoom").getChildFile ("SonoRoom.exe");
-    if (File::getSpecialLocation (File::currentExecutableFile) == installedApp && ! release.assets.empty())
+    if (isStandalone && File::getSpecialLocation (File::currentExecutableFile) == installedApp && ! release.assets.empty())
     {
         const auto asset = release.assets.front();
         AlertWindow::showOkCancelBox (AlertWindow::InfoIcon, title,
-            message + "\n" + TRANS("Download and install it now? SonoRoom will leave any room you are in and close before the update finishes. Reopen it from the Start menu afterward."),
+            message + "\n" + TRANS("Download and install it now? SonoRoom will leave any room you are in and close before the update finishes. It will reopen automatically when the update completes."),
             TRANS("Download and quit to install"), TRANS("Later"), nullptr,
             ModalCallbackFunction::create ([asset] (int accepted) {
                 if (accepted != 0)
                     if (auto* updater = getInstanceWithoutCreating())
-                        updater->installer = std::make_unique<DownloadAndInstallThread> (asset);
+                        if (updater->installer == nullptr)
+                            updater->installer = std::make_unique<DownloadAndInstallThread> (asset);
             }));
         return;
+    }
+   #endif
+
+   #if JUCE_MAC
+    if (! release.assets.empty())
+    {
+        const auto appBundle = File::getSpecialLocation (File::currentExecutableFile)
+                                   .getParentDirectory().getParentDirectory().getParentDirectory();
+        const auto eligibility = ReleaseUpdate::macInPlaceUpdateEligibility (
+            isStandalone,
+            true,
+            appBundle.isDirectory(),
+            ReleaseUpdate::hasAppBundleExtension (appBundle.getFileName()),
+            appBundle.getFullPathName(),
+            appBundle.getParentDirectory().hasWriteAccess(),
+            appBundle.hasWriteAccess());
+
+        if (eligibility == ReleaseUpdate::MacUpdateEligibility::eligible)
+        {
+            const auto asset = release.assets.front();
+            AlertWindow::showOkCancelBox (AlertWindow::InfoIcon, title,
+                message + "\n" + TRANS("Download and install it now? SonoRoom will leave any room you are in, close, update itself, and reopen automatically."),
+                TRANS("Download and install"), TRANS("Later"), nullptr,
+                ModalCallbackFunction::create ([asset] (int accepted) {
+                    if (accepted != 0)
+                        if (auto* updater = getInstanceWithoutCreating())
+                            if (updater->installer == nullptr)
+                                updater->installer = std::make_unique<DownloadAndInstallThread> (asset);
+                }));
+            return;
+        }
     }
    #endif
 

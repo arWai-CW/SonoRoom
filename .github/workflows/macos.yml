@@ -249,11 +249,13 @@ jobs:
         with:
           name: SonoRoom-windows-x64
           path: dist
-      - name: Generate the Windows installer checksum
+      - name: Generate the Windows installer and macOS zip checksums
         working-directory: dist
         run: |
           checksum=$(sha256sum SonoRoom-windows-x64-setup.exe)
           printf '%s\n' "${checksum%% *}" > SonoRoom-windows-x64-setup.exe.sha256
+          checksum=$(sha256sum SonoRoom-mac.zip)
+          printf '%s\n' "${checksum%% *}" > SonoRoom-mac.zip.sha256
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           body: |
@@ -269,6 +271,7 @@ jobs:
           append_body: true
           files: |
             dist/SonoRoom-mac.zip
+            dist/SonoRoom-mac.zip.sha256
             dist/SonoRoom-mac.dmg
             dist/SonoRoom-windows-x64.zip
             dist/SonoRoom-windows-x64-setup.exe

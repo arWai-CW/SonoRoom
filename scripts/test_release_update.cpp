@@ -86,5 +86,123 @@ int main()
     fallback.status = primary.status = 0;
     ok &= check (latest (fetch, false).failure == Failure::offline, "neither source reachable");
 
+    //==============================================================================
+    // macOS installer asset: API digest for SonoRoom-mac.zip
+    {
+        const String macDownload = "https://github.com/arWai-CW/SonoRoom/releases/download/v1.2.3/SonoRoom-mac.zip";
+        Response macApi;
+        macApi.status = 200;
+        macApi.body = R"({"tag_name":"v1.2.3","body":"notes","assets":[{"name":"SonoRoom-mac.zip","digest":"sha256:)"
+            + digest + R"("},{"name":"SonoRoom-windows-x64-setup.exe","digest":"sha256:)" + digest + "\"}]}";
+
+        requests = 0;
+        auto macResult = latest ([&] (const String& url, bool, int) {
+            ++requests;
+            return url == String (api) + "latest" ? macApi : Response {};
+        }, true, macInstallerName);
+        ok &= check (macResult.release.version == "1.2.3" && macResult.release.digest == digest
+                     && assetUrl (macResult.release.version, macInstallerName) == macDownload,
+                     "mac zip digest parsed from API assets");
+    }
+
+    // macOS sidecar fallback when the API carries no digest
+    {
+        const String macDownload = "https://github.com/arWai-CW/SonoRoom/releases/download/v1.2.3/SonoRoom-mac.zip";
+        Response noDigestApi;
+        noDigestApi.status = 200;
+        noDigestApi.body = R"({"tag_name":"v1.2.3","body":"notes","assets":[{"name":"SonoRoom-mac.zip"}]})";
+        Response macChecksum;
+        macChecksum.status = 200;
+        macChecksum.body = digest + "\n";
+
+        int macRequests = 0;
+        auto macResult = latest ([&] (const String& url, bool, int) {
+            ++macRequests;
+            if (url == String (api) + "latest")
+                return noDigestApi;
+            ok &= check (url == macDownload + ".sha256", "mac sidecar checksum url");
+            return macChecksum;
+        }, true, macInstallerName);
+        ok &= check (macResult.release.digest == digest && macRequests == 2,
+                     "mac sidecar sha256 used when API digest missing");
+
+        // a windows asset must never be picked when asking for the mac asset
+        Response mixedApi;
+        mixedApi.status = 200;
+        mixedApi.body = R"({"tag_name":"v1.2.3","body":"notes","assets":[{"name":"SonoRoom-windows-x64-setup.exe","digest":"sha256:)"
+            + digest + "\"}]}";
+        Response notFound;
+        notFound.status = 404;
+        macRequests = 0;
+        macResult = latest ([&] (const String& url, bool, int) {
+            ++macRequests;
+            return url == String (api) + "latest" ? mixedApi : notFound;
+        }, true, macInstallerName);
+        ok &= check (macResult.release.digest.isEmpty() && macRequests == 2,
+                     "windows asset is not accepted as a mac installer candidate");
+    }
+
+    // asset names are not confused across platforms
+    ok &= check (String (windowsInstallerName) != String (macInstallerName), "platform installer names differ");
+
+    //==============================================================================
+    // macOS in-place update preflight (pure logic)
+    {
+        using ME = MacUpdateEligibility;
+        const String normalPath = "/Applications/SonoRoom.app";
+
+        ok &= check (! isAppTranslocatedPath (normalPath), "regular path is not translocated");
+        ok &= check (isAppTranslocatedPath ("/private/var/folders/ab/cd/AppTranslocation/DEADBEEF/d/SonoRoom.app"),
+                     "translocated path detected");
+        ok &= check (hasAppBundleExtension ("SonoRoom.app") && hasAppBundleExtension ("sonoroom.APP")
+                     && ! hasAppBundleExtension ("SonoRoom") && ! hasAppBundleExtension ("SonoRoom.appx"),
+                     "app bundle extension check");
+
+        const auto eligible = macInPlaceUpdateEligibility (true, true, true, true, normalPath, true, true);
+        ok &= check (eligible == ME::eligible, "ideal preflight is eligible");
+        ok &= check (macInPlaceUpdateEligibility (false, true, true, true, normalPath, true, true) == ME::notStandalone,
+                     "plugin mode never updates in place");
+        ok &= check (macInPlaceUpdateEligibility (true, false, true, true, normalPath, true, true) == ME::noAsset,
+                     "missing asset blocks in-place update");
+        ok &= check (macInPlaceUpdateEligibility (true, true, false, true, normalPath, true, true) == ME::invalidBundle,
+                     "missing bundle blocks in-place update");
+        ok &= check (macInPlaceUpdateEligibility (true, true, true, false, normalPath, true, true) == ME::invalidBundle,
+                     "non-app bundle blocks in-place update");
+        ok &= check (macInPlaceUpdateEligibility (true, true, true, true,
+                                                  "/private/var/folders/x/y/AppTranslocation/Z/d/SonoRoom.app", true, true)
+                         == ME::translocated,
+                     "translocated app blocks in-place update");
+        ok &= check (macInPlaceUpdateEligibility (true, true, true, true, normalPath, false, true) == ME::notWritable,
+                     "unwritable parent blocks in-place update");
+        ok &= check (macInPlaceUpdateEligibility (true, true, true, true, normalPath, true, false) == ME::notWritable,
+                     "unwritable bundle blocks in-place update");
+    }
+
+    //==============================================================================
+    // macOS in-place update helper script encoding (regression guard: the
+    // script must be written to disk as raw UTF-8/ASCII bytes — never UTF-16 —
+    // or /bin/sh cannot execute it and the update silently fails)
+    {
+        const char* script = macUpdateHelperScript();
+        const size_t length = strlen (script);
+        const String scriptText = String::fromUTF8 (script, (int) length);
+
+        ok &= check (scriptText.isNotEmpty() && (size_t) scriptText.getNumBytesAsUTF8() == length,
+                     "helper script is valid UTF-8 with no truncation");
+        ok &= check (scriptText.startsWith ("#!/bin/sh\n"), "helper script starts with the sh shebang");
+        ok &= check (! scriptText.containsChar ('\0'), "helper script contains no NUL bytes");
+        ok &= check (! scriptText.containsChar ('\r'), "helper script uses LF line endings only");
+        ok &= check (scriptText.endsWith ("\n"), "helper script ends with a newline");
+
+        bool asciiOnly = true;
+        for (size_t i = 0; i < length; ++i)
+            if ((unsigned char) script[i] > 0x7f)
+                asciiOnly = false;
+        ok &= check (asciiOnly, "helper script is pure ASCII (no locale-dependent bytes)");
+
+        ok &= check (scriptText.contains ("rm -rf \"$old_app\""), "helper removes partial copies before rollback");
+        ok &= check (scriptText.contains ("reopen_old"), "helper reopens the old app after failure");
+    }
+
     return ok ? 0 : 1;
 }

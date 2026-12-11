@@ -37,4 +37,4 @@ Root: HKCU; Subkey: "Software\Classes\sonoroom"; ValueType: string; ValueName: "
 Root: HKCU; Subkey: "Software\Classes\sonoroom\shell\open\command"; ValueType: string; ValueData: """{app}\SonoRoom.exe"" ""%1"""
 
 [Run]
-Filename: "{app}\SonoRoom.exe"; Description: "Open SonoRoom"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\SonoRoom.exe"; Description: "Open SonoRoom"; Flags: nowait postinstall

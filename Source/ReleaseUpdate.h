@@ -7,7 +7,9 @@ namespace ReleaseUpdate
     inline constexpr auto api = "https://api.github.com/repos/arWai-CW/SonoRoom/releases/";
     inline constexpr auto page = "https://github.com/arWai-CW/SonoRoom/releases";
     inline constexpr auto tagPath = "/arWai-CW/SonoRoom/releases/tag/";
-    inline constexpr auto installerName = "SonoRoom-windows-x64-setup.exe";
+    inline constexpr auto windowsInstallerName = "SonoRoom-windows-x64-setup.exe";
+    inline constexpr auto macInstallerName = "SonoRoom-mac.zip";
+    inline constexpr auto installerName = windowsInstallerName; // backwards-compatible alias
 
     enum class Failure { none, rateLimited, offline, other };
 
@@ -66,7 +68,7 @@ namespace ReleaseUpdate
         return hash.length() == 64 && hash.containsOnly ("0123456789abcdefABCDEF") ? hash.toLowerCase() : juce::String();
     }
 
-    inline Release parseApi (const Response& response)
+    inline Release parseApi (const Response& response, const juce::String& assetName = windowsInstallerName)
     {
         if (response.status != 200)
             return {};
@@ -84,7 +86,7 @@ namespace ReleaseUpdate
                 if (const auto* asset = entry.getDynamicObject())
                 {
                     const auto digest = asset->getProperty ("digest").toString();
-                    if (asset->getProperty ("name").toString() == installerName && digest.startsWith ("sha256:"))
+                    if (asset->getProperty ("name").toString() == assetName && digest.startsWith ("sha256:"))
                         result.digest = checkedDigest (digest.substring (7));
                     if (result.digest.isNotEmpty())
                         break;
@@ -105,10 +107,10 @@ namespace ReleaseUpdate
     }
 
     template <typename Fetch>
-    Check latest (Fetch fetch, bool needsInstaller)
+    Check latest (Fetch fetch, bool needsInstaller, const juce::String& assetName = windowsInstallerName)
     {
         const auto primary = fetch (juce::String (api) + "latest", true, 5);
-        auto release = parseApi (primary);
+        auto release = parseApi (primary, assetName);
         if (release.version.isEmpty())
         {
             const auto fallback = fetch (juce::String (page) + "/latest", false, 0);
@@ -122,10 +124,130 @@ namespace ReleaseUpdate
 
         if (needsInstaller && release.digest.isEmpty())
         {
-            const auto checksum = fetch (assetUrl (release.version, juce::String (installerName) + ".sha256"), false, 5);
+            const auto checksum = fetch (assetUrl (release.version, assetName + ".sha256"), false, 5);
             if (checksum.status == 200)
                 release.digest = checkedDigest (checksum.body.trim());
         }
         return { std::move (release), Failure::none };
+    }
+
+    //==============================================================================
+    // macOS in-place update preflight: pure, testable path/fact evaluation.
+    // File-system facts (existence, write access) are collected by the caller.
+
+    enum class MacUpdateEligibility
+    {
+        eligible,
+        notStandalone,
+        noAsset,
+        invalidBundle,
+        translocated,
+        notWritable
+    };
+
+    inline bool isAppTranslocatedPath (const juce::String& path)
+    {
+        return path.containsIgnoreCase ("/AppTranslocation/");
+    }
+
+    inline bool hasAppBundleExtension (const juce::String& path)
+    {
+        return path.endsWithIgnoreCase (".app");
+    }
+
+    // The in-place update helper script. Everything is passed through
+    // positional parameters ($1..$4) so no paths are ever interpolated into
+    // shell text. Pure ASCII, LF line endings, safe to write as raw UTF-8.
+    //
+    //   $1 = pid of the quitting app
+    //   $2 = path of the installed .app being replaced
+    //   $3 = path of the new .app inside the staging directory
+    //   $4 = staging directory the script must clean up
+    //
+    // Rollback rules: if installing the new app fails, any partial copy at the
+    // destination is removed first, then the backup is moved back. The backup
+    // is only deleted once the replacement or the restore has actually
+    // completed; if rollback itself fails the backup is left in place for
+    // manual recovery. Whenever the app is left unchanged (timeout, failure),
+    // the old app is reopened so the user is not silently left with nothing.
+    inline const char* macUpdateHelperScript()
+    {
+        return "#!/bin/sh\n"
+               "pid=\"$1\" old_app=\"$2\" new_app=\"$3\" stage_dir=\"$4\"\n"
+               "\n"
+               "cleanup() {\n"
+               "  chmod -R u+w \"$stage_dir\" 2>/dev/null\n"
+               "  rm -rf \"$stage_dir\"\n"
+               "}\n"
+               "\n"
+               "reopen_old() {\n"
+               "  /usr/bin/open \"$old_app\" >/dev/null 2>&1 || true\n"
+               "}\n"
+               "\n"
+               "n=0\n"
+               "while kill -0 \"$pid\" 2>/dev/null; do\n"
+               "  n=$((n+1))\n"
+               "  if [ \"$n\" -gt 150 ]; then\n"
+               "    cleanup\n"
+               "    reopen_old\n"
+               "    exit 1\n"
+               "  fi\n"
+               "  sleep 0.1 2>/dev/null || sleep 1\n"
+               "done\n"
+               "\n"
+               "backup=\"$old_app.old.$$\"\n"
+               "rm -rf \"$backup\"\n"
+               "\n"
+               "if ! mv \"$old_app\" \"$backup\" 2>/dev/null; then\n"
+               "  cleanup\n"
+               "  reopen_old\n"
+               "  exit 1\n"
+               "fi\n"
+               "\n"
+               "installed=0\n"
+               "if mv \"$new_app\" \"$old_app\" 2>/dev/null; then\n"
+               "  installed=1\n"
+               "elif /usr/bin/ditto \"$new_app\" \"$old_app\" 2>/dev/null; then\n"
+               "  installed=1\n"
+               "fi\n"
+               "\n"
+               "if [ \"$installed\" -eq 1 ]; then\n"
+               "  rm -rf \"$backup\"\n"
+               "  cleanup\n"
+               "  /usr/bin/open -n \"$old_app\" >/dev/null 2>&1 || true\n"
+               "  exit 0\n"
+               "fi\n"
+               "\n"
+               "# install failed: remove any partial copy, then restore the backup\n"
+               "rm -rf \"$old_app\" 2>/dev/null\n"
+               "if [ ! -e \"$old_app\" ] && mv \"$backup\" \"$old_app\" 2>/dev/null; then\n"
+               "  cleanup\n"
+               "  reopen_old\n"
+               "else\n"
+               "  # rollback failed: keep the backup for manual recovery\n"
+               "  cleanup\n"
+               "fi\n"
+               "exit 1\n";
+    }
+
+    inline MacUpdateEligibility macInPlaceUpdateEligibility (bool isStandalone,
+                                                             bool hasAsset,
+                                                             bool bundleExistsAndIsDirectory,
+                                                             bool bundleHasAppExtension,
+                                                             const juce::String& bundlePath,
+                                                             bool parentWritable,
+                                                             bool bundleWritable)
+    {
+        if (! isStandalone)
+            return MacUpdateEligibility::notStandalone;
+        if (! hasAsset)
+            return MacUpdateEligibility::noAsset;
+        if (! bundleExistsAndIsDirectory || ! bundleHasAppExtension)
+            return MacUpdateEligibility::invalidBundle;
+        if (isAppTranslocatedPath (bundlePath))
+            return MacUpdateEligibility::translocated;
+        if (! parentWritable || ! bundleWritable)
+            return MacUpdateEligibility::notWritable;
+        return MacUpdateEligibility::eligible;
     }
 }

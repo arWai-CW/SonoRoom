@@ -8,6 +8,17 @@
 
 namespace
 {
+   #if JUCE_WINDOWS
+    constexpr const char* platformInstallerName = ReleaseUpdate::windowsInstallerName;
+    constexpr bool platformNeedsInstaller = true;
+   #elif JUCE_MAC
+    constexpr const char* platformInstallerName = ReleaseUpdate::macInstallerName;
+    constexpr bool platformNeedsInstaller = true;
+   #else
+    constexpr const char* platformInstallerName = ReleaseUpdate::windowsInstallerName;
+    constexpr bool platformNeedsInstaller = false;
+   #endif
+
     ReleaseUpdate::Response requestRelease (const String& url, bool api, int redirects)
     {
         ReleaseUpdate::Response response;
@@ -39,18 +50,14 @@ namespace
 
 std::unique_ptr<VersionInfo> VersionInfo::fetchFromUpdateServer (const String& versionString)
 {
-    const auto release = ReleaseUpdate::parseApi (requestRelease (String (ReleaseUpdate::api) + "tags/v" + versionString, true, 5));
+    const auto release = ReleaseUpdate::parseApi (requestRelease (String (ReleaseUpdate::api) + "tags/v" + versionString, true, 5),
+                                                  platformInstallerName);
     return fromRelease (release.version, release.notes, release.digest);
 }
 
 std::unique_ptr<VersionInfo> VersionInfo::fetchLatestFromUpdateServer (ReleaseUpdate::Failure& failure)
 {
-   #if JUCE_WINDOWS
-    constexpr bool needsInstaller = true;
-   #else
-    constexpr bool needsInstaller = false;
-   #endif
-    const auto result = ReleaseUpdate::latest (requestRelease, needsInstaller);
+    const auto result = ReleaseUpdate::latest (requestRelease, platformNeedsInstaller, platformInstallerName);
     failure = result.failure;
     return fromRelease (result.release.version, result.release.notes, result.release.digest);
 }
@@ -108,7 +115,7 @@ std::unique_ptr<VersionInfo> VersionInfo::fromRelease (const String& version, co
         return nullptr;
 
     std::vector<Asset> assets;
-    if (digest.isNotEmpty())
-        assets.push_back ({ ReleaseUpdate::installerName, ReleaseUpdate::assetUrl (version, ReleaseUpdate::installerName), digest });
+    if (platformNeedsInstaller && digest.isNotEmpty())
+        assets.push_back ({ platformInstallerName, ReleaseUpdate::assetUrl (version, platformInstallerName), digest });
     return std::unique_ptr<VersionInfo> (new VersionInfo ({ version, notes, std::move (assets) }));
 }

@@ -18,6 +18,12 @@ public:
 
     void checkForNewVersion (bool showAlerts);
 
+    // Releases a finished/cancelled download thread. Only safe to call once
+    // the thread's run() has exited; DownloadAndInstallThread arranges this
+    // from its own threadComplete() callback. Called via a delayed lambda
+    // posted by the thread itself.
+    void releaseDownloadThread();
+
     //==============================================================================
     JUCE_DECLARE_SINGLETON_SINGLETHREADED_MINIMAL (LatestVersionCheckerAndUpdater)
 
