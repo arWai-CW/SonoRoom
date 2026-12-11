@@ -135,6 +135,7 @@ namespace sonoroom_playout {
             short_limit_ = samplerate * 20 / 1000;
             limit_ = samplerate * 100 / 1000;
             blend_ = std::max(1, samplerate / 500);
+            recovery_tail_.resize(static_cast<size_t>(blend_) * channels);
             reset();
             return false;
         }
@@ -142,6 +143,7 @@ namespace sonoroom_playout {
         void reset() {
             last_frames_ = 0;
             concealed_ = 0;
+            recovery_frames_left_ = 0;
             last_frame_used_codec_ = false;
         }
 
@@ -149,7 +151,7 @@ namespace sonoroom_playout {
             return last_frames_ > 0 && concealed_ < limit_;
         }
 
-        bool recovering() const { return concealed_ > 0; }
+        bool recovering() const { return concealed_ > 0 || recovery_frames_left_ > 0; }
 
         bool needs_codec(int32_t frames) const {
             return concealed_ + frames > short_limit_ - blend_;
@@ -157,6 +159,7 @@ namespace sonoroom_playout {
         int32_t samplerate() const { return samplerate_; }
 
         void conceal(Sample* output, int32_t frames, const Sample* plc = nullptr) {
+            recovery_frames_left_ = 0;
             const auto codec_blend_start = short_limit_ - blend_;
             for (int32_t frame = 0; frame < frames; ++frame){
                 const auto position = concealed_ + frame;
@@ -181,20 +184,29 @@ namespace sonoroom_playout {
                 return;
             }
             if (concealed_ > 0){
-                const auto blend = std::min(frames, blend_);
-                for (int32_t frame = 0; frame < blend; ++frame){
-                    const auto mix = Sample(frame + 1) / blend;
+                for (int32_t frame = 0; frame < blend_; ++frame){
                     for (int32_t channel = 0; channel < channels_; ++channel){
-                        auto& sample = samples[frame * channels_ + channel];
-                        const auto previous = (last_frame_used_codec_ || concealed_ >= short_limit_) ? last_concealed_[channel]
+                        recovery_tail_[frame * channels_ + channel] =
+                            (last_frame_used_codec_ || concealed_ >= short_limit_) ? last_concealed_[channel]
                             : reflected(concealed_ + frame, channel);
-                        sample = sample * mix + (1 - mix) * previous;
                     }
                 }
+                recovery_frames_left_ = blend_;
+                concealed_ = 0;
             }
+            const auto count = std::min(frames, recovery_frames_left_);
+            const auto start = blend_ - recovery_frames_left_;
+            for (int32_t frame = 0; frame < count; ++frame){
+                const auto mix = Sample(start + frame + 1) / blend_;
+                for (int32_t channel = 0; channel < channels_; ++channel){
+                    auto& sample = samples[frame * channels_ + channel];
+                    const auto previous = recovery_tail_[(start + frame) * channels_ + channel];
+                    sample = sample * mix + (1 - mix) * previous;
+                }
+            }
+            recovery_frames_left_ -= count;
             std::copy_n(samples, frames * channels_, history_.begin());
             last_frames_ = frames;
-            concealed_ = 0;
         }
 
     private:
@@ -210,6 +222,7 @@ namespace sonoroom_playout {
 
         std::vector<Sample> history_;
         std::vector<Sample> last_concealed_;
+        std::vector<Sample> recovery_tail_;
         int32_t channels_ = 0;
         int32_t samplerate_ = 0;
         int32_t short_limit_ = 0;
@@ -217,6 +230,7 @@ namespace sonoroom_playout {
         int32_t blend_ = 1;
         int32_t last_frames_ = 0;
         int32_t concealed_ = 0;
+        int32_t recovery_frames_left_ = 0;
         bool last_frame_used_codec_ = false;
     };
 }
