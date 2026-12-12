@@ -356,7 +356,6 @@ private:
 
     void loadPlugin(const juce::PluginDescription& description)
     {
-        editor.reset();
         wetOnly.setToggleState(false, juce::dontSendNotification);
         loading = true;
         updateControls();
@@ -389,18 +388,15 @@ private:
 
     void openEditor()
     {
-        if (editor) {
-            editor->setVisible(true);
-            editor->toFront(true);
-        } else if (auto* plugin = processor.getSharedReverbPlugin()) {
-            auto* content = plugin->hasEditor() ? plugin->createEditorIfNeeded() : nullptr;
+        processor.showSharedReverbPluginEditor([](auto& plugin) {
+            auto* content = plugin.hasEditor() ? plugin.createEditorIfNeeded() : nullptr;
             if (!content)
-                content = new juce::GenericAudioProcessorEditor(*plugin);
-            editor = std::make_unique<SharedReverbWindow>(plugin->getName());
+                content = new juce::GenericAudioProcessorEditor(plugin);
+            auto editor = std::make_unique<SharedReverbWindow>(plugin.getName());
             editor->setContentOwned(content, true);
             editor->centreWithSize(editor->getWidth(), editor->getHeight());
-            editor->setVisible(true);
-        }
+            return editor;
+        });
     }
 
     void updateControls()
@@ -468,7 +464,7 @@ private:
         if (scanning && !free && !hosting)
             finishScan(TRANS("Plugin scan stopped because another player started hosting."));
         if (!free && !hosting)
-            editor.reset();
+            processor.closeSharedReverbPluginEditor();
     }
 
     roomstyle::RoomLookAndFeel roomLookAndFeel;
@@ -487,7 +483,6 @@ private:
     juce::Array<juce::PluginDescription> descriptions;
     std::unique_ptr<roomplugins::Scan> localScan;
     std::unique_ptr<roomplugins::ScanProcess> scanProcess;
-    std::unique_ptr<SharedReverbWindow> editor;
     bool scanning = false, loading = false;
     bool embedded = false;
     bool lastHosting = false;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPLv3-or-later WITH Appstore-exception
 #include "../Source/RoomStreamBridge.h"
+#include "../Source/RoomStreamMix.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -83,6 +84,43 @@ static void simulate (int nominalRate, int actualRate, int outputRate,
 
 int main()
 {
+    roomstream::FreshMix mix;
+    require(!mix.take(128), "No stream mix before processing");
+    mix.publish(128);
+    require(mix.take(128), "A fresh stream mix is available");
+    require(!mix.take(128), "A stream mix is consumed once");
+    mix.publish(128);
+    mix.reset();
+    require(!mix.take(128), "A skipped callback or resize cannot replay the previous stream mix");
+    mix.publish(128);
+    require(!mix.take(256) && !mix.take(128), "A mismatched block is discarded");
+    require(!mix.take(0), "An empty block has no stream mix");
+
+    for (const bool muted : { false, true }) {
+        for (const bool audition : { false, true }) {
+            float stream = 0.25f;
+            float monitor = 0.5f;
+            roomstream::routeSelf(muted, audition, [&] { stream += 0.125f; }, [&] { monitor += 0.125f; });
+            require(stream == (muted ? 0.25f : 0.375f), "Stream voice is added once unless muted");
+            require(monitor == (!muted && audition ? 0.625f : 0.5f), "Audition only changes the monitor");
+        }
+    }
+
+    for (const bool useSentCopy : { false, true }) {
+        float monoMonitor = 0.25f;
+        std::array<float, 2> stream {};
+        roomstream::captureWithMonitor(useSentCopy, [&] {
+            stream.fill(monoMonitor);
+        }, [&] {
+            monoMonitor += 0.125f;
+        });
+        if (useSentCopy)
+            for (auto& channel : stream)
+                channel += 0.125f;
+        require(monoMonitor == 0.375f, "The local monitor retains its metronome");
+        require(stream[0] == 0.375f && stream[1] == 0.375f, "Mono monitoring adds one metronome per stream channel");
+    }
+
     simulate (48000, 48010, 48000, 127, 256, 30);
     simulate (44100, 44055, 48000, 257, 192, 45);
     simulate (144000, 144000, 48000, 512, 384, 32);

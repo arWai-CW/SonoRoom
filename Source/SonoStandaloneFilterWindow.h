@@ -160,33 +160,39 @@ public:
     virtual void createPlugin()
     {
       #if JUCE_MODULE_AVAILABLE_juce_audio_plugin_client
-        processor = ::createPluginFilterOfType (AudioProcessor::wrapperType_Standalone);
+        auto newProcessor = ::createPluginFilterOfType (AudioProcessor::wrapperType_Standalone);
       #else
         AudioProcessor::setTypeOfNextNewPlugin (AudioProcessor::wrapperType_Standalone);
-        processor.reset (createPluginFilter());
+        std::unique_ptr<AudioProcessor> newProcessor (createPluginFilter());
         AudioProcessor::setTypeOfNextNewPlugin (AudioProcessor::wrapperType_Undefined);
       #endif
-        jassert (processor != nullptr); // Your createPluginFilter() function must return a valid object!
+        jassert (newProcessor != nullptr); // Your createPluginFilter() function must return a valid object!
 
-        processor->disableNonMainBuses();
+        newProcessor->disableNonMainBuses();
 
-        processor->setRateAndBufferSizeDetails (48000, 256);
+        newProcessor->setRateAndBufferSizeDetails (48000, 256);
 
         int inChannels = (channelConfiguration.size() > 0 ? channelConfiguration[0].numIns
-                                                          : processor->getMainBusNumInputChannels());
+                                                            : newProcessor->getMainBusNumInputChannels());
 
         int outChannels = (channelConfiguration.size() > 0 ? channelConfiguration[0].numOuts
-                                                           : processor->getMainBusNumOutputChannels());
+                                                           : newProcessor->getMainBusNumOutputChannels());
 
 #if (JUCE_IOS || JUCE_ANDROID)
         processorHasPotentialFeedbackLoop = (inChannels > 0 && outChannels > 0);
 #endif
+        const ScopedLock lock (deviceManager.getAudioCallbackLock());
+        processor.swap (newProcessor);
     }
 
     virtual void deletePlugin()
     {
         stopPlaying();
-        processor = nullptr;
+        std::unique_ptr<AudioProcessor> oldProcessor;
+        {
+            const ScopedLock lock (deviceManager.getAudioCallbackLock());
+            oldProcessor.swap (processor);
+        }
     }
 
     static String getFilePatterns (const String& fileSuffix)
@@ -981,21 +987,20 @@ private:
             inputChannelData = emptyBuffer.getArrayOfReadPointers();
         }
 
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        auto* sonoProcessor = dynamic_cast<SonobusAudioProcessor*> (processor.get());
+        if (sonoProcessor != nullptr)
+            sonoProcessor->beginStreamOutputBlock();
+       #endif
         player.audioDeviceIOCallbackWithContext (inputChannelData, numInputChannels,
                                       outputChannelData, numOutputChannels, numSamples, context);
        #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
         // SonoRoom: prefer the dedicated stream mix (main mix + self stream FX)
         // built by the processor; fall back to the raw device output otherwise.
-        bool pushedStreamMix = false;
-        if (auto* sonoProcessor = dynamic_cast<SonobusAudioProcessor*> (processor.get()))
-        {
-            if (auto* mix = sonoProcessor->getStreamMixBuffer (numSamples))
-            {
-                float* mixChannels[] = { mix->getWritePointer (0), mix->getWritePointer (1) };
-                streamOutput.push (mixChannels, 2, numSamples);
-                pushedStreamMix = true;
-            }
-        }
+        const bool pushedStreamMix = sonoProcessor != nullptr
+            && sonoProcessor->consumeStreamMix(numSamples, [this, numSamples](auto channels) {
+                streamOutput.push(channels, 2, numSamples);
+            });
         if (! pushedStreamMix)
             streamOutput.push (outputChannelData, numOutputChannels, numSamples);
        #endif
@@ -1342,6 +1347,14 @@ private:
                         // format, automatic latency, stream output controls
                         // and the feedback-loop mute.
                         return owner.getPluginHolder()->createSettingsComponent();
+                    };
+                    sonoeditor->reloadStandaloneEditor = [this](auto after) {
+                        auto& window = owner;
+                        window.clearContentComponent();
+                        auto* replacement = new MainContentComponent(window);
+                        window.setContentOwned(replacement, true);
+                        if (auto* editor = dynamic_cast<SonobusAudioProcessorEditor*>(replacement->editor.get()))
+                            after(*editor);
                     };
                     sonoeditor->getInputChannelGroupsView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
                     sonoeditor->getPeersContainerView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };

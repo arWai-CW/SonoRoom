@@ -711,3 +711,11 @@ countries: ru
 "Audio device stopped." = "Аудиоустройство остановлено."
 "Total latency:" = "Общая задержка:"
 "Shared reverb" = "Общая реверберация"
+
+"System Default" = "По умолчанию в системе"
+"Decrease tempo by 1 BPM" = "Уменьшить темп на 1 BPM"
+"Double-click to type an exact dB value" = "Дважды щёлкните, чтобы ввести точное значение в дБ"
+"Increase tempo by 1 BPM" = "Увеличить темп на 1 BPM"
+"Mute in stream" = "Отключить звук в трансляции"
+"Stream" = "Трансляция"
+"Tempo in BPM (click to type, +/- to nudge)" = "Темп в BPM (щёлкните для ввода, +/- для настройки)"

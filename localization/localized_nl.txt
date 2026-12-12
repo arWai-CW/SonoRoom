@@ -698,3 +698,11 @@ countries: nl
 "Audio device stopped." = "Het audioapparaat is gestopt."
 "Total latency:" = "Totale latentie:"
 "Shared reverb" = "Gedeelde galm"
+
+"System Default" = "Systeemstandaard"
+"Decrease tempo by 1 BPM" = "Tempo met 1 BPM verlagen"
+"Double-click to type an exact dB value" = "Dubbelklik om een exacte dB-waarde in te voeren"
+"Increase tempo by 1 BPM" = "Tempo met 1 BPM verhogen"
+"Mute in stream" = "Dempen in de stream"
+"Stream" = "Streamuitvoer"
+"Tempo in BPM (click to type, +/- to nudge)" = "Tempo in BPM (klik om te typen, +/- om aan te passen)"

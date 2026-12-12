@@ -158,6 +158,7 @@ public:
     // surface's side drawer (standalone only). Same device-manager arguments as
     // the standalone SettingsComponent.
     std::function<std::unique_ptr<Component>()> createStandaloneAudioSettingsComponent;
+    std::function<void(std::function<void(SonobusAudioProcessorEditor&)>)> reloadStandaloneEditor;
     std::function<bool()> isInterAppAudioConnected; // = []() { return 0; };
     std::function<Image(int)> getIAAHostIcon; // = []() { return 0; };
     std::function<void()> switchToHostApplication; // = []() { return 0; };
@@ -365,7 +366,10 @@ private:
     std::unique_ptr<RoomSurface, RoomSurfaceDeleter> roomHome;
     TextButton simpleViewButton;
     bool roomJoinPending = false;
+    std::function<void()> resumeAdvancedView;
     String roomCodeToCopy;
+    void showSimpleRoom(bool show);
+    void showAdvancedView(std::function<void(SonobusAudioProcessorEditor&)> after = {});
     Component::SafePointer<DialogWindow> micTestDialog;
     void setupSimpleRoom();
     bool isSimpleRoomVisible() const;
@@ -375,7 +379,6 @@ private:
     void joinFromInvite(const String& text, const String& usernameOverride = {}, bool creating = false);
     bool readSimpleRoomServer(AooServerConnectionInfo& info);
     void updateSimpleRoomServerField();
-    void showSimpleRoom(bool show);
     void updateSimpleRoom();
     void finishInviteJoin(const String& status);
 
@@ -492,6 +495,7 @@ private:
     URL lastRecordedFile;
 
     String mActiveLanguageCode;
+    bool advancedLanguageNeedsReload = false;
 
     // client state stuff
     CriticalSection clientStateLock;

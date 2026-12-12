@@ -25,6 +25,7 @@
 #include "SoundboardChannelProcessor.h"
 #include "RoomServerAddress.h"
 #include "RoomPeerReceiveInsert.h"
+#include "RoomStreamMix.h"
 
 typedef MVerb<float> MVerbFloat;
 
@@ -329,6 +330,8 @@ public:
     void requestSharedReverb(bool enable);
     bool setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin);
     AudioPluginInstance* getSharedReverbPlugin() const { return sharedReverbPlugin.get(); }
+    void showSharedReverbPluginEditor(const std::function<std::unique_ptr<DocumentWindow>(AudioPluginInstance&)>& create);
+    void closeSharedReverbPluginEditor() { sharedReverbPluginEditor.reset(); }
     void setSharedReverbSendMuted(bool muted);
     bool isSharedReverbSendMuted() const { return sharedReverbSendMuted.get(); }
     void setSharedReverbHearEnabled(bool enabled) { sharedReverbHearEnabled = enabled; }
@@ -443,13 +446,16 @@ public:
         left  = selfStreamPeakL.exchange(0.0f, std::memory_order_relaxed);
         right = selfStreamPeakR.exchange(0.0f, std::memory_order_relaxed);
     }
-    // Pre-allocated stereo mix for the stream output device. Valid (non-null)
-    // only after processBlock() produced exactly numSamples frames in it.
-    juce::AudioBuffer<float>* getStreamMixBuffer(int numSamples)
+    void beginStreamOutputBlock() noexcept { streamMixReady.reset(); }
+
+    template <typename Consume>
+    bool consumeStreamMix(int numSamples, Consume&& consume) noexcept
     {
-        if (streamMixReadySamples.load(std::memory_order_acquire) != numSamples || streamMixBuffer.getNumChannels() < 2)
-            return nullptr;
-        return &streamMixBuffer;
+        const SpinLock::ScopedTryLockType lock(mAudioBufferLock);
+        if (!lock.isLocked() || !streamMixReady.take(numSamples))
+            return false;
+        consume(streamMixBuffer.getArrayOfWritePointers());
+        return true;
     }
     bool isRemotePeerAwaitingRoomRoster(int index) const;
     bool isRemotePeerRetrying(int index) const;
@@ -1081,9 +1087,10 @@ private:
     mutable std::atomic<float> selfStreamPeakR { 0.0f };
     juce::AudioBuffer<float> selfStreamWorkBuffer;
     juce::AudioBuffer<float> streamMixBuffer;
-    std::atomic<int> streamMixReadySamples { 0 };
+    roomstream::FreshMix streamMixReady;
     SpinLock sharedReverbPluginLock;
     std::unique_ptr<AudioPluginInstance> sharedReverbPlugin;
+    std::unique_ptr<DocumentWindow> sharedReverbPluginEditor;
     int sharedReverbPluginBlockSize = 0;
     MidiBuffer sharedReverbMidi;
     aoo::isource::pointer sharedReverbSource;

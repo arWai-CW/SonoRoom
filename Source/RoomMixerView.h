@@ -51,6 +51,7 @@ constexpr int footer = 40;
 constexpr int faderMin = 170;
 constexpr int fixedHeight = insertsTotal + sendsTotal + colorBar + panSection + buttonsSection + footer;
 constexpr int stripMinHeight = fixedHeight + faderMin;
+constexpr int embeddedMinHeight = fixedHeight - insertWell + 40 + 100;
 } // namespace bands
 
 // ---------------------------------------------------------------------------
@@ -1637,6 +1638,9 @@ private:
 class View final : public juce::Component, private juce::Timer
 {
 public:
+    static constexpr int busWidth = 20 + MetronomeStrip::width + 8 + SharedReverbStrip::width + 8 + MasterStrip::width;
+    static constexpr int embeddedMinWidth = busWidth + 4 + 8 + SelfStreamStrip::width + 8;
+
     explicit View(SonobusAudioProcessor& p, std::function<void()> openSharedReverbFn = {},
                   std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {})
         : processor(p), openInsertsFn(std::move(openInsertsFnIn))
@@ -1703,9 +1707,6 @@ public:
     void resized() override
     {
         auto area = getLocalBounds();
-        constexpr int padding = 10;
-        constexpr int gap = 8;
-        const int busWidth = padding * 2 + MetronomeStrip::width + gap + SharedReverbStrip::width + gap + MasterStrip::width;
         auto busArea = area.removeFromRight(busWidth);
         dividerX = area.getRight() - 4;
         area.removeFromRight(4);

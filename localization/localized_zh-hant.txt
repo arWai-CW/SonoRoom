@@ -952,3 +952,11 @@ countries: tw hk mo
 "You (Stream)" = "自己 (串流)"
 "Stream Output" = "串流輸出"
 "Audition your stream effects locally" = "在耳機試聽自己的串流效果"
+
+"System Default" = "系統預設"
+"Decrease tempo by 1 BPM" = "將速度降低 1 BPM"
+"Double-click to type an exact dB value" = "雙擊以輸入精確的分貝值"
+"Increase tempo by 1 BPM" = "將速度提高 1 BPM"
+"Mute in stream" = "在串流中靜音"
+"Stream" = "串流"
+"Tempo in BPM (click to type, +/- to nudge)" = "速度 (BPM，點擊輸入，用 +/- 微調)"

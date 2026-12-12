@@ -1396,6 +1396,7 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
 
 SonobusAudioProcessorEditor::~SonobusAudioProcessorEditor()
 {
+    processor.closeSharedReverbPluginEditor();
     if (micTestDialog != nullptr)
         micTestDialog.deleteAndZero();
 
@@ -3182,8 +3183,10 @@ void SonobusAudioProcessorEditor::showSuggestGroupView(bool show)
 void SonobusAudioProcessorEditor::showConnectPopup(bool flag)
 {
     if (flag) {
-        if (isSimpleRoomVisible())
-            showSimpleRoom(false);
+        if (isSimpleRoomVisible()) {
+            showAdvancedView([](auto& editor) { editor.showConnectPopup(true); });
+            return;
+        }
         mConnectView->toFront(true);
 
         mConnectView->updateState();
@@ -4074,9 +4077,11 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             }
 
             // delay update
-            Timer::callAfterDelay(200, [this] {
-                updatePeerState(true);
-                updateState(false);
+            Timer::callAfterDelay(200, [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                if (auto* editor = safe.getComponent()) {
+                    editor->updatePeerState(true);
+                    editor->updateState(false);
+                }
             });
         }
         else if (ev.type == ClientEvent::PeerLeaveEvent) {
@@ -5893,9 +5898,16 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
             const bool chat = info.commandID == SonobusCommands::ChatToggle;
             const bool panelOpen = chat ? mChatView->isVisible() : mSoundboardView->isVisible();
             if (isSimpleRoomVisible()) {
-                showSimpleRoom(false);
-                if (panelOpen)
-                    break;
+                showAdvancedView([chat, panelOpen](auto& editor) {
+                    if (!panelOpen) {
+                        if (chat)
+                            editor.showChatPanel(true);
+                        else
+                            editor.showSoundboardPanel(true);
+                        editor.resized();
+                    }
+                });
+                break;
             }
             if (chat)
                 showChatPanel(!panelOpen);

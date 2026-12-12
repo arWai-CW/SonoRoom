@@ -713,3 +713,11 @@ countries: fr
 "Audio device stopped." = "Le périphérique audio s’est arrêté."
 "Total latency:" = "Latence totale :"
 "Shared reverb" = "Réverbération partagée"
+
+"System Default" = "Langue du système"
+"Decrease tempo by 1 BPM" = "Diminuer le tempo de 1 BPM"
+"Double-click to type an exact dB value" = "Double-cliquez pour saisir une valeur exacte en dB"
+"Increase tempo by 1 BPM" = "Augmenter le tempo de 1 BPM"
+"Mute in stream" = "Couper le son dans le flux"
+"Stream" = "Diffusion"
+"Tempo in BPM (click to type, +/- to nudge)" = "Tempo en BPM (clic pour saisir, +/- pour ajuster)"

@@ -807,3 +807,11 @@ countries: ja
 "You (Stream)" = "自分 (配信)"
 "Stream Output" = "配信出力"
 "Audition your stream effects locally" = "配信エフェクトをローカルで試聴"
+
+"System Default" = "システムの既定値"
+"Decrease tempo by 1 BPM" = "テンポを1 BPM下げる"
+"Double-click to type an exact dB value" = "ダブルクリックして正確なdB値を入力"
+"Increase tempo by 1 BPM" = "テンポを1 BPM上げる"
+"Mute in stream" = "配信でミュート"
+"Stream" = "配信"
+"Tempo in BPM (click to type, +/- to nudge)" = "テンポ (BPM、クリックで入力、+/-で調整)"
