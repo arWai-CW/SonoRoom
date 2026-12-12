@@ -197,6 +197,60 @@ int main()
         }
     }
 
+    for (const int callback_frames : {64, 128, 256}){
+        constexpr int recovery_frames = 96;
+        sonoroom_playout::short_gap_concealer<float> transition;
+        float pcm[256];
+        float plc[256];
+        float concealed_pcm[256];
+        std::fill_n(plc, callback_frames, -0.75f);
+        for (const float* codec : {static_cast<const float*>(plc), static_cast<const float*>(nullptr)}){
+            transition.setup(callback_frames, 1, 48000);
+            std::fill_n(pcm, callback_frames, 0.25f);
+            transition.remember_and_blend(pcm, callback_frames);
+            for (int i = 0; i < (896 + callback_frames - 1) / callback_frames; ++i){
+                transition.conceal(concealed_pcm, callback_frames,
+                                   transition.needs_codec(callback_frames) ? codec : nullptr);
+            }
+            const auto tail = concealed_pcm[callback_frames - 1];
+            auto previous = tail;
+            const auto slope = (0.5f - tail) / recovery_frames;
+            for (int start = 0; start < recovery_frames; start += callback_frames){
+                std::fill_n(pcm, callback_frames, 0.5f);
+                transition.remember_and_blend(pcm, callback_frames);
+                bool continuous = true;
+                for (int i = 0; i < callback_frames; ++i){
+                    const auto mix = float(std::min(start + i + 1, recovery_frames)) / recovery_frames;
+                    continuous &= nearlyEqual(pcm[i], 0.5f * mix + (1 - mix) * tail);
+                    continuous &= nearlyEqual(pcm[i] - previous,
+                                              start + i < recovery_frames ? slope : 0.0f);
+                    previous = pcm[i];
+                }
+                ok &= check(continuous, "A 96-sample recovery ramps from the emitted tail without callback boundary steps");
+                ok &= check(transition.recovering() == (start + callback_frames < recovery_frames),
+                            "A partially emitted recovery remains active until all 96 samples are blended");
+            }
+        }
+    }
+
+    {
+        sonoroom_playout::short_gap_concealer<float> transition;
+        float pcm[64]{};
+        transition.setup(64, 1, 48000);
+        transition.remember_and_blend(pcm, 64);
+        transition.conceal(pcm, 64);
+        std::fill_n(pcm, 64, 1.0f);
+        transition.remember_and_blend(pcm, 64);
+        auto last_output = pcm[63];
+        transition.conceal(pcm, 64);
+        ok &= check(nearlyEqual(pcm[0], last_output), "A new gap during recovery starts from the latest output");
+        last_output = pcm[63];
+        std::fill_n(pcm, 64, 1.0f);
+        transition.remember_and_blend(pcm, 64);
+        ok &= check(nearlyEqual(pcm[0], last_output * (95.0f / 96.0f) + 1.0f / 96.0f)
+                    && transition.recovering(), "The next recovery starts a fresh 96-sample fade");
+    }
+
     ok &= check(!playout.setup(4, 2, 1000, true), "A format change cannot bridge without history");
     playout.remember_and_blend(history, 4);
     ok &= check(playout.setup(4, 2, 1000, true), "A live codec change keeps compatible PCM history");
