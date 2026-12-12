@@ -186,6 +186,49 @@ public:
     }
 
     int getSliderThumbRadius(Slider&) override { return 5; }
+
+    // Pill-shaped combo boxes: fully rounded caps, 1px hairline outline,
+    // subtle hover/down states, centred chevron on the right.
+    void drawComboBox(Graphics& g, int width, int height, bool isButtonDown,
+                      int /*buttonX*/, int /*buttonY*/, int /*buttonW*/, int /*buttonH*/, ComboBox& box) override
+    {
+        auto bounds = juce::Rectangle<float>(0.5f, 0.5f, width - 1.0f, height - 1.0f);
+        const float radius = height * 0.5f;
+        const bool enabled = box.isEnabled();
+        const bool hovered = box.isMouseOver();
+        const bool open = box.isPopupActive();
+        float alpha = enabled ? 1.0f : 0.45f;
+
+        auto fill = surface.interpolatedWith(surfaceHigh, isButtonDown || open ? 1.0f : hovered ? 0.55f : 0.0f);
+        g.setColour(fill.withMultipliedAlpha(alpha));
+        g.fillRoundedRectangle(bounds, radius);
+
+        Colour outline = edge;
+        if (open)
+            outline = violetAccent.withAlpha(0.85f);
+        else if (hovered)
+            outline = edge.withAlpha(0.55f);
+        g.setColour(outline.withMultipliedAlpha(alpha));
+        g.drawRoundedRectangle(bounds, radius, 1.0f);
+
+        // chevron centred in the right inset zone
+        const float arrowCx = width - 16.0f;
+        const float arrowCy = height * 0.5f;
+        Path chevron;
+        const float hw = 4.5f, hh = 2.8f;
+        chevron.startNewSubPath(arrowCx - hw, arrowCy - hh * 0.5f);
+        chevron.lineTo(arrowCx, arrowCy + hh * 0.5f);
+        chevron.lineTo(arrowCx + hw, arrowCy - hh * 0.5f);
+        g.setColour(box.findColour(ComboBox::arrowColourId).withMultipliedAlpha(enabled ? 1.0f : 0.4f));
+        g.strokePath(chevron, PathStrokeType(1.6f, PathStrokeType::curved, PathStrokeType::rounded));
+    }
+
+    void positionComboBoxText(ComboBox& box, Label& label, Drawable*) override
+    {
+        // inset the text off the pill caps: 13px left, 27px right for the arrow
+        label.setBounds(13, 1, box.getWidth() - 13 - 27, box.getHeight() - 2);
+        label.setFont(roomFont(jmin(15.0f, box.getHeight() * 0.6f)));
+    }
 };
 
 // ---------------------------------------------------------------------------

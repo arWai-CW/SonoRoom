@@ -5348,8 +5348,7 @@ bool SonobusAudioProcessorEditor::setupLocalisation(const String & overrideLang)
 
     // currently ignore the system default language if it's one of our
     // non-vetted translations
-    if (origslang == "nl"
-        || origslang == "ja") {
+    if (origslang == "nl") {
         // force default to english
         lang = "en-us";
     }
@@ -5434,6 +5433,7 @@ bool SonobusAudioProcessorEditor::setupLocalisation(const String & overrideLang)
     
     return retval;
 }
+
 
 
 #pragma mark - ApplicationCommandTarget

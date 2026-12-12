@@ -168,7 +168,7 @@ private:
 
     std::array<Stereo, capacity> samples;
     std::atomic<std::uint32_t> written {0}, overruns {0};
-    std::array<std::uint8_t, 64> indexPadding {};
+    [[maybe_unused]] std::array<std::uint8_t, 64> indexPadding {};
     std::atomic<std::uint32_t> read {0};
     std::array<std::array<float, taps>, phases + 1> kernel;
     std::uint32_t observedOverruns = 0;

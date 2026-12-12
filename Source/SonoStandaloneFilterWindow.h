@@ -298,13 +298,14 @@ public:
     }
 
     //==============================================================================
-    /** Shows an audio properties dialog box modally. */
-    void showAudioSettingsDialog(Component* centreAround)
+    // Computes the min/max input/output channel limits used for the audio
+    // device selector, both for the standalone settings dialog and for the
+    // device selector embedded in the room surface's side drawer.
+    void computeAudioChannelLimits(int& minNumInputs, int& maxNumInputs,
+                                   int& minNumOutputs, int& maxNumOutputs) const
     {
-        DialogWindow::LaunchOptions o;
-
-        int minNumInputs  = std::numeric_limits<int>::max(), maxNumInputs  = 0,
-            minNumOutputs = std::numeric_limits<int>::max(), maxNumOutputs = 0;
+        minNumInputs  = std::numeric_limits<int>::max(); maxNumInputs  = 0;
+        minNumOutputs = std::numeric_limits<int>::max(); maxNumOutputs = 0;
 
         auto updateMinAndMax = [] (int newValue, int& minValue, int& maxValue)
         {
@@ -335,6 +336,28 @@ public:
 
         minNumInputs  = jmin (minNumInputs,  maxNumInputs);
         minNumOutputs = jmin (minNumOutputs, maxNumOutputs);
+    }
+
+    /** Creates the full audio settings component (device selector, send
+        format, automatic latency, stream output controls and feedback-loop
+        mute) for embedding in an editor-owned container such as a drawer.
+        The caller owns the returned component. */
+    std::unique_ptr<Component> createSettingsComponent()
+    {
+        int minNumInputs, maxNumInputs, minNumOutputs, maxNumOutputs;
+        computeAudioChannelLimits (minNumInputs, maxNumInputs, minNumOutputs, maxNumOutputs);
+        return std::make_unique<SettingsComponent> (*this, deviceManager,
+                                                    minNumInputs, maxNumInputs,
+                                                    minNumOutputs, maxNumOutputs);
+    }
+
+    /** Shows an audio properties dialog box modally. */
+    void showAudioSettingsDialog(Component* centreAround)
+    {
+        DialogWindow::LaunchOptions o;
+
+        int minNumInputs, maxNumInputs, minNumOutputs, maxNumOutputs;
+        computeAudioChannelLimits (minNumInputs, maxNumInputs, minNumOutputs, maxNumOutputs);
 
         o.content.setOwned (new SettingsComponent (*this, deviceManager,
                                                           minNumInputs,
@@ -893,7 +916,8 @@ private:
         void resized() override
         {
             auto r = getLocalBounds();
-            automaticLatencyButton.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).reduced(8, 0));
+            // share the same left column X as sendFormat so the whole drawer lines up
+            automaticLatencyButton.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
             if (sendFormat.isVisible())
                 sendFormat.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
 
@@ -960,7 +984,20 @@ private:
         player.audioDeviceIOCallbackWithContext (inputChannelData, numInputChannels,
                                       outputChannelData, numOutputChannels, numSamples, context);
        #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
-        streamOutput.push (outputChannelData, numOutputChannels, numSamples);
+        // SonoRoom: prefer the dedicated stream mix (main mix + self stream FX)
+        // built by the processor; fall back to the raw device output otherwise.
+        bool pushedStreamMix = false;
+        if (auto* sonoProcessor = dynamic_cast<SonobusAudioProcessor*> (processor.get()))
+        {
+            if (auto* mix = sonoProcessor->getStreamMixBuffer (numSamples))
+            {
+                float* mixChannels[] = { mix->getWritePointer (0), mix->getWritePointer (1) };
+                streamOutput.push (mixChannels, 2, numSamples);
+                pushedStreamMix = true;
+            }
+        }
+        if (! pushedStreamMix)
+            streamOutput.push (outputChannelData, numOutputChannels, numSamples);
        #endif
     }
 
@@ -1300,6 +1337,12 @@ private:
                 if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(editor.get())) {
                     sonoeditor->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
                     sonoeditor->showStandaloneAudioSettings = [this]() { owner.getPluginHolder()->showAudioSettingsDialog(&owner); };
+                    sonoeditor->createStandaloneAudioSettingsComponent = [this]() -> std::unique_ptr<Component> {
+                        // Full settings component: device selector plus send
+                        // format, automatic latency, stream output controls
+                        // and the feedback-loop mute.
+                        return owner.getPluginHolder()->createSettingsComponent();
+                    };
                     sonoeditor->getInputChannelGroupsView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
                     sonoeditor->getPeersContainerView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
                     sonoeditor->isInterAppAudioConnected = [this]() { return owner.pluginHolder->isInterAppAudioConnected();  };

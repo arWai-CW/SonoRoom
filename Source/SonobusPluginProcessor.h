@@ -24,6 +24,7 @@
 
 #include "SoundboardChannelProcessor.h"
 #include "RoomServerAddress.h"
+#include "RoomPeerReceiveInsert.h"
 
 typedef MVerb<float> MVerbFloat;
 
@@ -330,9 +331,12 @@ public:
     AudioPluginInstance* getSharedReverbPlugin() const { return sharedReverbPlugin.get(); }
     void setSharedReverbSendMuted(bool muted);
     bool isSharedReverbSendMuted() const { return sharedReverbSendMuted.get(); }
+    void setSharedReverbHearEnabled(bool enabled) { sharedReverbHearEnabled = enabled; }
+    bool isSharedReverbHearEnabled() const { return sharedReverbHearEnabled.get(); }
     foleys::LevelMeterSource& getSharedReverbHostMeterSource() { return sharedReverbHostMeter; }
     foleys::LevelMeterSource& getSharedReverbSendMeterSource() { return sharedReverbSendMeter; }
     Atomic<float> sharedReverbLevel { 0.5f };
+    Atomic<bool> sharedReverbHearEnabled { true };
     bool setWatchPublicGroups(bool flag);
     bool getWatchPublicGroups() const { return mWatchPublicGroups; }
     bool hasPublicGroupSnapshot() const { return mPublicGroupSnapshotReady.load(); }
@@ -420,6 +424,33 @@ public:
     enum class MixerControl { gain, pan, mute, solo };
     std::vector<MixerPeer> getMixerPeers() const;
     void setMixerPeerControl(const std::weak_ptr<roompeerreceive::Insert>& target, MixerControl control, double value);
+
+    // SonoRoom: dedicated self stream-output insert chain & mixer controls.
+    // This chain processes our own send (mic/file/met) signal so the stream
+    // output (OBS virtual device) can carry an effected voice that is
+    // independent from what remote peers hear.
+    std::weak_ptr<roompeerreceive::Insert> getSelfStreamInsert() { return selfStreamInsert; }
+    float getSelfStreamGain() const { return selfStreamGain.load(std::memory_order_acquire); }
+    void setSelfStreamGain(float v) { selfStreamGain.store(juce::jlimit(0.0f, 2.0f, v), std::memory_order_release); }
+    float getSelfStreamPan() const { return selfStreamPan.load(std::memory_order_acquire); }
+    void setSelfStreamPan(float v) { selfStreamPan.store(juce::jlimit(-1.0f, 1.0f, v), std::memory_order_release); }
+    bool getSelfStreamMuted() const { return selfStreamMuted.load(std::memory_order_acquire); }
+    void setSelfStreamMuted(bool v) { selfStreamMuted.store(v, std::memory_order_release); }
+    bool getSelfStreamAudition() const { return selfStreamAudition.load(std::memory_order_acquire); }
+    void setSelfStreamAudition(bool v) { selfStreamAudition.store(v, std::memory_order_release); }
+    void getSelfStreamPeaks(float& left, float& right) const
+    {
+        left  = selfStreamPeakL.exchange(0.0f, std::memory_order_relaxed);
+        right = selfStreamPeakR.exchange(0.0f, std::memory_order_relaxed);
+    }
+    // Pre-allocated stereo mix for the stream output device. Valid (non-null)
+    // only after processBlock() produced exactly numSamples frames in it.
+    juce::AudioBuffer<float>* getStreamMixBuffer(int numSamples)
+    {
+        if (streamMixReadySamples.load(std::memory_order_acquire) != numSamples || streamMixBuffer.getNumChannels() < 2)
+            return nullptr;
+        return &streamMixBuffer;
+    }
     bool isRemotePeerAwaitingRoomRoster(int index) const;
     bool isRemotePeerRetrying(int index) const;
 
@@ -894,6 +925,10 @@ public:
     void setLanguageOverrideCode(const String & code) { mLangOverrideCode = code; }
     String getLanguageOverrideCode() const { return mLangOverrideCode; }
 
+    // ui scale factor (persisted, clamped)
+    void setUiScaleFactor(float scale) { mUiScaleFactor = jlimit(0.75f, 2.0f, scale); }
+    float getUiScaleFactor() const { return mUiScaleFactor; }
+
     void setUseUniversalFont(bool flag) { mUseUniversalFont = flag; }
     bool getUseUniversalFont() const { return mUseUniversalFont; }
 
@@ -1035,6 +1070,18 @@ private:
     AudioSampleBuffer metBuffer;
     AudioSampleBuffer mainFxBuffer;
     AudioSampleBuffer sharedReverbBuffer;
+    // SonoRoom: self stream-output chain state. Buffers are pre-allocated in
+    // ensureBuffers(); processBlock() never resizes them.
+    std::shared_ptr<roompeerreceive::Insert> selfStreamInsert = std::make_shared<roompeerreceive::Insert>();
+    std::atomic<float> selfStreamGain { 1.0f };
+    std::atomic<float> selfStreamPan { 0.0f };
+    std::atomic<bool> selfStreamMuted { false };
+    std::atomic<bool> selfStreamAudition { false };
+    mutable std::atomic<float> selfStreamPeakL { 0.0f };
+    mutable std::atomic<float> selfStreamPeakR { 0.0f };
+    juce::AudioBuffer<float> selfStreamWorkBuffer;
+    juce::AudioBuffer<float> streamMixBuffer;
+    std::atomic<int> streamMixReadySamples { 0 };
     SpinLock sharedReverbPluginLock;
     std::unique_ptr<AudioPluginInstance> sharedReverbPlugin;
     int sharedReverbPluginBlockSize = 0;
@@ -1376,6 +1423,7 @@ private:
     ValueTree   mGlobalState;
     
     String mLangOverrideCode;
+    float mUiScaleFactor = 1.0f;
     bool mUseUniversalFont = false;
 
     // main state

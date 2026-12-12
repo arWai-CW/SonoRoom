@@ -154,6 +154,10 @@ public:
 
     std::function<AudioDeviceManager*()> getAudioDeviceManager; // = []() { return 0; };
     std::function<void()> showStandaloneAudioSettings;
+    // Creates a fresh AudioDeviceSelectorComponent for embedding into the room
+    // surface's side drawer (standalone only). Same device-manager arguments as
+    // the standalone SettingsComponent.
+    std::function<std::unique_ptr<Component>()> createStandaloneAudioSettingsComponent;
     std::function<bool()> isInterAppAudioConnected; // = []() { return 0; };
     std::function<Image(int)> getIAAHostIcon; // = []() { return 0; };
     std::function<void()> switchToHostApplication; // = []() { return 0; };
@@ -180,6 +184,15 @@ public:
     bool saveSettingsToFile(const File & file);
 
     bool setupLocalisation(const String & overrideLang = {});
+
+    // Applies a language override immediately (without restarting):
+    // persists the override code, swaps the active LocalisedStrings mappings,
+    // updates the look and feel fonts, and re-renders the simple room surface.
+    // Pass an empty string to fall back to the system default language.
+    void applyLanguageLive(const String & langCode);
+
+    // Applies a UI scale factor immediately and persists it.
+    void applyUiScaleLive(float scale);
 
 private:
 

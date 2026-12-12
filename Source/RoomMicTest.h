@@ -26,6 +26,14 @@ public:
         setLookAndFeel(nullptr);
     }
 
+    // Re-applies static localized strings after a live language change.
+    void refreshLocalizedText()
+    {
+        level.setText(TRANS("Microphone input level"), juce::dontSendNotification);
+        monitor.setButtonText(TRANS("Hear my microphone"));
+        hint.setText(TRANS("Use headphones to avoid feedback."), juce::dontSendNotification);
+    }
+
     void visibilityChanged() override
     {
         if (!isShowing()) {

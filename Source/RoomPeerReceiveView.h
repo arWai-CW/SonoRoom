@@ -80,11 +80,34 @@ public:
 
         refreshChoices();
         refresh();
-        setSize(368, 490);
+        // Only provide a default size when the view is not yet embedded in a
+        // parent layout (e.g. a floating window). When hosted inside the room
+        // surface's SideDrawer the parent assigns the bounds, so the view
+        // must not fight that layout by resizing itself.
+        if (getWidth() == 0 || getHeight() == 0)
+            setSize(368, 490);
         startTimerHz(5);
     }
 
     ~View() override { setLookAndFeel(nullptr); }
+
+    // Re-applies every static localized string after a live language change.
+    // Dynamic, state-dependent strings (row labels, status, detail) are
+    // refreshed continuously by refresh().
+    void refreshLocalizedText()
+    {
+        scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")), juce::dontSendNotification);
+        scan.setButtonText(TRANS("Scan installed plugins"));
+        edit.setButtonText(TRANS("Edit"));
+        remove.setButtonText(TRANS("Remove"));
+        up.setButtonText(TRANS("Move up"));
+        down.setButtonText(TRANS("Move down"));
+        bypass.setButtonText(TRANS("Bypass"));
+        picker.setPlaceholder(TRANS("Filter plugins..."));
+        picker.setEmptyText(TRANS("No compatible plugins found."));
+        picker.setActionButtonText(TRANS("Insert"));
+        refresh();
+    }
 
     bool matches(const std::weak_ptr<Insert>& target) const
     {

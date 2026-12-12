@@ -29,6 +29,7 @@ public:
         detail.setFont(roomstyle::roomFont(12.5f));
         detail.setColour(juce::Label::textColourId, roomstyle::textMuted);
         mute.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
+        sendMute.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         wetOnly.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         formats.addDefaultFormats();
         loadCachedPluginList();
@@ -37,27 +38,32 @@ public:
         enable.setButtonText(TRANS("Start hosting"));
         wetOnly.setButtonText(TRANS("Plugin is set to 100% wet"));
         level.setRange(0.0, 1.0, 0.01);
-        level.setTextValueSuffix(TRANS(" wet level"));
+        level.textFromValueFunction = [](double v) {
+            return juce::String(juce::roundToInt(v * 100.0)) + "%";
+        };
+        level.valueFromTextFunction = [](const juce::String& text) {
+            const double parsed = text.retainCharacters("0123456789.").getDoubleValue();
+            return juce::jlimit(0.0, 1.0, parsed > 1.0 ? parsed / 100.0 : parsed);
+        };
         level.setValue(processor.sharedReverbLevel.get(), juce::dontSendNotification);
-        level.setTextBoxStyle(juce::Slider::TextBoxRight, false, 105, 24);
+        level.setTextBoxStyle(juce::Slider::TextBoxRight, false, 56, 24);
+        level.setTooltip(TRANS("Shared reverb wet level"));
         mute.setButtonText(TRANS("Hear shared reverb"));
         sendMute.setButtonText(TRANS("Mute shared reverb send"));
         sendMute.onClick = [this] { processor.setSharedReverbSendMuted(sendMute.getToggleState()); };
-        for (auto* label : { &hostLevelLabel, &sendLevelLabel })
+        for (auto* label : { &hostLevelLabel, &sendLevelLabel }) {
             label->setFont(roomstyle::roomFont(12.5f));
-        mute.setToggleState(level.getValue() > 0.0, juce::dontSendNotification);
+            label->setColour(juce::Label::textColourId, roomstyle::textSecondary);
+        }
+        mute.setToggleState(processor.isSharedReverbHearEnabled(), juce::dontSendNotification);
         mute.onClick = [this] {
-            if (!mute.getToggleState()) {
-                previousLevel = (float)level.getValue();
-                level.setValue(0.0);
-            } else if (level.getValue() == 0.0) {
-                level.setValue(previousLevel > 0.0f ? previousLevel : 0.5f);
-            }
+            processor.setSharedReverbHearEnabled(mute.getToggleState());
+            level.setAlpha(mute.getToggleState() ? 1.0f : 0.5f);
         };
         level.onValueChange = [this] {
             processor.sharedReverbLevel = (float)level.getValue();
-            mute.setToggleState(level.getValue() > 0.0, juce::dontSendNotification);
         };
+        level.setAlpha(processor.isSharedReverbHearEnabled() ? 1.0f : 0.5f);
         picker.setPlaceholder(TRANS("Filter plugins..."));
         picker.setEmptyText(TRANS("No compatible plugins found."));
         picker.setActionButtonText(TRANS("Load"));
@@ -76,7 +82,7 @@ public:
             addAndMakeVisible(control);
         addChildComponent(scanProgressBar);
         scanProgressBar.setPercentageDisplay(false);
-        setSize(420, 380);
+        setSize(420, getPreferredHeight());
         updateControls();
         startTimerHz(8);
     }
@@ -87,35 +93,161 @@ public:
         setLookAndFeel(nullptr);
     }
 
+    std::function<void(int)> onPreferredHeightChanged;
+
+    // Embedded mode is used when the view is hosted inside the room surface's
+    // side drawer instead of a floating window: the parent controls the width
+    // (and scrolls vertically), so updateControls() must not resize the view.
+    void setEmbedded(bool shouldBeEmbedded)
+    {
+        embedded = shouldBeEmbedded;
+        // Immediately report the exact content height so the hosting
+        // SideDrawer viewport never starts with a stale/wrong scroll extent.
+        if (embedded && onPreferredHeightChanged)
+            onPreferredHeightChanged(getPreferredHeight());
+    }
+
+    // Single source of truth for the vertical layout. resized() walks the
+    // exact same cursor math, so the preferred height can never disagree
+    // with the painted layout and bottom controls never collapse to 0px.
+    struct LayoutMetrics
+    {
+        static constexpr int marginX = 14;
+        static constexpr int marginTop = 12;
+        static constexpr int marginBottom = 14;
+        static constexpr int statusH = 28, gapAfterStatus = 6;
+        static constexpr int scanH = 32, gapAfterScan = 8;
+        static constexpr int pickerH = 138, gapAfterPicker = 8;
+        static constexpr int editorRowH = 34, gapAfterEditorRow = 6;
+        static constexpr int enableH = 34, gapAfterEnable = 10;
+        static constexpr int divider1PadBefore = 0, divider1PadAfter = 10;
+        static constexpr int meterRowH = 26, meterGap = 4;
+        static constexpr int sendMuteH = 28, gapAfterSendMute = 10;
+        static constexpr int divider2PadAfter = 10;
+        static constexpr int muteH = 28, gapAfterMute = 6;
+        static constexpr int levelH = 30, gapAfterLevel = 8;
+        static constexpr int detailH = 38;
+    };
+
+    int getPreferredHeight() const
+    {
+        using M = LayoutMetrics;
+        const bool hosting = processor.getSharedReverbHost().isNotEmpty()
+            && processor.getSharedReverbHost() == processor.getCurrentUsername();
+        int h = M::marginTop;
+        h += M::statusH + M::gapAfterStatus;
+        h += M::scanH + M::gapAfterScan;
+        h += M::pickerH + M::gapAfterPicker;
+        h += M::editorRowH + M::gapAfterEditorRow;
+        h += M::enableH + M::gapAfterEnable;
+        h += M::divider1PadBefore + 1 + M::divider1PadAfter; // divider hairline + padding
+        if (hosting) {
+            h += M::meterRowH + M::meterGap;   // host meter row
+            h += M::meterRowH + M::meterGap;   // send meter row
+            h += M::sendMuteH + M::gapAfterSendMute;
+            h += 1 + M::divider2PadAfter;      // divider hairline + padding
+        }
+        h += M::muteH + M::gapAfterMute;
+        h += M::levelH + M::gapAfterLevel;
+        h += M::detailH + M::marginBottom;
+        return h;
+    }
+
+    // Re-applies static localized strings after a live language change.
+    // Dynamic status/detail text is refreshed continuously by updateControls().
+    void refreshLocalizedText()
+    {
+        scan.setButtonText(TRANS("Scan installed plugins"));
+        edit.setButtonText(TRANS("Open plugin editor"));
+        wetOnly.setButtonText(TRANS("Plugin is set to 100% wet"));
+        level.setTooltip(TRANS("Shared reverb wet level"));
+        mute.setButtonText(TRANS("Hear shared reverb"));
+        sendMute.setButtonText(TRANS("Mute shared reverb send"));
+        picker.setPlaceholder(TRANS("Filter plugins..."));
+        picker.setEmptyText(TRANS("No compatible plugins found."));
+        picker.setActionButtonText(TRANS("Load"));
+        updateControls();
+    }
+
     void paint(juce::Graphics& g) override
     {
         g.fillAll(roomstyle::inkBg);
+        g.setColour(juce::Colour(0x18ffffff));
+        if (sectionDivider1Y > 0)
+            g.fillRect(14, sectionDivider1Y, getWidth() - 28, 1);
+        if (sectionDivider2Y > 0)
+            g.fillRect(14, sectionDivider2Y, getWidth() - 28, 1);
     }
 
+    // Cursor-based vertical layout: every row gets its full height straight
+    // from LayoutMetrics regardless of the component's actual height, so
+    // bottom controls (Hear / wet level / detail) can never collapse to 0px
+    // or overlap when the drawer is shorter than the content.
     void resized() override
     {
-        auto area = getLocalBounds().reduced(12);
-        status.setBounds(area.removeFromTop(30));
-        scan.setBounds(area.removeFromTop(32).reduced(2));
-        picker.setBounds(area.removeFromTop(130));
-        auto editorRow = area.removeFromTop(34);
-        edit.setBounds(editorRow.removeFromLeft(166).reduced(2));
-        wetOnly.setBounds(editorRow.reduced(2));
-        enable.setBounds(area.removeFromTop(32).reduced(2));
+        using M = LayoutMetrics;
+        const int w = juce::jmax(120, getWidth() - 2 * M::marginX);
+        const int x = M::marginX;
+        int y = M::marginTop;
+        auto row = [&](int h) {
+            auto r = juce::Rectangle<int>(x, y, w, h);
+            y += h;
+            return r;
+        };
+
+        status.setBounds(row(M::statusH));
+        y += M::gapAfterStatus;
+        scan.setBounds(row(M::scanH));
+        y += M::gapAfterScan;
+        picker.setBounds(row(M::pickerH));
+        y += M::gapAfterPicker;
+        auto editorRow = row(M::editorRowH);
+        edit.setBounds(editorRow.removeFromLeft(juce::jmin(168, editorRow.getWidth() / 2)).reduced(0, 1));
+        editorRow.removeFromLeft(8);
+        wetOnly.setBounds(editorRow);
+        y += M::gapAfterEditorRow;
+        enable.setBounds(row(M::enableH));
+        y += M::gapAfterEnable;
+
+        sectionDivider1Y = y;
+        y += 1 + M::divider1PadAfter;
+
         if (sendMute.isVisible()) {
-            auto hostRow = area.removeFromTop(26);
-            hostLevelLabel.setBounds(hostRow.removeFromLeft(162));
-            hostMeter.setBounds(hostRow.reduced(2));
-            auto sendRow = area.removeFromTop(26);
-            sendLevelLabel.setBounds(sendRow.removeFromLeft(162));
-            sendMeter.setBounds(sendRow.reduced(2));
-            sendMute.setBounds(area.removeFromTop(32));
+            // meter rows: label width proportional to available width so the
+            // meter never collapses or overlaps at narrow (~360-400px) drawers
+            const int labelW = juce::jmin(130, juce::jmax(88, (int)(w * 0.42f)));
+
+            auto hostRow = row(M::meterRowH);
+            hostLevelLabel.setBounds(hostRow.removeFromLeft(labelW));
+            hostRow.removeFromLeft(8);
+            hostMeter.setBounds(hostRow.withSizeKeepingCentre(juce::jmax(40, hostRow.getWidth()), 16));
+            y += M::meterGap;
+
+            auto sendRow = row(M::meterRowH);
+            sendLevelLabel.setBounds(sendRow.removeFromLeft(labelW));
+            sendRow.removeFromLeft(8);
+            sendMeter.setBounds(sendRow.withSizeKeepingCentre(juce::jmax(40, sendRow.getWidth()), 16));
+            y += M::meterGap;
+
+            sendMute.setBounds(row(M::sendMuteH));
+            y += M::gapAfterSendMute;
+
+            sectionDivider2Y = y;
+            y += 1 + M::divider2PadAfter;
+        } else {
+            hostMeter.setBounds({});
+            sendMeter.setBounds({});
+            sectionDivider2Y = 0;
         }
-        mute.setBounds(area.removeFromTop(32));
-        level.setBounds(area.removeFromTop(34));
-        auto detailRow = area.removeFromTop(38);
+
+        mute.setBounds(row(M::muteH));
+        y += M::gapAfterMute;
+        level.setBounds(row(M::levelH));
+        y += M::gapAfterLevel;
+
+        auto detailRow = row(M::detailH);
         if (scanProgressBar.isVisible()) {
-            detail.setBounds(detailRow.removeFromTop(22));
+            detail.setBounds(detailRow.removeFromTop(20));
             scanProgressBar.setBounds(detailRow.removeFromTop(12).reduced(2, 0));
         } else {
             detail.setBounds(detailRow);
@@ -220,6 +352,8 @@ private:
         updateControls();
     }
 
+    void forceUpdateControls() { updateControls(); }
+
     void loadPlugin(const juce::PluginDescription& description)
     {
         editor.reset();
@@ -306,10 +440,31 @@ private:
             sendMeterActive = showSendLevel;
             sendMeter.setMeterSource(sendMeterActive ? &processor.getSharedReverbSendMeterSource() : nullptr);
         }
+        const bool hearEnabled = processor.isSharedReverbHearEnabled();
+        if (mute.getToggleState() != hearEnabled)
+            mute.setToggleState(hearEnabled, juce::dontSendNotification);
+        level.setAlpha(hearEnabled ? 1.0f : 0.5f);
+        const float currentLevel = processor.sharedReverbLevel.get();
+        if (!level.isMouseButtonDown() && std::abs((float)level.getValue() - currentLevel) > 0.004f)
+            level.setValue(currentLevel, juce::dontSendNotification);
+
+        const bool hostingChanged = (hosting != lastHosting);
+        lastHosting = hosting;
         for (auto* control : std::initializer_list<juce::Component*>{
                 &sendMute, &hostLevelLabel, &hostMeter, &sendLevelLabel, &sendMeter})
             control->setVisible(hosting);
-        setSize(420, hosting ? 464 : 380);
+        if (hostingChanged) {
+            if (embedded) {
+                if (onPreferredHeightChanged)
+                    onPreferredHeightChanged(getPreferredHeight());
+                resized();
+                repaint();
+            } else {
+                setSize(420, getPreferredHeight());
+            }
+        } else if (!embedded && getHeight() != getPreferredHeight()) {
+            setSize(420, getPreferredHeight());
+        }
         if (scanning && !free && !hosting)
             finishScan(TRANS("Plugin scan stopped because another player started hosting."));
         if (!free && !hosting)
@@ -334,6 +489,8 @@ private:
     std::unique_ptr<roomplugins::ScanProcess> scanProcess;
     std::unique_ptr<SharedReverbWindow> editor;
     bool scanning = false, loading = false;
+    bool embedded = false;
+    bool lastHosting = false;
     bool hostMeterActive = false, sendMeterActive = false;
-    float previousLevel = 0.5f;
+    int sectionDivider1Y = 0, sectionDivider2Y = 0;
 };

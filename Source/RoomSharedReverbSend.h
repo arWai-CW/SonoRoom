@@ -11,6 +11,11 @@ constexpr int hostMeterChannelCount(int sendChannels)
     return std::clamp(sendChannels, 0, maxAooSendChannels);
 }
 
+constexpr float localWetOutputGain(bool hearEnabled, float level)
+{
+    return hearEnabled ? std::clamp(level, 0.0f, 1.0f) : 0.0f;
+}
+
 struct SendState
 {
     bool hosting;

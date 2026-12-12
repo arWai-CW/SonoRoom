@@ -120,6 +120,7 @@ static String chatUseFixedWidthFontKey("chatFixedWidthFont");
 static String chatFontSizeOffsetKey("chatFontSizeOffset");
 static String linkMonitoringDelayTimesKey("linkMonDelayTimes");
 static String langOverrideCodeKey("langOverrideCode");
+static String uiScaleFactorKey("uiScaleFactor");
 static String useUnivFontKey("useUnivFont");
 static String lastWindowWidthKey("lastWindowWidth");
 static String lastWindowHeightKey("lastWindowHeight");
@@ -134,6 +135,7 @@ static String eqStateKey("ParametricEqState");
 static String lastUsernameKey("lastUsername");
 static String roomServerAddressKey("roomServerAddress");
 static String sharedReverbSendMutedKey("sharedReverbSendMuted");
+static String sharedReverbHearEnabledKey("sharedReverbHearEnabled");
 
 static String blockedAddressesKey("BlockedAddresses");
 static String addressKey("Address");
@@ -792,6 +794,10 @@ mState (*this, &mUndoManager, "SonoBusAoO",
 
    
     
+    // SonoRoom: the self stream-output insert chain is always stereo
+    // (our send mix is folded into 2 channels for the stream device).
+    selfStreamInsert->setReceiveChannels(2);
+
     // use this to match our main app support dir
     PropertiesFile::Options options;
     options.applicationName     = "SonoBus";
@@ -7469,6 +7475,7 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     prepareSharedReverbPlugin(sampleRate, samplesPerBlock);
     for (auto* peer : mRemotePeers)
         peer->receiveInsert->prepare(sampleRate, samplesPerBlock);
+    selfStreamInsert->prepare(sampleRate, samplesPerBlock);
     
     mMetronome->setSampleRate(sampleRate);
     mMainReverb->setSampleRate(sampleRate);
@@ -7725,6 +7732,7 @@ void SonobusAudioProcessor::releaseResources()
     const ScopedReadLock lock(mCoreLock);
     for (auto* peer : mRemotePeers)
         peer->receiveInsert->release();
+    selfStreamInsert->release();
 }
 
 #ifndef JucePlugin_PreferredChannelConfigurations
@@ -7872,6 +7880,14 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
     if (metBuffer.getNumSamples() < numSamples || metBuffer.getNumChannels() != maxchans) {
         metBuffer.setSize(maxchans, numSamples, false, false, true);
     }
+    // SonoRoom: pre-size the shared reverb work buffer here so the RT callback never
+    // has to allocate. Without this, sharedReverbBuffer stays 0x0, every fits() check
+    // in processBlock() fails, and the entire shared reverb chain (host send meter,
+    // plugin processing, wet send meter, local wet output) is silently skipped.
+    if (roomaudio::needsSharedReverbResize(sharedReverbBuffer.getNumChannels(),
+                                           sharedReverbBuffer.getNumSamples(), 2, numSamples)) {
+        sharedReverbBuffer.setSize(2, numSamples, false, false, true);
+    }
     if (mainFxBuffer.getNumSamples() < numSamples || mainFxBuffer.getNumChannels() != maxchans) {
         mainFxBuffer.setSize(maxchans, numSamples, false, false, true);
     }
@@ -7881,6 +7897,17 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
     if (silentBuffer.getNumSamples() < numSamples) {
         silentBuffer.setSize(1, numSamples, false, false, true);
         silentBuffer.clear();
+    }
+    // SonoRoom: pre-size the self stream-output work buffers here so the RT
+    // callback never allocates. fits() gates in processBlock() simply skip
+    // the chain for oversized blocks instead of allocating.
+    if (!roomaudio::fits(selfStreamWorkBuffer, 2, numSamples)) {
+        selfStreamWorkBuffer.setSize(2, numSamples, false, false, true);
+        selfStreamWorkBuffer.clear();
+    }
+    if (!roomaudio::fits(streamMixBuffer, 2, numSamples)) {
+        streamMixBuffer.setSize(2, numSamples, false, false, true);
+        streamMixBuffer.clear();
     }
 
     for (int i=0; i < mRemotePeers.size(); ++i) {
@@ -8758,7 +8785,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 }
             }
             if (canProcessSharedReverb)
-                sharedWetLevel = sharedReverbLevel.get();
+                sharedWetLevel = roomsharedreverb::localWetOutputGain(sharedReverbHearEnabled.get(), sharedReverbLevel.get());
         }
         } // SonoRoom: end if (sl.isLocked())
         
@@ -9102,6 +9129,89 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             }
         }
     }
+    // SonoRoom: self stream-output chain. Feeds our own send signal through
+    // the dedicated insert chain, applies gain/pan/mute, optionally auditions
+    // locally, and builds the stereo mix for the stream output device.
+    // Everything here is allocation-free: buffers are pre-sized in
+    // ensureBuffers() and oversized blocks simply bypass the chain.
+    {
+        const bool selfStreamOk = fits(selfStreamWorkBuffer, 2) && fits(streamMixBuffer, 2);
+        if (!selfStreamOk || selfStreamMuted.load(std::memory_order_acquire)) {
+            selfStreamPeakL.store(0.0f, std::memory_order_relaxed);
+            selfStreamPeakR.store(0.0f, std::memory_order_relaxed);
+        }
+        if (selfStreamOk) {
+            // fold the stereo send signal into the work buffer
+            selfStreamWorkBuffer.clear(0, numSamples);
+            const int srcChans = jmin(sendWorkBuffer.getNumChannels(), jmax(1, sendPanChannels));
+            if (!mMainSendMute.get()) {
+                for (int ch = 0; ch < jmin(2, srcChans); ++ch)
+                    selfStreamWorkBuffer.copyFrom(ch, 0, sendWorkBuffer, ch, 0, numSamples);
+                if (srcChans == 1)
+                    selfStreamWorkBuffer.copyFrom(1, 0, selfStreamWorkBuffer, 0, 0, numSamples);
+                else if (srcChans > 2) {
+                    // fold extra send channels alternately into L/R
+                    for (int ch = 2; ch < srcChans; ++ch)
+                        selfStreamWorkBuffer.addFrom(ch % 2, 0, sendWorkBuffer, ch, 0, numSamples);
+                }
+            }
+            // silence floating-point garbage before it can hit the FX chain
+            RoomSafetyGuard::sanitizeBlock(selfStreamWorkBuffer.getArrayOfWritePointers(), 2, numSamples);
+
+            const float sgain = selfStreamGain.load(std::memory_order_acquire);
+            const float span  = selfStreamPan.load(std::memory_order_acquire);
+            // same pan law as peer cross-routing: -1 is left, +1 is right
+            const float panL = span >= 0.0f ? (1.0f - span) : 1.0f;
+            const float panR = span >= 0.0f ? 1.0f : (1.0f + span);
+
+            selfStreamInsert->withLocalAudio(selfStreamWorkBuffer, 2, numSamples, [&](auto& audio) {
+                // NOTE: `audio` may be a scratch copy (when the chain is active),
+                // so all post-processing happens here and the result is copied
+                // back into selfStreamWorkBuffer below.
+                if (sgain != 1.0f)
+                    audio.applyGain(0, numSamples, sgain);
+                audio.applyGain(0, 0, numSamples, panL);
+                if (audio.getNumChannels() > 1)
+                    audio.applyGain(1, 0, numSamples, panR);
+                if (!selfStreamMuted.load(std::memory_order_acquire)) {
+                    const float peakL = audio.getMagnitude(0, 0, numSamples);
+                    const float peakR = audio.getNumChannels() > 1 ? audio.getMagnitude(1, 0, numSamples) : peakL;
+                    selfStreamPeakL.store(peakL, std::memory_order_relaxed);
+                    selfStreamPeakR.store(peakR, std::memory_order_relaxed);
+                } else {
+                    selfStreamPeakL.store(0.0f, std::memory_order_relaxed);
+                    selfStreamPeakR.store(0.0f, std::memory_order_relaxed);
+                }
+                // copy the final effected voice back into the work buffer so
+                // audition / stream-mix consumers always read one place
+                for (int ch = 0; ch < 2 && ch < audio.getNumChannels(); ++ch)
+                    selfStreamWorkBuffer.copyFrom(ch, 0, audio, ch, 0, numSamples);
+            });
+
+            const bool audition = selfStreamAudition.load(std::memory_order_acquire);
+            const bool muted = selfStreamMuted.load(std::memory_order_acquire);
+            if (audition && !muted) {
+                // audition the effected stream voice in the local output
+                for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
+                    buffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
+            }
+
+            // the stream output device always carries the final main mix;
+            // the effected self voice is folded in exactly once
+            streamMixBuffer.clear(0, numSamples);
+            for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
+                streamMixBuffer.copyFrom(ch, 0, buffer, ch, 0, numSamples);
+            if (!audition && !muted) {
+                for (int ch = 0; ch < 2; ++ch)
+                    streamMixBuffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
+            }
+            RoomSafetyGuard::sanitizeBlock(streamMixBuffer.getArrayOfWritePointers(), 2, numSamples);
+            streamMixReadySamples.store(numSamples, std::memory_order_release);
+        } else {
+            streamMixReadySamples.store(0, std::memory_order_release);
+        }
+    }
+
     // SonoRoom: final zero-latency NaN/Inf sanitizer + transparent soft-clipping safety limiter
     {
         const auto guardStats = RoomSafetyGuard::sanitizeBlock(buffer.getArrayOfWritePointers(), totalOutputChannels, numSamples);
@@ -9263,7 +9373,9 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     extraTree.setProperty(lastUsernameKey, getCurrentUsername(), nullptr);
     extraTree.setProperty(roomServerAddressKey, getRoomServerAddress(), nullptr);
     extraTree.setProperty(sharedReverbSendMutedKey, isSharedReverbSendMuted(), nullptr);
+    extraTree.setProperty(sharedReverbHearEnabledKey, isSharedReverbHearEnabled(), nullptr);
     extraTree.setProperty(langOverrideCodeKey, mLangOverrideCode, nullptr);
+    extraTree.setProperty(uiScaleFactorKey, (double) mUiScaleFactor, nullptr);
     extraTree.setProperty(useUnivFontKey, mUseUniversalFont, nullptr);
     extraTree.setProperty(lastWindowWidthKey, var((int)mPluginWindowWidth), nullptr);
     extraTree.setProperty(lastWindowHeightKey, var((int)mPluginWindowHeight), nullptr);
@@ -9351,6 +9463,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
 
         ValueTree extraTree = mState.state.getChildWithName(extraStateCollectionKey);
         setSharedReverbSendMuted((bool)extraTree.getProperty(sharedReverbSendMutedKey, false));
+        setSharedReverbHearEnabled((bool)extraTree.getProperty(sharedReverbHearEnabledKey, true));
         if (includecache) {
             ValueTree recentsTree = mState.state.getChildWithName(recentsCollectionKey);
             if (recentsTree.isValid()) {
@@ -9437,6 +9550,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
                 mRoomServerAddress = extraTree.getProperty(roomServerAddressKey, mRoomServerAddress);
             }
             mLangOverrideCode = extraTree.getProperty(langOverrideCodeKey, mLangOverrideCode);
+            mUiScaleFactor = jlimit(0.75f, 2.0f, (float) extraTree.getProperty(uiScaleFactorKey, (double) mUiScaleFactor));
             mUseUniversalFont = extraTree.getProperty(useUnivFontKey, mUseUniversalFont);
             setChatFontSizeOffset((int) extraTree.getProperty(chatFontSizeOffsetKey, (int)mChatFontSizeOffset));
             setChatUseFixedWidthFont(extraTree.getProperty(chatUseFixedWidthFontKey, mChatUseFixedWidthFont));;

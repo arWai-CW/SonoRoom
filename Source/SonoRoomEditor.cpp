@@ -3,6 +3,8 @@
 #include "SonobusPluginProcessor.h"
 #include "SonobusPluginEditor.h"
 #include "RoomMicTest.h"
+#include "RoomMixerView.h"
+#include "SharedReverbView.h"
 
 #include "PeersContainerView.h"
 #include "RoomInvite.h"
@@ -528,8 +530,8 @@ private:
 class SonobusAudioProcessorEditor::RoomSurface : public Component, private Timer
 {
 public:
-    explicit RoomSurface(SonobusAudioProcessor& processor)
-        : meter(processor.getSendMeterSource())
+    explicit RoomSurface(SonobusAudioProcessor& processorIn)
+        : processor(processorIn), meter(processorIn.getSendMeterSource())
     {
         setLookAndFeel(&look);
         setOpaque(true);
@@ -589,15 +591,39 @@ public:
         peers.setScrollBarThickness(8);
         peers.getVerticalScrollBar().setColour(ScrollBar::thumbColourId, Colour(0x33ffffff));
 
-        // Control bar owns the in-room call controls.
-        for (auto* item : std::initializer_list<Component*> { &mixer, &inputLabel, &meter, &mute, &leave, &audioSettings })
+        // Unified bottom dock owns the in-room call controls plus the
+        // shared-reverb strip tier. The Mixer toggle is intentionally NOT
+        // inside the dock: it is an independent circular button anchored
+        // bottom-left so it can never overlap the controls.
+        for (auto* item : std::initializer_list<Component*> { &inputLabel, &meter, &mute, &leave, &audioSettings })
             controls.addAndMakeVisible(item);
+        controls.attachControls(meter, inputLabel);
+
+        language.setTitle(TRANS("Language"));
+        language.setTooltip(TRANS("Language"));
 
         for (auto* item : std::initializer_list<Component*> { &intro, &title, &subtitle, &nameLabel,
                             &serverLabel, &codeLabel, &roomLink, &waiting, &name, &server, &code,
                             &advanced, &micTest, &join, &create, &lobby, &copy,
-                            &copyCode, &peers, &controls, &chip })
+                            &copyCode, &peers, &controls, &chip, &language, &uiScale, &mixer })
             addAndMakeVisible(item);
+
+        drawer.onClose = [this] { closeDrawer(); };
+        addChildComponent(drawer);
+
+        // Embedded console mixer: lives inside the room surface below the
+        // participants area. Its insert / shared-reverb actions route into
+        // the side drawer instead of floating windows.
+        embeddedMixer = std::make_unique<roommixer::View>(processor,
+            [this] { openSharedReverbDrawer(); },
+            [this](std::weak_ptr<roompeerreceive::Insert> target, const String& peerName) {
+                openPeerInsertsDrawer(std::move(target), peerName);
+            });
+        mixer.setVisible(false);
+        addAndMakeVisible(*embeddedMixer);
+        embeddedMixer->setVisible(false);
+        addAndMakeVisible(mixerHeader);
+        mixerHeader.setVisible(false);
 
         startTimerHz(30);
     }
@@ -606,6 +632,228 @@ public:
     {
         stopTimer();
         setLookAndFeel(nullptr);
+    }
+
+    // ------------------------------------------------------------------
+    // Right-side drawer: hosts mic test, shared reverb setup or the audio
+    // settings selector embedded in the room surface, instead of separate
+    // floating windows. Closing (or replacing the content) destroys the
+    // hosted component, which e.g. stops the mic-test loopback.
+    // ------------------------------------------------------------------
+    enum class DrawerKind { none, audioSettings, sharedReverb, micTest, peerInserts };
+
+    class SideDrawer : public Component
+    {
+    public:
+        SideDrawer()
+        {
+            setWantsKeyboardFocus(true);
+            titleLabel.setFont(roomFont(15.0f, Font::bold));
+            titleLabel.setColour(Label::textColourId, textPrimary);
+            titleLabel.setInterceptsMouseClicks(false, false);
+            addAndMakeVisible(titleLabel);
+
+            closeButton.setButtonText(juce::String::charToString(0x00d7)); // multiplication x
+            closeButton.setTooltip(TRANS("Close"));
+            closeButton.onClick = [this] { if (onClose) onClose(); };
+            addAndMakeVisible(closeButton);
+
+            viewport.setScrollBarsShown(true, false);
+            viewport.setScrollBarThickness(8);
+            viewport.getVerticalScrollBar().setColour(ScrollBar::thumbColourId, Colour(0x33ffffff));
+            addAndMakeVisible(viewport);
+        }
+
+        // Takes ownership; the previous content (if any) is destroyed.
+        void setContent(std::unique_ptr<Component> newContent, int preferredHeightIn)
+        {
+            viewport.setViewedComponent(nullptr, false);
+            content = std::move(newContent);
+            preferredHeight = preferredHeightIn;
+            viewport.setViewedComponent(content.get(), false);
+            layoutContent();
+        }
+
+        void clearContent()
+        {
+            viewport.setViewedComponent(nullptr, false);
+            content.reset();
+        }
+
+        Component* contentComponent() const { return content.get(); }
+
+        void setDrawerTitle(const String& text)
+        {
+            titleLabel.setText(text, dontSendNotification);
+        }
+
+        void setPreferredHeight(int newHeight)
+        {
+            preferredHeight = newHeight;
+            layoutContent();
+        }
+
+        void layoutContent()
+        {
+            if (!content)
+                return;
+            const int w = jmax(120, viewport.getMaximumVisibleWidth());
+            const int h = jmax(preferredHeight, viewport.getHeight());
+            if (content->getWidth() != w || content->getHeight() != h)
+                content->setSize(w, h);
+        }
+
+        void paint(Graphics& g) override
+        {
+            g.fillAll(Colour(0xff17141f));
+            // subtle left border separating the drawer from the room surface
+            g.setColour(Colour(0x2affffff));
+            g.fillRect(0, 0, 1, getHeight());
+            // header separator
+            g.setColour(Colour(0x14ffffff));
+            g.fillRect(0, 39, getWidth(), 1);
+        }
+
+        void resized() override
+        {
+            auto area = getLocalBounds();
+            auto header = area.removeFromTop(40);
+            closeButton.setBounds(header.removeFromRight(40).reduced(5));
+            titleLabel.setBounds(header.reduced(14, 0));
+            viewport.setBounds(area);
+            layoutContent();
+        }
+
+        bool keyPressed(const KeyPress& key) override
+        {
+            if (key == KeyPress::escapeKey) {
+                if (onClose) onClose();
+                return true;
+            }
+            return false;
+        }
+
+        std::function<void()> onClose;
+
+    private:
+        Label titleLabel;
+        TextButton closeButton;
+        Viewport viewport;
+        std::unique_ptr<Component> content;
+        int preferredHeight = 400;
+    };
+
+    void openMicTestDrawer()
+    {
+        if (drawerKind == DrawerKind::micTest) {
+            closeDrawer();
+            return;
+        }
+        drawer.setContent(std::make_unique<RoomMicTest>(processor), 150);
+        drawerKind = DrawerKind::micTest;
+        drawer.setDrawerTitle(TRANS("Mic Test"));
+        resized();
+        repaint();
+    }
+
+    void openAudioSettingsDrawer(std::unique_ptr<Component> selector)
+    {
+        if (drawerKind == DrawerKind::audioSettings) {
+            closeDrawer();
+            return;
+        }
+        if (!selector)
+            return;
+        drawer.setContent(std::move(selector), 520);
+        drawerKind = DrawerKind::audioSettings;
+        drawer.setDrawerTitle(TRANS("Audio Settings"));
+        resized();
+        repaint();
+    }
+
+    void openSharedReverbDrawer()
+    {
+        if (drawerKind == DrawerKind::sharedReverb) {
+            closeDrawer();
+            return;
+        }
+        auto view = std::make_unique<SharedReverbView>(processor);
+        view->setEmbedded(true);
+        view->onPreferredHeightChanged = [this](int newHeight) {
+            if (drawerKind == DrawerKind::sharedReverb)
+                drawer.setPreferredHeight(newHeight);
+        };
+        const int prefHeight = view->getPreferredHeight();
+        drawer.setContent(std::move(view), prefHeight);
+        drawerKind = DrawerKind::sharedReverb;
+        drawer.setDrawerTitle(TRANS("Shared reverb"));
+        resized();
+        repaint();
+    }
+
+    // Hosts a participant's receive-insert chain inside the side drawer.
+    // Clicking the same peer's inserts again toggles the drawer closed.
+    void openPeerInsertsDrawer(std::weak_ptr<roompeerreceive::Insert> target, const String& peerName)
+    {
+        if (drawerKind == DrawerKind::peerInserts) {
+            if (auto* existing = dynamic_cast<roompeerreceive::View*>(drawer.contentComponent());
+                existing && existing->matches(target)) {
+                closeDrawer();
+                return;
+            }
+        }
+        drawerPeerName = peerName;
+        drawer.setContent(std::make_unique<roompeerreceive::View>(std::move(target)), 490);
+        drawerKind = DrawerKind::peerInserts;
+        drawer.setDrawerTitle(TRANS("Inserts") + " " + String::fromUTF8("\xC2\xB7") + " " + peerName);
+        resized();
+        repaint();
+    }
+
+    void toggleMixerExpanded()
+    {
+        mixerExpanded = !mixerExpanded;
+        resized();
+        repaint();
+    }
+
+    void setCustomMixerHeight(int newHeight)
+    {
+        customMixerHeight = newHeight;
+        resized();
+        repaint();
+    }
+
+    void resetCustomMixerHeight()
+    {
+        customMixerHeight = -1;
+        resized();
+        repaint();
+    }
+
+    int getCurrentMixerHeight() const
+    {
+        return embeddedMixer ? embeddedMixer->getHeight() : 0;
+    }
+
+    // One-click 'hear shared reverb' toggle for any participant (works in
+    // solo rooms and multi-peer rooms alike without zeroing the wet level).
+    void toggleSharedReverbHear()
+    {
+        processor.setSharedReverbHearEnabled(!processor.isSharedReverbHearEnabled());
+        controls.syncFromProcessor();
+    }
+
+    void closeDrawer()
+    {
+        if (drawerKind == DrawerKind::none)
+            return;
+        drawerKind = DrawerKind::none;
+        drawerPeerName.clear();
+        drawer.clearContent(); // destroys hosted component (stops mic-test loopback, etc.)
+        drawer.setVisible(false);
+        resized();
+        repaint();
     }
 
     void paint(Graphics& g) override
@@ -657,15 +905,7 @@ public:
         g.drawFittedText(chip.getText(), b.toNearestInt(), Justification::centred, 1);
     }
 
-    void paintControlsBackground(Graphics& g, Rectangle<int> bounds)
-    {
-        auto b = bounds.toFloat();
-        DropShadow(Colour(0x66000000), 16, { 0, 5 }).drawForRectangle(g, b.getSmallestIntegerContainer());
-        g.setColour(Colour(0xf21c1827));
-        g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
-        g.setColour(Colour(0x1effffff));
-        g.drawRoundedRectangle(b.reduced(0.5f), b.getHeight() * 0.5f - 0.5f, 1.0f);
-    }
+
 
     void setRoom(bool joined)
     {
@@ -683,10 +923,14 @@ public:
             item->setVisible(!joined);
         for (auto* item : std::initializer_list<Component*> { &roomLink, &copy, &copyCode, &controls })
             item->setVisible(joined);
-        separators.clear();
+        // Mute and Mixer are 100% independent: entering or updating a room
+        // must never force the mixer open. Leaving resets it to closed.
         if (!joined) {
+            mixerExpanded = false;
             chip.setVisible(false);
         }
+        mixer.setVisible(joined);
+        separators.clear();
         resized();
         repaint();
     }
@@ -716,6 +960,8 @@ public:
         }
         if (inRoom && waiting.isVisible())
             repaint();
+        if (inRoom)
+            controls.syncFromProcessor();
     }
 
     void updateParticipants(SonobusAudioProcessor& processor, int count,
@@ -798,33 +1044,104 @@ public:
 
     void resized() override
     {
-        auto area = getLocalBounds();
+        const bool drawerOpen = drawerKind != DrawerKind::none;
+        // Below ~760 px wide the drawer overlays the content instead of
+        // shrinking it to an unusable width.
+        const bool drawerOverlay = getWidth() < 760;
+        const int drawerWidth = drawerOpen
+            ? jmin(getWidth(), jmin(400, jmax(200, getWidth() - (drawerOverlay ? 0 : 300))))
+            : 0;
+        const int carve = (drawerOpen && !drawerOverlay) ? drawerWidth : 0;
 
-        advanced.setBounds(area.removeFromTop(44).removeFromRight(110).reduced(0, 8));
+        auto area = getLocalBounds().withTrimmedRight(carve);
+
+        if (drawerOpen) {
+            drawer.setVisible(true);
+            drawer.setBounds(getWidth() - drawerWidth, 0, drawerWidth, getHeight());
+            drawer.toFront(false);
+        }
+
+        // Single unified top header row: 40px tall, 16px top margin, 24px
+        // side padding. Left side hosts the room header (title + copy
+        // actions) in Connected view; right side hosts the top controls
+        // ([uiScale] [language] [Advanced]) at the same vertical centreline.
+        area.removeFromTop(16);
+        auto topBar = area.removeFromTop(40).reduced(24, 0);
+        advanced.setBounds(topBar.removeFromRight(110).reduced(0, 6));
+        topBar.removeFromRight(6);
+        language.setBounds(topBar.removeFromRight(112).reduced(0, 6));
+        topBar.removeFromRight(6);
+        uiScale.setBounds(topBar.removeFromRight(76).reduced(0, 6));
 
         if (inRoom) {
-            // Header band: room name left, invite actions trailing the title
-            auto header = area.removeFromTop(70).reduced(26, 0);
+            // Left half of the same header row: [title] [Copy link] [Copy code]
+            // vertically centred against the right-side controls.
             title.setFont(roomFont(22.0f, Font::bold));
-            auto titleRow = header.removeFromTop(30);
+            title.setJustificationType(Justification::centredLeft);
             const int titleW = title.getFont().getStringWidth(title.getText()) + 6;
-            auto titleZone = titleRow.removeFromLeft(jmin(titleRow.getWidth(), titleW + 190));
+            auto titleZone = topBar.removeFromLeft(jmin(topBar.getWidth(), titleW + 190));
             title.setBounds(titleZone.removeFromLeft(titleW));
-            copy.setBounds(titleZone.removeFromLeft(84).reduced(0, 2));
+            copy.setBounds(titleZone.removeFromLeft(84).reduced(0, 8));
             titleZone.removeFromLeft(6);
-            copyCode.setBounds(titleZone.removeFromLeft(84).reduced(0, 2));
-            header.removeFromTop(2);
-            roomLink.setBounds(header.removeFromTop(18));
-            area.removeFromTop(2);
+            copyCode.setBounds(titleZone.removeFromLeft(84).reduced(0, 8));
+            // roomLink sits neatly directly below the title, left-aligned.
+            auto linkRow = area.removeFromTop(20).reduced(24, 0);
+            roomLink.setBounds(linkRow.removeFromTop(18));
+            area.removeFromTop(12);
 
-            // Floating control bar along the bottom
-            controlBarHeight = 64;
-            auto barArea = area.removeFromBottom(controlBarHeight + 12).reduced(16, 0).removeFromTop(controlBarHeight);
-            const int barW = jmin(barArea.getWidth(), 660);
-            controls.setBounds(barArea.withSizeKeepingCentre(barW, controlBarHeight));
-            layoutControls();
+            // Unified floating bottom dock: one continuous rounded surface
+            // hosting the shared-reverb strip tier (top, hidden while the
+            // mixer is expanded) and the main-controls tier (bottom).
+            constexpr int mixerBtnSize = 56;
+            constexpr int lowerTierH = 56;
+            constexpr int upperTierH = 38;
+            constexpr int dockBottomMargin = 16;
+            const bool stripVisible = !mixerExpanded;
+            const int dockH = lowerTierH + (stripVisible ? upperTierH : 0);
+            controlBarHeight = dockH;
+            auto bottomBand = area.removeFromBottom(dockH + dockBottomMargin);
+            // Mixer circle (56x56) hugs the dock's left edge with a 12px gap
+            // and is bottom-aligned with the 56px main-controls tier, so the
+            // two can never overlap at any window width.
+            const int mixerRight = bottomBand.getX() + 16 + mixerBtnSize;
+            const int mixerGapX = mixerRight + 12;
+            int dockW = jmax(180, jmin(bottomBand.getRight() - 16 - mixerGapX, 500));
+            const int centeredX = bottomBand.getX() + (bottomBand.getWidth() - dockW) / 2;
+            int dockX = jmax(mixerGapX, centeredX);
+            if (dockX + dockW > bottomBand.getRight() - 16) {
+                dockX = jmax(mixerGapX, bottomBand.getRight() - 16 - dockW);
+                dockW = jmin(dockW, bottomBand.getRight() - 16 - dockX);
+            }
+            controls.setBounds(dockX, bottomBand.getY(), dockW, dockH);
+            controls.setStripVisible(stripVisible);
+            controls.syncFromProcessor();
+            mixer.setBounds(bottomBand.getX() + 16, bottomBand.getY() + dockH - mixerBtnSize, mixerBtnSize, mixerBtnSize);
 
             area.removeFromBottom(6);
+
+            // Embedded mixer between the participants area and the control
+            // bar: a resizable header strip (drag handle + title + collapse)
+            // sits directly above the console. Participants keep >= 120px.
+            constexpr int headerH = 28;
+            constexpr int minMixerH = 180;
+            constexpr int minPeersH = 120;
+            const int maxMixerH = area.getHeight() - headerH - 4 - minPeersH;
+            const bool mixerFits = mixerExpanded && maxMixerH >= minMixerH;
+            if (mixerFits) {
+                const int defaultMixerH = jlimit(260, 380, area.getHeight() * 46 / 100);
+                const int mixerH = customMixerHeight > 0
+                    ? jlimit(minMixerH, maxMixerH, customMixerHeight)
+                    : jlimit(minMixerH, maxMixerH, defaultMixerH);
+                embeddedMixer->setBounds(area.removeFromBottom(mixerH));
+                mixerHeader.setBounds(area.removeFromBottom(headerH));
+                area.removeFromBottom(4);
+                embeddedMixer->setVisible(true);
+                mixerHeader.setVisible(true);
+            } else {
+                embeddedMixer->setVisible(false);
+                mixerHeader.setVisible(false);
+            }
+
             waiting.setJustificationType(Justification::centred);
             waiting.setFont(roomFont(15.5f));
             auto wa = area.reduced(30, 0);
@@ -835,6 +1152,8 @@ public:
             // Home: single centred column
             controlBarHeight = 0;
             controls.setBounds({});
+            embeddedMixer->setVisible(false);
+            mixerHeader.setVisible(false);
             peers.setBounds({});
             waiting.setBounds({});
             roomLink.setBounds({});
@@ -900,26 +1219,6 @@ public:
         }
         showChipBoundsOnly();
         repaint();
-    }
-
-    void layoutControls()
-    {
-        auto c = controls.getLocalBounds().reduced(14, 0);
-        leave.setBounds(c.removeFromRight(96).reduced(0, 13));
-        c.removeFromRight(8);
-        mute.setBounds(c.removeFromRight(128).reduced(0, 11));
-        c.removeFromRight(10);
-        audioSettings.setBounds(c.removeFromRight(42).reduced(0, 11));
-        c.removeFromRight(16);
-        mixer.setBounds(c.removeFromLeft(96).reduced(0, 13));
-        c.removeFromLeft(14);
-        // own monogram: the user's presence in the room
-        selfAvatarBounds = Rectangle<float>((float)c.getX() + 2.0f, (float)c.getCentreY() - 19.0f, 38.0f, 38.0f);
-        c.removeFromLeft(52);
-        // input level strip sits vertically centred next to the avatar;
-        // the device-buffer detail moved into the meter's tooltip
-        meter.setBounds(c.reduced(2, 0).withSizeKeepingCentre(jmax(60, c.getWidth() - 4), 5));
-        inputLabel.setBounds({});
     }
 
     void showChipBoundsOnly() {}
@@ -989,8 +1288,518 @@ public:
         selfInitial = userName.isNotEmpty() ? userName.substring(0, 1).toUpperCase() : "?";
     }
 
+    // ------------------------------------------------------------------
+    // Resizable header strip above the embedded mixer: drag anywhere on
+    // the bar (outside Hide Mixer) to resize the console height; double-
+    // click resets to the default proportion.
+    // ------------------------------------------------------------------
+    class MixerHeader : public Component
+    {
+    public:
+        explicit MixerHeader(RoomSurface& ownerIn) : owner(ownerIn)
+        {
+            setMouseCursor(MouseCursor::UpDownResizeCursor);
+            title.setFont(roomFont(13.0f, Font::bold));
+            title.setColour(Label::textColourId, textSecondary);
+            title.setInterceptsMouseClicks(false, false);
+            title.setText(TRANS("Mixer"), dontSendNotification);
+            addAndMakeVisible(title);
+            collapse.setColour(TextButton::buttonColourId, Colour(0x00000000));
+            collapse.setColour(TextButton::textColourOffId, textSecondary);
+            collapse.setButtonText(TRANS("Hide Mixer"));
+            collapse.setMouseCursor(MouseCursor::NormalCursor);
+            collapse.onClick = [this] { owner.toggleMixerExpanded(); };
+            addAndMakeVisible(collapse);
+        }
+
+        void refreshLocalizedText()
+        {
+            title.setText(TRANS("Mixer"), dontSendNotification);
+            collapse.setButtonText(TRANS("Hide Mixer"));
+        }
+
+        void paint(Graphics& g) override
+        {
+            g.setColour(dragging ? violetAccent.withAlpha(0.65f) : Colour(0x2affffff));
+            g.fillRect(16, 0, getWidth() - 32, 1);
+
+            // Subtle centred grab handle signalling vertical resize
+            const float handleW = 36.0f;
+            const float handleH = 3.0f;
+            const float hx = (getWidth() - handleW) * 0.5f;
+            const float hy = (getHeight() - handleH) * 0.5f;
+            g.setColour(dragging ? violetAccent
+                        : hovered ? textSecondary.withAlpha(0.85f)
+                                  : Colour(0x3affffff));
+            g.fillRoundedRectangle(hx, hy, handleW, handleH, handleH * 0.5f);
+        }
+
+        void resized() override
+        {
+            auto area = getLocalBounds();
+            collapse.setBounds(area.removeFromRight(110).reduced(4, 2));
+            title.setBounds(area.reduced(26, 0));
+        }
+
+        void mouseEnter(const MouseEvent&) override { hovered = true; repaint(); }
+        void mouseExit(const MouseEvent&) override { hovered = false; repaint(); }
+
+        void mouseDown(const MouseEvent& e) override
+        {
+            dragging = true;
+            dragStartScreenY = e.getScreenY();
+            dragStartHeight = owner.getCurrentMixerHeight();
+            repaint();
+        }
+
+        void mouseDrag(const MouseEvent& e) override
+        {
+            if (!dragging)
+                return;
+            const int deltaY = dragStartScreenY - e.getScreenY();
+            owner.setCustomMixerHeight(dragStartHeight + deltaY);
+        }
+
+        void mouseUp(const MouseEvent&) override
+        {
+            dragging = false;
+            repaint();
+        }
+
+        void mouseDoubleClick(const MouseEvent&) override
+        {
+            owner.resetCustomMixerHeight();
+        }
+
+    private:
+        RoomSurface& owner;
+        Label title;
+        TextButton collapse;
+        bool hovered = false;
+        bool dragging = false;
+        int dragStartScreenY = 0;
+        int dragStartHeight = 0;
+    };
+
+    // ------------------------------------------------------------------
+    // Independent circular Mixer button anchored bottom-left of the
+    // connected view, outside the control bar pill. Overrides clicked() so
+    // the embedded mixer expands/collapses even though editor setup also
+    // assigns onClick (legacy floating-window path); the embedded toggle wins.
+    // ------------------------------------------------------------------
+    class MixerToggleButton : public TextButton
+    {
+    public:
+        explicit MixerToggleButton(RoomSurface& ownerIn) : owner(ownerIn)
+        {
+            setTooltip(TRANS("Mixer"));
+            setWantsKeyboardFocus(true);
+        }
+
+        void clicked(const ModifierKeys&) override
+        {
+            // Editor setup assigns onClick for the legacy floating mixer
+            // window; the embedded console replaces it, so the handler is
+            // swallowed before sendClickMessage() invokes it.
+            onClick = nullptr;
+            owner.toggleMixerExpanded();
+        }
+
+        void paintButton(Graphics& g, bool hovered, bool pressed) override
+        {
+            ignoreUnused(pressed);
+            auto b = getLocalBounds().toFloat().reduced(1.5f);
+            const bool active = owner.mixerExpanded;
+            // floating circular surface matching the control bar pill style
+            DropShadow(Colour(0x66000000), 12, { 0, 3 }).drawForRectangle(g, b.getSmallestIntegerContainer());
+            g.setColour(active ? violetAccent.withAlpha(hovered ? 0.42f : 0.30f)
+                               : Colour(0xf21c1827).interpolatedWith(surfaceHigh, hovered ? 0.4f : 0.0f));
+            g.fillEllipse(b);
+            if (active) {
+                // active violet highlight ring while the console is expanded
+                g.setColour(violetAccent.withAlpha(0.85f));
+                g.drawEllipse(b.reduced(0.5f), 1.6f);
+            } else {
+                g.setColour(Colour(0x1effffff));
+                g.drawEllipse(b.reduced(0.5f), 1.0f);
+            }
+            // crisp custom mixer-faders icon matched to the 16px mute mic icon scale
+            const Colour iconColour = active ? textPrimary
+                : textSecondary.interpolatedWith(textPrimary, hovered ? 1.0f : 0.0f);
+            g.setColour(iconColour);
+            const float cx = b.getCentreX(), cy = b.getCentreY();
+            // 15-16px bounding box matched to the 16px mute mic icon scale
+            constexpr float half = 7.2f;
+            constexpr float spacing = 6.6f;
+            static const float knobOffsets[] = { -3.0f, 2.8f, -0.8f };
+            for (int i = 0; i < 3; ++i) {
+                const float x = cx + (float)(i - 1) * spacing;
+                Path track;
+                track.startNewSubPath(x, cy - half);
+                track.lineTo(x, cy + half);
+                g.strokePath(track, PathStrokeType(1.5f, PathStrokeType::curved, PathStrokeType::rounded));
+                const float ky = cy + knobOffsets[i];
+                g.fillEllipse(x - 2.0f, ky - 2.0f, 4.0f, 4.0f);
+            }
+        }
+
+    private:
+        RoomSurface& owner;
+    };
+
+    // ------------------------------------------------------------------
+    // Unified floating bottom dock: ONE continuous rounded surface hosting
+    //   upper tier (38px, hidden while the mixer is expanded):
+    //     clickable shared-reverb status dot + label (opens the drawer) |
+    //     horizontal wet slider + live % readout + compact Hear pill toggle
+    //     (always visible/interactive while hosting, even in a solo room)
+    //   lower tier (56px): main controls
+    //     left: mute + self avatar + input meter | right: audio settings + leave
+    // A single shadow + single 1px border per dock (no stacked pills).
+    // ------------------------------------------------------------------
+    class BottomDock : public Component
+    {
+    public:
+        static constexpr int upperTierH = 38;
+        static constexpr int lowerTierH = 56;
+
+        explicit BottomDock(RoomSurface& ownerIn)
+            : owner(ownerIn), processor(ownerIn.processor), level(Slider::LinearHorizontal, Slider::NoTextBox)
+        {
+            statusButton.onClick = [this] { owner.openSharedReverbDrawer(); };
+            statusButton.setTooltip(TRANS("Shared reverb"));
+            addAndMakeVisible(statusButton);
+
+            level.setRange(0.0, 1.0, 0.01);
+            level.setScrollWheelEnabled(false);
+            level.setTooltip(TRANS("Shared reverb wet level"));
+            level.onValueChange = [this] {
+                processor.sharedReverbLevel = (float)level.getValue();
+                updateReadout();
+            };
+            addAndMakeVisible(level);
+
+            readout.setFont(roomFont(11.5f, Font::bold));
+            readout.setColour(Label::textColourId, textMuted);
+            readout.setJustificationType(Justification::centredRight);
+            readout.setInterceptsMouseClicks(false, false);
+            addAndMakeVisible(readout);
+
+            hearButton.isOn = [this] { return hearOn; };
+            hearButton.setButtonText(TRANS("Hear"));
+            hearButton.setTooltip(TRANS("Hear shared reverb"));
+            hearButton.onClick = [this] { owner.toggleSharedReverbHear(); };
+            addAndMakeVisible(hearButton);
+
+            syncFromProcessor();
+        }
+
+        void setStripVisible(bool shouldBeVisible)
+        {
+            if (stripVisible == shouldBeVisible)
+                return;
+            stripVisible = shouldBeVisible;
+            for (auto* c : std::initializer_list<Component*> { &statusButton, &level, &readout, &hearButton })
+                c->setVisible(shouldBeVisible);
+            resized();
+            repaint();
+        }
+
+        // Bidirectional sync with processor state so edits from SharedReverbView
+        // or the embedded Mixer stay live without fighting an active drag.
+        void syncFromProcessor()
+        {
+            const auto host = processor.getSharedReverbHost();
+            const bool isHosting = host.isNotEmpty() && host == processor.getCurrentUsername();
+            const bool isActive = host.isNotEmpty();
+            const bool isHearOn = processor.isSharedReverbHearEnabled();
+            const float v = processor.sharedReverbLevel.get();
+
+            bool layoutChanged = false;
+            if (host != lastHost || isHosting != hosting || isActive != active) {
+                lastHost = host;
+                hosting = isHosting;
+                active = isActive;
+                statusButton.hosting = hosting;
+                statusButton.active = active;
+                statusButton.text = hosting ? TRANS("Hosting")
+                                  : active ? TRANS("Host:") + " " + host
+                                           : TRANS("Shared reverb");
+                statusButton.repaint();
+                layoutChanged = true;
+            }
+            if (isHearOn != hearOn) {
+                hearOn = isHearOn;
+                hearButton.repaint();
+                level.setAlpha(hearOn ? 1.0f : 0.45f);
+                readout.setAlpha(hearOn ? 1.0f : 0.45f);
+            }
+            if (!level.isMouseButtonDown() && std::abs((float)level.getValue() - v) > 0.004f)
+                level.setValue(v, dontSendNotification);
+            updateReadout();
+            if (layoutChanged) {
+                resized();
+                repaint();
+            }
+        }
+
+        void updateReadout()
+        {
+            const float v = processor.sharedReverbLevel.get();
+            const auto text = String(roundToInt(v * 100.0f)) + "%";
+            if (readout.getText() != text)
+                readout.setText(text, dontSendNotification);
+        }
+
+        void refreshLocalizedText()
+        {
+            statusButton.setTooltip(TRANS("Shared reverb"));
+            level.setTooltip(TRANS("Shared reverb wet level"));
+            hearButton.setButtonText(TRANS("Hear"));
+            hearButton.setTooltip(TRANS("Hear shared reverb"));
+            lastHost = "\1";
+            syncFromProcessor();
+            resized();
+        }
+
+        void paint(Graphics& g) override
+        {
+            // one continuous rounded dock surface, radius 18, one shadow, one border
+            auto b = getLocalBounds().toFloat().reduced(0.5f);
+            DropShadow(Colour(0x66000000), 16, { 0, 5 }).drawForRectangle(g, b.getSmallestIntegerContainer());
+            g.setColour(Colour(0xf21c1827));
+            g.fillRoundedRectangle(b, 18.0f);
+            g.setColour(Colour(0x1effffff));
+            g.drawRoundedRectangle(b, 18.0f, 1.0f);
+
+            const int lowerY = getHeight() - lowerTierH;
+            if (stripVisible) {
+                // crisp 1px hairline separating the two tiers
+                g.setColour(Colour(0x16ffffff));
+                g.fillRect(14, lowerY - 1, getWidth() - 28, 1);
+                if (stripDividerX > 0) {
+                    g.setColour(Colour(0x14ffffff));
+                    g.fillRect(stripDividerX, 10, 1, lowerY - 20);
+                }
+            }
+            // subtle vertical dividers separating the lower-tier control zones
+            g.setColour(Colour(0x14ffffff));
+            for (const int x : { divider1X, divider2X })
+                if (x > 0)
+                    g.fillRect(x, lowerY + 14, 1, lowerTierH - 28);
+        }
+
+        void paintOverChildren(Graphics& g) override { owner.paintSelfAvatar(g); }
+
+        void resized() override
+        {
+            const int lowerY = getHeight() - lowerTierH;
+
+            if (stripVisible) {
+                // ---- upper tier: shared-reverb strip -----------------------
+                auto area = Rectangle<int>(0, 0, getWidth(), lowerY).reduced(10, 0);
+                const int textW = roomFont(12.0f, Font::bold).getStringWidth(statusButton.text);
+                const int statusW = jlimit(84, jmin(140, area.getWidth() / 3), 26 + textW + 10);
+                statusButton.setBounds(area.removeFromLeft(statusW).reduced(0, 4));
+                area.removeFromLeft(4);
+                stripDividerX = area.getX();
+                area.removeFromLeft(10);
+
+                constexpr int hearW = 54;
+                hearButton.setBounds(area.removeFromRight(hearW).withSizeKeepingCentre(hearW, 24));
+                area.removeFromRight(8);
+
+                readout.setBounds(area.removeFromRight(36));
+                area.removeFromRight(6);
+
+                // slider always keeps a positive, usable width
+                level.setBounds(area.withSizeKeepingCentre(jmax(40, area.getWidth()), jmin(26, lowerY - 8))
+                                   .withY((lowerY - jmin(26, lowerY - 8)) / 2));
+            } else {
+                stripDividerX = 0;
+            }
+
+            // ---- lower tier: main controls --------------------------------
+            auto bounds = Rectangle<int>(0, lowerY, getWidth(), lowerTierH).reduced(12, 0);
+
+            // right zone first: [gear] [Leave]
+            const int rightW = jmin(150, jmax(120, bounds.getWidth() * 2 / 5));
+            auto rightZone = bounds.removeFromRight(rightW);
+            divider2X = 0;
+            owner.leave.setBounds(rightZone.removeFromRight(jmin(92, jmax(56, rightZone.getWidth() - 48))).reduced(0, 13));
+            rightZone.removeFromRight(6);
+            owner.audioSettings.setBounds(rightZone.removeFromRight(42).reduced(0, 11));
+
+            bounds.removeFromRight(14); // divider gap
+            divider1X = bounds.getRight() + 1;
+
+            // left zone fills the remainder: [Mute] [avatar] [meter]
+            auto leftZone = bounds;
+            owner.mute.setBounds(leftZone.removeFromLeft(jmin(96, leftZone.getWidth() / 2)).reduced(0, 13));
+            leftZone.removeFromLeft(6);
+            // own monogram: the user's presence in the room
+            owner.selfAvatarBounds = Rectangle<float>((float)leftZone.getX() + 2.0f, (float)leftZone.getCentreY() - 16.0f, 32.0f, 32.0f);
+            leftZone.removeFromLeft(40);
+            // input level strip sits vertically centred next to the avatar;
+            // the device-buffer detail moved into the meter's tooltip
+            // meterHost/inputLabelHost are attached after construction
+            // (attachControls), so resized() can run with them still null.
+            if (meterHost != nullptr)
+                meterHost->setBounds(leftZone.reduced(2, 0).withSizeKeepingCentre(jmax(24, leftZone.getWidth() - 4), 5));
+            if (inputLabelHost != nullptr)
+                inputLabelHost->setBounds({});
+        }
+
+        // Components owned by the room surface but hosted inside this dock.
+        void attachControls(SendLevelMeter& meterComp, Label& inputLabelComp)
+        {
+            meterHost = &meterComp;
+            inputLabelHost = &inputLabelComp;
+            resized();
+        }
+
+    private:
+        class StatusButton : public Button
+        {
+        public:
+            StatusButton() : Button("reverbStatus") { setMouseCursor(MouseCursor::PointingHandCursor); }
+            String text;
+            bool hosting = false;
+            bool active = false;
+
+            void paintButton(Graphics& g, bool hovered, bool pressed) override
+            {
+                auto b = getLocalBounds().toFloat();
+                if (hovered || pressed) {
+                    g.setColour(Colour(pressed ? 0x1effffff : 0x12ffffff));
+                    g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
+                }
+                const Colour dot = hosting ? greenSpeak : active ? violetAccent : textMuted;
+                const float cy = b.getCentreY();
+                g.setColour(active ? textPrimary : textSecondary);
+                g.setFont(roomFont(12.0f, Font::bold));
+                // centre the combined [dot (7px) + gap (6px) + text] group both
+                // horizontally and vertically inside the pill
+                constexpr float dotSize = 7.0f;
+                constexpr float gap = 6.0f;
+                const float textW = (float)g.getCurrentFont().getStringWidth(text);
+                const float availW = jmax(0.0f, b.getWidth() - dotSize - gap - 14.0f);
+                const float groupW = jmin(textW, availW) + dotSize + gap;
+                const float groupX = b.getCentreX() - groupW * 0.5f;
+                g.setColour(dot);
+                g.fillEllipse(groupX, cy - dotSize * 0.5f, dotSize, dotSize);
+                g.setColour(active ? textPrimary : textSecondary);
+                Rectangle<int> textArea((int)(groupX + dotSize + gap), 0,
+                                        (int)jmin(textW, availW) + 2, (int)b.getHeight());
+                g.drawFittedText(text, textArea, Justification::centredLeft, 1);
+            }
+        };
+
+        class HearPill : public TextButton
+        {
+        public:
+            std::function<bool()> isOn;
+            void paintButton(Graphics& g, bool hovered, bool pressed) override
+            {
+                ignoreUnused(pressed);
+                const bool on = isOn && isOn();
+                auto b = getLocalBounds().toFloat().reduced(0.5f);
+                g.setColour(on ? greenSpeak.withAlpha(hovered ? 0.36f : 0.24f)
+                               : surfaceHigh.withAlpha(hovered ? 1.0f : 0.78f));
+                g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
+                g.setColour(on ? greenSpeak : Colour(0x24ffffff));
+                g.drawRoundedRectangle(b, b.getHeight() * 0.5f, 1.0f);
+                g.setColour(on ? textPrimary : textSecondary);
+                g.setFont(roomFont(11.0f, Font::bold));
+                g.drawFittedText(getButtonText(), b.toNearestInt(), Justification::centred, 1);
+            }
+        };
+
+        RoomSurface& owner;
+        SonobusAudioProcessor& processor;
+        StatusButton statusButton;
+        Slider level;
+        Label readout;
+        HearPill hearButton;
+        SendLevelMeter* meterHost = nullptr;
+        Label* inputLabelHost = nullptr;
+        String lastHost { "\1" };
+        bool hosting = false, active = false, hearOn = true;
+        bool stripVisible = true;
+        int stripDividerX = 0;
+        int divider1X = 0, divider2X = 0;
+    };
+
+
+    // Re-applies every static localized string on the surface. Dynamic,
+    // state-dependent strings (room title, mute label, copy buttons,
+    // reconnect label) are refreshed by the editor's updateSimpleRoom().
+    void refreshLocalizedText()
+    {
+        intro.setText(TRANS("MUSIC TOGETHER, LIVE"), dontSendNotification);
+        subtitle.setText(TRANS("Create a room or join a friend to start playing."), dontSendNotification);
+        nameLabel.setText(TRANS("YOUR NAME"), dontSendNotification);
+        serverLabel.setText(TRANS("SERVER ADDRESS"), dontSendNotification);
+        codeLabel.setText(TRANS("ROOM CODE OR INVITE LINK"), dontSendNotification);
+        waiting.setText(TRANS("Waiting for someone to join. Send them your link."), dontSendNotification);
+        inputLabel.setText(TRANS("Your input"), dontSendNotification);
+
+        name.setTitle(TRANS("Your name"));
+        server.setTitle(TRANS("Server address"));
+        server.setTextToShowWhenEmpty(TRANS("host[:port]"), textMuted);
+        code.setTitle(TRANS("Room code or invite link"));
+        code.setTextToShowWhenEmpty(TRANS("room:CODE@host[:port]"), textMuted);
+
+        advanced.setButtonText(TRANS("Advanced"));
+        audioSettings.setButtonText(TRANS("Audio settings"));
+        micTest.setButtonText(TRANS("Mic test"));
+        join.setButtonText(TRANS("Join"));
+        create.setButtonText(TRANS("Create room"));
+        lobby.setButtonText(TRANS("Lobby"));
+        copy.setButtonText(TRANS("Copy link"));
+        copyCode.setButtonText(TRANS("Copy code"));
+        leave.setButtonText(TRANS("Leave"));
+        mute.setButtonText(TRANS("Mute"));
+        mixer.setButtonText(TRANS("Mixer"));
+        mixer.setTooltip(TRANS("Mixer"));
+        meter.setTooltip(TRANS("Your input"));
+        mixerHeader.refreshLocalizedText();
+        controls.refreshLocalizedText();
+        if (embeddedMixer)
+            embeddedMixer->refreshLocalizedText();
+
+        language.setTitle(TRANS("Language"));
+        language.setTooltip(TRANS("Language"));
+
+        uiScale.setTitle(TRANS("UI scale"));
+        uiScale.setTooltip(TRANS("UI scale"));
+
+        separatorLabel = TRANS("SERVER & OTHER OPTIONS").toUpperCase();
+
+        // refresh the open drawer title and any localizable hosted content
+        switch (drawerKind) {
+            case DrawerKind::micTest:       drawer.setDrawerTitle(TRANS("Mic Test")); break;
+            case DrawerKind::audioSettings: drawer.setDrawerTitle(TRANS("Audio Settings")); break;
+            case DrawerKind::sharedReverb:  drawer.setDrawerTitle(TRANS("Shared reverb")); break;
+            case DrawerKind::peerInserts:   drawer.setDrawerTitle(TRANS("Inserts") + " " + String::fromUTF8("\xC2\xB7") + " " + drawerPeerName); break;
+            default: break;
+        }
+        if (auto* reverbView = dynamic_cast<SharedReverbView*>(drawer.contentComponent()))
+            reverbView->refreshLocalizedText();
+        else if (auto* micTestView = dynamic_cast<RoomMicTest*>(drawer.contentComponent()))
+            micTestView->refreshLocalizedText();
+        else if (auto* insertsView = dynamic_cast<roompeerreceive::View*>(drawer.contentComponent()))
+            insertsView->refreshLocalizedText();
+
+        repaint();
+    }
+
     // ---- child components -------------------------------------------------
+    SonobusAudioProcessor& processor;
     RoomLookAndFeel look;
+    SideDrawer drawer;
+    DrawerKind drawerKind = DrawerKind::none;
+    String drawerPeerName;
     Label intro { {}, TRANS("MUSIC TOGETHER, LIVE") };
     Label title { {}, TRANS("SonoRoom") };
     Label subtitle { {}, TRANS("Create a room or join a friend to start playing.") };
@@ -1014,7 +1823,10 @@ public:
     RoomButton copyCode { RoomButton::Style::pill };
     RoomButton leave { RoomButton::Style::danger };
     RoomButton mute { RoomButton::Style::pill };
-    RoomButton mixer { RoomButton::Style::pill };
+    MixerToggleButton mixer { *this };
+
+    ComboBox language;
+    ComboBox uiScale;
 
     SendLevelMeter meter;
     Component participantList;
@@ -1023,18 +1835,12 @@ public:
     Viewport peers;
     std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> muteAttachment;
 
-    // The floating control bar: paints its own pill behind the controls.
-    class ControlBar : public Component
-    {
-    public:
-        explicit ControlBar(RoomSurface& ownerIn) : owner(ownerIn) {}
-        void paint(Graphics& g) override { owner.paintControlsBackground(g, getLocalBounds()); }
-        void paintOverChildren(Graphics& g) override { owner.paintSelfAvatar(g); }
-    private:
-        RoomSurface& owner;
-    };
-
-    ControlBar controls { *this };
+    // Unified floating bottom dock (shared-reverb strip tier + main controls).
+    BottomDock controls { *this };
+    MixerHeader mixerHeader { *this };
+    std::unique_ptr<roommixer::View> embeddedMixer;
+    bool mixerExpanded = false;
+    int customMixerHeight = -1;
     String selfName, selfInitial;
     Rectangle<float> selfAvatarBounds;
     int footerLinksY = 0;
@@ -1054,6 +1860,53 @@ void SonobusAudioProcessorEditor::RoomSurfaceDeleter::operator()(RoomSurface* su
     delete surface;
 }
 
+void SonobusAudioProcessorEditor::applyLanguageLive(const String & langCode)
+{
+    // persist the override; empty means follow the system default
+    processor.setLanguageOverrideCode(langCode);
+
+    // swap the active translations right away
+    setupLocalisation(langCode);
+
+    // update fonts / CJK typeface selection everywhere
+    sonoLookAndFeel.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
+    sonoSliderLNF.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
+    smallLNF.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
+    teensyLNF.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
+    panSliderLNF.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
+
+    if (roomHome) {
+        roomHome->look.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
+        roomHome->refreshLocalizedText();
+    }
+
+    updateSimpleRoom();
+    resized();
+    repaint();
+}
+
+void SonobusAudioProcessorEditor::applyUiScaleLive(float scale)
+{
+    scale = jlimit(0.75f, 2.0f, scale);
+    processor.setUiScaleFactor(scale);
+
+    if (juce::JUCEApplicationBase::isStandaloneApp()) {
+        juce::Desktop::getInstance().setGlobalScaleFactor(scale);
+
+        // keep the top-level window fully visible on screen
+        if (auto* window = dynamic_cast<TopLevelWindow*>(getTopLevelComponent())) {
+            if (auto* display = Desktop::getInstance().getDisplays().getDisplayForPoint(window->getScreenBounds().getCentre()))
+                if (!display->userArea.contains(window->getScreenBounds()))
+                    window->centreWithSize(window->getWidth(), window->getHeight());
+        }
+    } else {
+        AudioProcessorEditor::setScaleFactor(scale);
+    }
+
+    resized();
+    repaint();
+}
+
 void SonobusAudioProcessorEditor::setupSimpleRoom()
 {
     roomHome.reset(new RoomSurface(processor));
@@ -1068,6 +1921,63 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->leave.setButtonText(TRANS("Leave"));
     roomHome->mute.setButtonText(TRANS("Mute"));
     roomHome->mixer.setButtonText(TRANS("Mixer"));
+
+    // Compact top-right language selector: switches the whole UI immediately.
+    roomHome->language.addItem("English", 1);
+    roomHome->language.addItem(juce::String::fromUTF8("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"), 2);
+    roomHome->language.addItem(juce::String::fromUTF8("\xe7\xb9\x81\xe9\xab\x94\xe4\xb8\xad\xe6\x96\x87"), 3);
+    {
+        auto initialCode = processor.getLanguageOverrideCode();
+        if (initialCode.isEmpty())
+            initialCode = mActiveLanguageCode;
+        initialCode = initialCode.toLowerCase();
+        const int initialId = initialCode.startsWith("ja") ? 2
+            : initialCode.startsWith("zh-hant") || initialCode.startsWith("zh-tw")
+              || initialCode.startsWith("zh-hk") || initialCode.startsWith("zh-mo") ? 3 : 1;
+        roomHome->language.setSelectedId(initialId, dontSendNotification);
+    }
+    roomHome->language.onChange = [this] {
+        if (!roomHome)
+            return;
+        String code;
+        switch (roomHome->language.getSelectedId()) {
+            case 2:  code = "ja"; break;
+            case 3:  code = "zh-hant"; break;
+            default: code = "en"; break;
+        }
+        applyLanguageLive(code);
+    };
+
+    // UI scale selector next to the language combo
+    {
+        const float scaleValues[] = { 0.80f, 0.90f, 1.00f, 1.10f, 1.25f, 1.50f, 1.75f, 2.00f };
+        const char* scaleNames[] = { "80%", "90%", "100%", "110%", "125%", "150%", "175%", "200%" };
+        for (int i = 0; i < (int) numElementsInArray(scaleValues); ++i)
+            roomHome->uiScale.addItem(scaleNames[i], i + 1);
+
+        const float initialScale = processor.getUiScaleFactor();
+        int initialId = 3; // 100%
+        float bestDiff = std::numeric_limits<float>::max();
+        for (int i = 0; i < (int) numElementsInArray(scaleValues); ++i) {
+            const float diff = std::abs(scaleValues[i] - initialScale);
+            if (diff < bestDiff) { bestDiff = diff; initialId = i + 1; }
+        }
+        roomHome->uiScale.setSelectedId(initialId, dontSendNotification);
+
+        roomHome->uiScale.onChange = [this] {
+            if (!roomHome)
+                return;
+            const float scaleValuesLive[] = { 0.80f, 0.90f, 1.00f, 1.10f, 1.25f, 1.50f, 1.75f, 2.00f };
+            const int idx = roomHome->uiScale.getSelectedId() - 1;
+            if (isPositiveAndBelow(idx, (int) numElementsInArray(scaleValuesLive)))
+                applyUiScaleLive(scaleValuesLive[idx]);
+        };
+
+        // apply persisted scale on startup
+        if (std::abs(initialScale - 1.0f) > 0.001f)
+            applyUiScaleLive(initialScale);
+    }
+
     roomHome->name.setText(processor.getCurrentUsername(), false);
     roomHome->name.onTextChange = [this] {
         const auto name = roomHome->name.getText().trim();
@@ -1115,25 +2025,22 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->mixer.onClick = [this] { showMixer(); };
     roomHome->advanced.onClick = [this] { showSimpleRoom(false); };
     roomHome->audioSettings.onClick = [this] {
-        if (showStandaloneAudioSettings)
+        if (createStandaloneAudioSettingsComponent) {
+            if (auto selector = createStandaloneAudioSettingsComponent())
+                roomHome->openAudioSettingsDrawer(std::move(selector));
+        } else if (showStandaloneAudioSettings) {
             showStandaloneAudioSettings();
+        }
     };
     roomHome->micTest.onClick = [this] {
-        DialogWindow::LaunchOptions options;
-        options.content.setOwned(new RoomMicTest(processor));
-        options.dialogTitle = TRANS("Mic Test");
-        options.dialogBackgroundColour = options.content->getLookAndFeel().findColour(ResizableWindow::backgroundColourId);
-        options.componentToCentreAround = this;
-        options.escapeKeyTriggersCloseButton = true;
-        options.useNativeTitleBar = true;
-        options.resizable = false;
-        micTestDialog = options.launchAsync();
+        roomHome->openMicTestDrawer();
     };
     simpleViewButton.setButtonText(TRANS("Simple view"));
     simpleViewButton.onClick = [this] { showSimpleRoom(true); };
     mTopLevelContainer->addAndMakeVisible(simpleViewButton);
     addAndMakeVisible(roomHome.get());
     showSimpleRoom(true);
+
 }
 
 bool SonobusAudioProcessorEditor::isSimpleRoomVisible() const
