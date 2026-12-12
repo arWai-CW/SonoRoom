@@ -19,6 +19,16 @@ private:
     std::atomic<int> frames { 0 };
 };
 
+template <typename Capture, typename Monitor>
+void captureWithMonitor(bool useSentCopy, Capture&& capture, Monitor&& monitor)
+{
+    if (useSentCopy)
+        capture();
+    monitor();
+    if (!useSentCopy)
+        capture();
+}
+
 template <typename AddStream, typename AddMonitor>
 void routeSelf(bool muted, bool audition, AddStream&& addStream, AddMonitor&& addMonitor)
 {

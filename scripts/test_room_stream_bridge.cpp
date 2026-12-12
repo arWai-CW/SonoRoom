@@ -106,6 +106,21 @@ int main()
         }
     }
 
+    for (const bool useSentCopy : { false, true }) {
+        float monoMonitor = 0.25f;
+        std::array<float, 2> stream {};
+        roomstream::captureWithMonitor(useSentCopy, [&] {
+            stream.fill(monoMonitor);
+        }, [&] {
+            monoMonitor += 0.125f;
+        });
+        if (useSentCopy)
+            for (auto& channel : stream)
+                channel += 0.125f;
+        require(monoMonitor == 0.375f, "The local monitor retains its metronome");
+        require(stream[0] == 0.375f && stream[1] == 0.375f, "Mono monitoring adds one metronome per stream channel");
+    }
+
     simulate (48000, 48010, 48000, 127, 256, 30);
     simulate (44100, 44055, 48000, 257, 192, 45);
     simulate (144000, 144000, 48000, 512, 384, 32);

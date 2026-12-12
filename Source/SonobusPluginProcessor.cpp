@@ -8374,6 +8374,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         }
     }
     const bool hasMetBuffer = (mLastMetEnabled || metenabled) && fits(metBuffer, 2);
+    bool metInSendMix = false;
     if (hasMetBuffer) {
         metBuffer.clear(0, numSamples);
         mMetronome->setGain(metgain);
@@ -8397,8 +8398,10 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 // copy straight-thru
                 // find Met channel TODO
                 int metch = metstartch;
-                if (metch < sendPanChannels)
+                if (metch < sendPanChannels) {
                     sendWorkBuffer.addFrom (metch, 0, metBuffer, 0, 0, numSamples);
+                    metInSendMix = true;
+                }
             }
             else {
                 // change dest ch target
@@ -8406,6 +8409,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 int dstcnt = jmin(sendPanChannels, mMetChannelGroup.params.panDestChannels);
 
                 mMetChannelGroup.processPan(metBuffer, 0, sendWorkBuffer, dstch, dstcnt, numSamples, 1.0f);
+                metInSendMix = isPositiveAndBelow(dstch, sendPanChannels);
             }
 
 
@@ -8948,17 +8952,6 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         soundboardChannelProcessor->processMonitor(buffer, numSamples, totalOutputChannels);
     }
 
-    if (hasMetBuffer && metenabled) {
-        int dstch = mMetChannelGroup.params.monDestStartIndex;
-        int dstcnt = jmin(totalOutputChannels, mMetChannelGroup.params.monDestChannels);
-        auto fgain = mMetChannelGroup.params.gain;
-
-
-        // process the monitor part of the metchannelgroup
-        mMetChannelGroup.processMonitor(metBuffer, 0, buffer, dstch, dstcnt, numSamples, fgain);
-    }
-
-
     const auto applyOutputGain = [&](auto& mix, int channels) {
         for (int channel = 0; channel < channels; ++channel) {
             if (fabsf(wetnow - mLastWet) > 0.00001)
@@ -8968,7 +8961,11 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         }
     };
 
-    if (selfStreamOk) {
+    const bool streamMuted = selfStreamMuted.load(std::memory_order_acquire);
+    const bool sendMuted = mMainSendMute.get();
+    roomstream::captureWithMonitor(metInSendMix && !sendMuted && !streamMuted, [&] {
+        if (!selfStreamOk)
+            return;
         const int streamChannels = jmin(2, totalOutputChannels);
         streamMixBuffer.clear(0, numSamples);
         for (int channel = 0; channel < streamChannels; ++channel)
@@ -8976,7 +8973,13 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         applyOutputGain(streamMixBuffer, jmin(2, mainBusOutputChannels));
         if (streamChannels == 1)
             streamMixBuffer.copyFrom(1, 0, streamMixBuffer, 0, 0, numSamples);
-    }
+    }, [&] {
+        if (hasMetBuffer && metenabled) {
+            const int dstch = mMetChannelGroup.params.monDestStartIndex;
+            const int dstcnt = jmin(totalOutputChannels, mMetChannelGroup.params.monDestChannels);
+            mMetChannelGroup.processMonitor(metBuffer, 0, buffer, dstch, dstcnt, numSamples, mMetChannelGroup.params.gain);
+        }
+    });
 
     for (int channel = 0; channel < totalOutputChannels; ++channel) {
         if (dryrampit)
@@ -9146,13 +9149,13 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     // Everything here is allocation-free: buffers are pre-sized in
     // ensureBuffers() and oversized blocks simply bypass the chain.
     {
-        if (!selfStreamOk || selfStreamMuted.load(std::memory_order_acquire)) {
+        if (!selfStreamOk || streamMuted) {
             selfStreamPeakL.store(0.0f, std::memory_order_relaxed);
             selfStreamPeakR.store(0.0f, std::memory_order_relaxed);
         }
         if (selfStreamOk) {
             selfStreamWorkBuffer.clear(0, numSamples);
-            if (!mMainSendMute.get()) {
+            if (!sendMuted) {
                 for (int ch = 0; ch < sendPanChannels; ++ch)
                     selfStreamWorkBuffer.addFrom(ch % 2, 0, sendWorkBuffer, ch, 0, numSamples);
                 if (sendPanChannels == 1)
@@ -9176,7 +9179,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 audio.applyGain(0, 0, numSamples, panL);
                 if (audio.getNumChannels() > 1)
                     audio.applyGain(1, 0, numSamples, panR);
-                if (!selfStreamMuted.load(std::memory_order_acquire)) {
+                if (!streamMuted) {
                     const float peakL = audio.getMagnitude(0, 0, numSamples);
                     const float peakR = audio.getNumChannels() > 1 ? audio.getMagnitude(1, 0, numSamples) : peakL;
                     selfStreamPeakL.store(peakL, std::memory_order_relaxed);
@@ -9193,8 +9196,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             });
 
             const bool audition = selfStreamAudition.load(std::memory_order_acquire);
-            const bool muted = selfStreamMuted.load(std::memory_order_acquire);
-            roomstream::routeSelf(muted, audition, [&] {
+            roomstream::routeSelf(streamMuted, audition, [&] {
                 for (int ch = 0; ch < 2; ++ch)
                     streamMixBuffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
             }, [&] {
