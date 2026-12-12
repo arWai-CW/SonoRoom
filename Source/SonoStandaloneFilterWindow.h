@@ -160,33 +160,39 @@ public:
     virtual void createPlugin()
     {
       #if JUCE_MODULE_AVAILABLE_juce_audio_plugin_client
-        processor = ::createPluginFilterOfType (AudioProcessor::wrapperType_Standalone);
+        auto newProcessor = ::createPluginFilterOfType (AudioProcessor::wrapperType_Standalone);
       #else
         AudioProcessor::setTypeOfNextNewPlugin (AudioProcessor::wrapperType_Standalone);
-        processor.reset (createPluginFilter());
+        std::unique_ptr<AudioProcessor> newProcessor (createPluginFilter());
         AudioProcessor::setTypeOfNextNewPlugin (AudioProcessor::wrapperType_Undefined);
       #endif
-        jassert (processor != nullptr); // Your createPluginFilter() function must return a valid object!
+        jassert (newProcessor != nullptr); // Your createPluginFilter() function must return a valid object!
 
-        processor->disableNonMainBuses();
+        newProcessor->disableNonMainBuses();
 
-        processor->setRateAndBufferSizeDetails (48000, 256);
+        newProcessor->setRateAndBufferSizeDetails (48000, 256);
 
         int inChannels = (channelConfiguration.size() > 0 ? channelConfiguration[0].numIns
-                                                          : processor->getMainBusNumInputChannels());
+                                                            : newProcessor->getMainBusNumInputChannels());
 
         int outChannels = (channelConfiguration.size() > 0 ? channelConfiguration[0].numOuts
-                                                           : processor->getMainBusNumOutputChannels());
+                                                           : newProcessor->getMainBusNumOutputChannels());
 
 #if (JUCE_IOS || JUCE_ANDROID)
         processorHasPotentialFeedbackLoop = (inChannels > 0 && outChannels > 0);
 #endif
+        const ScopedLock lock (deviceManager.getAudioCallbackLock());
+        processor.swap (newProcessor);
     }
 
     virtual void deletePlugin()
     {
         stopPlaying();
-        processor = nullptr;
+        std::unique_ptr<AudioProcessor> oldProcessor;
+        {
+            const ScopedLock lock (deviceManager.getAudioCallbackLock());
+            oldProcessor.swap (processor);
+        }
     }
 
     static String getFilePatterns (const String& fileSuffix)
