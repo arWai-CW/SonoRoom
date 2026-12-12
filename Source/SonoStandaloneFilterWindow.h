@@ -981,21 +981,20 @@ private:
             inputChannelData = emptyBuffer.getArrayOfReadPointers();
         }
 
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        auto* sonoProcessor = dynamic_cast<SonobusAudioProcessor*> (processor.get());
+        if (sonoProcessor != nullptr)
+            sonoProcessor->beginStreamOutputBlock();
+       #endif
         player.audioDeviceIOCallbackWithContext (inputChannelData, numInputChannels,
                                       outputChannelData, numOutputChannels, numSamples, context);
        #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
         // SonoRoom: prefer the dedicated stream mix (main mix + self stream FX)
         // built by the processor; fall back to the raw device output otherwise.
-        bool pushedStreamMix = false;
-        if (auto* sonoProcessor = dynamic_cast<SonobusAudioProcessor*> (processor.get()))
-        {
-            if (auto* mix = sonoProcessor->getStreamMixBuffer (numSamples))
-            {
-                float* mixChannels[] = { mix->getWritePointer (0), mix->getWritePointer (1) };
-                streamOutput.push (mixChannels, 2, numSamples);
-                pushedStreamMix = true;
-            }
-        }
+        const bool pushedStreamMix = sonoProcessor != nullptr
+            && sonoProcessor->consumeStreamMix(numSamples, [this, numSamples](auto channels) {
+                streamOutput.push(channels, 2, numSamples);
+            });
         if (! pushedStreamMix)
             streamOutput.push (outputChannelData, numOutputChannels, numSamples);
        #endif
@@ -1342,6 +1341,14 @@ private:
                         // format, automatic latency, stream output controls
                         // and the feedback-loop mute.
                         return owner.getPluginHolder()->createSettingsComponent();
+                    };
+                    sonoeditor->reloadStandaloneEditor = [this](auto after) {
+                        auto& window = owner;
+                        window.clearContentComponent();
+                        auto* replacement = new MainContentComponent(window);
+                        window.setContentOwned(replacement, true);
+                        if (auto* editor = dynamic_cast<SonobusAudioProcessorEditor*>(replacement->editor.get()))
+                            after(*editor);
                     };
                     sonoeditor->getInputChannelGroupsView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
                     sonoeditor->getPeersContainerView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };

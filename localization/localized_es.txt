@@ -711,3 +711,11 @@ countries: es
 "Audio device stopped." = "El dispositivo de audio se detuvo."
 "Total latency:" = "Latencia total:"
 "Shared reverb" = "Reverberación compartida"
+
+"System Default" = "Predeterminado del sistema"
+"Decrease tempo by 1 BPM" = "Reducir el tempo en 1 BPM"
+"Double-click to type an exact dB value" = "Haz doble clic para introducir un valor exacto en dB"
+"Increase tempo by 1 BPM" = "Aumentar el tempo en 1 BPM"
+"Mute in stream" = "Silenciar en la transmisión"
+"Stream" = "Transmisión"
+"Tempo in BPM (click to type, +/- to nudge)" = "Tempo en BPM (clic para escribir, +/- para ajustar)"

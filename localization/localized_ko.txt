@@ -704,3 +704,11 @@ countries: ko
 "Audio device stopped." = "오디오 장치가 중지되었습니다."
 "Total latency:" = "총 지연 시간:"
 "Shared reverb" = "공유 리버브"
+
+"System Default" = "시스템 기본값"
+"Decrease tempo by 1 BPM" = "템포를 1 BPM 낮추기"
+"Double-click to type an exact dB value" = "두 번 클릭하여 정확한 dB 값 입력"
+"Increase tempo by 1 BPM" = "템포를 1 BPM 높이기"
+"Mute in stream" = "스트림에서 음소거"
+"Stream" = "스트림"
+"Tempo in BPM (click to type, +/- to nudge)" = "템포 (BPM, 클릭하여 입력, +/-로 조절)"

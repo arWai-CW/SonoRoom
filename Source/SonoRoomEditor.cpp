@@ -8,6 +8,7 @@
 
 #include "PeersContainerView.h"
 #include "RoomInvite.h"
+#include "RoomLocalization.h"
 #include "RoomPeerNetworkStats.h"
 #include "RoomStyle.h"
 
@@ -19,6 +20,10 @@ using namespace roomstyle;
 // Shared room-surface design tokens and controls live in RoomStyle.h.
 namespace
 {
+constexpr const char* languageCodes[] = {
+    "en", "ja", "zh-hant", "", "de", "es", "fr", "it", "ko", "nl", "pt-br", "pt-pt", "ru", "zh-hans"
+};
+
 // ---------------------------------------------------------------------------
 // Self-animating horizontal level bar with peak-hold. Used for peer input on
 // tiles and for the user's own input in the control bar.
@@ -620,8 +625,10 @@ public:
                 openPeerInsertsDrawer(std::move(target), peerName);
             });
         mixer.setVisible(false);
-        addAndMakeVisible(*embeddedMixer);
-        embeddedMixer->setVisible(false);
+        mixerViewport.setViewedComponent(embeddedMixer.get(), false);
+        mixerViewport.setScrollBarsShown(true, true);
+        mixerViewport.setScrollBarThickness(10);
+        addChildComponent(mixerViewport);
         addAndMakeVisible(mixerHeader);
         mixerHeader.setVisible(false);
 
@@ -791,6 +798,39 @@ public:
         repaint();
     }
 
+    void refreshAudioSettingsDrawer(std::unique_ptr<Component> selector)
+    {
+        if (drawerKind == DrawerKind::audioSettings && selector)
+            drawer.setContent(std::move(selector), 520);
+    }
+
+    void refreshLanguageSelector(const String& overrideCode)
+    {
+        const String labels[] = {
+            "English", String::fromUTF8("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"),
+            String::fromUTF8("\xe7\xb9\x81\xe9\xab\x94\xe4\xb8\xad\xe6\x96\x87"), TRANS("System Default"),
+            TRANS("German"), TRANS("Spanish"), TRANS("French"), TRANS("Italian"),
+            TRANS("Korean"), TRANS("Dutch"), TRANS("Portuguese (Brazil)"),
+            TRANS("Portuguese (Portugal)"), TRANS("Russian"), TRANS("Chinese (Simplified)")
+        };
+        constexpr int count = (int) numElementsInArray(languageCodes);
+        static_assert(numElementsInArray(labels) == count);
+        const auto locale = RoomLocalization::resourceLocale(overrideCode).toLowerCase().replaceCharacter('_', '-');
+        const auto languageOnly = locale.upToFirstOccurrenceOf("-", false, false);
+        language.clear(dontSendNotification);
+        int selected = 0;
+        for (int i = 0; i < count; ++i) {
+            language.addItem(labels[i], i + 1);
+            if (locale == languageCodes[i] || (selected == 0 && languageOnly == languageCodes[i]))
+                selected = i + 1;
+        }
+        if (selected == 0) {
+            selected = count + 1;
+            language.addItem(overrideCode, selected);
+        }
+        language.setSelectedId(selected, dontSendNotification);
+    }
+
     // Hosts a participant's receive-insert chain inside the side drawer.
     // Clicking the same peer's inserts again toggles the drawer closed.
     void openPeerInsertsDrawer(std::weak_ptr<roompeerreceive::Insert> target, const String& peerName)
@@ -833,7 +873,7 @@ public:
 
     int getCurrentMixerHeight() const
     {
-        return embeddedMixer ? embeddedMixer->getHeight() : 0;
+        return mixerViewport.getHeight();
     }
 
     // One-click 'hear shared reverb' toggle for any participant (works in
@@ -1096,7 +1136,12 @@ public:
             constexpr int lowerTierH = 56;
             constexpr int upperTierH = 38;
             constexpr int dockBottomMargin = 16;
-            const bool stripVisible = !mixerExpanded;
+            constexpr int headerH = 28;
+            constexpr int minMixerH = 180;
+            constexpr int minPeersH = 120;
+            const int maxMixerH = area.getHeight() - lowerTierH - dockBottomMargin - 6 - headerH - 4 - minPeersH;
+            const bool mixerFits = mixerExpanded && maxMixerH >= minMixerH;
+            const bool stripVisible = !mixerFits;
             const int dockH = lowerTierH + (stripVisible ? upperTierH : 0);
             controlBarHeight = dockH;
             auto bottomBand = area.removeFromBottom(dockH + dockBottomMargin);
@@ -1122,23 +1167,25 @@ public:
             // Embedded mixer between the participants area and the control
             // bar: a resizable header strip (drag handle + title + collapse)
             // sits directly above the console. Participants keep >= 120px.
-            constexpr int headerH = 28;
-            constexpr int minMixerH = 180;
-            constexpr int minPeersH = 120;
-            const int maxMixerH = area.getHeight() - headerH - 4 - minPeersH;
-            const bool mixerFits = mixerExpanded && maxMixerH >= minMixerH;
             if (mixerFits) {
                 const int defaultMixerH = jlimit(260, 380, area.getHeight() * 46 / 100);
                 const int mixerH = customMixerHeight > 0
                     ? jlimit(minMixerH, maxMixerH, customMixerHeight)
                     : jlimit(minMixerH, maxMixerH, defaultMixerH);
-                embeddedMixer->setBounds(area.removeFromBottom(mixerH));
+                mixerViewport.setBounds(area.removeFromBottom(mixerH));
+                const auto bar = mixerViewport.getScrollBarThickness();
+                const int minWidth = roommixer::View::embeddedMinWidth;
+                const int minHeight = roommixer::bands::embeddedMinHeight + bar;
+                const bool scrollY = minHeight > mixerHeightWithoutScrollBar(minWidth, bar);
+                const int contentWidth = jmax(minWidth, mixerViewport.getWidth() - (scrollY ? bar : 0));
+                const int contentHeight = jmax(minHeight, mixerHeightWithoutScrollBar(contentWidth, bar));
+                embeddedMixer->setSize(contentWidth, contentHeight);
                 mixerHeader.setBounds(area.removeFromBottom(headerH));
                 area.removeFromBottom(4);
-                embeddedMixer->setVisible(true);
+                mixerViewport.setVisible(true);
                 mixerHeader.setVisible(true);
             } else {
-                embeddedMixer->setVisible(false);
+                mixerViewport.setVisible(false);
                 mixerHeader.setVisible(false);
             }
 
@@ -1152,7 +1199,7 @@ public:
             // Home: single centred column
             controlBarHeight = 0;
             controls.setBounds({});
-            embeddedMixer->setVisible(false);
+            mixerViewport.setVisible(false);
             mixerHeader.setVisible(false);
             peers.setBounds({});
             waiting.setBounds({});
@@ -1222,6 +1269,11 @@ public:
     }
 
     void showChipBoundsOnly() {}
+
+    int mixerHeightWithoutScrollBar(int contentWidth, int bar) const
+    {
+        return mixerViewport.getHeight() - (contentWidth > mixerViewport.getWidth() ? bar : 0);
+    }
 
     void paintWaitingFigure(Graphics& g)
     {
@@ -1409,7 +1461,7 @@ public:
         {
             ignoreUnused(pressed);
             auto b = getLocalBounds().toFloat().reduced(1.5f);
-            const bool active = owner.mixerExpanded;
+            const bool active = owner.mixerViewport.isVisible();
             // floating circular surface matching the control bar pill style
             DropShadow(Colour(0x66000000), 12, { 0, 3 }).drawForRectangle(g, b.getSmallestIntegerContainer());
             g.setColour(active ? violetAccent.withAlpha(hovered ? 0.42f : 0.30f)
@@ -1773,6 +1825,7 @@ public:
 
         uiScale.setTitle(TRANS("UI scale"));
         uiScale.setTooltip(TRANS("UI scale"));
+        refreshLanguageSelector(processor.getLanguageOverrideCode());
 
         separatorLabel = TRANS("SERVER & OTHER OPTIONS").toUpperCase();
 
@@ -1839,6 +1892,7 @@ public:
     BottomDock controls { *this };
     MixerHeader mixerHeader { *this };
     std::unique_ptr<roommixer::View> embeddedMixer;
+    Viewport mixerViewport;
     bool mixerExpanded = false;
     int customMixerHeight = -1;
     String selfName, selfInitial;
@@ -1862,8 +1916,11 @@ void SonobusAudioProcessorEditor::RoomSurfaceDeleter::operator()(RoomSurface* su
 
 void SonobusAudioProcessorEditor::applyLanguageLive(const String & langCode)
 {
+    if (processor.getLanguageOverrideCode() == langCode)
+        return;
     // persist the override; empty means follow the system default
     processor.setLanguageOverrideCode(langCode);
+    advancedLanguageNeedsReload = true;
 
     // swap the active translations right away
     setupLocalisation(langCode);
@@ -1878,6 +1935,8 @@ void SonobusAudioProcessorEditor::applyLanguageLive(const String & langCode)
     if (roomHome) {
         roomHome->look.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
         roomHome->refreshLocalizedText();
+        if (roomHome->drawerKind == RoomSurface::DrawerKind::audioSettings && createStandaloneAudioSettingsComponent)
+            roomHome->refreshAudioSettingsDrawer(createStandaloneAudioSettingsComponent());
     }
 
     updateSimpleRoom();
@@ -1923,29 +1982,13 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->mixer.setButtonText(TRANS("Mixer"));
 
     // Compact top-right language selector: switches the whole UI immediately.
-    roomHome->language.addItem("English", 1);
-    roomHome->language.addItem(juce::String::fromUTF8("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"), 2);
-    roomHome->language.addItem(juce::String::fromUTF8("\xe7\xb9\x81\xe9\xab\x94\xe4\xb8\xad\xe6\x96\x87"), 3);
-    {
-        auto initialCode = processor.getLanguageOverrideCode();
-        if (initialCode.isEmpty())
-            initialCode = mActiveLanguageCode;
-        initialCode = initialCode.toLowerCase();
-        const int initialId = initialCode.startsWith("ja") ? 2
-            : initialCode.startsWith("zh-hant") || initialCode.startsWith("zh-tw")
-              || initialCode.startsWith("zh-hk") || initialCode.startsWith("zh-mo") ? 3 : 1;
-        roomHome->language.setSelectedId(initialId, dontSendNotification);
-    }
+    roomHome->refreshLanguageSelector(processor.getLanguageOverrideCode());
     roomHome->language.onChange = [this] {
         if (!roomHome)
             return;
-        String code;
-        switch (roomHome->language.getSelectedId()) {
-            case 2:  code = "ja"; break;
-            case 3:  code = "zh-hant"; break;
-            default: code = "en"; break;
-        }
-        applyLanguageLive(code);
+        const int index = roomHome->language.getSelectedId() - 1;
+        if (isPositiveAndBelow(index, (int) numElementsInArray(languageCodes)))
+            applyLanguageLive(languageCodes[index]);
     };
 
     // UI scale selector next to the language combo
@@ -2004,9 +2047,11 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->lobby.onClick = [this] {
         AooServerConnectionInfo info;
         if (readSimpleRoomServer(info)) {
-            showConnectPopup(true);
-            mConnectView->setUsernameFields(processor.getCurrentUsername());
-            mConnectView->showPublicGroupTab();
+            showAdvancedView([](auto& editor) {
+                editor.showConnectPopup(true);
+                editor.mConnectView->setUsernameFields(editor.processor.getCurrentUsername());
+                editor.mConnectView->showPublicGroupTab();
+            });
         }
     };
     roomHome->copy.onClick = [this] {
@@ -2023,7 +2068,7 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         updatePeerState(true);
     };
     roomHome->mixer.onClick = [this] { showMixer(); };
-    roomHome->advanced.onClick = [this] { showSimpleRoom(false); };
+    roomHome->advanced.onClick = [this] { showAdvancedView(); };
     roomHome->audioSettings.onClick = [this] {
         if (createStandaloneAudioSettingsComponent) {
             if (auto selector = createStandaloneAudioSettingsComponent())
@@ -2198,6 +2243,32 @@ void SonobusAudioProcessorEditor::finishInviteJoin(const String& status)
     roomHome->create.setEnabled(true);
     roomHome->lobby.setEnabled(true);
     roomHome->showChip(copyStatus);
+}
+
+void SonobusAudioProcessorEditor::showAdvancedView(std::function<void(SonobusAudioProcessorEditor&)> after)
+{
+    if (advancedLanguageNeedsReload && reloadStandaloneEditor && roomHome) {
+        MessageManager::callAsync([safe = Component::SafePointer<SonobusAudioProcessorEditor>(this),
+                                   after = std::move(after)] {
+            if (auto* current = safe.getComponent()) {
+                auto reload = current->reloadStandaloneEditor;
+                reload([after, pending = current->roomJoinPending, copy = current->roomCodeToCopy,
+                        draft = current->roomHome->code.getText()](auto& editor) {
+                    editor.roomJoinPending = pending;
+                    editor.roomCodeToCopy = copy;
+                    editor.roomHome->code.setText(draft, false);
+                    editor.showSimpleRoom(false);
+                    if (after)
+                        after(editor);
+                });
+            }
+        });
+        return;
+    }
+    if (isSimpleRoomVisible())
+        showSimpleRoom(false);
+    if (after)
+        after(*this);
 }
 
 void SonobusAudioProcessorEditor::showSimpleRoom(bool show)

@@ -915,6 +915,7 @@ mState (*this, &mUndoManager, "SonoBusAoO",
 
 SonobusAudioProcessor::~SonobusAudioProcessor()
 {
+    closeSharedReverbPluginEditor();
     stopTimer();
     mTransportSource.setSource(nullptr);
     mTransportSource.removeChangeListener(this);
@@ -1154,7 +1155,8 @@ void SonobusAudioProcessor::cleanupAoo()
 
 void SonobusAudioProcessor::startAooServer()
 {
-    stopAooServer();
+    if (mAooServer)
+        return;
     
     {
         const ScopedWriteLock sl (mCoreLock);
@@ -3768,6 +3770,7 @@ bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginIns
         plugin->setRateAndBufferSizeDetails(getSampleRate(), blockSize);
         plugin->prepareToPlay(getSampleRate(), blockSize);
     }
+    closeSharedReverbPluginEditor();
     {
         const SpinLock::ScopedLockType lock(sharedReverbPluginLock);
         sharedReverbPlugin.swap(plugin);
@@ -3776,6 +3779,17 @@ bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginIns
     if (plugin)
         plugin->releaseResources();
     return true;
+}
+
+void SonobusAudioProcessor::showSharedReverbPluginEditor(
+    const std::function<std::unique_ptr<DocumentWindow>(AudioPluginInstance&)>& create)
+{
+    if (!sharedReverbPluginEditor && sharedReverbPlugin)
+        sharedReverbPluginEditor = create(*sharedReverbPlugin);
+    if (sharedReverbPluginEditor) {
+        sharedReverbPluginEditor->setVisible(true);
+        sharedReverbPluginEditor->toFront(true);
+    }
 }
 
 void SonobusAudioProcessor::setupSharedReverbSource(double sampleRate, int blockSize)
@@ -7906,6 +7920,7 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
         selfStreamWorkBuffer.clear();
     }
     if (!roomaudio::fits(streamMixBuffer, 2, numSamples)) {
+        beginStreamOutputBlock();
         streamMixBuffer.setSize(2, numSamples, false, false, true);
         streamMixBuffer.clear();
     }
@@ -8189,6 +8204,17 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
             mInputChannelGroups[i].processPan(inputPostBuffer, srcstart, sendWorkBuffer, dstch, dstcnt, numSamples, tgain);
             srcstart += mInputChannelGroups[i].params.numChannels;
+        }
+    }
+
+    const bool selfStreamOk = fits(selfStreamWorkBuffer, 2) && fits(streamMixBuffer, 2);
+    if (selfStreamOk) {
+        selfStreamWorkBuffer.clear(0, numSamples);
+        if (!mMainSendMute.get()) {
+            for (int ch = 0; ch < sendPanChannels; ++ch)
+                selfStreamWorkBuffer.addFrom(ch % 2, 0, sendWorkBuffer, ch, 0, numSamples);
+            if (sendPanChannels == 1)
+                selfStreamWorkBuffer.copyFrom(1, 0, selfStreamWorkBuffer, 0, 0, numSamples);
         }
     }
 
@@ -8802,16 +8828,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     // process monitoring
 
 
-    // copy from input buffer with dry gain as-is
-    for (int channel = 0; channel < totalOutputChannels; ++channel) {
-        //int usechan = channel < totalNumInputChannels ? channel : channel > 0 ? channel-1 : 0;
-        if (dryrampit) {
-            buffer.copyFromWithRamp(channel, 0, inputBuffer.getReadPointer(channel), numSamples, mLastDry, drynow);
-        }
-        else {
-            buffer.copyFrom(channel, 0, inputBuffer.getReadPointer(channel), numSamples, drynow);
-        }
-    }
+    clearOutput(0, numSamples);
 
     // EFFECTS
 
@@ -8925,25 +8942,6 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     }
 
 
-    // mix input reverb into main buffer
-    if (doinreverb) {
-        for (int channel = 0; channel < mainBusOutputChannels && channel < 2; ++channel) {
-            if (drynow > 0.0f || dryrampit) {
-                // attenuate reverb with monitor level if used
-                if (dryrampit) {
-                    buffer.addFromWithRamp(channel, 0, inputRevBuffer.getReadPointer(channel), numSamples, mLastDry, drynow);
-                }
-                else {
-                    buffer.addFrom(channel, 0, inputRevBuffer.getReadPointer(channel), numSamples, drynow);
-                }
-            }
-            else if (inrevdirect) {
-                // add the full input reverb to mix, if monitoring is off
-                buffer.addFrom(channel, 0, inputRevBuffer.getReadPointer(channel), numSamples);
-            }
-        }
-    }
-
     // add from file playback buffer
     if (hasfiledata) {
 
@@ -8970,16 +8968,38 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     }
 
 
-    // apply wet (output) gain to original buf, main bus only
-    if (fabsf(wetnow - mLastWet) > 0.00001) {
-        for (int channel = 0; channel < mainBusOutputChannels; ++channel) {
-            buffer.applyGainRamp(channel, 0, numSamples, mLastWet, wetnow);
+    const auto applyOutputGain = [&](auto& mix, int channels) {
+        for (int channel = 0; channel < channels; ++channel) {
+            if (fabsf(wetnow - mLastWet) > 0.00001)
+                mix.applyGainRamp(channel, 0, numSamples, mLastWet, wetnow);
+            else
+                mix.applyGain(channel, 0, numSamples, wetnow);
         }
-    } else {
-        for (int channel = 0; channel < mainBusOutputChannels; ++channel) {
-            buffer.applyGain(channel, 0, numSamples, wetnow);
+    };
+
+    if (selfStreamOk) {
+        const int streamChannels = jmin(2, totalOutputChannels);
+        streamMixBuffer.clear(0, numSamples);
+        for (int channel = 0; channel < streamChannels; ++channel)
+            streamMixBuffer.copyFrom(channel, 0, buffer, channel, 0, numSamples);
+        applyOutputGain(streamMixBuffer, jmin(2, mainBusOutputChannels));
+        if (streamChannels == 1)
+            streamMixBuffer.copyFrom(1, 0, streamMixBuffer, 0, 0, numSamples);
+    }
+
+    for (int channel = 0; channel < totalOutputChannels; ++channel) {
+        if (dryrampit)
+            buffer.addFromWithRamp(channel, 0, inputBuffer.getReadPointer(channel), numSamples, mLastDry, drynow);
+        else
+            buffer.addFrom(channel, 0, inputBuffer, channel, 0, numSamples, drynow);
+        if (doinreverb && channel < jmin(2, mainBusOutputChannels)) {
+            if (dryrampit)
+                buffer.addFromWithRamp(channel, 0, inputRevBuffer.getReadPointer(channel), numSamples, mLastDry, drynow);
+            else if (drynow > 0.0f || inrevdirect)
+                buffer.addFrom(channel, 0, inputRevBuffer, channel, 0, numSamples, inrevdirect ? 1.0f : drynow);
         }
     }
+    applyOutputGain(buffer, mainBusOutputChannels);
 
     
     // output to file writer if necessary
@@ -9135,26 +9155,11 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     // Everything here is allocation-free: buffers are pre-sized in
     // ensureBuffers() and oversized blocks simply bypass the chain.
     {
-        const bool selfStreamOk = fits(selfStreamWorkBuffer, 2) && fits(streamMixBuffer, 2);
         if (!selfStreamOk || selfStreamMuted.load(std::memory_order_acquire)) {
             selfStreamPeakL.store(0.0f, std::memory_order_relaxed);
             selfStreamPeakR.store(0.0f, std::memory_order_relaxed);
         }
         if (selfStreamOk) {
-            // fold the stereo send signal into the work buffer
-            selfStreamWorkBuffer.clear(0, numSamples);
-            const int srcChans = jmin(sendWorkBuffer.getNumChannels(), jmax(1, sendPanChannels));
-            if (!mMainSendMute.get()) {
-                for (int ch = 0; ch < jmin(2, srcChans); ++ch)
-                    selfStreamWorkBuffer.copyFrom(ch, 0, sendWorkBuffer, ch, 0, numSamples);
-                if (srcChans == 1)
-                    selfStreamWorkBuffer.copyFrom(1, 0, selfStreamWorkBuffer, 0, 0, numSamples);
-                else if (srcChans > 2) {
-                    // fold extra send channels alternately into L/R
-                    for (int ch = 2; ch < srcChans; ++ch)
-                        selfStreamWorkBuffer.addFrom(ch % 2, 0, sendWorkBuffer, ch, 0, numSamples);
-                }
-            }
             // silence floating-point garbage before it can hit the FX chain
             RoomSafetyGuard::sanitizeBlock(selfStreamWorkBuffer.getArrayOfWritePointers(), 2, numSamples);
 
@@ -9184,31 +9189,24 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 }
                 // copy the final effected voice back into the work buffer so
                 // audition / stream-mix consumers always read one place
-                for (int ch = 0; ch < 2 && ch < audio.getNumChannels(); ++ch)
-                    selfStreamWorkBuffer.copyFrom(ch, 0, audio, ch, 0, numSamples);
+                if (&audio != &selfStreamWorkBuffer)
+                    for (int ch = 0; ch < 2 && ch < audio.getNumChannels(); ++ch)
+                        selfStreamWorkBuffer.copyFrom(ch, 0, audio, ch, 0, numSamples);
             });
 
             const bool audition = selfStreamAudition.load(std::memory_order_acquire);
             const bool muted = selfStreamMuted.load(std::memory_order_acquire);
-            if (audition && !muted) {
-                // audition the effected stream voice in the local output
-                for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
-                    buffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
-            }
-
-            // the stream output device always carries the final main mix;
-            // the effected self voice is folded in exactly once
-            streamMixBuffer.clear(0, numSamples);
-            for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
-                streamMixBuffer.copyFrom(ch, 0, buffer, ch, 0, numSamples);
-            if (!audition && !muted) {
+            roomstream::routeSelf(muted, audition, [&] {
                 for (int ch = 0; ch < 2; ++ch)
                     streamMixBuffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
-            }
+            }, [&] {
+                for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
+                    buffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
+            });
             RoomSafetyGuard::sanitizeBlock(streamMixBuffer.getArrayOfWritePointers(), 2, numSamples);
-            streamMixReadySamples.store(numSamples, std::memory_order_release);
+            streamMixReady.publish(numSamples);
         } else {
-            streamMixReadySamples.store(0, std::memory_order_release);
+            beginStreamOutputBlock();
         }
     }
 

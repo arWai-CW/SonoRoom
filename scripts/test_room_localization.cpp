@@ -35,6 +35,8 @@ int main(int argc, char** argv)
                             "Get VB-CABLE", "Mixer", "Master / FX", "Main output level",
                             "Join a room to see participant strips.", "Pan all channels for this participant",
                             "Receive Plugin", "Move up", "Move down", "Bypassed", "Total latency:",
+                            "System Default", "Decrease tempo by 1 BPM", "Double-click to type an exact dB value",
+                            "Increase tempo by 1 BPM", "Mute in stream", "Stream", "Tempo in BPM (click to type, +/- to nudge)",
                             "After installing, reopen Audio Settings or restart SonoRoom. Select CABLE Input here and CABLE Output as Audio Input Capture in OBS." })
         ok &= check(strings.translate(key) != key, key);
 
