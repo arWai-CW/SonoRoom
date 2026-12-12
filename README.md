@@ -18,6 +18,12 @@ SonoRoom is a GPLv3 fork of [SonoBus](https://github.com/sonosaurus/sonobus) by 
 | Streaming | Optional stereo stream output for OBS without giving up the main monitoring device | No dedicated OBS stream-output path |
 | Language and platform polish | Traditional Chinese room UI text, desktop audio-device settings, Windows/macOS installers, update checks, and deep-link registration | Broader upstream platform and plugin coverage, including mobile releases |
 
+## Simple Room UI in 1.11
+
+Version 1.11 centres the desktop app on a single dark-room Simple view. The first screen is only for joining or creating a room; once inside, participant tiles combine meters, mute and volume controls, direct/relay badges, latency, jitter and loss diagnostics. A built-in mic test, shared reverb, participant mixer, language switcher and UI scaling stay in the same window, while **Advanced** still opens the full SonoBus-style mixer and connection settings.
+
+![Simple Room participant tile with live network diagnostics](images/sonoroom-readme-simple-room.png)
+
 SonoRoom is not a drop-in replacement for every SonoBus use case. If you want the upstream mobile apps, the public SonoBus server, or the exact upstream interface, use [sonobus.net](https://sonobus.net).
 
 ## What remains SonoBus underneath
