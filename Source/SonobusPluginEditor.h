@@ -366,6 +366,7 @@ private:
     std::unique_ptr<RoomSurface, RoomSurfaceDeleter> roomHome;
     TextButton simpleViewButton;
     bool roomJoinPending = false;
+    std::function<void()> resumeAdvancedView;
     String roomCodeToCopy;
     void showSimpleRoom(bool show);
     void showAdvancedView(std::function<void(SonobusAudioProcessorEditor&)> after = {});

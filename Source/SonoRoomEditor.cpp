@@ -2243,6 +2243,8 @@ void SonobusAudioProcessorEditor::finishInviteJoin(const String& status)
     roomHome->create.setEnabled(true);
     roomHome->lobby.setEnabled(true);
     roomHome->showChip(copyStatus);
+    if (auto resume = std::exchange(resumeAdvancedView, {}))
+        resume();
 }
 
 void SonobusAudioProcessorEditor::showAdvancedView(std::function<void(SonobusAudioProcessorEditor&)> after)
@@ -2251,11 +2253,13 @@ void SonobusAudioProcessorEditor::showAdvancedView(std::function<void(SonobusAud
         MessageManager::callAsync([safe = Component::SafePointer<SonobusAudioProcessorEditor>(this),
                                    after = std::move(after)] {
             if (auto* current = safe.getComponent()) {
+                if (current->roomJoinPending) {
+                    current->resumeAdvancedView = [current, after] { current->showAdvancedView(after); };
+                    return;
+                }
                 auto reload = current->reloadStandaloneEditor;
-                reload([after, pending = current->roomJoinPending, copy = current->roomCodeToCopy,
+                reload([after,
                         draft = current->roomHome->code.getText()](auto& editor) {
-                    editor.roomJoinPending = pending;
-                    editor.roomCodeToCopy = copy;
                     editor.roomHome->code.setText(draft, false);
                     editor.showSimpleRoom(false);
                     if (after)
