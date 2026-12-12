@@ -37,6 +37,7 @@ int main(int argc, char** argv)
                             "Receive Plugin", "Move up", "Move down", "Bypassed", "Total latency:",
                             "System Default", "Decrease tempo by 1 BPM", "Double-click to type an exact dB value",
                             "Increase tempo by 1 BPM", "Mute in stream", "Stream", "Tempo in BPM (click to type, +/- to nudge)",
+                            "LOBBY", "Leave Room", "Jitter buffer", "Copy Link", "View Only", "Waiting for room membership",
                             "After installing, reopen Audio Settings or restart SonoRoom. Select CABLE Input here and CABLE Output as Audio Input Capture in OBS." })
         ok &= check(strings.translate(key) != key, key);
 
