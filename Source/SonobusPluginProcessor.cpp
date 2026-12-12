@@ -8208,15 +8208,6 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     }
 
     const bool selfStreamOk = fits(selfStreamWorkBuffer, 2) && fits(streamMixBuffer, 2);
-    if (selfStreamOk) {
-        selfStreamWorkBuffer.clear(0, numSamples);
-        if (!mMainSendMute.get()) {
-            for (int ch = 0; ch < sendPanChannels; ++ch)
-                selfStreamWorkBuffer.addFrom(ch % 2, 0, sendWorkBuffer, ch, 0, numSamples);
-            if (sendPanChannels == 1)
-                selfStreamWorkBuffer.copyFrom(1, 0, selfStreamWorkBuffer, 0, 0, numSamples);
-        }
-    }
 
     // MAIN EFFECTS BUS
     bool mainReverbEnabled = mMainReverbEnabled.get();
@@ -9160,6 +9151,13 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             selfStreamPeakR.store(0.0f, std::memory_order_relaxed);
         }
         if (selfStreamOk) {
+            selfStreamWorkBuffer.clear(0, numSamples);
+            if (!mMainSendMute.get()) {
+                for (int ch = 0; ch < sendPanChannels; ++ch)
+                    selfStreamWorkBuffer.addFrom(ch % 2, 0, sendWorkBuffer, ch, 0, numSamples);
+                if (sendPanChannels == 1)
+                    selfStreamWorkBuffer.copyFrom(1, 0, selfStreamWorkBuffer, 0, 0, numSamples);
+            }
             // silence floating-point garbage before it can hit the FX chain
             RoomSafetyGuard::sanitizeBlock(selfStreamWorkBuffer.getArrayOfWritePointers(), 2, numSamples);
 
