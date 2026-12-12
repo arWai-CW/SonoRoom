@@ -725,6 +725,8 @@ ValueTree ChannelGroupParams::getChannelLayoutValueTree()
     channelGroupTree.setProperty(channelStartIndexKey, chanStartIndex, nullptr);
     channelGroupTree.setProperty(numChannelsKey, numChannels, nullptr);
     channelGroupTree.setProperty(nameKey, name, nullptr);
+    if (isMetronome)
+        channelGroupTree.setProperty("isMetronome", true, nullptr);
     channelGroupTree.setProperty(peerPan1Key, panStereo[0], nullptr);
     channelGroupTree.setProperty(peerPan2Key, panStereo[1], nullptr);
 
@@ -744,6 +746,10 @@ void ChannelGroupParams::setFromChannelLayoutValueTree(const ValueTree & layoutv
     chanStartIndex = layoutval.getProperty(channelStartIndexKey, chanStartIndex);
     numChannels = layoutval.getProperty(numChannelsKey, numChannels);
     name = layoutval.getProperty(nameKey, name);
+    if (layoutval.hasProperty("isMetronome"))
+        isMetronome = (bool) layoutval.getProperty("isMetronome", false);
+    else
+        isMetronome = name.equalsIgnoreCase("Metronome") || name == TRANS("Metronome");
     panStereo[0] = layoutval.getProperty(peerPan1Key, panStereo[0]);
     panStereo[1] = layoutval.getProperty(peerPan2Key, panStereo[1]);
 

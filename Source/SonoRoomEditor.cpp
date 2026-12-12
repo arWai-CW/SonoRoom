@@ -1000,8 +1000,14 @@ public:
         }
         if (inRoom && waiting.isVisible())
             repaint();
-        if (inRoom)
+        if (inRoom) {
+            const bool metActive = processor.isMetronomeActiveForUser();
+            if (metActive != lastMetStripActive) {
+                lastMetStripActive = metActive;
+                resized();
+            }
             controls.syncFromProcessor();
+        }
     }
 
     void updateParticipants(SonobusAudioProcessor& processor, int count,
@@ -1142,7 +1148,9 @@ public:
             const int maxMixerH = area.getHeight() - lowerTierH - dockBottomMargin - 6 - headerH - 4 - minPeersH;
             const bool mixerFits = mixerExpanded && maxMixerH >= minMixerH;
             const bool stripVisible = !mixerFits;
-            const int dockH = lowerTierH + (stripVisible ? upperTierH : 0);
+            const bool metStripVisible = !mixerFits && processor.isMetronomeActiveForUser();
+            lastMetStripActive = processor.isMetronomeActiveForUser();
+            const int dockH = lowerTierH + (stripVisible ? upperTierH : 0) + (metStripVisible ? BottomDock::metTierH : 0);
             controlBarHeight = dockH;
             auto bottomBand = area.removeFromBottom(dockH + dockBottomMargin);
             // Mixer circle (56x56) hugs the dock's left edge with a 12px gap
@@ -1158,7 +1166,7 @@ public:
                 dockW = jmin(dockW, bottomBand.getRight() - 16 - dockX);
             }
             controls.setBounds(dockX, bottomBand.getY(), dockW, dockH);
-            controls.setStripVisible(stripVisible);
+            controls.setStripVisible(stripVisible, metStripVisible);
             controls.syncFromProcessor();
             mixer.setBounds(bottomBand.getX() + 16, bottomBand.getY() + dockH - mixerBtnSize, mixerBtnSize, mixerBtnSize);
 
@@ -1512,11 +1520,14 @@ public:
     class BottomDock : public Component
     {
     public:
+        static constexpr int metTierH = 36;
         static constexpr int upperTierH = 38;
         static constexpr int lowerTierH = 56;
 
         explicit BottomDock(RoomSurface& ownerIn)
-            : owner(ownerIn), processor(ownerIn.processor), level(Slider::LinearHorizontal, Slider::NoTextBox)
+            : owner(ownerIn), processor(ownerIn.processor),
+              level(Slider::LinearHorizontal, Slider::NoTextBox),
+              metLevel(Slider::LinearHorizontal, Slider::NoTextBox)
         {
             statusButton.onClick = [this] { owner.openSharedReverbDrawer(); };
             statusButton.setTooltip(TRANS("Shared reverb"));
@@ -1543,16 +1554,65 @@ public:
             hearButton.onClick = [this] { owner.toggleSharedReverbHear(); };
             addAndMakeVisible(hearButton);
 
+            // Compact metronome tier (shown only while local or remote metronome is active)
+            metStatusButton.text = TRANS("Metronome");
+            metStatusButton.active = true;
+            metStatusButton.customDot = Colour(0xffe08b3e);
+            metStatusButton.setTooltip(TRANS("Metronome"));
+            metStatusButton.onClick = [this] { owner.toggleMixerExpanded(); };
+            addChildComponent(metStatusButton);
+
+            metLevel.setRange(0.0, 1.0, 0.01);
+            metLevel.setScrollWheelEnabled(false);
+            metLevel.setTooltip(TRANS("Metronome Gain"));
+            metLevel.onValueChange = [this] {
+                if (auto* p = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramMetGain))
+                    p->setValueNotifyingHost(p->convertTo0to1((float)metLevel.getValue()));
+                updateMetReadout();
+            };
+            addChildComponent(metLevel);
+
+            metReadout.setFont(roomFont(11.5f, Font::bold));
+            metReadout.setColour(Label::textColourId, textMuted);
+            metReadout.setJustificationType(Justification::centredRight);
+            metReadout.setInterceptsMouseClicks(false, false);
+            addChildComponent(metReadout);
+
+            metMuteButton.isOn = [this] { return metMuted; };
+            metMuteButton.activeColour = redDestruct;
+            metMuteButton.setButtonText(TRANS("Mute"));
+            metMuteButton.setTooltip(TRANS("Mute Metronome"));
+            metMuteButton.onClick = [this] {
+                if (auto* p = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramMetMuted))
+                    p->setValueNotifyingHost(processor.getMetronomeMuted() ? 0.0f : 1.0f);
+                syncFromProcessor();
+            };
+            addChildComponent(metMuteButton);
+
+            metStreamButton.isOn = [this] { return metStreamOn; };
+            metStreamButton.activeColour = greenSpeak;
+            metStreamButton.setButtonText(TRANS("Stream"));
+            metStreamButton.setTooltip(TRANS("Send Metronome to Stream"));
+            metStreamButton.onClick = [this] {
+                if (auto* p = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramMetSendToStream))
+                    p->setValueNotifyingHost(processor.getMetronomeSendToStream() ? 0.0f : 1.0f);
+                syncFromProcessor();
+            };
+            addChildComponent(metStreamButton);
+
             syncFromProcessor();
         }
 
-        void setStripVisible(bool shouldBeVisible)
+        void setStripVisible(bool shouldBeVisible, bool shouldShowMet)
         {
-            if (stripVisible == shouldBeVisible)
+            if (stripVisible == shouldBeVisible && metStripVisible == shouldShowMet)
                 return;
             stripVisible = shouldBeVisible;
+            metStripVisible = shouldShowMet;
             for (auto* c : std::initializer_list<Component*> { &statusButton, &level, &readout, &hearButton })
                 c->setVisible(shouldBeVisible);
+            for (auto* c : std::initializer_list<Component*> { &metStatusButton, &metLevel, &metReadout, &metMuteButton, &metStreamButton })
+                c->setVisible(shouldShowMet);
             resized();
             repaint();
         }
@@ -1589,6 +1649,24 @@ public:
             if (!level.isMouseButtonDown() && std::abs((float)level.getValue() - v) > 0.004f)
                 level.setValue(v, dontSendNotification);
             updateReadout();
+
+            const bool isMetMuted = processor.getMetronomeMuted();
+            const bool isMetStream = processor.getMetronomeSendToStream();
+            const float mv = processor.getMetronomeGain();
+            if (isMetMuted != metMuted) {
+                metMuted = isMetMuted;
+                metMuteButton.repaint();
+                metLevel.setAlpha(metMuted ? 0.45f : 1.0f);
+                metReadout.setAlpha(metMuted ? 0.45f : 1.0f);
+            }
+            if (isMetStream != metStreamOn) {
+                metStreamOn = isMetStream;
+                metStreamButton.repaint();
+            }
+            if (!metLevel.isMouseButtonDown() && std::abs((float)metLevel.getValue() - mv) > 0.004f)
+                metLevel.setValue(mv, dontSendNotification);
+            updateMetReadout();
+
             if (layoutChanged) {
                 resized();
                 repaint();
@@ -1603,12 +1681,27 @@ public:
                 readout.setText(text, dontSendNotification);
         }
 
+        void updateMetReadout()
+        {
+            const float v = processor.getMetronomeGain();
+            const auto text = String(roundToInt(v * 100.0f)) + "%";
+            if (metReadout.getText() != text)
+                metReadout.setText(text, dontSendNotification);
+        }
+
         void refreshLocalizedText()
         {
             statusButton.setTooltip(TRANS("Shared reverb"));
             level.setTooltip(TRANS("Shared reverb wet level"));
             hearButton.setButtonText(TRANS("Hear"));
             hearButton.setTooltip(TRANS("Hear shared reverb"));
+            metStatusButton.text = TRANS("Metronome");
+            metStatusButton.setTooltip(TRANS("Metronome"));
+            metLevel.setTooltip(TRANS("Metronome Gain"));
+            metMuteButton.setButtonText(TRANS("Mute"));
+            metMuteButton.setTooltip(TRANS("Mute Metronome"));
+            metStreamButton.setButtonText(TRANS("Stream"));
+            metStreamButton.setTooltip(TRANS("Send Metronome to Stream"));
             lastHost = "\1";
             syncFromProcessor();
             resized();
@@ -1625,13 +1718,22 @@ public:
             g.drawRoundedRectangle(b, 18.0f, 1.0f);
 
             const int lowerY = getHeight() - lowerTierH;
+            const int upperY = stripVisible ? (lowerY - upperTierH) : lowerY;
+            if (metStripVisible) {
+                g.setColour(Colour(0x16ffffff));
+                g.fillRect(14, upperY - 1, getWidth() - 28, 1);
+                if (metDividerX > 0) {
+                    g.setColour(Colour(0x14ffffff));
+                    g.fillRect(metDividerX, 9, 1, upperY - 18);
+                }
+            }
             if (stripVisible) {
                 // crisp 1px hairline separating the two tiers
                 g.setColour(Colour(0x16ffffff));
                 g.fillRect(14, lowerY - 1, getWidth() - 28, 1);
                 if (stripDividerX > 0) {
                     g.setColour(Colour(0x14ffffff));
-                    g.fillRect(stripDividerX, 10, 1, lowerY - 20);
+                    g.fillRect(stripDividerX, upperY + 10, 1, upperTierH - 20);
                 }
             }
             // subtle vertical dividers separating the lower-tier control zones
@@ -1646,10 +1748,37 @@ public:
         void resized() override
         {
             const int lowerY = getHeight() - lowerTierH;
+            const int upperY = stripVisible ? (lowerY - upperTierH) : lowerY;
+
+            if (metStripVisible) {
+                auto area = Rectangle<int>(0, 0, getWidth(), upperY).reduced(10, 0);
+                const int textW = roomFont(12.0f, Font::bold).getStringWidth(metStatusButton.text);
+                const int statusW = jlimit(84, jmin(126, area.getWidth() / 3), 26 + textW + 10);
+                metStatusButton.setBounds(area.removeFromLeft(statusW).reduced(0, 4));
+                area.removeFromLeft(4);
+                metDividerX = area.getX();
+                area.removeFromLeft(10);
+
+                constexpr int streamW = 58;
+                metStreamButton.setBounds(area.removeFromRight(streamW).withSizeKeepingCentre(streamW, 24));
+                area.removeFromRight(6);
+
+                constexpr int muteW = 50;
+                metMuteButton.setBounds(area.removeFromRight(muteW).withSizeKeepingCentre(muteW, 24));
+                area.removeFromRight(8);
+
+                metReadout.setBounds(area.removeFromRight(34));
+                area.removeFromRight(6);
+
+                metLevel.setBounds(area.withSizeKeepingCentre(jmax(36, area.getWidth()), jmin(26, upperY - 8))
+                                      .withY((upperY - jmin(26, upperY - 8)) / 2));
+            } else {
+                metDividerX = 0;
+            }
 
             if (stripVisible) {
                 // ---- upper tier: shared-reverb strip -----------------------
-                auto area = Rectangle<int>(0, 0, getWidth(), lowerY).reduced(10, 0);
+                auto area = Rectangle<int>(0, upperY, getWidth(), upperTierH).reduced(10, 0);
                 const int textW = roomFont(12.0f, Font::bold).getStringWidth(statusButton.text);
                 const int statusW = jlimit(84, jmin(140, area.getWidth() / 3), 26 + textW + 10);
                 statusButton.setBounds(area.removeFromLeft(statusW).reduced(0, 4));
@@ -1665,8 +1794,8 @@ public:
                 area.removeFromRight(6);
 
                 // slider always keeps a positive, usable width
-                level.setBounds(area.withSizeKeepingCentre(jmax(40, area.getWidth()), jmin(26, lowerY - 8))
-                                   .withY((lowerY - jmin(26, lowerY - 8)) / 2));
+                level.setBounds(area.withSizeKeepingCentre(jmax(40, area.getWidth()), jmin(26, upperTierH - 8))
+                                   .withY(upperY + (upperTierH - jmin(26, upperTierH - 8)) / 2));
             } else {
                 stripDividerX = 0;
             }
@@ -1718,6 +1847,7 @@ public:
             String text;
             bool hosting = false;
             bool active = false;
+            Colour customDot;
 
             void paintButton(Graphics& g, bool hovered, bool pressed) override
             {
@@ -1726,7 +1856,7 @@ public:
                     g.setColour(Colour(pressed ? 0x1effffff : 0x12ffffff));
                     g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
                 }
-                const Colour dot = hosting ? greenSpeak : active ? violetAccent : textMuted;
+                const Colour dot = !customDot.isTransparent() ? customDot : (hosting ? greenSpeak : active ? violetAccent : textMuted);
                 const float cy = b.getCentreY();
                 g.setColour(active ? textPrimary : textSecondary);
                 g.setFont(roomFont(12.0f, Font::bold));
@@ -1751,15 +1881,16 @@ public:
         {
         public:
             std::function<bool()> isOn;
+            Colour activeColour { greenSpeak };
             void paintButton(Graphics& g, bool hovered, bool pressed) override
             {
                 ignoreUnused(pressed);
                 const bool on = isOn && isOn();
                 auto b = getLocalBounds().toFloat().reduced(0.5f);
-                g.setColour(on ? greenSpeak.withAlpha(hovered ? 0.36f : 0.24f)
+                g.setColour(on ? activeColour.withAlpha(hovered ? 0.36f : 0.24f)
                                : surfaceHigh.withAlpha(hovered ? 1.0f : 0.78f));
                 g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
-                g.setColour(on ? greenSpeak : Colour(0x24ffffff));
+                g.setColour(on ? activeColour : Colour(0x24ffffff));
                 g.drawRoundedRectangle(b, b.getHeight() * 0.5f, 1.0f);
                 g.setColour(on ? textPrimary : textSecondary);
                 g.setFont(roomFont(11.0f, Font::bold));
@@ -1773,11 +1904,19 @@ public:
         Slider level;
         Label readout;
         HearPill hearButton;
+        StatusButton metStatusButton;
+        Slider metLevel;
+        Label metReadout;
+        HearPill metMuteButton;
+        HearPill metStreamButton;
         SendLevelMeter* meterHost = nullptr;
         Label* inputLabelHost = nullptr;
         String lastHost { "\1" };
         bool hosting = false, active = false, hearOn = true;
+        bool metMuted = false, metStreamOn = false;
         bool stripVisible = true;
+        bool metStripVisible = false;
+        int metDividerX = 0;
         int stripDividerX = 0;
         int divider1X = 0, divider2X = 0;
     };
@@ -1894,6 +2033,7 @@ public:
     std::unique_ptr<roommixer::View> embeddedMixer;
     Viewport mixerViewport;
     bool mixerExpanded = false;
+    bool lastMetStripActive = false;
     int customMixerHeight = -1;
     String selfName, selfInitial;
     Rectangle<float> selfAvatarBounds;

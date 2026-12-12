@@ -948,3 +948,6 @@ countries: ja
 "Waiting for room membership" = "ルーム参加の確定を待機中"
 "Your SonoRoom version is up to date." = "SonoRoomは最新です。"
 "kbps/ch" = "kbps/ch"
+"Metronome Mute" = "メトロノームミュート"
+"Mute Metronome" = "メトロノームをミュート"
+"Send Metronome to Stream" = "メトロノームを配信に出力"

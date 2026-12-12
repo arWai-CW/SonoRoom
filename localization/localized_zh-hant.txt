@@ -952,7 +952,6 @@ countries: tw hk mo
 "You (Stream)" = "自己 (串流)"
 "Stream Output" = "串流輸出"
 "Audition your stream effects locally" = "在耳機試聽自己的串流效果"
-
 "System Default" = "系統預設"
 "Decrease tempo by 1 BPM" = "將速度降低 1 BPM"
 "Double-click to type an exact dB value" = "雙擊以輸入精確的分貝值"
@@ -985,3 +984,6 @@ countries: tw hk mo
 "This can cause gaps. Try Auto jitter and a 128-sample device buffer if supported." = "這可能造成聲音中斷。如裝置支援，請試用自動抖動緩衝及 128 取樣點的裝置緩衝。"
 "View Only" = "僅觀看"
 "Waiting for room membership" = "正在等待房間成員資格"
+"Metronome Mute" = "節拍器靜音"
+"Mute Metronome" = "靜音節拍器"
+"Send Metronome to Stream" = "輸出節拍器到串流"

@@ -1148,6 +1148,20 @@ public:
             p.getValueTreeState(), SonobusAudioProcessor::paramSendMetAudio, sendRow);
         addAndMakeVisible(sendRow);
 
+        streamRow.setButtonText(TRANS("Stream Output"));
+        streamRow.setTooltip(TRANS("Send Metronome to Stream"));
+        streamRowAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+            p.getValueTreeState(), SonobusAudioProcessor::paramMetSendToStream, streamRow);
+        addAndMakeVisible(streamRow);
+
+        muteButton.setButtonText("M");
+        muteButton.setTooltip(TRANS("Mute Metronome"));
+        muteAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+            p.getValueTreeState(), SonobusAudioProcessor::paramMetMuted, muteButton);
+        streamButton.setButtonText("STR");
+        streamButton.setTooltip(TRANS("Send Metronome to Stream"));
+        streamBtnAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+            p.getValueTreeState(), SonobusAudioProcessor::paramMetSendToStream, streamButton);
         onButton.setButtonText("ON");
         onButton.setTooltip(TRANS("Metronome Enabled"));
         onAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
@@ -1156,7 +1170,7 @@ public:
         sndButton.setTooltip(TRANS("Send Metronome Audio"));
         sndAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             p.getValueTreeState(), SonobusAudioProcessor::paramSendMetAudio, sndButton);
-        for (auto* b : { &onButton, &sndButton })
+        for (auto* b : { &muteButton, &streamButton, &onButton, &sndButton })
             addAndMakeVisible(b);
 
         // paramMetGain is 0..1 (max = 0 dB). The range must match exactly:
@@ -1194,11 +1208,18 @@ public:
         record.setBounds(well.removeFromTop(juce::jmin(20, well.getHeight())).reduced(0, 1));
         sendsPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getY() + 2, 16, bands::sendsHeader - 4);
         sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 21, sendsHeaderRect.getY(), sendsHeaderRect.getWidth() - 24, bands::sendsHeader);
-        sendRow.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(6).withHeight(20));
+        auto sendsWell = sendsWellRect.reduced(8, 0).withTrimmedTop(6);
+        sendRow.setBounds(sendsWell.removeFromTop(20));
+        sendsWell.removeFromTop(4);
+        streamRow.setBounds(sendsWell.removeFromTop(juce::jmin(20, sendsWell.getHeight())));
         auto buttonsArea = buttonsRect.reduced(7, 4);
         auto row1 = buttonsArea.removeFromTop(19);
-        onButton.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
-        sndButton.setBounds(row1.reduced(1, 0));
+        muteButton.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
+        streamButton.setBounds(row1.reduced(1, 0));
+        buttonsArea.removeFromTop(2);
+        auto row2 = buttonsArea.removeFromTop(17);
+        onButton.setBounds(row2.removeFromLeft(row2.getWidth() / 2).reduced(1, 0));
+        sndButton.setBounds(row2.reduced(1, 0));
     }
 
 public:
@@ -1217,6 +1238,10 @@ public:
         record.setTooltip(TRANS("Record Metronome to File"));
         sendRow.setButtonText(TRANS("Send to All"));
         sendRow.setTooltip(TRANS("Send Metronome Audio"));
+        streamRow.setButtonText(TRANS("Stream Output"));
+        streamRow.setTooltip(TRANS("Send Metronome to Stream"));
+        muteButton.setTooltip(TRANS("Mute Metronome"));
+        streamButton.setTooltip(TRANS("Send Metronome to Stream"));
         onButton.setTooltip(TRANS("Metronome Enabled"));
         sndButton.setTooltip(TRANS("Send Metronome Audio"));
         fader.setTitle(TRANS("Metronome Gain"));
@@ -1360,8 +1385,11 @@ private:
     BpmEntry bpmEntry;
     StudioButton syncHost { {}, console::blue }, record { {}, console::blue };
     StudioButton sendRow { {}, console::blue };
-    StudioButton onButton { "ON", console::blue }, sndButton { "SND", console::blue };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> powerAttach, syncAttach, recordAttach, sendsPowerAttach, sendAttach, onAttach, sndAttach;
+    StudioButton streamRow { {}, juce::Colour(0xff2ea67a) };
+    StudioButton muteButton { "M", console::redMute };
+    StudioButton streamButton { "STR", juce::Colour(0xff2ea67a) };
+    StudioButton onButton { "ON", console::blue }, sndButton { "SND", console::amberSolo };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> powerAttach, syncAttach, recordAttach, sendsPowerAttach, sendAttach, streamRowAttach, muteAttach, streamBtnAttach, onAttach, sndAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bpmAttach, gainAttach;
 };
 

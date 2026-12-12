@@ -269,6 +269,8 @@ public:
     static String paramMetGain;
     static String paramMetTempo;
     static String paramSendMetAudio;
+    static String paramMetMuted;
+    static String paramMetSendToStream;
     static String paramSendFileAudio;
     static String paramSendSoundboardAudio;
     static String paramHearLatencyTest;
@@ -827,6 +829,11 @@ public:
     void setMetronomeMonitor(float mgain);
     float getMetronomeMonitor() const;
 
+    bool getMetronomeMuted() const { return mMetMuted.get(); }
+    bool getMetronomeSendToStream() const { return mMetSendToStream.get(); }
+    bool hasRemoteMetronome() const { return mHasRemoteMetronome.load(std::memory_order_relaxed); }
+    bool isMetronomeActiveForUser() const { return mMetEnabled.get() || hasRemoteMetronome(); }
+
 
     void setFilePlaybackMonitorDelayParams(SonoAudio::DelayParams & params);
     bool getFilePlaybackMonitorDelayParams(SonoAudio::DelayParams & retparams);
@@ -1074,6 +1081,8 @@ private:
     AudioSampleBuffer inputPreBuffer;
     AudioSampleBuffer fileBuffer;
     AudioSampleBuffer metBuffer;
+    AudioSampleBuffer metMixBuffer;
+    AudioSampleBuffer metOutBuffer;
     AudioSampleBuffer mainFxBuffer;
     AudioSampleBuffer sharedReverbBuffer;
     // SonoRoom: self stream-output chain state. Buffers are pre-allocated in
@@ -1129,6 +1138,9 @@ private:
     Atomic<bool>   mMainMonitorSolo    {   false };
     Atomic<bool>   mMetEnabled  { false };
     Atomic<bool>   mSendMet  { false };
+    Atomic<bool>   mMetMuted  { false };
+    Atomic<bool>   mMetSendToStream  { false };
+    std::atomic<bool> mHasRemoteMetronome { false };
     Atomic<int>   mSendChannels  { 1 }; // 0 is match inputs, 1 is 1, etc
     Atomic<float>   mMetGain    { 0.5f };
     Atomic<double>   mMetTempo    { 100.0f };

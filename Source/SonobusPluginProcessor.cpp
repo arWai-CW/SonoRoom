@@ -73,6 +73,8 @@ String SonobusAudioProcessor::paramMetGain     ("metgain");
 String SonobusAudioProcessor::paramMetTempo     ("mettempo");
 String SonobusAudioProcessor::paramSendChannels    ("sendchannels");
 String SonobusAudioProcessor::paramSendMetAudio    ("sendmetaudio");
+String SonobusAudioProcessor::paramMetMuted        ("metmuted");
+String SonobusAudioProcessor::paramMetSendToStream ("metsendtostream");
 String SonobusAudioProcessor::paramSendFileAudio    ("sendfileaudio");
 String SonobusAudioProcessor::paramSendSoundboardAudio    ("sendsoundboardaudio");
 String SonobusAudioProcessor::paramHearLatencyTest   ("hearlatencytest");
@@ -690,6 +692,8 @@ mState (*this, &mUndoManager, "SonoBusAoO",
 
     std::make_unique<AudioParameterBool>(ParameterID(paramMetEnabled, 1), TRANS ("Metronome Enabled"), mMetEnabled.get()),
     std::make_unique<AudioParameterBool>(ParameterID(paramSendMetAudio, 1), TRANS ("Send Metronome Audio"), mSendMet.get()),
+    std::make_unique<AudioParameterBool>(ParameterID(paramMetMuted, 1), TRANS ("Metronome Mute"), mMetMuted.get()),
+    std::make_unique<AudioParameterBool>(ParameterID(paramMetSendToStream, 1), TRANS ("Send Metronome to Stream"), mMetSendToStream.get()),
     std::make_unique<AudioParameterFloat>(ParameterID(paramMetGain, 1),     TRANS ("Metronome Gain"),    NormalisableRange<float>(0.0, 1.0, 0.0, 0.5), mMetGain.get(), "", AudioProcessorParameter::genericParameter,
                                           [](float v, int maxlen) -> String { return Decibels::toString(Decibels::gainToDecibels(v), 1); },
                                           [](const String& s) -> float { return Decibels::decibelsToGain(s.getFloatValue()); }),
@@ -763,6 +767,8 @@ mState (*this, &mUndoManager, "SonoBusAoO",
     mState.addParameterListener (paramMetGain, this);
     mState.addParameterListener (paramMetTempo, this);
     mState.addParameterListener (paramSendMetAudio, this);
+    mState.addParameterListener (paramMetMuted, this);
+    mState.addParameterListener (paramMetSendToStream, this);
     mState.addParameterListener (paramSendFileAudio, this);
     mState.addParameterListener (paramSendSoundboardAudio, this);
     mState.addParameterListener (paramHearLatencyTest, this);
@@ -879,9 +885,11 @@ mState (*this, &mUndoManager, "SonoBusAoO",
 
     mMetChannelGroup.params.name = TRANS("Metronome");
     mMetChannelGroup.params.numChannels = 1;
+    mMetChannelGroup.params.isMetronome = true;
 
     mRecMetChannelGroup.params.name = TRANS("Metronome");
     mRecMetChannelGroup.params.numChannels = 1;
+    mRecMetChannelGroup.params.isMetronome = true;
 
     mFilePlaybackChannelGroup.params.name = TRANS("File Playback");
     mFilePlaybackChannelGroup.params.numChannels = 2;
@@ -5826,7 +5834,9 @@ void SonobusAudioProcessor::updateRemotePeerSendChannels(int index, RemotePeer *
             totinchans += soundboardChannelProcessor->getNumberOfChannels();
         }
 
-        newchancnt = isAnythingRoutedToPeer(index) ? getMainBusNumOutputChannels() :  remote->nominalSendChannels <= 0 ? totinchans : remote->nominalSendChannels;
+        newchancnt = isAnythingRoutedToPeer(index) ? getMainBusNumOutputChannels()
+                   : remote->nominalSendChannels <= 0 ? totinchans
+                   : remote->nominalSendChannels + (mSendMet.get() ? 1 : 0);
     }
     else {
         newchancnt = jmin(getMainBusNumOutputChannels(), remote->sendChannelsOverride);
@@ -6653,7 +6663,7 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         retpeer->oursink->set_option(aoo_opt_protocol_flags, &flags, sizeof(int32_t));
 
         retpeer->nominalSendChannels = mSendChannels.get();
-        retpeer->sendChannels =  mSendChannels.get() <= 0 ?  getActiveSendChannelCount() : mSendChannels.get();
+        retpeer->sendChannels = mSendChannels.get() <= 0 ? getActiveSendChannelCount() : mSendChannels.get() + (mSendMet.get() ? 1 : 0);
 
         setupSourceFormat(retpeer, retpeer->oursource.get());
         float sendbufsize = jmax(10.0, SENDBUFSIZE_SCALAR * 1000.0f * currSamplesPerBlock / getSampleRate());
@@ -6965,11 +6975,18 @@ ValueTree SonobusAudioProcessor::getSendUserFormatLayoutTree()
     ValueTree fmttree(channelLayoutsKey);
 
     if (mSendChannels.get() == 1 || mSendChannels.get() == 2) {
-        // not multichannel, this is a mixdown
+        // not multichannel, this is a mixdown (plus dedicated metronome channel if enabled)
         ChannelGroupParams tmpgrp;
         tmpgrp.chanStartIndex = 0;
         tmpgrp.numChannels = mSendChannels.get();
         fmttree.appendChild(tmpgrp.getChannelLayoutValueTree(), nullptr);
+        if (mSendMet.get()) {
+            ChannelGroupParams metgrp = mMetChannelGroup.params;
+            metgrp.chanStartIndex = mSendChannels.get();
+            metgrp.numChannels = 1;
+            metgrp.isMetronome = true;
+            fmttree.appendChild(metgrp.getChannelLayoutValueTree(), nullptr);
+        }
     }
     else {
         int chstart = 0;
@@ -7312,6 +7329,13 @@ void SonobusAudioProcessor::parameterChanged (const String &parameterID, float n
     }
     else if (parameterID == paramSendMetAudio) {
         mSendMet = newValue > 0;
+        mBuffersResizeNeeded.store(true, std::memory_order_release);
+    }
+    else if (parameterID == paramMetMuted) {
+        mMetMuted = newValue > 0;
+    }
+    else if (parameterID == paramMetSendToStream) {
+        mMetSendToStream = newValue > 0;
     }
     else if (parameterID == paramMainInMute) {
         mMainInMute = newValue > 0;
@@ -7614,7 +7638,7 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
         totsendchans += soundboardchans;
     }
 
-    int realsendchans = mSendChannels.get() <= 0 ? totsendchans : mSendChannels.get();
+    int realsendchans = mSendChannels.get() <= 0 ? totsendchans : mSendChannels.get() + (mSendMet.get() ? 1 : 0);
     mActiveSendChannels = totsendchans;
 
     inputMeterSource.resize (inchannels, meterRmsWindow);
@@ -7677,7 +7701,9 @@ void SonobusAudioProcessor::setupSourceFormatsForAll()
 
     int i=0;
     for (auto s : mRemotePeers) {
-        s->sendChannels = isAnythingRoutedToPeer(i) ? outchannels : s->nominalSendChannels <= 0 ? inchannels : s->nominalSendChannels;
+        s->sendChannels = isAnythingRoutedToPeer(i) ? outchannels
+                        : s->nominalSendChannels <= 0 ? inchannels
+                        : s->nominalSendChannels + (mSendMet.get() ? 1 : 0);
         if (s->sendChannelsOverride > 0) {
             s->sendChannels = jmin(outchannels, s->sendChannelsOverride);
         }
@@ -7840,7 +7866,7 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
         needpeersendupdate = true;
     }
 
-    int realsendchans = mSendChannels.get() <= 0 ? totsendchans : mSendChannels.get();
+    int realsendchans = mSendChannels.get() <= 0 ? totsendchans : mSendChannels.get() + (mSendMet.get() ? 1 : 0);
     const int meterChannels = mSendChannels.get() <= 0 ? sendCapacity : realsendchans;
 
 
@@ -7893,6 +7919,14 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
     }
     if (metBuffer.getNumSamples() < numSamples || metBuffer.getNumChannels() != maxchans) {
         metBuffer.setSize(maxchans, numSamples, false, false, true);
+    }
+    if (!roomaudio::fits(metMixBuffer, maxchans, numSamples)) {
+        metMixBuffer.setSize(maxchans, numSamples, false, false, true);
+        metMixBuffer.clear();
+    }
+    if (!roomaudio::fits(metOutBuffer, maxchans, numSamples)) {
+        metOutBuffer.setSize(maxchans, numSamples, false, false, true);
+        metOutBuffer.clear();
     }
     // SonoRoom: pre-size the shared reverb work buffer here so the RT callback never
     // has to allocate. Without this, sharedReverbBuffer stays 0x0, every fits() check
@@ -8021,7 +8055,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         totsendchans += soundboardChannelProcessor->getFileSourceNumberOfChannels();
     }
 
-    const int realsendchans = sendChans <= 0 ? totsendchans : sendChans;
+    const int realsendchans = sendChans <= 0 ? totsendchans : sendChans + (sendmet ? 1 : 0);
     const auto requestResize = [&] {
         if (hostSamples > mRequestedBufferSamples.load(std::memory_order_relaxed))
             mRequestedBufferSamples.store(hostSamples, std::memory_order_relaxed);
@@ -8180,16 +8214,17 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     int sendCh = sendChans;
     //int sendPanChannels = sendCh == 0 ?  inputBuffer.getNumChannels() : jmin(inputBuffer.getNumChannels(), jmax(mainBusOutputChannels, sendCh));
     int sendPanChannels = jmin(sendWorkBuffer.getNumChannels(), realsendchans);
+    const int voiceSendChannels = (sendCh <= 0) ? jmin(sendPanChannels, inputChannels) : jmin(sendPanChannels, sendCh);
     //int panChannels = jmin(inputBuffer.getNumChannels(), jmax(mainBusOutputChannels, sendCh));
     // if sending as mono, split the difference about applying gain attenuation for the number of input channels
     const int mixedInputChannels = jmin(inputChannels, inputPostBuffer.getNumChannels());
-    const float tgain = sendPanChannels == 1 ? 1.0f / jmax(1.0f, mixedInputChannels * 0.5f) : 1.0f;
+    const float tgain = voiceSendChannels == 1 ? 1.0f / jmax(1.0f, mixedInputChannels * 0.5f) : 1.0f;
 
     sendWorkBuffer.clear(0, numSamples);
 
-    if (sendPanChannels > 2 || sendCh == 0) {
+    if (sendCh == 0 || voiceSendChannels > 2) {
         // copy straight-thru
-        for (auto i = 0; i < sendPanChannels && i < inputChannels && i < inputPostBuffer.getNumChannels(); ++i) {
+        for (auto i = 0; i < voiceSendChannels && i < inputChannels && i < inputPostBuffer.getNumChannels(); ++i) {
             sendWorkBuffer.copyFrom (i, 0, inputPostBuffer, i, 0, numSamples);
         }
     }
@@ -8200,7 +8235,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         {
             // change dest ch target
             int dstch = mInputChannelGroups[i].params.panDestStartIndex;  // todo change dest ch target
-            int dstcnt = jmin(sendPanChannels, mInputChannelGroups[i].params.panDestChannels);
+            int dstcnt = jmin(voiceSendChannels, mInputChannelGroups[i].params.panDestChannels);
 
             mInputChannelGroups[i].processPan(inputPostBuffer, srcstart, sendWorkBuffer, dstch, dstcnt, numSamples, tgain);
             srcstart += mInputChannelGroups[i].params.numChannels;
@@ -8252,6 +8287,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     // for multichannel send, met and file playback and soundboard follow the last input channel
     auto metstartch = srcstart;
     auto filestartch = sendmet ? metstartch + 1 : srcstart;
+    const int metSendChannel = sendmet ? ((sendCh <= 0) ? metstartch : voiceSendChannels) : -1;
 
     // write out self-only output bus XXXX FIXME
     /*
@@ -8297,8 +8333,8 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         if (sendfileaudio) {
 
             //add to main buffer for going out, mix as appropriate depending on how many channels being sent
-            if (sendPanChannels == 1) {
-                float fgain = sendPanChannels == 1 && srcchans > 0 ? (1.0f/std::max(1.0f, (float)(srcchans))): 1.0f;
+            if (sendCh != 0 && voiceSendChannels == 1) {
+                float fgain = srcchans > 0 ? (1.0f/std::max(1.0f, (float)(srcchans))): 1.0f;
                 fgain *= mFilePlaybackChannelGroup.params.gain;
                 auto lastfgain = _lastfplaygain;
 
@@ -8309,7 +8345,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
                 _lastfplaygain = fgain;
             }
-            else if (sendPanChannels > 2){
+            else if (sendCh == 0 || voiceSendChannels > 2){
                 // straight-thru
 
                 // copy straight-thru
@@ -8327,10 +8363,10 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
                 _lastfplaygain = fgain;
             }
-            else if (sendPanChannels == 2) {
+            else if (voiceSendChannels == 2) {
                 // change dest ch target
                 int dstch = mFilePlaybackChannelGroup.params.panDestStartIndex;  // todo change dest ch target
-                int dstcnt = jmin(sendPanChannels, mFilePlaybackChannelGroup.params.panDestChannels);
+                int dstcnt = jmin(voiceSendChannels, mFilePlaybackChannelGroup.params.panDestChannels);
                 auto fgain = mFilePlaybackChannelGroup.params.gain;
 
                 mFilePlaybackChannelGroup.processPan(fileBuffer, 0, sendWorkBuffer, dstch, dstcnt, numSamples, fgain);
@@ -8344,12 +8380,14 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     bool hassoundboarddata = soundboardChannelProcessor->processAudioBlock(numSamples);
     if (hassoundboarddata && sendsoundboardaudio) {
         int startChannel = sendfileaudio ? filestartch + fileChannels : filestartch;
-        soundboardChannelProcessor->sendAudioBlock(sendWorkBuffer, numSamples, sendPanChannels, startChannel);
+        soundboardChannelProcessor->sendAudioBlock(sendWorkBuffer, numSamples, sendCh == 0 ? sendPanChannels : voiceSendChannels, startChannel);
     }
 
-    // process metronome
+    // process metronome (rendered at unity reference level so remote peers are unaffected by local mute/gain)
     bool metenabled = mMetEnabled.get();
     float metgain = mMetGain.get();
+    bool metmuted = mMetMuted.get();
+    bool metsendtostream = mMetSendToStream.get();
     double mettempo = mMetTempo.get();
     bool metrecorded = mMetIsRecorded.get();
     bool dometfilesyncstart = syncmetplayback && mTransportWasPlaying != mTransportSource.isPlaying();
@@ -8362,22 +8400,26 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         mState.getParameter(paramMetEnabled)->setValueNotifyingHost(metenabled ? 1.0f : 0.0f);
     }
 
+    float metRenderGain = metenabled ? 1.0f : 0.0f;
     if (metenabled != mLastMetEnabled) {
         if (metenabled) {
-            mMetronome->setGain(metgain, true);
+            mMetronome->setGain(1.0f, true);
             if (!syncmet) {
                 mMetronome->resetRelativeStart();
             }
         } else {
-            metgain = 0.0f;
+            metRenderGain = 0.0f;
             mMetronome->setGain(0.0f);
         }
     }
     const bool hasMetBuffer = (mLastMetEnabled || metenabled) && fits(metBuffer, 2);
-    bool metInSendMix = false;
+    const bool hasMetMixBuffer = fits(metMixBuffer, 2);
+    if (hasMetMixBuffer)
+        metMixBuffer.clear(0, numSamples);
+
     if (hasMetBuffer) {
         metBuffer.clear(0, numSamples);
-        mMetronome->setGain(metgain);
+        mMetronome->setGain(metRenderGain);
         mMetronome->setTempo(mettempo);
         double beattime = 0.0;
         if (syncmethost && hostPlaying && rposInfo->getPpqPosition()) {
@@ -8388,35 +8430,12 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         }
         mMetronome->processMix(numSamples, metBuffer.getWritePointer(0), metBuffer.getWritePointer(mainBusOutputChannels > 1 ? 1 : 0), beattime, !syncmet);
 
-        //
+        if (sendmet && metSendChannel >= 0 && metSendChannel < sendPanChannels) {
+            sendWorkBuffer.addFrom(metSendChannel, 0, metBuffer, 0, 0, numSamples);
+        }
 
-        metMeterSource.measureBlock(metBuffer, 0, numSamples);
-
-        if (sendmet) {
-
-            if (sendPanChannels > 2) {
-                // copy straight-thru
-                // find Met channel TODO
-                int metch = metstartch;
-                if (metch < sendPanChannels) {
-                    sendWorkBuffer.addFrom (metch, 0, metBuffer, 0, 0, numSamples);
-                    metInSendMix = true;
-                }
-            }
-            else {
-                // change dest ch target
-                int dstch = mMetChannelGroup.params.panDestStartIndex;  // todo change dest ch target
-                int dstcnt = jmin(sendPanChannels, mMetChannelGroup.params.panDestChannels);
-
-                mMetChannelGroup.processPan(metBuffer, 0, sendWorkBuffer, dstch, dstcnt, numSamples, 1.0f);
-                metInSendMix = isPositiveAndBelow(dstch, sendPanChannels);
-            }
-
-
-            //add to main buffer for going out
-            //for (int channel = 0; channel < mainBusOutputChannels; ++channel) {
-            //    sendWorkBuffer.addFrom(channel, 0, metBuffer, channel, 0, numSamples);
-            //}
+        if (metenabled && hasMetMixBuffer) {
+            metMixBuffer.copyFrom(0, 0, metBuffer, 0, 0, numSamples);
         }
     }
     mLastMetEnabled = metenabled;
@@ -8439,8 +8458,8 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         }
 
         if (sendCh == 1 || sendCh == 2) {
-            // mix it into send workbuffer
-            for (int channel = 0; channel < sendPanChannels && channel < 2; ++channel) {
+            // mix it into send workbuffer (voice channels only, never the metronome channel)
+            for (int channel = 0; channel < voiceSendChannels && channel < 2; ++channel) {
                 sendWorkBuffer.addFrom(channel, 0, inputRevBuffer, channel, 0, numSamples);
             }
         }
@@ -8460,6 +8479,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
     bool anysoloed = mAnythingSoloed.get();
     float sharedWetLevel = 0.0f;
+    bool anyRemoteMet = false;
 
 
     // push data for going out
@@ -8507,6 +8527,24 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             
             remote->oursink->process((float **)remote->workBuffer.getArrayOfWritePointers(), numSamples, t);
             remote->workBufferReady.store(true, std::memory_order_relaxed);
+
+            // SonoRoom: extract any remote metronome channel into the shared local metronome
+            // mix bus before peer gain/mute/insert/metering so every listener independently
+            // controls mute, volume, and stream output for remote metronomes.
+            for (auto cgi = 0; cgi < remote->numChanGroups; ++cgi) {
+                const auto& cgParams = remote->chanGroups[cgi].params;
+                if (!cgParams.isMetronome)
+                    continue;
+                anyRemoteMet = true;
+                for (int c = 0; c < cgParams.numChannels; ++c) {
+                    const int ch = cgParams.chanStartIndex + c;
+                    if (ch >= 0 && ch < remote->workBuffer.getNumChannels()) {
+                        if (!remote->resetSafetyMuted && !mMainRecvMute.get() && hasMetMixBuffer)
+                            metMixBuffer.addFrom(0, 0, remote->workBuffer, ch, 0, numSamples);
+                        remote->workBuffer.clear(ch, 0, numSamples);
+                    }
+                }
+            }
 
             
             // record individual tracks pre-compressor/level/pan, ignoring muting/solo, raw material
@@ -8761,9 +8799,14 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 if (pluginLock.isLocked() && sharedReverbPlugin && sharedReverbPluginBlockSize > 0) {
                     const int ownChannels = jmin(sendPanChannels, sendWorkBuffer.getNumChannels());
                     if (state.mixHostInput()) {
-                        for (int c = 0; c < ownChannels; ++c)
-                            sharedReverbBuffer.addFrom(c % 2, 0, sendWorkBuffer, c, 0, numSamples);
-                        if (ownChannels == 1)
+                        int mixedOwn = 0;
+                        for (int c = 0; c < ownChannels; ++c) {
+                            if (c == metSendChannel)
+                                continue;
+                            sharedReverbBuffer.addFrom(mixedOwn % 2, 0, sendWorkBuffer, c, 0, numSamples);
+                            ++mixedOwn;
+                        }
+                        if (mixedOwn == 1)
                             sharedReverbBuffer.copyFrom(1, 0, sharedReverbBuffer, 0, 0, numSamples);
                     }
                     for (auto* peer : mRemotePeers) {
@@ -8952,6 +8995,14 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         soundboardChannelProcessor->processMonitor(buffer, numSamples, totalOutputChannels);
     }
 
+    mHasRemoteMetronome.store(anyRemoteMet, std::memory_order_relaxed);
+    const bool hasAnyMet = (hasMetBuffer && metenabled) || anyRemoteMet;
+    if (hasAnyMet && hasMetMixBuffer) {
+        const float effectiveMetGain = metmuted ? 0.0f : metgain;
+        metMixBuffer.applyGain(0, 0, numSamples, effectiveMetGain);
+        metMeterSource.measureBlock(metMixBuffer, 0, numSamples);
+    }
+
     const auto applyOutputGain = [&](auto& mix, int channels) {
         for (int channel = 0; channel < channels; ++channel) {
             if (fabsf(wetnow - mLastWet) > 0.00001)
@@ -8963,9 +9014,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
     const bool streamMuted = selfStreamMuted.load(std::memory_order_acquire);
     const bool sendMuted = mMainSendMute.get();
-    roomstream::captureWithMonitor(metInSendMix && !sendMuted && !streamMuted, [&] {
-        if (!selfStreamOk)
-            return;
+    if (selfStreamOk) {
         const int streamChannels = jmin(2, totalOutputChannels);
         streamMixBuffer.clear(0, numSamples);
         for (int channel = 0; channel < streamChannels; ++channel)
@@ -8973,13 +9022,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         applyOutputGain(streamMixBuffer, jmin(2, mainBusOutputChannels));
         if (streamChannels == 1)
             streamMixBuffer.copyFrom(1, 0, streamMixBuffer, 0, 0, numSamples);
-    }, [&] {
-        if (hasMetBuffer && metenabled) {
-            const int dstch = mMetChannelGroup.params.monDestStartIndex;
-            const int dstcnt = jmin(totalOutputChannels, mMetChannelGroup.params.monDestChannels);
-            mMetChannelGroup.processMonitor(metBuffer, 0, buffer, dstch, dstcnt, numSamples, mMetChannelGroup.params.gain);
-        }
-    });
+    }
 
     for (int channel = 0; channel < totalOutputChannels; ++channel) {
         if (dryrampit)
@@ -9064,13 +9107,13 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                     soundboardChannelProcessor->processMonitor(workBuffer, numSamples, totalOutputChannels, wetnow);
                 }
 
-                if (hasMetBuffer && metenabled && metrecorded) {
+                if (hasAnyMet && !metmuted && metrecorded && hasMetMixBuffer) {
                     int dstch = mRecMetChannelGroup.params.monDestStartIndex;
                     int dstcnt = jmin(totalOutputChannels, mRecMetChannelGroup.params.monDestChannels);
                     auto fgain = mRecMetChannelGroup.params.gain * wetnow;
 
                     // process the monitor part of the metchannelgroup
-                    mRecMetChannelGroup.processMonitor(metBuffer, 0, workBuffer, dstch, dstcnt, numSamples, fgain);
+                    mRecMetChannelGroup.processMonitor(metMixBuffer, 0, workBuffer, dstch, dstcnt, numSamples, fgain);
                 }
 
                 if (activeMixMinusWriter.load() != nullptr) {
@@ -9154,11 +9197,20 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             selfStreamPeakR.store(0.0f, std::memory_order_relaxed);
         }
         if (selfStreamOk) {
+            // fold the stereo send signal into the work buffer (skip the dedicated metronome channel)
             selfStreamWorkBuffer.clear(0, numSamples);
             if (!sendMuted) {
-                for (int ch = 0; ch < sendPanChannels; ++ch)
-                    selfStreamWorkBuffer.addFrom(ch % 2, 0, sendWorkBuffer, ch, 0, numSamples);
-                if (sendPanChannels == 1)
+                int voiceIdx = 0;
+                for (int ch = 0; ch < sendPanChannels; ++ch) {
+                    if (ch == metSendChannel)
+                        continue;
+                    if (voiceIdx < 2)
+                        selfStreamWorkBuffer.copyFrom(voiceIdx, 0, sendWorkBuffer, ch, 0, numSamples);
+                    else
+                        selfStreamWorkBuffer.addFrom(voiceIdx % 2, 0, sendWorkBuffer, ch, 0, numSamples);
+                    ++voiceIdx;
+                }
+                if (voiceIdx == 1)
                     selfStreamWorkBuffer.copyFrom(1, 0, selfStreamWorkBuffer, 0, 0, numSamples);
             }
             // silence floating-point garbage before it can hit the FX chain
@@ -9203,9 +9255,34 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
                     buffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
             });
+            if (hasAnyMet && !metmuted && hasMetMixBuffer && fits(metOutBuffer, totalOutputChannels)) {
+                metOutBuffer.clear(0, numSamples);
+                int dstch = mMetChannelGroup.params.monDestStartIndex;
+                int dstcnt = jmin(totalOutputChannels, mMetChannelGroup.params.monDestChannels);
+                auto fgain = mMetChannelGroup.params.gain * wetnow;
+                mMetChannelGroup.processMonitor(metMixBuffer, 0, metOutBuffer, dstch, dstcnt, numSamples, fgain);
+
+                if (!micTestLoopback) {
+                    for (int ch = 0; ch < totalOutputChannels; ++ch)
+                        buffer.addFrom(ch, 0, metOutBuffer, ch, 0, numSamples);
+                }
+                if (metsendtostream) {
+                    for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
+                        streamMixBuffer.addFrom(ch, 0, metOutBuffer, ch, 0, numSamples);
+                }
+            }
             RoomSafetyGuard::sanitizeBlock(streamMixBuffer.getArrayOfWritePointers(), 2, numSamples);
             streamMixReady.publish(numSamples);
         } else {
+            if (hasAnyMet && !metmuted && !micTestLoopback && hasMetMixBuffer && fits(metOutBuffer, totalOutputChannels)) {
+                metOutBuffer.clear(0, numSamples);
+                int dstch = mMetChannelGroup.params.monDestStartIndex;
+                int dstcnt = jmin(totalOutputChannels, mMetChannelGroup.params.monDestChannels);
+                auto fgain = mMetChannelGroup.params.gain * wetnow;
+                mMetChannelGroup.processMonitor(metMixBuffer, 0, metOutBuffer, dstch, dstcnt, numSamples, fgain);
+                for (int ch = 0; ch < totalOutputChannels; ++ch)
+                    buffer.addFrom(ch, 0, metOutBuffer, ch, 0, numSamples);
+            }
             beginStreamOutputBlock();
         }
     }

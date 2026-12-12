@@ -38,6 +38,7 @@ struct ChannelGroupParams
     String name;
     int chanStartIndex = 0; // source channel
     int numChannels = 1;
+    bool isMetronome = false;
 
     bool muted = false;
     bool soloed = false;
