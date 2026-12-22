@@ -1271,6 +1271,12 @@ bool SonobusAudioProcessor::disconnectFromServer()
     // disconnect from everything else!
     removeAllRemotePeers();
 
+    if (mMetEnabled.get()) {
+        mMetEnabled = false;
+        if (auto* param = mState.getParameter(paramMetEnabled))
+            param->setValueNotifyingHost(0.0f);
+    }
+
     {
         const ScopedLock sl (mClientLock);
 
@@ -1413,6 +1419,12 @@ bool SonobusAudioProcessor::leaveServerGroup(const String & group)
     
     if (mCurrentJoinedGroup == group) {
         mCurrentJoinedGroup.clear();
+    }
+
+    if (mMetEnabled.get()) {
+        mMetEnabled = false;
+        if (auto* param = mState.getParameter(paramMetEnabled))
+            param->setValueNotifyingHost(0.0f);
     }
     
     return retval >= 0;
@@ -8430,10 +8442,6 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         }
         mMetronome->processMix(numSamples, metBuffer.getWritePointer(0), metBuffer.getWritePointer(mainBusOutputChannels > 1 ? 1 : 0), beattime, !syncmet);
 
-        if (sendmet && metSendChannel >= 0 && metSendChannel < sendPanChannels) {
-            sendWorkBuffer.addFrom(metSendChannel, 0, metBuffer, 0, 0, numSamples);
-        }
-
         if (metenabled && hasMetMixBuffer) {
             metMixBuffer.copyFrom(0, 0, metBuffer, 0, 0, numSamples);
         }
@@ -8471,8 +8479,16 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     // SonoRoom: sanitize outgoing send buffer before metering/encoding so NaN/Inf is never transmitted
     RoomSafetyGuard::sanitizeBlock(sendWorkBuffer.getArrayOfWritePointers(), sendWorkBuffer.getNumChannels(), numSamples);
 
-    // send meter post panning (and post file and met)
+    // send meter post panning (and post file/reverb, excluding the dedicated metronome send channel)
     sendMeterSource.measureBlock (sendWorkBuffer, 0, numSamples, sendPanChannels);
+
+    // Add the dedicated metronome send channel after voice/send metering so the
+    // unity-level metronome feed never covers or latches the user's input meter.
+    if (hasMetBuffer && sendmet && metSendChannel >= 0 && metSendChannel < sendPanChannels) {
+        sendWorkBuffer.addFrom(metSendChannel, 0, metBuffer, 0, 0, numSamples);
+        float* metChanPtr = sendWorkBuffer.getWritePointer(metSendChannel);
+        RoomSafetyGuard::sanitizeBlock(&metChanPtr, 1, numSamples);
+    }
 
 
     bool hearlatencytest = mHearLatencyTest.get();
@@ -8794,7 +8810,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 const roomsharedreverb::SendState state { true, mMainSendMute.get(), isSharedReverbSendMuted() };
                 if (state.mixHostInput())
                     sharedReverbHostMeter.measureBlock(sendWorkBuffer, 0, numSamples,
-                        roomsharedreverb::hostMeterChannelCount(realsendchans));
+                        roomsharedreverb::hostMeterChannelCount(sendCh > 0 ? voiceSendChannels : realsendchans));
                 const SpinLock::ScopedTryLockType pluginLock(sharedReverbPluginLock);
                 if (pluginLock.isLocked() && sharedReverbPlugin && sharedReverbPluginBlockSize > 0) {
                     const int ownChannels = jmin(sendPanChannels, sendWorkBuffer.getNumChannels());

@@ -204,11 +204,15 @@ JUCE_COMPILER_WARNING("The use of levels.resize() is not realtime safe. Please c
             levels.resize (size_t (numChannels));
 #endif
 
-            for (int channel=0; channel < std::min (numChannels, int (levels.size())); ++channel) {
+            const int measuredChannels = std::min (numChannels, int (levels.size()));
+            for (int channel=0; channel < measuredChannels; ++channel) {
                 levels [size_t (channel)].setLevels (lastMeasurement,
                                                      buffer.getMagnitude (channel, startSample, numSamples),
                                                      buffer.getRMSLevel  (channel, startSample, numSamples),
                                                      holdMSecs);
+            }
+            for (int channel=measuredChannels; channel < int (levels.size()); ++channel) {
+                levels [size_t (channel)].setLevels (lastMeasurement, 0.0f, 0.0f, holdMSecs);
             }
         }
 
