@@ -273,12 +273,34 @@ public:
 
     void setMeterSource(foleys::LevelMeterSource* newSource, int numChannels)
     {
+        const int newChannels = juce::jlimit(1, 2, numChannels);
         source = newSource;
-        channels = juce::jlimit(1, 2, numChannels);
+        if (newChannels != channels) {
+            channels = newChannels;
+            if (channels == 1) {
+                level[1] = 0.0f;
+                hold[1] = 0.0f;
+                rawPeakR = 0.0f;
+            }
+            repaint();
+        }
     }
 
-    void setRawPeakMode() { source = nullptr; channels = 1; }
-    void setRawPeakMode(int numChannels) { source = nullptr; channels = juce::jlimit(1, 2, numChannels); }
+    void setRawPeakMode() { setRawPeakMode(1); }
+    void setRawPeakMode(int numChannels)
+    {
+        const int newChannels = juce::jlimit(1, 2, numChannels);
+        source = nullptr;
+        if (newChannels != channels) {
+            channels = newChannels;
+            if (channels == 1) {
+                level[1] = 0.0f;
+                hold[1] = 0.0f;
+                rawPeakR = 0.0f;
+            }
+            repaint();
+        }
+    }
     void pushRawPeak(float peak) { rawPeak = juce::jmax(rawPeak, peak); }
     void pushRawPeak(float left, float right)
     {
@@ -294,10 +316,37 @@ public:
         auto inner = bounds.reduced(1.0f);
         g.setColour(juce::Colour(0xff101114));
         g.fillRect(inner);
-        const float laneW = inner.getWidth() / (float)channels;
-        for (int ch = 0; ch < channels; ++ch) {
-            auto lane = inner.withWidth(laneW).withX(inner.getX() + laneW * (float)ch).reduced(ch == 0 ? 0.0f : 0.5f, 0.0f);
-            drawChannel(g, lane, ch);
+
+        constexpr float labelHeight = 11.0f;
+        const bool showLabels = inner.getHeight() > labelHeight + 8.0f;
+        auto barArea = showLabels ? inner.withTrimmedBottom(labelHeight) : inner;
+        auto labelArea = showLabels ? inner.withTop(barArea.getBottom()) : juce::Rectangle<float>();
+
+        if (channels == 2) {
+            constexpr float gap = 2.0f;
+            const float laneW = juce::jmax(1.0f, (barArea.getWidth() - gap) * 0.5f);
+            auto laneL = barArea.withWidth(laneW);
+            auto laneR = barArea.withLeft(laneL.getRight() + gap);
+            drawChannel(g, laneL, 0);
+            drawChannel(g, laneR, 1);
+            // crisp center divider between L and R lanes
+            g.setColour(console::border);
+            g.fillRect(laneL.getRight(), barArea.getY(), laneR.getX() - laneL.getRight(), barArea.getHeight());
+            if (showLabels) {
+                g.setColour(console::blue.brighter(0.25f));
+                g.setFont(console::stripFont(8.5f, juce::Font::bold));
+                auto lblL = labelArea.withWidth(laneL.getWidth()).withX(laneL.getX()).toNearestInt();
+                auto lblR = labelArea.withWidth(laneR.getWidth()).withX(laneR.getX()).toNearestInt();
+                g.drawFittedText("L", lblL, juce::Justification::centred, 1);
+                g.drawFittedText("R", lblR, juce::Justification::centred, 1);
+            }
+        } else {
+            drawChannel(g, barArea, 0);
+            if (showLabels) {
+                g.setColour(console::textDim);
+                g.setFont(console::stripFont(8.5f, juce::Font::bold));
+                g.drawFittedText("M", labelArea.toNearestInt(), juce::Justification::centred, 1);
+            }
         }
     }
 
@@ -398,6 +447,101 @@ private:
 };
 
 // ---------------------------------------------------------------------------
+// ChannelModeBadge: Studio One-style vector pill badge showing Mono (○ MONO),
+// Stereo (○○ ST), or Multichannel (○○ NCH) without clashing with M/S buttons.
+// ---------------------------------------------------------------------------
+class ChannelModeBadge final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    ChannelModeBadge() { setInterceptsMouseClicks(true, false); }
+
+    bool setNumChannels(int ch)
+    {
+        if (ch == numChannels)
+            return false;
+        numChannels = ch;
+        setVisible(numChannels > 0);
+        refreshTooltip();
+        repaint();
+        return true;
+    }
+
+    void refreshTooltip()
+    {
+        if (numChannels == 1)
+            setTooltip(TRANS("Mono (1 ch)"));
+        else if (numChannels == 2)
+            setTooltip(TRANS("Stereo (2 ch)"));
+        else if (numChannels > 2)
+            setTooltip(juce::String(numChannels) + " " + TRANS("channels"));
+        else
+            setTooltip({});
+    }
+
+    int getPreferredWidth() const
+    {
+        if (numChannels == 1)
+            return 46;
+        if (numChannels == 2)
+            return 35;
+        if (numChannels > 2)
+            return 42;
+        return 0;
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        if (numChannels <= 0)
+            return;
+
+        const bool isMono = (numChannels == 1);
+        auto pill = getLocalBounds().toFloat().reduced(0.5f);
+        const float corner = 3.0f;
+
+        if (isMono) {
+            g.setColour(console::well);
+            g.fillRoundedRectangle(pill, corner);
+            g.setColour(console::textFaint);
+            g.drawRoundedRectangle(pill, corner, 1.0f);
+        } else {
+            g.setColour(console::blue.withAlpha(0.18f));
+            g.fillRoundedRectangle(pill, corner);
+            g.setColour(console::blue.withAlpha(0.75f));
+            g.drawRoundedRectangle(pill, corner, 1.0f);
+        }
+
+        const juce::Colour fg = isMono ? console::textDim : console::blue.brighter(0.25f);
+        g.setColour(fg);
+
+        const float cy = pill.getCentreY();
+        const float r = 2.6f;
+        const float d = r * 2.0f;
+        float textLeft = pill.getX() + 4.0f;
+
+        if (isMono) {
+            const float cx = pill.getX() + 6.5f;
+            g.drawEllipse(cx - r, cy - r, d, d, 1.1f);
+            textLeft = cx + r + 3.0f;
+        } else {
+            const float cx1 = pill.getX() + 6.0f;
+            const float cx2 = cx1 + 3.4f;
+            g.drawEllipse(cx1 - r, cy - r, d, d, 1.1f);
+            g.drawEllipse(cx2 - r, cy - r, d, d, 1.1f);
+            textLeft = cx2 + r + 3.0f;
+        }
+
+        const juce::String text = isMono ? "MONO"
+                                : (numChannels == 2 ? "ST" : (juce::String(numChannels) + "CH"));
+        g.setFont(console::stripFont(8.5f, juce::Font::bold));
+        auto textArea = pill.withLeft(textLeft).withTrimmedRight(2.0f).toNearestInt();
+        g.drawFittedText(text, textArea, juce::Justification::centred, 1);
+    }
+
+private:
+    int numChannels = 0;
+};
+
+// ---------------------------------------------------------------------------
 // StripBase: the shared vertical chrome. Owns the band layout so every strip
 // in the console lines up: inserts rack, sends rack, colour accent bar,
 // routing/pan section, control buttons, fader lane, footer.
@@ -415,6 +559,7 @@ public:
         addAndMakeVisible(fader);
         addAndMakeVisible(meter);
         addAndMakeVisible(routingLabel);
+        addChildComponent(channelBadge);
         routingLabel.setFont(console::stripFont(10.0f));
         routingLabel.setColour(juce::Label::textColourId, console::textDim);
         routingLabel.setJustificationType(juce::Justification::centred);
@@ -493,6 +638,17 @@ public:
 
     int getStripWidth() const { return stripWidth; }
 
+    void setChannelMode(int numChannels)
+    {
+        if (channelMode == numChannels)
+            return;
+        channelMode = numChannels;
+        channelBadge.setNumChannels(numChannels);
+        if (!panRect.isEmpty())
+            layoutPanHeader();
+        repaint();
+    }
+
     juce::Rectangle<int> insertHeaderRect, insertWellRect;
     juce::Rectangle<int> sendsHeaderRect, sendsWellRect;
     juce::Rectangle<int> colorBarRect, panRect, buttonsRect, faderRect, footerRect;
@@ -557,7 +713,8 @@ public:
 
         // shared chrome children
         auto panArea = panRect.reduced(8, 0);
-        routingLabel.setBounds(panArea.removeFromTop(15));
+        layoutPanHeader();
+        panArea.removeFromTop(15);
         panArea.removeFromTop(2);
         panBar.setBounds(panArea.removeFromTop(17).reduced(0, 3));
         panArea.removeFromTop(2);
@@ -566,12 +723,27 @@ public:
         panPlate.setBounds(plates.reduced(1, 0));
 
         auto faderArea = faderRect.reduced(8, 4);
-        auto meterArea = faderArea.removeFromRight(14);
-        meter.setBounds(meterArea.reduced(2, 2));
+        auto meterArea = faderArea.removeFromRight(20);
+        meter.setBounds(meterArea.reduced(1, 2));
         faderArea.removeFromRight(4);
         fader.setBounds(faderArea);
 
         layoutContent();
+    }
+
+    void layoutPanHeader()
+    {
+        auto topRow = panRect.reduced(8, 0).removeFromTop(15);
+        if (channelBadge.isVisible()) {
+            const int badgeW = juce::jmin(channelBadge.getPreferredWidth(), topRow.getWidth() / 2);
+            channelBadge.setBounds(topRow.removeFromRight(badgeW).reduced(0, 1));
+            topRow.removeFromRight(3);
+            routingLabel.setJustificationType(juce::Justification::centredLeft);
+            routingLabel.setBounds(topRow);
+        } else {
+            routingLabel.setJustificationType(juce::Justification::centred);
+            routingLabel.setBounds(topRow);
+        }
     }
 
     virtual void layoutContent() {}
@@ -581,6 +753,7 @@ public:
     {
         panBar.setTitle(TRANS("Pan"));
         panBar.setTooltip(TRANS("Panorama"));
+        channelBadge.refreshTooltip();
     }
 
     juce::Rectangle<int> rowOf(juce::Rectangle<int> area, int index, int rowHeight, int gap = 0)
@@ -590,6 +763,7 @@ public:
 
     juce::Colour accent;
     int stripWidth;
+    int channelMode = 0;
     juce::String footerTag, footerName;
     PanBar panBar;
     StudioFader fader;
@@ -597,6 +771,7 @@ public:
     ValuePlate dbPlate, panPlate;
     juce::TextEditor dbEditor;
     juce::Label routingLabel, insertHeaderLabel, sendsHeaderLabel;
+    ChannelModeBadge channelBadge;
 };
 
 // ---------------------------------------------------------------------------
@@ -779,7 +954,14 @@ public:
             fader.setValue(peer.gain, juce::dontSendNotification);
         mute.setToggleState(peer.muted, juce::dontSendNotification);
         solo.setToggleState(peer.soloed, juce::dontSendNotification);
-        meter.pushRawPeak(peer.peak);
+        setChannelMode(peer.numChannels);
+        if (peer.numChannels >= 2) {
+            meter.setRawPeakMode(2);
+            meter.pushRawPeak(peer.peak, peer.peakR);
+        } else {
+            meter.setRawPeakMode(1);
+            meter.pushRawPeak(peer.peak);
+        }
         dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(peer.gain), 1));
         panPlate.setText(panText(panBar.getValue()));
         // shared reverb send status row + per-peer pre-fader override (host only)
@@ -995,6 +1177,7 @@ public:
             panPlate.setText(panText(panBar.getValue()));
         };
         meter.setRawPeakMode(2);
+        setChannelMode(2);
         startTimerHz(20);
         timerCallback();
     }
@@ -1230,6 +1413,7 @@ public:
             panPlate.setText(panText(panBar.getValue()));
         };
         meter.setMeterSource(&processor.getMetronomeMeterSource(), 1);
+        setChannelMode(1);
         startTimerHz(10);
     }
 
@@ -1529,6 +1713,7 @@ public:
             dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels((float)fader.getValue()), 1));
         };
         meter.setMeterSource(&processor.getSharedReverbSendMeterSource(), 1);
+        setChannelMode(1);
         startTimerHz(10);
         timerCallback();
     }
@@ -1618,7 +1803,9 @@ private:
         }
         panPlate.setText("ST");
         auto& wanted = hosting ? processor.getSharedReverbHostMeterSource() : processor.getSharedReverbSendMeterSource();
-        meter.setMeterSource(&wanted, 2);
+        const int revChans = hosting ? 2 : 1;
+        meter.setMeterSource(&wanted, revChans);
+        setChannelMode(revChans);
     }
 
     struct PluginRow final : juce::Component
@@ -1694,6 +1881,7 @@ public:
             p.getValueTreeState(), SonobusAudioProcessor::paramWet, fader);
         panPlate.setText("ST");
         meter.setMeterSource(&processor.getOutputMeterSource(), 2);
+        setChannelMode(2);
     }
 
     void layoutContent() override

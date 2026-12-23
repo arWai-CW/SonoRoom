@@ -434,6 +434,8 @@ public:
         bool canPan, muted, soloed;
         bool reverbPreFader = false;
         bool reverbPreFaderOverridden = false;
+        float peakR = 0.0f;
+        int numChannels = 0;
     };
     enum class MixerControl { gain, pan, mute, solo, reverbPreFader };
     std::vector<MixerPeer> getMixerPeers() const;

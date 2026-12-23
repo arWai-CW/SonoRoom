@@ -403,6 +403,7 @@ struct SonobusAudioProcessor::RemotePeer {
     foleys::LevelMeterSource recvMeterSource;
     std::atomic<float> recvMeterPeak { 0.0f };
     std::atomic<float> mixerMeterPeak { 0.0f };
+    std::atomic<float> mixerMeterPeakR { 0.0f };
     bool viewExpanded = false;
     int orderPriority = -1;
 
@@ -5540,15 +5541,18 @@ std::vector<SonobusAudioProcessor::MixerPeer> SonobusAudioProcessor::getMixerPee
         const auto pan = canPan ? roommixer::getParticipantPan(peer->numChanGroups,
             [&](int group) { return peer->chanGroups[group].params.numChannels; },
             [&](int group, int channel) { return getRemotePeerChannelPan(i, group, channel); }) : 0.0f;
-        const auto peak = peer->mixerMeterPeak.exchange(0.0f, std::memory_order_relaxed);
+        const auto peakL = peer->mixerMeterPeak.exchange(0.0f, std::memory_order_relaxed);
+        const auto peakR = peer->mixerMeterPeakR.exchange(0.0f, std::memory_order_relaxed);
         const auto tapMode = static_cast<roomsharedreverb::SendTapMode>(
             peer->sharedReverbTapMode.load(std::memory_order_relaxed));
         const bool effectivePreFader = roomsharedreverb::isEffectivePreFader(sharedReverbPreFader.get(), tapMode);
         const bool overridden = tapMode != roomsharedreverb::SendTapMode::inherit;
         result.push_back({ peer->receiveInsert, getRemotePeerDisplayName(i), peer->gain,
-                           pan, peer->recvAllow ? peak : 0.0f,
+                           pan, peer->recvAllow ? peakL : 0.0f,
                            canPan, !peer->recvAllow, peer->soloed,
-                           effectivePreFader, overridden });
+                           effectivePreFader, overridden,
+                           peer->recvAllow ? peakR : 0.0f,
+                           peer->recvChannels });
     }
     return result;
 }
@@ -8787,13 +8791,32 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
 
             remote->recvMeterSource.measureBlock (remote->workBuffer, 0, numSamples);
-            const auto blockPeak = remote->workBuffer.getMagnitude(0, numSamples);
-            remote->mixerMeterPeak.store(blockPeak, std::memory_order_relaxed);
-            auto pendingPeak = remote->recvMeterPeak.load(std::memory_order_relaxed);
-            while (pendingPeak < blockPeak) {
-                if (remote->recvMeterPeak.compare_exchange_weak(pendingPeak, blockPeak, std::memory_order_relaxed))
-                    break;
+            const int workChans = remote->workBuffer.getNumChannels();
+            const int activeChans = remote->recvChannels > 0 ? jmin(remote->recvChannels, workChans) : workChans;
+            float peakL = 0.0f;
+            float peakR = 0.0f;
+            if (activeChans >= 2) {
+                for (int ch = 0; ch < activeChans; ++ch) {
+                    const float chPeak = remote->workBuffer.getMagnitude(ch, 0, numSamples);
+                    if ((ch & 1) == 0)
+                        peakL = jmax(peakL, chPeak);
+                    else
+                        peakR = jmax(peakR, chPeak);
+                }
+            } else if (activeChans == 1) {
+                peakL = remote->workBuffer.getMagnitude(0, 0, numSamples);
             }
+            const auto storeMaxPeak = [](std::atomic<float>& target, float value) noexcept {
+                auto pending = target.load(std::memory_order_relaxed);
+                while (pending < value) {
+                    if (target.compare_exchange_weak(pending, value, std::memory_order_relaxed))
+                        break;
+                }
+            };
+            storeMaxPeak(remote->mixerMeterPeak, peakL);
+            storeMaxPeak(remote->mixerMeterPeakR, peakR);
+            const float blockPeak = jmax(peakL, peakR);
+            storeMaxPeak(remote->recvMeterPeak, blockPeak);
 
             for (auto cgi = 0; cgi < remote->numChanGroups; ++cgi) {
                 float redlev = 1.0f;
