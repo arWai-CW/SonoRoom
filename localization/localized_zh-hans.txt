@@ -756,3 +756,6 @@ countries: zh
 "Metronome Mute" = "节拍器静音"
 "Mute Metronome" = "静音节拍器"
 "Send Metronome to Stream" = "输出节拍器到串流"
+"Time Signature" = "拍号"
+"Metronome Time Signature" = "节拍器拍号"
+"No Accent" = "无重音"

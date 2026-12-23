@@ -951,3 +951,6 @@ countries: ja
 "Metronome Mute" = "メトロノームミュート"
 "Mute Metronome" = "メトロノームをミュート"
 "Send Metronome to Stream" = "メトロノームを配信に出力"
+"Time Signature" = "拍子"
+"Metronome Time Signature" = "メトロノーム拍子"
+"No Accent" = "アクセントなし"

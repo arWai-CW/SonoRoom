@@ -71,6 +71,7 @@ String SonobusAudioProcessor::paramMainMonitorSolo ("mastmonsolo");
 String SonobusAudioProcessor::paramMetEnabled ("metenabled");
 String SonobusAudioProcessor::paramMetGain     ("metgain");
 String SonobusAudioProcessor::paramMetTempo     ("mettempo");
+String SonobusAudioProcessor::paramMetTimeSig   ("mettimesig");
 String SonobusAudioProcessor::paramSendChannels    ("sendchannels");
 String SonobusAudioProcessor::paramSendMetAudio    ("sendmetaudio");
 String SonobusAudioProcessor::paramMetMuted        ("metmuted");
@@ -702,6 +703,9 @@ mState (*this, &mUndoManager, "SonoBusAoO",
                                           [](float v, int maxlen) -> String { return String(v) + " bpm"; },
                                           [](const String& s) -> float { return s.getFloatValue(); }),
 
+    std::make_unique<AudioParameterChoice>(ParameterID(paramMetTimeSig, 1), TRANS ("Metronome Time Signature"),
+                                           SonoAudio::Metronome::getTimeSignatureChoices(), mMetTimeSig.get()),
+
     std::make_unique<AudioParameterBool>(ParameterID(paramSendFileAudio, 1), TRANS ("Send Playback Audio"), mSendPlaybackAudio.get()),
     std::make_unique<AudioParameterBool>(ParameterID(paramSendSoundboardAudio, 1), TRANS ("Send Soundboard Audio"), mSendSoundboardAudio.get()),
     std::make_unique<AudioParameterBool>(ParameterID(paramHearLatencyTest, 1), TRANS ("Hear Latency Test"), mHearLatencyTest.get()),
@@ -766,6 +770,7 @@ mState (*this, &mUndoManager, "SonoBusAoO",
     mState.addParameterListener (paramMetEnabled, this);
     mState.addParameterListener (paramMetGain, this);
     mState.addParameterListener (paramMetTempo, this);
+    mState.addParameterListener (paramMetTimeSig, this);
     mState.addParameterListener (paramSendMetAudio, this);
     mState.addParameterListener (paramMetMuted, this);
     mState.addParameterListener (paramMetSendToStream, this);
@@ -865,6 +870,10 @@ mState (*this, &mUndoManager, "SonoBusAoO",
     mMetronome->loadBarSoundFromBinaryData(BinaryData::bar_click_wav, BinaryData::bar_click_wavSize);
     mMetronome->loadBeatSoundFromBinaryData(BinaryData::beat_click_wav, BinaryData::beat_click_wavSize);
     mMetronome->setTempo(100.0);
+    {
+        const auto& metTs = SonoAudio::Metronome::getTimeSignaturePreset(mMetTimeSig.get());
+        mMetronome->setTimeSignature(metTs.beatsPerBar, metTs.beatUnit);
+    }
     
     mMainReverb = std::make_unique<Reverb>();
     mMainReverbParams.dryLevel = 0.0f;
@@ -7212,6 +7221,9 @@ void SonobusAudioProcessor::parameterChanged (const String &parameterID, float n
     else if (parameterID == paramMetTempo) {
         mMetTempo = newValue;
     }
+    else if (parameterID == paramMetTimeSig) {
+        mMetTimeSig = (int) newValue;
+    }
     else if (parameterID == paramMetEnabled) {
         mMetEnabled = newValue > 0;
     }
@@ -8433,6 +8445,8 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         metBuffer.clear(0, numSamples);
         mMetronome->setGain(metRenderGain);
         mMetronome->setTempo(mettempo);
+        const auto& metTs = SonoAudio::Metronome::getTimeSignaturePreset(mMetTimeSig.get());
+        mMetronome->setTimeSignature(metTs.beatsPerBar, metTs.beatUnit);
         double beattime = 0.0;
         if (syncmethost && hostPlaying && rposInfo->getPpqPosition()) {
             beattime = *rposInfo->getPpqPosition();
@@ -9013,9 +9027,11 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
     mHasRemoteMetronome.store(anyRemoteMet, std::memory_order_relaxed);
     const bool hasAnyMet = (hasMetBuffer && metenabled) || anyRemoteMet;
-    if (hasAnyMet && hasMetMixBuffer) {
-        const float effectiveMetGain = metmuted ? 0.0f : metgain;
-        metMixBuffer.applyGain(0, 0, numSamples, effectiveMetGain);
+    if (hasMetMixBuffer) {
+        if (hasAnyMet) {
+            const float effectiveMetGain = metmuted ? 0.0f : metgain;
+            metMixBuffer.applyGain(0, 0, numSamples, effectiveMetGain);
+        }
         metMeterSource.measureBlock(metMixBuffer, 0, numSamples);
     }
 

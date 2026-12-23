@@ -987,3 +987,6 @@ countries: tw hk mo
 "Metronome Mute" = "節拍器靜音"
 "Mute Metronome" = "靜音節拍器"
 "Send Metronome to Stream" = "輸出節拍器到串流"
+"Time Signature" = "拍號"
+"Metronome Time Signature" = "節拍器拍號"
+"No Accent" = "無重音"

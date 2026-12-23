@@ -8,8 +8,39 @@
 
 using namespace SonoAudio;
 
+const std::array<MetronomeTimeSignature, 9>& Metronome::getTimeSignaturePresets()
+{
+    static const std::array<MetronomeTimeSignature, 9> presets {{
+        { "Off",  1, 4 },
+        { "2/4",  2, 4 },
+        { "3/4",  3, 4 },
+        { "4/4",  4, 4 },
+        { "5/4",  5, 4 },
+        { "6/8",  6, 8 },
+        { "7/8",  7, 8 },
+        { "9/8",  9, 8 },
+        { "12/8", 12, 8 },
+    }};
+    return presets;
+}
+
+const MetronomeTimeSignature& Metronome::getTimeSignaturePreset(int index)
+{
+    const auto& presets = getTimeSignaturePresets();
+    const int clamped = std::max(0, std::min((int) presets.size() - 1, index));
+    return presets[(size_t) clamped];
+}
+
+StringArray Metronome::getTimeSignatureChoices()
+{
+    StringArray choices;
+    for (const auto& preset : getTimeSignaturePresets())
+        choices.add(preset.label);
+    return choices;
+}
+
 Metronome::Metronome(double samplerate)
-: sampleRate(samplerate), mTempo(0), mBeatsPerBar(1), mGain(1.0f), mPendingGain(1.0f),
+: sampleRate(samplerate), mTempo(0), mBeatsPerBar(1), mBeatUnit(4), mGain(1.0f), mPendingGain(1.0f),
  mCurrentBarRemainRatio(0), mCurrentBeatRemainRatio(0), mCurrBeatPos(0)
 {
     tempBuffer.setSize(1, 4096);
@@ -50,14 +81,20 @@ void Metronome::processMix (int nframes, float * inOutDataL, float * inOutDataR,
     
     int frames = nframes;
     
+    const int beatsPerBar = std::max(1, mBeatsPerBar);
+    const double beatScale = std::max(1, mBeatUnit) / 4.0;
+    const double scaledBeatTime = beatTime * beatScale;
+
     double beatInt;
     double barInt;
-    double beatFrac = modf(beatTime, &beatInt);
-    double barFrac = modf(beatTime / mBeatsPerBar, &barInt);
-        
-    long framesInBeat = (long) (sampleRate * 60 / mTempo);
-    long framesInBar = mBeatsPerBar * framesInBeat;
-    double framesInBeatF = (sampleRate * 60 / mTempo);
+    double beatFrac = modf(scaledBeatTime, &beatInt);
+    double barFrac = modf(scaledBeatTime / beatsPerBar, &barInt);
+    if (beatFrac < 0.0) beatFrac += 1.0;
+    if (barFrac < 0.0) barFrac += 1.0;
+
+    double framesInBeatF = (sampleRate * 60.0) / (mTempo * beatScale);
+    long framesInBeat = std::max(1L, (long) lrint(framesInBeatF));
+    long framesInBar = beatsPerBar * framesInBeat;
 
     
     long framesUntilBeat; 
@@ -194,7 +231,31 @@ void Metronome::setTempo(double bpm)
 
 void Metronome::setBeatsPerBar(int num)
 {
-    mBeatsPerBar = num;
+    const int clamped = std::max(1, num);
+    if (clamped == mBeatsPerBar)
+        return;
+    mBeatsPerBar = clamped;
+    mCurrentBarRemainRatio = mCurrentBeatRemainRatio / (double) mBeatsPerBar;
+}
+
+void Metronome::setBeatUnit(int unit)
+{
+    const int clamped = (unit == 8) ? 8 : 4;
+    if (clamped == mBeatUnit)
+        return;
+    mBeatUnit = clamped;
+    mCurrentBarRemainRatio = mCurrentBeatRemainRatio / (double) std::max(1, mBeatsPerBar);
+}
+
+void Metronome::setTimeSignature(int beatsPerBar, int beatUnit)
+{
+    const int clampedBeats = std::max(1, beatsPerBar);
+    const int clampedUnit = (beatUnit == 8) ? 8 : 4;
+    if (clampedBeats == mBeatsPerBar && clampedUnit == mBeatUnit)
+        return;
+    mBeatsPerBar = clampedBeats;
+    mBeatUnit = clampedUnit;
+    mCurrentBarRemainRatio = mCurrentBeatRemainRatio / (double) mBeatsPerBar;
 }
 
 

@@ -4,13 +4,25 @@
 #pragma once
 
 #include "JuceHeader.h"
+#include <array>
 
 
 namespace SonoAudio
 {
+    struct MetronomeTimeSignature
+    {
+        const char* label;
+        int beatsPerBar; // 1 = no bar accent ("Off")
+        int beatUnit;    // 4 = quarter note (1x BPM), 8 = eighth note (2x BPM)
+    };
     
     class Metronome	{
     public:
+        static constexpr int defaultTimeSignatureIndex = 3; // 4/4
+
+        static const std::array<MetronomeTimeSignature, 9>& getTimeSignaturePresets();
+        static const MetronomeTimeSignature& getTimeSignaturePreset(int index);
+        static StringArray getTimeSignatureChoices();
         
         Metronome(double samplerate=44100.0);
         virtual ~Metronome();
@@ -29,6 +41,11 @@ namespace SonoAudio
         
         void setBeatsPerBar(int num);
         int getBeatsPerBar() const { return mBeatsPerBar; }
+
+        void setBeatUnit(int unit);
+        int getBeatUnit() const { return mBeatUnit; }
+
+        void setTimeSignature(int beatsPerBar, int beatUnit);
         
         
         void resetRelativeStart(double startBeatPos = 0.0);
@@ -57,6 +74,7 @@ namespace SonoAudio
 
         double mTempo;
         int  mBeatsPerBar;
+        int  mBeatUnit;
         float mGain;
         volatile float mPendingGain;
 

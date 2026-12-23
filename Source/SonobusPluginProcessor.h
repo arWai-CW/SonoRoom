@@ -268,6 +268,7 @@ public:
     static String paramMetEnabled;
     static String paramMetGain;
     static String paramMetTempo;
+    static String paramMetTimeSig;
     static String paramSendMetAudio;
     static String paramMetMuted;
     static String paramMetSendToStream;
@@ -831,6 +832,7 @@ public:
 
     bool getMetronomeMuted() const { return mMetMuted.get(); }
     bool getMetronomeSendToStream() const { return mMetSendToStream.get(); }
+    int getMetronomeTimeSignatureIndex() const { return mMetTimeSig.get(); }
     bool hasRemoteMetronome() const { return mHasRemoteMetronome.load(std::memory_order_relaxed); }
     bool isMetronomeActiveForUser() const { return mMetEnabled.get() || hasRemoteMetronome(); }
 
@@ -1144,6 +1146,7 @@ private:
     Atomic<int>   mSendChannels  { 1 }; // 0 is match inputs, 1 is 1, etc
     Atomic<float>   mMetGain    { 0.5f };
     Atomic<double>   mMetTempo    { 100.0f };
+    Atomic<int>     mMetTimeSig  { 3 }; // 4/4 (SonoAudio::Metronome::defaultTimeSignatureIndex)
     Atomic<bool>   mSendPlaybackAudio  { false };
     Atomic<bool>   mSendSoundboardAudio  { false };
     Atomic<bool>   mHearLatencyTest  { false };

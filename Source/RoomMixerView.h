@@ -4,6 +4,7 @@
 // Peer, Metronome, Shared Reverb and Master channels share one identical
 // vertical strip chrome so every horizontal band lines up across the console.
 
+#include "Metronome.h"
 #include "RoomPeerReceiveView.h"
 #include "SonobusPluginProcessor.h"
 
@@ -1126,6 +1127,22 @@ public:
         bpmEntry.setTooltip(TRANS("Tempo in BPM (click to type, +/- to nudge)"));
         addAndMakeVisible(bpmEntry);
 
+        {
+            const auto& presets = SonoAudio::Metronome::getTimeSignaturePresets();
+            for (int i = 0; i < (int) presets.size(); ++i)
+                timeSigBox.addItem(i == 0 ? TRANS("No Accent") : juce::String(presets[(size_t) i].label), i + 1);
+        }
+        timeSigBox.setJustificationType(juce::Justification::centred);
+        timeSigBox.setColour(juce::ComboBox::backgroundColourId, console::well.brighter(0.03f));
+        timeSigBox.setColour(juce::ComboBox::outlineColourId, console::border);
+        timeSigBox.setColour(juce::ComboBox::textColourId, console::textBright);
+        timeSigBox.setColour(juce::ComboBox::arrowColourId, console::textDim);
+        timeSigBox.setTitle(TRANS("Time Signature"));
+        timeSigBox.setTooltip(TRANS("Metronome Time Signature"));
+        timeSigAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+            p.getValueTreeState(), SonobusAudioProcessor::paramMetTimeSig, timeSigBox);
+        addAndMakeVisible(timeSigBox);
+
         syncHost.setButtonText(TRANS("Sync Host"));
         syncAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             p.getValueTreeState(), SonobusAudioProcessor::paramSyncMetToHost, syncHost);
@@ -1197,9 +1214,16 @@ public:
         insertHeaderLabel.setBounds(insertHeaderRect.getX() + 21, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 24, bands::insertHeader);
         auto well = insertWellRect.reduced(8, 6);
         bpm.setBounds(0, 0, 0, 0);
-        bpmEntry.setBounds(well.removeFromTop(juce::jmin(64, well.getHeight() - 24)));
+        const int bpmH = juce::jmin(52, juce::jmax(34, well.getHeight() - 50));
+        bpmEntry.setBounds(well.removeFromTop(bpmH));
         well.removeFromTop(4);
-        if (syncHost.isVisible() && well.getHeight() > 44) {
+        if (well.getHeight() >= 20) {
+            timeSigBox.setBounds(well.removeFromTop(juce::jmin(22, well.getHeight())));
+            well.removeFromTop(4);
+        } else {
+            timeSigBox.setBounds(0, 0, 0, 0);
+        }
+        if (syncHost.isVisible() && well.getHeight() > 42) {
             syncHost.setBounds(well.removeFromTop(20).reduced(0, 1));
             well.removeFromTop(2);
         } else {
@@ -1233,6 +1257,9 @@ public:
         power.setTooltip(TRANS("Metronome Enabled"));
         bpm.setTitle(TRANS("Tempo"));
         bpmEntry.setTooltip(TRANS("Tempo in BPM (click to type, +/- to nudge)"));
+        timeSigBox.changeItemText(1, TRANS("No Accent"));
+        timeSigBox.setTitle(TRANS("Time Signature"));
+        timeSigBox.setTooltip(TRANS("Metronome Time Signature"));
         syncHost.setButtonText(TRANS("Sync Host"));
         record.setButtonText(TRANS("Record"));
         record.setTooltip(TRANS("Record Metronome to File"));
@@ -1383,6 +1410,7 @@ private:
     PowerIcon power, sendsPower;
     juce::Slider bpm;
     BpmEntry bpmEntry;
+    juce::ComboBox timeSigBox;
     StudioButton syncHost { {}, console::blue }, record { {}, console::blue };
     StudioButton sendRow { {}, console::blue };
     StudioButton streamRow { {}, juce::Colour(0xff2ea67a) };
@@ -1391,6 +1419,7 @@ private:
     StudioButton onButton { "ON", console::blue }, sndButton { "SND", console::amberSolo };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> powerAttach, syncAttach, recordAttach, sendsPowerAttach, sendAttach, streamRowAttach, muteAttach, streamBtnAttach, onAttach, sndAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bpmAttach, gainAttach;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> timeSigAttach;
 };
 
 // ---------------------------------------------------------------------------
