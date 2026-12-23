@@ -3,8 +3,15 @@
 
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "RoomObsPluginInstaller.h"
+#include "RoomObsTransport.h"
 #include "RoomStreamBridge.h"
 #include "RoomStyle.h"
+
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 
 #if JUCE_MAC
 namespace juce
@@ -33,6 +40,39 @@ public:
         }
     };
 
+    static constexpr const char* kObsDirectType = "OBS";
+
+    static Destination obsDirectDestination()
+    {
+        return {kObsDirectType, "OBS Direct", "obs-direct"};
+    }
+
+    static bool isObsDirectDestination (const Destination& d)
+    {
+        return d.type == kObsDirectType;
+    }
+
+    bool isObsDirectSelected() const { return isObsDirectDestination (selected); }
+
+    obs::InstallStatus obsPluginStatus() const { return obs::inspectDefault(); }
+
+    obs::ActionResult installObsPlugin()
+    {
+        const auto status = obs::inspectDefault();
+        return obs::installPlugin (status.payloadPath, status.targetPath, true);
+    }
+
+    obs::ActionResult installObsPluginTo (const std::filesystem::path& targetPath)
+    {
+        const auto status = obs::inspectDefault();
+        return obs::installPlugin (status.payloadPath, targetPath, true);
+    }
+
+    obs::ActionResult uninstallObsPlugin()
+    {
+        return obs::uninstallPlugin (obs::defaultObsPluginTarget(), true);
+    }
+
     ~Output() override { close(); }
 
     void restore (const juce::PropertySet& settings)
@@ -56,7 +96,7 @@ public:
 
     const Destination& selection() const { return selected; }
     const juce::String& status() const { return message; }
-    bool canRetry() const { return attempted && device == nullptr; }
+    bool canRetry() const { return attempted && device == nullptr && ! obsActive; }
 
     void retry()
     {
@@ -67,6 +107,7 @@ public:
     std::vector<Destination> destinations()
     {
         std::vector<Destination> result;
+        result.push_back (obsDirectDestination());
         for (auto* type : deviceTypes())
         {
            #if JUCE_LINUX && JUCE_ALSA
@@ -95,6 +136,36 @@ public:
         }
 
         const auto source = sourceFormat.get();
+        if (isObsDirectSelected())
+        {
+            if (source.rate == 0)
+            {
+                message = TRANS ("Waiting for the main audio device.");
+                return;
+            }
+
+            if (! obsActive && ! attempted)
+            {
+                attempted = true;
+                message = startObsDirect (source);
+            }
+
+            if (! obsActive)
+                return;
+
+            if (source != preparedSource)
+            {
+                close();
+                attempted = true;
+                message = startObsDirect (source);
+                if (! obsActive)
+                    return;
+            }
+
+            message = obsDirectStatusMessage();
+            return;
+        }
+
         if (conflictsWithMainDevice (primary))
         {
             message = rejectMainDevice();
@@ -141,6 +212,8 @@ public:
 private:
     bool conflictsWithMainDevice (const juce::AudioDeviceManager& primary) const
     {
+        if (isObsDirectSelected())
+            return false;
        #if JUCE_MAC
         return juce::coreAudioDevicesOverlap (device.get(), primary.getCurrentAudioDevice());
        #else
@@ -289,6 +362,7 @@ private:
     void stop()
     {
         producing.store (0, std::memory_order_relaxed);
+        stopObsDirect();
         if (device != nullptr)
             device->stop();
     }
@@ -301,6 +375,130 @@ private:
             device->close();
             device.reset();
         }
+    }
+
+    juce::String startObsDirect (Format source)
+    {
+        if (source.rate < 8000 || source.rate > 384000)
+        {
+            stopObsDirect();
+            return TRANS ("Stream output needs a stereo device and supported sample rates.");
+        }
+
+        const auto bytes = obs::requiredSharedMemoryBytes (obs::kCapacityFrames, obs::kChannels);
+        auto shm = obs::SharedMemory::openOrCreate (obs::kSharedMemoryName, bytes);
+        if (! shm.isOpen())
+            return TRANS ("Could not open OBS Direct shared memory.");
+
+        bool needsInit = ! shm.alreadyExisted();
+        if (! needsInit)
+        {
+            obs::RingBuffer probe (shm.data(), shm.size());
+            needsInit = ! probe.isCompatible();
+        }
+        if (needsInit && ! obs::RingBuffer::initialize (shm.data(), shm.size(),
+                                                        obs::kCapacityFrames, obs::kChannels, obs::kSampleRate))
+            return TRANS ("Could not initialize OBS Direct audio buffer.");
+
+        auto ring = std::make_unique<obs::RingBuffer> (shm.data(), shm.size());
+        if (! ring->isCompatible())
+            return TRANS ("Could not initialize OBS Direct audio buffer.");
+
+        if (bridge == nullptr)
+            bridge = std::make_unique<Bridge>();
+
+        constexpr int kObsBlockFrames = 480;
+        preparedSource = source;
+        preparedSink = {static_cast<int> (obs::kSampleRate), kObsBlockFrames};
+        observedSource = sourceFormat.epoch.load (std::memory_order_acquire);
+        bridge->prepare (source.rate, static_cast<double> (obs::kSampleRate), source.block, kObsBlockFrames);
+
+        obsShm = std::move (shm);
+        obsRing = std::move (ring);
+        obsStopRequested.store (false, std::memory_order_release);
+        obsActive = true;
+        producing.store (1, std::memory_order_release);
+        obsWorker = std::thread ([this] { runObsDirectWorker(); });
+        return obsDirectStatusMessage();
+    }
+
+    void stopObsDirect()
+    {
+        if (obsActive || obsWorker.joinable())
+        {
+            obsStopRequested.store (true, std::memory_order_release);
+            obsCv.notify_all();
+            if (obsWorker.joinable())
+                obsWorker.join();
+            obsActive = false;
+        }
+        obsRing.reset();
+        obsShm.close();
+    }
+
+    void runObsDirectWorker()
+    {
+        constexpr uint32_t kBlockFrames = 480u;
+        constexpr auto kTick = std::chrono::milliseconds (10);
+        float left[kBlockFrames] = {};
+        float right[kBlockFrames] = {};
+        float interleaved[kBlockFrames * 2] = {};
+
+        auto nextTick = std::chrono::steady_clock::now();
+        while (! obsStopRequested.load (std::memory_order_acquire))
+        {
+            nextTick += kTick;
+            {
+                std::unique_lock<std::mutex> lock (obsMutex);
+                if (obsCv.wait_until (lock, nextTick, [this] {
+                        return obsStopRequested.load (std::memory_order_acquire);
+                    }))
+                    break;
+            }
+
+            const auto now = std::chrono::steady_clock::now();
+            if (nextTick + std::chrono::milliseconds (100) < now)
+                nextTick = now;
+
+            const auto sourceEpoch = sourceFormat.epoch.load (std::memory_order_acquire);
+            if (sourceEpoch != observedSource)
+            {
+                bridge->discard();
+                observedSource = sourceEpoch;
+            }
+
+            if (sourceFormat.get() != preparedSource)
+                bridge->silence (left, right, static_cast<int> (kBlockFrames));
+            else
+                bridge->render (left, right, static_cast<int> (kBlockFrames));
+
+            if (obsRing != nullptr)
+            {
+                for (uint32_t i = 0; i < kBlockFrames; ++i)
+                {
+                    interleaved[i * 2] = left[i];
+                    interleaved[i * 2 + 1] = right[i];
+                }
+                if (obsRing->availableToWrite() >= kBlockFrames)
+                    obsRing->write (interleaved, kBlockFrames);
+                obsRing->touchProducer();
+            }
+        }
+    }
+
+    juce::String obsDirectStatusMessage() const
+    {
+        if (obsRing != nullptr && obsRing->isConsumerActive())
+            return TRANS ("Connected to OBS Direct (48 kHz)");
+
+        const auto status = obs::inspectDefault();
+        if (status.state == obs::InstallState::payloadMissing)
+            return TRANS ("OBS plugin not bundled.");
+        if (status.state == obs::InstallState::notInstalled)
+            return TRANS ("Plugin not installed. Click Install.");
+        if (status.state == obs::InstallState::updateAvailable)
+            return TRANS ("Plugin update available.");
+        return TRANS ("Ready: add SonoRoom Audio in OBS.");
     }
 
     void audioDeviceAboutToStart (juce::AudioIODevice* sink) override { sinkFormat.set (formatOf (sink)); }
@@ -341,6 +539,14 @@ private:
     unsigned observedSource = 0, observedSink = 0;
     std::atomic<unsigned> producing {0};
     bool attempted = false, typesCreated = false;
+
+    obs::SharedMemory obsShm;
+    std::unique_ptr<obs::RingBuffer> obsRing;
+    std::thread obsWorker;
+    std::mutex obsMutex;
+    std::condition_variable obsCv;
+    std::atomic<bool> obsStopRequested {false};
+    bool obsActive = false;
 };
 
 #pragma push_macro("Component")
@@ -355,8 +561,19 @@ public:
         label.setText (TRANS ("Stream output"), dontSendNotification);
         label.attachToComponent (&chooser, true);
         chooser.setTitle (label.getText());
-        chooser.setTooltip (TRANS ("Sends the first two main output channels to a separate device for OBS."));
+        chooser.setTooltip (TRANS ("Sends the first two main output channels to OBS Direct or a separate audio device."));
         chooser.addItem (TRANS ("Off"), 1);
+
+        obsPluginBtn = std::make_unique<roomstyle::RoomButton>();
+        obsPluginBtn->onClick = [this] { handleObsPluginAction(); };
+        addChildComponent (*obsPluginBtn);
+
+        obsPortableBtn = std::make_unique<roomstyle::RoomButton>();
+        obsPortableBtn->setButtonText (TRANS ("Portable"));
+        obsPortableBtn->setTooltip (TRANS ("Install the SonoRoom OBS plugin into a Portable OBS plugins folder."));
+        obsPortableBtn->onClick = [this] { handlePortableObsInstall(); };
+        addChildComponent (*obsPortableBtn);
+
         if ((SystemStats::getOperatingSystemType() & SystemStats::Windows) != 0
             && std::none_of (list.begin(), list.end(), [] (const auto& destination)
             {
@@ -370,8 +587,8 @@ public:
             cableHint.setText (TRANS ("After installing, reopen Audio Settings or restart SonoRoom. Select CABLE Input here and CABLE Output as Audio Input Capture in OBS."), dontSendNotification);
             cableHint.setFont (roomstyle::roomFont (12.5f));
             cableHint.setColour (Label::textColourId, roomstyle::textMuted);
-            addAndMakeVisible (*getVbCable);
-            addAndMakeVisible (cableHint);
+            addChildComponent (*getVbCable);
+            addChildComponent (cableHint);
         }
         const auto& selected = stream.selection();
         const auto needsUnavailableItem = selected.name.isNotEmpty()
@@ -384,7 +601,9 @@ public:
         {
             const auto id = static_cast<int> (i) + 2;
             const auto& destination = list[i];
-            auto text = destination.name + " (" + destination.type + ")";
+            auto text = Output::isObsDirectDestination (destination)
+                ? TRANS ("OBS Direct")
+                : (destination.name + " (" + destination.type + ")");
             if (needsUnavailableItem && i + 1 == list.size() && selected.type == "ALSA")
                 text += " — " + TRANS ("Unavailable");
             chooser.addItem (text, id);
@@ -397,8 +616,10 @@ public:
             const auto id = chooser.getSelectedId();
             if (id == 0)
                 return;
+            actionFeedback.clear();
             stream.select (id == 1 ? Output::Destination{} : list[static_cast<size_t> (id - 2)], settings);
             stream.service (primary);
+            refreshObsUiState();
             timerCallback();
         };
 
@@ -414,8 +635,10 @@ public:
         addAndMakeVisible (detail);
         addChildComponent (reconnect);
         detail.setFont (roomstyle::roomFont (12.5f));
+        detail.setMinimumHorizontalScale (1.0f);
         detail.setColour (Label::textColourId, roomstyle::textMuted);
-        detail.setTooltip (TRANS ("In OBS, add the matching Audio Input Capture device."));
+        detail.setTooltip (TRANS ("In OBS, add SonoRoom Audio (OBS Direct) or the matching Audio Input Capture device."));
+        refreshObsUiState();
         timerCallback();
         startTimer (500);
     }
@@ -427,20 +650,132 @@ public:
         auto bounds = getLocalBounds().withTrimmedLeft (138).reduced (8, 0);
         const auto rowHeight = bounds.getHeight() / getNumRows();
         auto chooserRow = bounds.removeFromTop (rowHeight);
-        if (getVbCable != nullptr)
+        const bool obsMode = stream.isObsDirectSelected();
+
+        if (obsMode)
+        {
+            if (obsPortableBtn != nullptr && obsPortableBtn->isVisible())
+            {
+                obsPortableBtn->setBounds (chooserRow.removeFromRight (84).reduced (2));
+                chooserRow.removeFromRight (4);
+            }
+            if (obsPluginBtn != nullptr && obsPluginBtn->isVisible())
+            {
+                obsPluginBtn->setBounds (chooserRow.removeFromRight (96).reduced (2));
+                chooserRow.removeFromRight (4);
+            }
+        }
+        else if (getVbCable != nullptr && getVbCable->isVisible())
         {
             getVbCable->setBounds (chooserRow.removeFromRight (112).reduced (2));
             chooserRow.removeFromRight (4);
-            cableHint.setBounds (bounds.removeFromBottom (2 * rowHeight));
         }
+
         chooser.setBounds (chooserRow);
-        reconnect.setBounds (bounds.withTrimmedLeft (juce::jmax (0, bounds.getWidth() - 96)).reduced (2));
+
+        auto statusRow = bounds.removeFromTop (rowHeight);
+        reconnect.setBounds (statusRow.withTrimmedLeft (juce::jmax (0, statusRow.getWidth() - 96)).reduced (2));
         if (reconnect.isVisible())
-            bounds.removeFromRight (96);
-        detail.setBounds (bounds);
+            statusRow.removeFromRight (96);
+        detail.setBounds (statusRow);
+
+        if (! obsMode && getVbCable != nullptr && cableHint.isVisible())
+            cableHint.setBounds (bounds);
     }
 
 private:
+    void refreshObsUiState()
+    {
+        const bool obsMode = stream.isObsDirectSelected();
+        const auto st = stream.obsPluginStatus();
+        lastObsState = st.state;
+
+        const bool hasPayload = (st.state != obs::InstallState::payloadMissing);
+        if (obsPluginBtn != nullptr)
+        {
+            obsPluginBtn->setVisible (obsMode && (hasPayload || st.state == obs::InstallState::installed));
+            if (st.state == obs::InstallState::installed)
+                obsPluginBtn->setButtonText (TRANS ("Uninstall"));
+            else if (st.state == obs::InstallState::updateAvailable)
+                obsPluginBtn->setButtonText (TRANS ("Update"));
+            else
+                obsPluginBtn->setButtonText (TRANS ("Install"));
+        }
+
+        if (obsPortableBtn != nullptr)
+        {
+           #if JUCE_WINDOWS
+            obsPortableBtn->setVisible (obsMode && hasPayload);
+           #else
+            obsPortableBtn->setVisible (false);
+           #endif
+        }
+
+        if (getVbCable != nullptr)
+        {
+            getVbCable->setVisible (! obsMode);
+            cableHint.setVisible (! obsMode);
+        }
+        resized();
+    }
+
+    void handleObsPluginAction()
+    {
+        const auto st = stream.obsPluginStatus();
+        obs::ActionResult res;
+        if (st.state == obs::InstallState::installed)
+            res = stream.uninstallObsPlugin();
+        else
+            res = stream.installObsPlugin();
+
+        if (res.cancelled)
+            actionFeedback = TRANS ("Installation cancelled.");
+        else if (res.ok)
+            actionFeedback = st.state == obs::InstallState::installed
+                ? TRANS ("Removed. Restart OBS to apply.")
+                : TRANS ("Installed. Restart OBS and add SonoRoom Audio.");
+        else
+            actionFeedback = juce::String::fromUTF8 (res.message.c_str());
+
+        refreshObsUiState();
+        timerCallback();
+    }
+
+    void handlePortableObsInstall()
+    {
+        portableChooser = std::make_unique<juce::FileChooser> (
+            TRANS ("Choose Portable OBS folder (or its plugins folder)"));
+        portableChooser->launchAsync (
+            juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+            [this] (const juce::FileChooser& fc)
+            {
+                const auto chosen = fc.getResult();
+                if (! chosen.isDirectory())
+                    return;
+
+                std::filesystem::path root (chosen.getFullPathName().toWideCharPointer());
+                std::filesystem::path target = root;
+                if (root.filename() != "sonoroom-obs-source")
+                {
+                    if (root.filename() == "plugins")
+                        target = root / "sonoroom-obs-source";
+                    else
+                        target = root / "plugins" / "sonoroom-obs-source";
+                }
+
+                const auto res = stream.installObsPluginTo (target);
+                if (res.cancelled)
+                    actionFeedback = TRANS ("Installation cancelled.");
+                else if (res.ok)
+                    actionFeedback = TRANS ("Installed. Restart OBS and add SonoRoom Audio.");
+                else
+                    actionFeedback = juce::String::fromUTF8 (res.message.c_str());
+
+                refreshObsUiState();
+                timerCallback();
+            });
+    }
+
     void timerCallback() override
     {
         if (reconnect.isVisible() != stream.canRetry())
@@ -449,9 +784,18 @@ private:
             resized();
         }
 
-        detail.setText (stream.status().isNotEmpty() ? stream.status()
-                                                    : TRANS ("Choose a virtual audio device to send your mix to OBS."),
-                        juce::dontSendNotification);
+        if (stream.isObsDirectSelected())
+        {
+            const auto st = stream.obsPluginStatus();
+            if (st.state != lastObsState)
+                refreshObsUiState();
+        }
+
+        const auto statusText = actionFeedback.isNotEmpty()
+            ? actionFeedback
+            : (stream.status().isNotEmpty() ? stream.status()
+                                            : TRANS ("Choose OBS Direct or a virtual audio device to send your mix to OBS."));
+        detail.setText (statusText, juce::dontSendNotification);
     }
 
     Output& stream;
@@ -460,6 +804,11 @@ private:
     juce::ComboBox chooser;
     juce::TextButton reconnect;
     std::unique_ptr<roomstyle::RoomButton> getVbCable;
+    std::unique_ptr<roomstyle::RoomButton> obsPluginBtn;
+    std::unique_ptr<roomstyle::RoomButton> obsPortableBtn;
+    std::unique_ptr<juce::FileChooser> portableChooser;
+    juce::String actionFeedback;
+    obs::InstallState lastObsState = obs::InstallState::payloadMissing;
 };
 #pragma pop_macro("Component")
 }

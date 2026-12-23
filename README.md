@@ -103,7 +103,25 @@ SonoRoom does not currently publish a Linux binary release. Build it yourself fo
 ## Send your mix to OBS
 
 Keep your headphones or interface selected as the main output in the desktop app's
-**Audio Settings**. Under **Stream output**, select a separate stereo destination:
+**Audio Settings**. Under **Stream output**, you have two ways to send your stereo mix:
+
+### Option 1: OBS Direct (Recommended — No VB-CABLE or BlackHole needed)
+
+Both the Windows Portable ZIP (`obs-plugin/`) and macOS `.app` bundle include the
+native **SonoRoom Audio** OBS Studio source plugin. Nothing is installed into OBS
+until you choose to:
+
+1. Under **Stream output**, select **OBS Direct (No VB-CABLE)**.
+2. Click **Install OBS Plugin** (on Windows, this prompts once for permission to copy
+   the plugin into `C:\ProgramData\obs-studio\plugins\`; if you use Portable OBS, click
+   **Portable OBS...** to pick its folder without admin rights; on macOS, it installs
+   directly into `~/Library/Application Support/obs-studio/plugins/`).
+3. Restart OBS Studio, click **+** under **Sources**, and add **SonoRoom Audio**.
+
+Your main ASIO / CoreAudio device continues running untouched while SonoRoom streams
+48 kHz stereo audio directly to OBS via shared memory.
+
+### Option 2: Virtual audio device (VB-CABLE / BlackHole / ALSA / JACK)
 
 - **Windows:** if VB-CABLE is not installed, click **Get VB-CABLE** next to
   **Stream output** to open the [official download page](https://vb-audio.com/Cable/).

@@ -693,11 +693,49 @@ if(SONOROOM_BUILD_UI_PREVIEW)
         juce::juce_recommended_config_flags)
 endif()
 
+option(SONOROOM_BUILD_OBS_PLUGIN "Build SonoRoom OBS Direct source plugin" ON)
+if(SONOROOM_BUILD_OBS_PLUGIN AND (WIN32 OR APPLE OR UNIX))
+    add_subdirectory(plugins/obs-source EXCLUDE_FROM_ALL)
+    if(TARGET SonoBus_Standalone)
+        add_dependencies(SonoBus_Standalone sonoroom_obs_source)
+        if(APPLE)
+            add_custom_command(TARGET SonoBus_Standalone POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E make_directory
+                        "$<TARGET_BUNDLE_CONTENT_DIR:SonoBus_Standalone>/Resources/obs-plugin"
+                COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                        "$<TARGET_BUNDLE_DIR:sonoroom_obs_source>"
+                        "$<TARGET_BUNDLE_CONTENT_DIR:SonoBus_Standalone>/Resources/obs-plugin/sonoroom-obs-source.plugin"
+                COMMENT "Bundling sonoroom-obs-source.plugin into SonoRoom.app"
+            )
+        elseif(WIN32)
+            add_custom_command(TARGET SonoBus_Standalone POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E make_directory
+                        "$<TARGET_FILE_DIR:SonoBus_Standalone>/obs-plugin/data/locale"
+                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                        "$<TARGET_FILE:sonoroom_obs_source>"
+                        "$<TARGET_FILE_DIR:SonoBus_Standalone>/obs-plugin/"
+                COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                        "${CMAKE_CURRENT_SOURCE_DIR}/plugins/obs-source/data/locale"
+                        "$<TARGET_FILE_DIR:SonoBus_Standalone>/obs-plugin/data/locale"
+                COMMENT "Bundling sonoroom-obs-source.dll next to SonoRoom.exe"
+            )
+        endif()
+    endif()
+endif()
+
 option(SONOROOM_BUILD_TESTS "Build SonoRoom tests" OFF)
 if(SONOROOM_BUILD_TESTS)
     enable_testing()
     add_executable(room_device_buffer_test scripts/test_room_device_buffer.cpp)
     add_test(NAME room_device_buffer COMMAND room_device_buffer_test)
+
+    add_executable(room_obs_transport_test scripts/test_room_obs_transport.cpp)
+    target_compile_features(room_obs_transport_test PRIVATE cxx_std_17)
+    add_test(NAME room_obs_transport COMMAND room_obs_transport_test)
+
+    add_executable(room_obs_installer_test scripts/test_room_obs_installer.cpp)
+    target_compile_features(room_obs_installer_test PRIVATE cxx_std_17)
+    add_test(NAME room_obs_installer COMMAND room_obs_installer_test)
 
     add_executable(room_invite_test scripts/test_room_invite.cpp)
     target_compile_definitions(room_invite_test PRIVATE JUCE_USE_CURL=0)

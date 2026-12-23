@@ -43,11 +43,15 @@ jobs:
           version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt)
           test -n "$version"
           printf 'project_version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-          cmake --build build --target SonoBus_Standalone --parallel 3
+          cmake --build build --target SonoBus_Standalone sonoroom_obs_source --parallel 3
       - name: Sign and package
         run: |
           app=build/SonoBus_artefacts/Release/Standalone/SonoRoom.app
+          obs_plugin=build/plugins/obs-source/sonoroom-obs-source.plugin
           lipo "$app/Contents/MacOS/SonoRoom" -verify_arch arm64 x86_64
+          lipo "$obs_plugin/Contents/MacOS/sonoroom-obs-source" -verify_arch arm64 x86_64
+          mkdir -p "$app/Contents/Resources/obs-plugin"
+          ditto "$obs_plugin" "$app/Contents/Resources/obs-plugin/sonoroom-obs-source.plugin"
           codesign --force --deep -s - "$app"
           codesign --verify --deep --strict "$app"
           mkdir dist
@@ -111,7 +115,7 @@ jobs:
           $sdk = Join-Path $env:RUNNER_TEMP "ASIOSDK"
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DASIO_SDK_DIR=$sdk"
           if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed" }
-          cmake --build build --config Release --target SonoBus_Standalone --parallel 3
+          cmake --build build --config Release --target SonoBus_Standalone sonoroom_obs_source --parallel 3
           if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
           $version = (Select-String -Path build/CMakeCache.txt -Pattern "^CMAKE_PROJECT_VERSION:STATIC=(.+)$").Matches[0].Groups[1].Value
           if (-not $version) { throw "Missing built app version" }
@@ -152,6 +156,9 @@ jobs:
           Copy-Item $app build/windows-package/
           Copy-Item release/gpl-3.0.txt build/windows-package/LICENSE.txt
           Copy-Item "$env:RUNNER_TEMP/ASIOSDK/LICENSE.txt" build/windows-package/ASIO-SDK-LICENSE.txt
+          New-Item -ItemType Directory -Force build/windows-package/obs-plugin/data/locale | Out-Null
+          Copy-Item build/plugins/obs-source/Release/sonoroom-obs-source.dll build/windows-package/obs-plugin/
+          Copy-Item plugins/obs-source/data/locale/*.ini build/windows-package/obs-plugin/data/locale/
           Compress-Archive -Path build/windows-package/* -DestinationPath dist/SonoRoom-windows-x64.zip
           $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6/ISCC.exe"
           if (-not (Test-Path $iscc)) {
@@ -197,8 +204,11 @@ jobs:
         run: |
           Expand-Archive dist/SonoRoom-windows-x64.zip -DestinationPath build/windows-smoke
           $files = @(Get-ChildItem build/windows-smoke -Name | Sort-Object)
-          if (($files -join ",") -ne "ASIO-SDK-LICENSE.txt,LICENSE.txt,SonoRoom.exe") {
+          if (($files -join ",") -ne "ASIO-SDK-LICENSE.txt,LICENSE.txt,obs-plugin,SonoRoom.exe") {
             throw "Unexpected portable ZIP contents: $files"
+          }
+          if (-not (Test-Path "build/windows-smoke/obs-plugin/sonoroom-obs-source.dll" -PathType Leaf)) {
+            throw "Missing bundled OBS plugin DLL in portable ZIP"
           }
           $setup = Start-Process -FilePath (Resolve-Path dist/SonoRoom-windows-x64-setup.exe) `
             -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
@@ -214,7 +224,7 @@ jobs:
           $expectedCommand = '"{0}" "%1"' -f (Join-Path $installDir "SonoRoom.exe")
           if ($command -ne $expectedCommand) { throw "Unexpected sonoroom URL command: $command" }
           Write-Host "Verified per-user sonoroom URL registration"
-          foreach ($file in $files) {
+          foreach ($file in "ASIO-SDK-LICENSE.txt", "LICENSE.txt", "SonoRoom.exe", "obs-plugin/sonoroom-obs-source.dll") {
             if ((Get-FileHash "$installDir/$file").Hash -ne (Get-FileHash "build/windows-smoke/$file").Hash) {
               throw "Installed file differs from ZIP: $file"
             }

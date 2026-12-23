@@ -26,7 +26,7 @@ WizardStyle=modern
 ChangesAssociations=yes
 
 [Files]
-Source: "..\build\windows-package\*"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\windows-package\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{userprograms}\SonoRoom"; Filename: "{app}\SonoRoom.exe"
