@@ -990,3 +990,10 @@ countries: tw hk mo
 "Time Signature" = "拍號"
 "Metronome Time Signature" = "節拍器拍號"
 "No Accent" = "無重音"
+
+"Pre-Fader" = "推桿前"
+"Pre-fader send (default)" = "推桿前傳送 (預設)"
+"Send room audio to shared reverb before channel faders" = "在套用頻道推桿音量之前將房間音訊傳送至共享殘響"
+"Default Pre-Fader send to shared reverb" = "預設以推桿前傳送至共享殘響"
+"Pre-fader send to shared reverb" = "推桿前傳送至共享殘響"
+"Pre-fader send to shared reverb (channel override)" = "推桿前傳送至共享殘響 (單軌覆寫)"

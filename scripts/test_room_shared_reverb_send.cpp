@@ -71,4 +71,38 @@ int main()
                   "exactly-sized buffer must not require resize");
     static_assert(!roomaudio::needsSharedReverbResize(2, 2048, 2, 512),
                   "oversized buffer must not require resize");
+
+    // Pre-fader / post-fader resolution: global default + per-peer override.
+    using roomsharedreverb::SendTapMode;
+    static_assert(!roomsharedreverb::isEffectivePreFader(false, SendTapMode::inherit));
+    static_assert(roomsharedreverb::isEffectivePreFader(true, SendTapMode::inherit));
+    static_assert(roomsharedreverb::isEffectivePreFader(false, SendTapMode::preFader));
+    static_assert(roomsharedreverb::isEffectivePreFader(true, SendTapMode::preFader));
+    static_assert(!roomsharedreverb::isEffectivePreFader(false, SendTapMode::postFader));
+    static_assert(!roomsharedreverb::isEffectivePreFader(true, SendTapMode::postFader));
+
+    // Clicking a peer's Pre-Fader toggle overrides when differing from global,
+    // and collapses cleanly back to inherit when matching global again.
+    static_assert(roomsharedreverb::tapModeForTarget(false, true) == SendTapMode::preFader);
+    static_assert(roomsharedreverb::tapModeForTarget(false, false) == SendTapMode::inherit);
+    static_assert(roomsharedreverb::tapModeForTarget(true, false) == SendTapMode::postFader);
+    static_assert(roomsharedreverb::tapModeForTarget(true, true) == SendTapMode::inherit);
+    static_assert(roomsharedreverb::nextPeerTapMode(false, SendTapMode::inherit) == SendTapMode::preFader);
+    static_assert(roomsharedreverb::nextPeerTapMode(false, SendTapMode::preFader) == SendTapMode::inherit);
+    static_assert(roomsharedreverb::nextPeerTapMode(true, SendTapMode::inherit) == SendTapMode::postFader);
+    static_assert(roomsharedreverb::nextPeerTapMode(true, SendTapMode::postFader) == SendTapMode::inherit);
+
+    // Pre-fader and post-fader mixing gates: mutually exclusive, and mute
+    // (!recvAllow, !recvActive, resetSafetyMuted, mainRecvMuted) always blocks both.
+    static_assert(roomsharedreverb::shouldMixPeerPreFader(true, true, true, true, false, false, true));
+    static_assert(!roomsharedreverb::shouldMixPeerPostFader(true, true, true, true, false, false, true));
+    static_assert(!roomsharedreverb::shouldMixPeerPreFader(true, true, true, true, false, false, false));
+    static_assert(roomsharedreverb::shouldMixPeerPostFader(true, true, true, true, false, false, false));
+    // Muted peer (recvAllow == false or recvActive == false or safety/main muted) never feeds reverb.
+    static_assert(!roomsharedreverb::shouldMixPeerPreFader(true, true, false, true, false, false, true));
+    static_assert(!roomsharedreverb::shouldMixPeerPreFader(true, true, true, false, false, false, true));
+    static_assert(!roomsharedreverb::shouldMixPeerPreFader(true, true, true, true, true, false, true));
+    static_assert(!roomsharedreverb::shouldMixPeerPreFader(true, true, true, true, false, true, true));
+    static_assert(!roomsharedreverb::shouldMixPeerPreFader(false, true, true, true, false, false, true));
+    static_assert(!roomsharedreverb::shouldMixPeerPreFader(true, false, true, true, false, false, true));
 }

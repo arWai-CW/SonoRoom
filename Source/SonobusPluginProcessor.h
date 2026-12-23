@@ -339,6 +339,8 @@ public:
     bool isSharedReverbSendMuted() const { return sharedReverbSendMuted.get(); }
     void setSharedReverbHearEnabled(bool enabled) { sharedReverbHearEnabled = enabled; }
     bool isSharedReverbHearEnabled() const { return sharedReverbHearEnabled.get(); }
+    void setSharedReverbPreFader(bool preFader) { sharedReverbPreFader = preFader; }
+    bool isSharedReverbPreFader() const { return sharedReverbPreFader.get(); }
     foleys::LevelMeterSource& getSharedReverbHostMeterSource() { return sharedReverbHostMeter; }
     foleys::LevelMeterSource& getSharedReverbSendMeterSource() { return sharedReverbSendMeter; }
     Atomic<float> sharedReverbLevel { 0.5f };
@@ -426,8 +428,10 @@ public:
         String name;
         float gain, pan, peak;
         bool canPan, muted, soloed;
+        bool reverbPreFader = false;
+        bool reverbPreFaderOverridden = false;
     };
-    enum class MixerControl { gain, pan, mute, solo };
+    enum class MixerControl { gain, pan, mute, solo, reverbPreFader };
     std::vector<MixerPeer> getMixerPeers() const;
     void setMixerPeerControl(const std::weak_ptr<roompeerreceive::Insert>& target, MixerControl control, double value);
 
@@ -1111,6 +1115,7 @@ private:
     bool sharedReverbHosting = false;
     bool sharedReverbSourceRunning = false;
     Atomic<bool> sharedReverbSendMuted { false };
+    Atomic<bool> sharedReverbPreFader { false };
     foleys::LevelMeterSource sharedReverbHostMeter, sharedReverbSendMeter;
     void setSharedReverbStatus(const String& room, const String& host);
     bool canSendSharedReverbTo(const RemotePeer& peer) const;

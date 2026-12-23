@@ -30,6 +30,7 @@ public:
         detail.setColour(juce::Label::textColourId, roomstyle::textMuted);
         mute.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         sendMute.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
+        preFaderSend.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         wetOnly.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         formats.addDefaultFormats();
         loadCachedPluginList();
@@ -51,6 +52,10 @@ public:
         mute.setButtonText(TRANS("Hear shared reverb"));
         sendMute.setButtonText(TRANS("Mute shared reverb send"));
         sendMute.onClick = [this] { processor.setSharedReverbSendMuted(sendMute.getToggleState()); };
+        preFaderSend.setButtonText(TRANS("Pre-fader send (default)"));
+        preFaderSend.setTooltip(TRANS("Send room audio to shared reverb before channel faders"));
+        preFaderSend.setToggleState(processor.isSharedReverbPreFader(), juce::dontSendNotification);
+        preFaderSend.onClick = [this] { processor.setSharedReverbPreFader(preFaderSend.getToggleState()); };
         for (auto* label : { &hostLevelLabel, &sendLevelLabel }) {
             label->setFont(roomstyle::roomFont(12.5f));
             label->setColour(juce::Label::textColourId, roomstyle::textSecondary);
@@ -77,7 +82,7 @@ public:
         if (auto* plugin = processor.getSharedReverbPlugin())
             picker.setSelectedIdentifier(plugin->getPluginDescription().createIdentifierString());
         for (auto* control : std::initializer_list<juce::Component*>{
-                &status, &scan, &picker, &edit, &wetOnly, &enable, &sendMute, &hostLevelLabel,
+                &status, &scan, &picker, &edit, &wetOnly, &enable, &sendMute, &preFaderSend, &hostLevelLabel,
                 &hostMeter, &sendLevelLabel, &sendMeter, &mute, &level, &detail})
             addAndMakeVisible(control);
         addChildComponent(scanProgressBar);
@@ -122,7 +127,8 @@ public:
         static constexpr int enableH = 34, gapAfterEnable = 10;
         static constexpr int divider1PadBefore = 0, divider1PadAfter = 10;
         static constexpr int meterRowH = 26, meterGap = 4;
-        static constexpr int sendMuteH = 28, gapAfterSendMute = 10;
+        static constexpr int sendMuteH = 28, gapAfterSendMute = 4;
+        static constexpr int preFaderH = 28, gapAfterPreFader = 10;
         static constexpr int divider2PadAfter = 10;
         static constexpr int muteH = 28, gapAfterMute = 6;
         static constexpr int levelH = 30, gapAfterLevel = 8;
@@ -145,6 +151,7 @@ public:
             h += M::meterRowH + M::meterGap;   // host meter row
             h += M::meterRowH + M::meterGap;   // send meter row
             h += M::sendMuteH + M::gapAfterSendMute;
+            h += M::preFaderH + M::gapAfterPreFader;
             h += 1 + M::divider2PadAfter;      // divider hairline + padding
         }
         h += M::muteH + M::gapAfterMute;
@@ -163,6 +170,8 @@ public:
         level.setTooltip(TRANS("Shared reverb wet level"));
         mute.setButtonText(TRANS("Hear shared reverb"));
         sendMute.setButtonText(TRANS("Mute shared reverb send"));
+        preFaderSend.setButtonText(TRANS("Pre-fader send (default)"));
+        preFaderSend.setTooltip(TRANS("Send room audio to shared reverb before channel faders"));
         picker.setPlaceholder(TRANS("Filter plugins..."));
         picker.setEmptyText(TRANS("No compatible plugins found."));
         picker.setActionButtonText(TRANS("Load"));
@@ -231,6 +240,9 @@ public:
 
             sendMute.setBounds(row(M::sendMuteH));
             y += M::gapAfterSendMute;
+
+            preFaderSend.setBounds(row(M::preFaderH));
+            y += M::gapAfterPreFader;
 
             sectionDivider2Y = y;
             y += 1 + M::divider2PadAfter;
@@ -420,6 +432,7 @@ private:
         const bool micMuted = processor.getValueTreeState()
             .getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0.0f;
         sendMute.setToggleState(sendMuted, juce::dontSendNotification);
+        preFaderSend.setToggleState(processor.isSharedReverbPreFader(), juce::dontSendNotification);
         hostLevelLabel.setText(micMuted ? TRANS("Host send (muted)") : TRANS("Host send"), juce::dontSendNotification);
         sendLevelLabel.setText(TRANS("Shared reverb send"), juce::dontSendNotification);
         const int sendChannels = processor.getSendChannels();
@@ -447,7 +460,7 @@ private:
         const bool hostingChanged = (hosting != lastHosting);
         lastHosting = hosting;
         for (auto* control : std::initializer_list<juce::Component*>{
-                &sendMute, &hostLevelLabel, &hostMeter, &sendLevelLabel, &sendMeter})
+                &sendMute, &preFaderSend, &hostLevelLabel, &hostMeter, &sendLevelLabel, &sendMeter})
             control->setVisible(hosting);
         if (hostingChanged) {
             if (embedded) {
@@ -471,7 +484,7 @@ private:
     SonobusAudioProcessor& processor;
     juce::Label status, detail, hostLevelLabel, sendLevelLabel;
     juce::TextButton scan, edit, enable;
-    juce::ToggleButton wetOnly, mute, sendMute;
+    juce::ToggleButton wetOnly, mute, sendMute, preFaderSend;
     inline static const auto meterFlags = foleys::LevelMeter::Horizontal | foleys::LevelMeter::Minimal;
     foleys::LevelMeter hostMeter { meterFlags }, sendMeter { meterFlags };
     juce::Slider level;

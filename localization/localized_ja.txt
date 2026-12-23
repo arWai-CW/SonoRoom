@@ -954,3 +954,10 @@ countries: ja
 "Time Signature" = "拍子"
 "Metronome Time Signature" = "メトロノーム拍子"
 "No Accent" = "アクセントなし"
+
+"Pre-Fader" = "プリフェーダー"
+"Pre-fader send (default)" = "プリフェーダーセンド (既定)"
+"Send room audio to shared reverb before channel faders" = "チャンネルフェーダーの前にルーム音声を共有リバーブへ送る"
+"Default Pre-Fader send to shared reverb" = "共有リバーブへの既定プリフェーダーセンド"
+"Pre-fader send to shared reverb" = "共有リバーブへプリフェーダー送信"
+"Pre-fader send to shared reverb (channel override)" = "共有リバーブへプリフェーダー送信 (チャンネル個別設定)"

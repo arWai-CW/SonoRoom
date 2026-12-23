@@ -759,3 +759,10 @@ countries: zh
 "Time Signature" = "拍号"
 "Metronome Time Signature" = "节拍器拍号"
 "No Accent" = "无重音"
+
+"Pre-Fader" = "推子前"
+"Pre-fader send (default)" = "推子前发送 (默认)"
+"Send room audio to shared reverb before channel faders" = "在应用频道推子音量之前将房间音频发送到共享混响"
+"Default Pre-Fader send to shared reverb" = "默认以推子前发送到共享混响"
+"Pre-fader send to shared reverb" = "推子前发送到共享混响"
+"Pre-fader send to shared reverb (channel override)" = "推子前发送到共享混响 (单轨覆盖)"

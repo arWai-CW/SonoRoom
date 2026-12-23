@@ -729,6 +729,12 @@ public:
         sendStatus.setColour(juce::Label::textColourId, console::textDim);
         sendStatus.setJustificationType(juce::Justification::centredLeft);
         addChildComponent(sendStatus);
+        preFaderButton.setButtonText(TRANS("Pre-Fader"));
+        preFaderButton.setTooltip(TRANS("Pre-fader send to shared reverb"));
+        preFaderButton.onClick = [this] {
+            change(Control::reverbPreFader, preFaderButton.getToggleState() ? 1.0 : 0.0);
+        };
+        addChildComponent(preFaderButton);
 
         mute.setButtonText("M");
         mute.setTooltip(TRANS("Mute"));
@@ -776,11 +782,25 @@ public:
         meter.pushRawPeak(peer.peak);
         dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(peer.gain), 1));
         panPlate.setText(panText(panBar.getValue()));
-        // shared reverb send status row
+        // shared reverb send status row + per-peer pre-fader override (host only)
         const bool sharedActive = processor.isSharedReverbAvailable();
-        if (sharedActive != sendStatus.isVisible())
+        const bool showPreFader = processor.isSharedReverbHosting();
+        bool sendsLayoutChanged = false;
+        if (sharedActive != sendStatus.isVisible()) {
             sendStatus.setVisible(sharedActive);
+            sendsLayoutChanged = true;
+        }
+        if (showPreFader != preFaderButton.isVisible()) {
+            preFaderButton.setVisible(showPreFader);
+            sendsLayoutChanged = true;
+        }
+        if (sendsLayoutChanged)
+            layoutContent();
         sendPower.setToggleState(sharedActive, juce::dontSendNotification);
+        preFaderButton.setToggleState(peer.reverbPreFader, juce::dontSendNotification);
+        preFaderButton.setTooltip(peer.reverbPreFaderOverridden
+            ? TRANS("Pre-fader send to shared reverb (channel override)")
+            : TRANS("Pre-fader send to shared reverb"));
         refreshSlots();
     }
 
@@ -799,6 +819,8 @@ public:
         // sends well content
         if (sendStatus.isVisible())
             sendStatus.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(6).withHeight(18));
+        if (preFaderButton.isVisible())
+            preFaderButton.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(28).withHeight(20));
         // buttons: 2 rows
         auto buttonsArea = buttonsRect.reduced(7, 4);
         auto row1 = buttonsArea.removeFromTop(19);
@@ -868,6 +890,8 @@ public:
         fx.setTooltip(TRANS("Open insert plugins"));
         fader.setTitle(TRANS("Level"));
         sendStatus.setText(TRANS("Shared Reverb"), juce::dontSendNotification);
+        preFaderButton.setButtonText(TRANS("Pre-Fader"));
+        preFaderButton.setTooltip(TRANS("Pre-fader send to shared reverb"));
         repaint();
     }
 
@@ -881,6 +905,7 @@ private:
     juce::TextButton addButton;
     InsertSlotRow rows[rowsToShow];
     juce::Label sendStatus { {}, TRANS("Shared Reverb") };
+    StudioButton preFaderButton { "Pre", console::amberSolo };
     StudioButton mute { "M", console::redMute };
     StudioButton solo { "S", console::amberSolo };
     StudioButton fx { "FX", console::blue };
@@ -1413,6 +1438,7 @@ private:
     juce::ComboBox timeSigBox;
     StudioButton syncHost { {}, console::blue }, record { {}, console::blue };
     StudioButton sendRow { {}, console::blue };
+    StudioButton preFaderButton { {}, console::amberSolo };
     StudioButton streamRow { {}, juce::Colour(0xff2ea67a) };
     StudioButton muteButton { "M", console::redMute };
     StudioButton streamButton { "STR", juce::Colour(0xff2ea67a) };
@@ -1468,6 +1494,12 @@ public:
             processor.setSharedReverbSendMuted(!sendRow.getToggleState());
         };
         addAndMakeVisible(sendRow);
+        preFaderButton.setButtonText(TRANS("Pre-Fader"));
+        preFaderButton.setTooltip(TRANS("Default Pre-Fader send to shared reverb"));
+        preFaderButton.onClick = [this] {
+            processor.setSharedReverbPreFader(preFaderButton.getToggleState());
+        };
+        addAndMakeVisible(preFaderButton);
         sendsPower.setTooltip(TRANS("Send shared reverb to the room"));
         sendsPower.setClickingTogglesState(false);
         sendsPower.onClick = [this] {
@@ -1515,6 +1547,7 @@ public:
         sendsPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getY() + 2, 16, bands::sendsHeader - 4);
         sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 21, sendsHeaderRect.getY(), sendsHeaderRect.getWidth() - 24, bands::sendsHeader);
         sendRow.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(6).withHeight(20));
+        preFaderButton.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(30).withHeight(20));
         auto buttonsArea = buttonsRect.reduced(7, 4);
         auto row1 = buttonsArea.removeFromTop(19);
         mute.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
@@ -1534,6 +1567,8 @@ public:
         setup.setButtonText(TRANS("Setup"));
         sendRow.setButtonText(TRANS("Send"));
         sendRow.setTooltip(TRANS("Send shared reverb to the room"));
+        preFaderButton.setButtonText(TRANS("Pre-Fader"));
+        preFaderButton.setTooltip(TRANS("Default Pre-Fader send to shared reverb"));
         sendsPower.setTooltip(TRANS("Send shared reverb to the room"));
         mute.setTooltip(TRANS("Mute local shared reverb return"));
         onButton.setTooltip(TRANS("Host the shared reverb"));
@@ -1572,6 +1607,8 @@ private:
         sendRow.setToggleState(!processor.isSharedReverbSendMuted(), juce::dontSendNotification);
         sendsPower.setToggleState(!processor.isSharedReverbSendMuted(), juce::dontSendNotification);
         sendsPower.setEnabled(processor.isSharedReverbAvailable());
+        preFaderButton.setToggleState(processor.isSharedReverbPreFader(), juce::dontSendNotification);
+        preFaderButton.setEnabled(hosting);
         mute.setToggleState(!processor.isSharedReverbHearEnabled(), juce::dontSendNotification);
         if (!fader.isMouseButtonDown(true)) {
             const float level = processor.sharedReverbLevel.get();
@@ -1611,6 +1648,7 @@ private:
     juce::Label status;
     StudioButton setup { {}, console::blue };
     StudioButton sendRow { {}, console::blue };
+    StudioButton preFaderButton { {}, console::amberSolo };
     StudioButton mute { "M", console::redMute };
     StudioButton onButton { "ON", console::blue };
 };

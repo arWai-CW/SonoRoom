@@ -139,6 +139,7 @@ static String lastUsernameKey("lastUsername");
 static String roomServerAddressKey("roomServerAddress");
 static String sharedReverbSendMutedKey("sharedReverbSendMuted");
 static String sharedReverbHearEnabledKey("sharedReverbHearEnabled");
+static String sharedReverbPreFaderKey("sharedReverbPreFader");
 
 static String blockedAddressesKey("BlockedAddresses");
 static String addressKey("Address");
@@ -308,6 +309,7 @@ struct SonobusAudioProcessor::RemotePeer {
     aoo::isink::pointer sharedWetSink;
     int sharedWetSinkBlockSize = 0;
     Atomic<bool> supportsSharedReverb { false };
+    std::atomic<uint8_t> sharedReverbTapMode { static_cast<uint8_t>(roomsharedreverb::SendTapMode::inherit) };
     bool activeLatencyTest = false;
     std::unique_ptr<MTDM> latencyProcessor;
     std::unique_ptr<LatencyMeasurer> latencyMeasurer;
@@ -5445,9 +5447,14 @@ std::vector<SonobusAudioProcessor::MixerPeer> SonobusAudioProcessor::getMixerPee
             [&](int group) { return peer->chanGroups[group].params.numChannels; },
             [&](int group, int channel) { return getRemotePeerChannelPan(i, group, channel); }) : 0.0f;
         const auto peak = peer->mixerMeterPeak.exchange(0.0f, std::memory_order_relaxed);
+        const auto tapMode = static_cast<roomsharedreverb::SendTapMode>(
+            peer->sharedReverbTapMode.load(std::memory_order_relaxed));
+        const bool effectivePreFader = roomsharedreverb::isEffectivePreFader(sharedReverbPreFader.get(), tapMode);
+        const bool overridden = tapMode != roomsharedreverb::SendTapMode::inherit;
         result.push_back({ peer->receiveInsert, getRemotePeerDisplayName(i), peer->gain,
                            pan, peer->recvAllow ? peak : 0.0f,
-                           canPan, !peer->recvAllow, peer->soloed });
+                           canPan, !peer->recvAllow, peer->soloed,
+                           effectivePreFader, overridden });
     }
     return result;
 }
@@ -5475,6 +5482,12 @@ void SonobusAudioProcessor::setMixerPeerControl(const std::weak_ptr<roompeerrece
                     setRemotePeerRecvActive(i, true);
                 break;
             case MixerControl::solo: setRemotePeerSoloed(i, value != 0.0); break;
+            case MixerControl::reverbPreFader: {
+                auto* peer = mRemotePeers.getUnchecked(i);
+                const auto nextMode = roomsharedreverb::tapModeForTarget(sharedReverbPreFader.get(), value != 0.0);
+                peer->sharedReverbTapMode.store(static_cast<uint8_t>(nextMode), std::memory_order_relaxed);
+                break;
+            }
         }
     };
     const auto findAndApply = [&] {
@@ -8522,6 +8535,14 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         //mAooSource->process( buffer.getArrayOfReadPointers(), numSamples, t);
         
         anysoloed = hasActiveSolo();
+
+        // SonoRoom RT fix: pre-clear sharedReverbBuffer before the peer loop so
+        // pre-fader peers can accumulate directly into it before channel faders
+        // are applied in-place, without any extra per-peer buffer allocation.
+        const bool canProcessSharedReverb = numSamples > 0 && sharedReverbHost.isNotEmpty() && fits(sharedReverbBuffer, 2);
+        const bool sharedReverbPreFaderGlobal = sharedReverbPreFader.get();
+        if (canProcessSharedReverb)
+            sharedReverbBuffer.clear(0, numSamples);
         
         int rindex = 0;
         
@@ -8617,6 +8638,23 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             }
 
             
+            // SonoRoom: mix pre-fader shared reverb sends before peer gain/fader is applied.
+            // Mute (recvAllow/recvActive/resetSafetyMuted/mainRecvMute) still gates the send.
+            if (canProcessSharedReverb && sharedReverbHosting) {
+                const auto tapMode = static_cast<roomsharedreverb::SendTapMode>(
+                    remote->sharedReverbTapMode.load(std::memory_order_relaxed));
+                const bool effectivePreFader = roomsharedreverb::isEffectivePreFader(sharedReverbPreFaderGlobal, tapMode);
+                if (roomsharedreverb::shouldMixPeerPreFader(true, remote->groupName == sharedReverbRoom,
+                        remote->recvAllow, remote->recvActive, remote->resetSafetyMuted,
+                        mMainRecvMute.get(), effectivePreFader)) {
+                    const int chans = jmin(remote->recvChannels, remote->workBuffer.getNumChannels());
+                    for (int c = 0; c < chans; ++c)
+                        sharedReverbBuffer.addFrom(c % 2, 0, remote->workBuffer, c, 0, numSamples);
+                    if (chans == 1)
+                        sharedReverbBuffer.addFrom(1, 0, remote->workBuffer, 0, 0, numSamples);
+                }
+            }
+
             // apply effects
 
             float usegain = remote->gain;
@@ -8815,11 +8853,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
         if (numSamples > 0 && sharedReverbHost.isNotEmpty()) {
             // SonoRoom RT fix: never allocate here on the audio thread. The buffer is
-            // pre-sized in ensureBuffers(); if an oversized block ever arrives, skip the
-            // shared reverb processing for this block instead of allocating.
-            const bool canProcessSharedReverb = fits(sharedReverbBuffer, 2);
-            if (canProcessSharedReverb)
-                sharedReverbBuffer.clear(0, numSamples);
+            // pre-sized in ensureBuffers() and pre-cleared before the peer loop above.
             if (canProcessSharedReverb && sharedReverbHosting) {
                 const roomsharedreverb::SendState state { true, mMainSendMute.get(), isSharedReverbSendMuted() };
                 if (state.mixHostInput())
@@ -8830,18 +8864,25 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                     const int ownChannels = jmin(sendPanChannels, sendWorkBuffer.getNumChannels());
                     if (state.mixHostInput()) {
                         int mixedOwn = 0;
+                        int firstOwnChan = -1;
                         for (int c = 0; c < ownChannels; ++c) {
                             if (c == metSendChannel)
                                 continue;
+                            if (firstOwnChan < 0)
+                                firstOwnChan = c;
                             sharedReverbBuffer.addFrom(mixedOwn % 2, 0, sendWorkBuffer, c, 0, numSamples);
                             ++mixedOwn;
                         }
-                        if (mixedOwn == 1)
-                            sharedReverbBuffer.copyFrom(1, 0, sharedReverbBuffer, 0, 0, numSamples);
+                        if (mixedOwn == 1 && firstOwnChan >= 0)
+                            sharedReverbBuffer.addFrom(1, 0, sendWorkBuffer, firstOwnChan, 0, numSamples);
                     }
                     for (auto* peer : mRemotePeers) {
-                        if (peer->groupName != sharedReverbRoom || !peer->recvAllow || !peer->recvActive
-                            || mMainRecvMute.get())
+                        const auto tapMode = static_cast<roomsharedreverb::SendTapMode>(
+                            peer->sharedReverbTapMode.load(std::memory_order_relaxed));
+                        const bool effectivePreFader = roomsharedreverb::isEffectivePreFader(sharedReverbPreFaderGlobal, tapMode);
+                        if (!roomsharedreverb::shouldMixPeerPostFader(true, peer->groupName == sharedReverbRoom,
+                                peer->recvAllow, peer->recvActive, peer->resetSafetyMuted,
+                                mMainRecvMute.get(), effectivePreFader))
                             continue;
                         const ScopedTryReadLock sinkLock(peer->sinkLock);
                         if (!sinkLock.isLocked() || !peer->workBufferReady.load(std::memory_order_relaxed))
@@ -8864,6 +8905,9 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                         const float* channels[] { sharedReverbBuffer.getReadPointer(0), sharedReverbBuffer.getReadPointer(1) };
                         sharedReverbSource->process(channels, numSamples, t);
                     }
+                } else {
+                    // Never leak pre-fader dry audio into the wet return if the plugin is unavailable/locked.
+                    sharedReverbBuffer.clear(0, numSamples);
                 }
             } else if (canProcessSharedReverb) {
                 for (auto* peer : mRemotePeers) {
@@ -9481,6 +9525,7 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     extraTree.setProperty(roomServerAddressKey, getRoomServerAddress(), nullptr);
     extraTree.setProperty(sharedReverbSendMutedKey, isSharedReverbSendMuted(), nullptr);
     extraTree.setProperty(sharedReverbHearEnabledKey, isSharedReverbHearEnabled(), nullptr);
+    extraTree.setProperty(sharedReverbPreFaderKey, isSharedReverbPreFader(), nullptr);
     extraTree.setProperty(langOverrideCodeKey, mLangOverrideCode, nullptr);
     extraTree.setProperty(uiScaleFactorKey, (double) mUiScaleFactor, nullptr);
     extraTree.setProperty(useUnivFontKey, mUseUniversalFont, nullptr);
@@ -9571,6 +9616,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
         ValueTree extraTree = mState.state.getChildWithName(extraStateCollectionKey);
         setSharedReverbSendMuted((bool)extraTree.getProperty(sharedReverbSendMutedKey, false));
         setSharedReverbHearEnabled((bool)extraTree.getProperty(sharedReverbHearEnabledKey, true));
+        setSharedReverbPreFader((bool)extraTree.getProperty(sharedReverbPreFaderKey, false));
         if (includecache) {
             ValueTree recentsTree = mState.state.getChildWithName(recentsCollectionKey);
             if (recentsTree.isValid()) {
