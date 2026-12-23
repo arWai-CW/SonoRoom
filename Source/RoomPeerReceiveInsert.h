@@ -47,7 +47,8 @@ public:
 
     bool isDeviceActive() const { return deviceActive.load(std::memory_order_acquire); }
 
-    bool install(int index, std::unique_ptr<juce::AudioPluginInstance> candidate)
+    bool install(int index, std::unique_ptr<juce::AudioPluginInstance> candidate,
+                 bool bypassed = false, const juce::MemoryBlock* state = nullptr)
     {
         if (index < 0 || index >= capacity || !candidate || candidate->getBusCount(true) == 0 || candidate->getBusCount(false) == 0)
             return false;
@@ -72,6 +73,9 @@ public:
         if (!candidate->setBusesLayout(layout))
             return false;
 
+        if (state && state->getSize() > 0)
+            candidate->setStateInformation(state->getData(), (int)state->getSize());
+
         Plugin replacement(candidate.release(), [](juce::AudioPluginInstance* instance)
         {
             auto* messageManager = juce::MessageManager::getInstanceWithoutCreating();
@@ -90,11 +94,28 @@ public:
                 const juce::SpinLock::ScopedLockType stateGuard(stateLock);
                 slot.plugin.swap(replacement);
                 slot.channels = channels;
-                slot.bypassed = false;
+                slot.bypassed = bypassed;
             }
             preparePlugin(slot);
         }
         return true;
+    }
+
+    void clear()
+    {
+        std::array<Plugin, capacity> previous;
+        {
+            const juce::SpinLock::ScopedLockType guard(lock);
+            for (int i = 0; i < capacity; ++i)
+                releasePlugin(slots[i]);
+            const juce::SpinLock::ScopedLockType stateGuard(stateLock);
+            for (int i = 0; i < capacity; ++i) {
+                slots[i].plugin.swap(previous[i]);
+                slots[i].channels = 0;
+                slots[i].bypassed = false;
+                latency[i].store(0);
+            }
+        }
     }
 
     void remove(int index)

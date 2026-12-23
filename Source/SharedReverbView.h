@@ -38,6 +38,11 @@ public:
         edit.setButtonText(TRANS("Open plugin editor"));
         enable.setButtonText(TRANS("Start hosting"));
         wetOnly.setButtonText(TRANS("Plugin is set to 100% wet"));
+        wetOnly.setToggleState(processor.isSharedReverbWetOnlyConfirmed(), juce::dontSendNotification);
+        wetOnly.onClick = [this] {
+            processor.setSharedReverbWetOnlyConfirmed(wetOnly.getToggleState());
+            updateControls();
+        };
         level.setRange(0.0, 1.0, 0.01);
         level.textFromValueFunction = [](double v) {
             return juce::String(juce::roundToInt(v * 100.0)) + "%";
@@ -79,8 +84,10 @@ public:
             auto host = processor.getSharedReverbHost();
             processor.requestSharedReverb(host.isEmpty() && wetOnly.getToggleState());
         };
-        if (auto* plugin = processor.getSharedReverbPlugin())
-            picker.setSelectedIdentifier(plugin->getPluginDescription().createIdentifierString());
+        if (auto* plugin = processor.getSharedReverbPlugin()) {
+            lastPluginId = plugin->getPluginDescription().createIdentifierString();
+            picker.setSelectedIdentifier(lastPluginId);
+        }
         for (auto* control : std::initializer_list<juce::Component*>{
                 &status, &scan, &picker, &edit, &wetOnly, &enable, &sendMute, &preFaderSend, &hostLevelLabel,
                 &hostMeter, &sendLevelLabel, &sendMeter, &mute, &level, &detail})
@@ -368,6 +375,7 @@ private:
 
     void loadPlugin(const juce::PluginDescription& description)
     {
+        processor.setSharedReverbWetOnlyConfirmed(false);
         wetOnly.setToggleState(false, juce::dontSendNotification);
         loading = true;
         updateControls();
@@ -388,9 +396,12 @@ private:
                     return;
                 safe->loading = false;
                 const bool ok = instance && safe->processor.setSharedReverbPlugin(std::move(instance));
-                if (ok)
-                    if (auto* plugin = safe->processor.getSharedReverbPlugin())
-                        safe->picker.setSelectedIdentifier(plugin->getPluginDescription().createIdentifierString());
+                if (ok) {
+                    if (auto* plugin = safe->processor.getSharedReverbPlugin()) {
+                        safe->lastPluginId = plugin->getPluginDescription().createIdentifierString();
+                        safe->picker.setSelectedIdentifier(safe->lastPluginId);
+                    }
+                }
                 safe->detail.setText(ok ? TRANS("Set the plugin's output to 100% wet.")
                                         : error.isNotEmpty() ? error : TRANS("This slot requires a stereo effect."),
                                      juce::dontSendNotification);
@@ -417,17 +428,34 @@ private:
         const bool hosting = host.isNotEmpty() && host == processor.getCurrentUsername();
         const bool available = processor.isSharedReverbAvailable();
         const bool free = host.isEmpty();
-        const bool havePlugin = processor.getSharedReverbPlugin() != nullptr;
+        const auto* currentPlugin = processor.getSharedReverbPlugin();
+        const bool havePlugin = currentPlugin != nullptr;
+        const bool restoring = processor.isSharedReverbPluginRestoring();
+        const bool busy = loading || restoring;
+        if (havePlugin) {
+            const auto currentId = currentPlugin->getPluginDescription().createIdentifierString();
+            if (currentId != lastPluginId) {
+                lastPluginId = currentId;
+                picker.setSelectedIdentifier(lastPluginId);
+                if (detail.getText() == TRANS(juce::String::fromUTF8("Restoring saved reverb plugin\xE2\x80\xA6")))
+                    detail.setText({}, juce::dontSendNotification);
+            }
+        } else if (restoring) {
+            detail.setText(TRANS(juce::String::fromUTF8("Restoring saved reverb plugin\xE2\x80\xA6")), juce::dontSendNotification);
+        }
+        const bool wetConfirmed = processor.isSharedReverbWetOnlyConfirmed();
+        if (wetOnly.getToggleState() != wetConfirmed)
+            wetOnly.setToggleState(wetConfirmed, juce::dontSendNotification);
         status.setText(!available ? TRANS("Join a room on a shared-reverb-capable server.")
                                   : free ? TRANS("Shared reverb is available")
                                          : TRANS("Shared reverb host: ") + host,
                        juce::dontSendNotification);
         enable.setButtonText(hosting ? TRANS("Stop hosting") : TRANS("Start hosting"));
-        enable.setEnabled(hosting || (available && free && havePlugin && !loading && wetOnly.getToggleState()));
-        scan.setEnabled(free && !scanning && !loading);
-        picker.setPickerEnabled(free && !scanning && !loading);
-        edit.setEnabled((free || hosting) && havePlugin && !loading);
-        wetOnly.setEnabled(free && havePlugin && !loading);
+        enable.setEnabled(hosting || (available && free && havePlugin && !busy && wetOnly.getToggleState()));
+        scan.setEnabled(free && !scanning && !busy);
+        picker.setPickerEnabled(free && !scanning && !busy);
+        edit.setEnabled((free || hosting) && havePlugin && !busy);
+        wetOnly.setEnabled(free && havePlugin && !busy);
         const bool sendMuted = processor.isSharedReverbSendMuted();
         const bool micMuted = processor.getValueTreeState()
             .getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0.0f;
@@ -500,5 +528,6 @@ private:
     bool embedded = false;
     bool lastHosting = false;
     bool hostMeterActive = false, sendMeterActive = false;
+    juce::String lastPluginId;
     int sectionDivider1Y = 0, sectionDivider2Y = 0;
 };

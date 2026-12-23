@@ -25,6 +25,7 @@
 #include "SoundboardChannelProcessor.h"
 #include "RoomServerAddress.h"
 #include "RoomPeerReceiveInsert.h"
+#include "RoomEffectPresets.h"
 #include "RoomStreamMix.h"
 
 typedef MVerb<float> MVerbFloat;
@@ -331,14 +332,17 @@ public:
     bool isSharedReverbHosting() const { return sharedReverbHosting; }
     String getSharedReverbHost() const;
     void requestSharedReverb(bool enable);
-    bool setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin);
+    bool setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin, const MemoryBlock* savedState = nullptr);
     AudioPluginInstance* getSharedReverbPlugin() const { return sharedReverbPlugin.get(); }
+    bool isSharedReverbPluginRestoring() const { return sharedReverbRestoring.load(); }
     void showSharedReverbPluginEditor(const std::function<std::unique_ptr<DocumentWindow>(AudioPluginInstance&)>& create);
     void closeSharedReverbPluginEditor() { sharedReverbPluginEditor.reset(); }
     void setSharedReverbSendMuted(bool muted);
     bool isSharedReverbSendMuted() const { return sharedReverbSendMuted.get(); }
     void setSharedReverbHearEnabled(bool enabled) { sharedReverbHearEnabled = enabled; }
     bool isSharedReverbHearEnabled() const { return sharedReverbHearEnabled.get(); }
+    void setSharedReverbWetOnlyConfirmed(bool confirmed) { sharedReverbWetOnly = confirmed; }
+    bool isSharedReverbWetOnlyConfirmed() const { return sharedReverbWetOnly.get(); }
     void setSharedReverbPreFader(bool preFader) { sharedReverbPreFader = preFader; }
     bool isSharedReverbPreFader() const { return sharedReverbPreFader.get(); }
     foleys::LevelMeterSource& getSharedReverbHostMeterSource() { return sharedReverbHostMeter; }
@@ -399,7 +403,7 @@ public:
     void setRemotePeerChannelGain(int index, int changroup, float levelgain);
     float getRemotePeerChannelGain(int index, int changroup) const;
 
-    void setRemotePeerChannelPan(int index, int changroup, int chan, float pan);
+    void setRemotePeerChannelPan(int index, int changroup, int chan, float pan, bool preserveStereoWidth = false);
     float getRemotePeerChannelPan(int index, int changroup, int chan) const;
 
     void setRemotePeerChannelMuted(int index, int changroup, bool muted);
@@ -1115,13 +1119,21 @@ private:
     bool sharedReverbHosting = false;
     bool sharedReverbSourceRunning = false;
     Atomic<bool> sharedReverbSendMuted { false };
+    Atomic<bool> sharedReverbWetOnly { false };
     Atomic<bool> sharedReverbPreFader { false };
+    CriticalSection sharedReverbSavedLock;
+    std::optional<roomeffectpresets::SlotSnapshot> savedSharedReverbPlugin;
+    std::shared_ptr<AudioPluginFormatManager> sharedReverbFormats;
+    std::shared_ptr<std::atomic<bool>> sharedReverbAlive = std::make_shared<std::atomic<bool>>(true);
+    std::atomic<bool> sharedReverbRestoring { false };
+    std::atomic<uint64_t> sharedReverbGeneration { 0 };
     foleys::LevelMeterSource sharedReverbHostMeter, sharedReverbSendMeter;
     void setSharedReverbStatus(const String& room, const String& host);
     bool canSendSharedReverbTo(const RemotePeer& peer) const;
     void updateSharedReverbDestinations();
     void setupSharedReverbSource(double sampleRate, int blockSize);
     void prepareSharedReverbPlugin(double sampleRate, int blockSize);
+    void restoreSavedSharedReverbPluginIfReady();
     AudioSampleBuffer inputRevBuffer;
     AudioSampleBuffer silentBuffer; // only ever has one channel
     SpinLock mAudioBufferLock;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RoomEffectPresets.h"
 #include "RoomPeerReceiveInsert.h"
 #include "RoomPluginPicker.h"
 #include "RoomPluginScan.h"
@@ -29,6 +30,8 @@ public:
 class View final : public juce::Component, private juce::Timer
 {
 public:
+    static constexpr int preferredHeight = 524;
+
     explicit View(std::weak_ptr<Insert> target) : insert(std::move(target))
     {
         formats->addDefaultFormats();
@@ -36,6 +39,15 @@ public:
             known.recreateFromXml(*xml);
 
         scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")), juce::dontSendNotification);
+        presetBox.setTextWhenNothingSelected(TRANS("Channel effect presets..."));
+        presetBox.setTextWhenNoChoicesAvailable(TRANS("No saved presets"));
+        presetBox.onChange = [this] { refresh(); };
+        loadPresetButton.setButtonText(TRANS("Load"));
+        savePresetButton.setButtonText(TRANS("Save"));
+        deletePresetButton.setButtonText(TRANS("Delete"));
+        loadPresetButton.onClick = [this] { loadSelectedPreset(); };
+        savePresetButton.onClick = [this] { saveCurrentPreset(); };
+        deletePresetButton.onClick = [this] { deleteSelectedPreset(); };
         scan.setButtonText(TRANS("Scan installed plugins"));
         edit.setButtonText(TRANS("Edit"));
         remove.setButtonText(TRANS("Remove"));
@@ -75,9 +87,11 @@ public:
 
         setLookAndFeel(&lookAndFeel);
         for (auto* control : std::initializer_list<juce::Component*>{
-                &scope, &status, &detail, &scan, &picker, &bypass, &edit, &remove, &up, &down})
+                &scope, &presetBox, &loadPresetButton, &savePresetButton, &deletePresetButton,
+                &status, &detail, &scan, &picker, &bypass, &edit, &remove, &up, &down})
             addAndMakeVisible(control);
 
+        refreshPresets();
         refreshChoices();
         refresh();
         // Only provide a default size when the view is not yet embedded in a
@@ -85,7 +99,7 @@ public:
         // surface's SideDrawer the parent assigns the bounds, so the view
         // must not fight that layout by resizing itself.
         if (getWidth() == 0 || getHeight() == 0)
-            setSize(368, 490);
+            setSize(368, preferredHeight);
         startTimerHz(5);
     }
 
@@ -97,6 +111,11 @@ public:
     void refreshLocalizedText()
     {
         scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")), juce::dontSendNotification);
+        presetBox.setTextWhenNothingSelected(TRANS("Channel effect presets..."));
+        presetBox.setTextWhenNoChoicesAvailable(TRANS("No saved presets"));
+        loadPresetButton.setButtonText(TRANS("Load"));
+        savePresetButton.setButtonText(TRANS("Save"));
+        deletePresetButton.setButtonText(TRANS("Delete"));
         scan.setButtonText(TRANS("Scan installed plugins"));
         edit.setButtonText(TRANS("Edit"));
         remove.setButtonText(TRANS("Remove"));
@@ -118,6 +137,12 @@ public:
     {
         auto area = getLocalBounds().reduced(12);
         scope.setBounds(area.removeFromTop(24));
+        auto presetRow = area.removeFromTop(28);
+        deletePresetButton.setBounds(presetRow.removeFromRight(58).reduced(2, 1));
+        savePresetButton.setBounds(presetRow.removeFromRight(54).reduced(2, 1));
+        loadPresetButton.setBounds(presetRow.removeFromRight(54).reduced(2, 1));
+        presetBox.setBounds(presetRow.reduced(0, 1));
+        area.removeFromTop(4);
         for (auto& row : rows)
             row.setBounds(area.removeFromTop(25).reduced(0, 1));
         status.setBounds(area.removeFromTop(24));
@@ -133,6 +158,182 @@ public:
     }
 
 private:
+    struct PresetLoadBatch
+    {
+        struct LoadedSlot
+        {
+            std::unique_ptr<juce::AudioPluginInstance> plugin;
+            juce::MemoryBlock state;
+            bool bypassed = false;
+        };
+        roomeffectpresets::ChainPreset preset;
+        Insert::Playback playback;
+        std::vector<LoadedSlot> loaded;
+        juce::StringArray failedNames;
+    };
+
+    const roomeffectpresets::PresetEntry* selectedPresetEntry() const
+    {
+        const int id = presetBox.getSelectedId();
+        if (id > 0 && id <= (int)presets.size())
+            return &presets[(size_t)(id - 1)];
+        return nullptr;
+    }
+
+    void refreshPresets(const juce::String& selectName = {})
+    {
+        juce::String wanted = selectName;
+        if (wanted.isEmpty())
+            if (const auto* current = selectedPresetEntry())
+                wanted = current->name;
+
+        presets = roomeffectpresets::listPresets();
+        presetBox.clear(juce::dontSendNotification);
+        int selectedId = 0;
+        for (int i = 0; i < (int)presets.size(); ++i) {
+            presetBox.addItem(presets[(size_t)i].name, i + 1);
+            if (wanted.isNotEmpty() && presets[(size_t)i].name.equalsIgnoreCase(wanted))
+                selectedId = i + 1;
+        }
+        if (selectedId > 0)
+            presetBox.setSelectedId(selectedId, juce::dontSendNotification);
+        else
+            presetBox.setSelectedId(0, juce::dontSendNotification);
+    }
+
+    void saveCurrentPreset()
+    {
+        auto slot = insert.lock();
+        if (!slot)
+            return;
+        juce::String initialName;
+        if (const auto* current = selectedPresetEntry())
+            initialName = current->name;
+
+        auto* alert = new juce::AlertWindow(TRANS("Save Channel Effect Preset"),
+                                            TRANS("Enter a name for this effect chain:"),
+                                            juce::MessageBoxIconType::NoIcon);
+        alert->addTextEditor("presetName", initialName, TRANS("Preset name:"));
+        alert->addButton(TRANS("Save"), 1, juce::KeyPress(juce::KeyPress::returnKey));
+        alert->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<View> safe(this);
+        alert->enterModalState(true, juce::ModalCallbackFunction::create([safe, alert](int result) {
+            if (result != 1 || !safe)
+                return;
+            const auto name = alert->getTextEditorContents("presetName").trim();
+            if (name.isEmpty())
+                return;
+            auto target = safe->insert.lock();
+            if (!target)
+                return;
+            auto preset = roomeffectpresets::captureInsert(*target, name);
+            if (preset.slots.empty())
+                return;
+            if (roomeffectpresets::savePreset(preset)) {
+                safe->refreshPresets(name);
+                safe->detail.setText(TRANS("Saved preset:") + " " + name, juce::dontSendNotification);
+            } else {
+                safe->detail.setText(TRANS("Could not save preset."), juce::dontSendNotification);
+            }
+            safe->refresh();
+        }), true);
+    }
+
+    void loadSelectedPreset()
+    {
+        auto slot = insert.lock();
+        const auto* entry = selectedPresetEntry();
+        if (!slot || !entry)
+            return;
+        const auto playback = slot->getPlayback();
+        if (playback.rate <= 0 || playback.blockSize <= 0)
+            return;
+        auto loadedPreset = roomeffectpresets::loadPreset(entry->file);
+        if (!loadedPreset || loadedPreset->slots.empty()) {
+            detail.setText(TRANS("Could not load preset."), juce::dontSendNotification);
+            refresh();
+            return;
+        }
+        loading = true;
+        detail.setText(TRANS(juce::String::fromUTF8("Loading preset\xE2\x80\xA6")), juce::dontSendNotification);
+        refresh();
+
+        auto batch = std::make_shared<PresetLoadBatch>();
+        batch->preset = std::move(*loadedPreset);
+        batch->playback = playback;
+        loadNextPresetSlot(std::move(batch), 0);
+    }
+
+    void loadNextPresetSlot(std::shared_ptr<PresetLoadBatch> batch, size_t index)
+    {
+        if (index >= batch->preset.slots.size()) {
+            loading = false;
+            auto target = insert.lock();
+            if (!target) {
+                refresh();
+                return;
+            }
+            if (batch->loaded.empty()) {
+                detail.setText(TRANS("Could not load any plugins from preset."), juce::dontSendNotification);
+                refresh();
+                return;
+            }
+            editor.reset();
+            target->clear();
+            int outIndex = 0;
+            int installed = 0;
+            for (auto& item : batch->loaded) {
+                if (outIndex >= Insert::capacity)
+                    break;
+                if (target->install(outIndex, std::move(item.plugin), item.bypassed, &item.state)) {
+                    ++outIndex;
+                    ++installed;
+                }
+            }
+            if (!batch->failedNames.isEmpty()) {
+                detail.setText(TRANS("Preset loaded with missing plugins:") + " " + batch->failedNames.joinIntoString(", "),
+                               juce::dontSendNotification);
+            } else if (installed > 0) {
+                detail.setText(TRANS("Loaded preset:") + " " + batch->preset.name, juce::dontSendNotification);
+            } else {
+                detail.setText(TRANS(juce::String::fromUTF8("The effect must support this participant\xE2\x80\x99s mono or stereo layout.")),
+                               juce::dontSendNotification);
+            }
+            refresh();
+            return;
+        }
+
+        const auto& snap = batch->preset.slots[index];
+        juce::Component::SafePointer<View> safe(this);
+        formats->createPluginInstanceAsync(snap.description, batch->playback.rate, batch->playback.blockSize,
+            [safe, manager = formats, batch, index](std::unique_ptr<juce::AudioPluginInstance> plugin, const juce::String&) {
+                juce::ignoreUnused(manager);
+                if (!safe)
+                    return;
+                const auto& item = batch->preset.slots[index];
+                if (plugin) {
+                    batch->loaded.push_back({ std::move(plugin), item.state, item.bypassed });
+                } else {
+                    batch->failedNames.add(item.description.name.isNotEmpty() ? item.description.name : item.description.fileOrIdentifier);
+                }
+                safe->loadNextPresetSlot(batch, index + 1);
+            });
+    }
+
+    void deleteSelectedPreset()
+    {
+        const auto* entry = selectedPresetEntry();
+        if (!entry)
+            return;
+        const auto name = entry->name;
+        if (roomeffectpresets::deletePreset(entry->file)) {
+            refreshPresets();
+            detail.setText(TRANS("Deleted preset:") + " " + name, juce::dontSendNotification);
+        } else {
+            detail.setText(TRANS("Could not delete preset."), juce::dontSendNotification);
+        }
+        refresh();
+    }
     int selectedSlot() const { return selectedIndex; }
 
     void moveSlot(int direction)
@@ -284,6 +485,10 @@ private:
         const bool supported = channels == 1 || channels == 2;
         const bool busy = loading || scanProcess != nullptr;
         scan.setEnabled(slot && !busy);
+        const bool hasSelectedPreset = selectedPresetEntry() != nullptr;
+        presetBox.setEnabled(slot && !busy);
+        loadPresetButton.setEnabled(slot && hasSelectedPreset && playback.rate > 0 && playback.blockSize > 0 && !busy);
+        deletePresetButton.setEnabled(hasSelectedPreset && !busy);
         int count = 0;
         int totalLatency = 0;
         bool editorStillLoaded = false;
@@ -322,6 +527,7 @@ private:
             picker.setSelectedIdentifier(selected.plugin->getPluginDescription().createIdentifierString());
         else
             picker.setSelectedIdentifier({});
+        savePresetButton.setEnabled(slot && count > 0 && !busy);
         bypass.setEnabled(selected.plugin != nullptr && !loading);
         edit.setEnabled(selected.plugin != nullptr && !loading);
         remove.setEnabled(selected.plugin != nullptr && !loading);
@@ -367,6 +573,9 @@ private:
     std::unique_ptr<roomplugins::ScanProcess> scanProcess;
     std::unique_ptr<EffectEditor> editor;
     juce::Label scope, status, detail;
+    juce::ComboBox presetBox;
+    juce::TextButton loadPresetButton, savePresetButton, deletePresetButton;
+    std::vector<roomeffectpresets::PresetEntry> presets;
     juce::TextButton scan, edit, remove, up, down;
     juce::ToggleButton bypass;
     roomplugins::PluginPicker picker;

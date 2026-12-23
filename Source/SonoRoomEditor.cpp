@@ -771,7 +771,7 @@ public:
         }
         if (!selector)
             return;
-        drawer.setContent(std::move(selector), 520);
+        drawer.setContent(std::move(selector), 548);
         drawerKind = DrawerKind::audioSettings;
         drawer.setDrawerTitle(TRANS("Audio Settings"));
         resized();
@@ -801,7 +801,7 @@ public:
     void refreshAudioSettingsDrawer(std::unique_ptr<Component> selector)
     {
         if (drawerKind == DrawerKind::audioSettings && selector)
-            drawer.setContent(std::move(selector), 520);
+            drawer.setContent(std::move(selector), 548);
     }
 
     void refreshLanguageSelector(const String& overrideCode)
@@ -843,7 +843,7 @@ public:
             }
         }
         drawerPeerName = peerName;
-        drawer.setContent(std::make_unique<roompeerreceive::View>(std::move(target)), 490);
+        drawer.setContent(std::make_unique<roompeerreceive::View>(std::move(target)), roompeerreceive::View::preferredHeight);
         drawerKind = DrawerKind::peerInserts;
         drawer.setDrawerTitle(TRANS("Inserts") + " " + String::fromUTF8("\xC2\xB7") + " " + peerName);
         resized();

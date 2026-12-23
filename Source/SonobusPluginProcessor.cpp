@@ -139,7 +139,10 @@ static String lastUsernameKey("lastUsername");
 static String roomServerAddressKey("roomServerAddress");
 static String sharedReverbSendMutedKey("sharedReverbSendMuted");
 static String sharedReverbHearEnabledKey("sharedReverbHearEnabled");
+static String sharedReverbLevelKey("sharedReverbLevel");
+static String sharedReverbWetOnlyKey("sharedReverbWetOnly");
 static String sharedReverbPreFaderKey("sharedReverbPreFader");
+static String sharedReverbPluginKey("sharedReverbPlugin");
 
 static String blockedAddressesKey("BlockedAddresses");
 static String addressKey("Address");
@@ -934,6 +937,7 @@ mState (*this, &mUndoManager, "SonoBusAoO",
 
 SonobusAudioProcessor::~SonobusAudioProcessor()
 {
+    sharedReverbAlive->store(false);
     closeSharedReverbPluginEditor();
     stopTimer();
     mTransportSource.setSource(nullptr);
@@ -3779,7 +3783,7 @@ void SonobusAudioProcessor::updateSharedReverbDestinations()
     }
 }
 
-bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin)
+bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin, const MemoryBlock* savedState)
 {
     const int blockSize = currSamplesPerBlock;
     if (plugin) {
@@ -3798,10 +3802,27 @@ bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginIns
             if (!plugin->setBusesLayout(layout))
                 return false;
         }
+        if (savedState && savedState->getSize() > 0)
+            plugin->setStateInformation(savedState->getData(), (int)savedState->getSize());
         plugin->setRateAndBufferSizeDetails(getSampleRate(), blockSize);
         plugin->prepareToPlay(getSampleRate(), blockSize);
     }
     closeSharedReverbPluginEditor();
+    ++sharedReverbGeneration;
+    {
+        const ScopedLock savedLock(sharedReverbSavedLock);
+        if (plugin) {
+            roomeffectpresets::SlotSnapshot snap;
+            snap.description = plugin->getPluginDescription();
+            if (savedState && savedState->getSize() > 0)
+                snap.state = *savedState;
+            else
+                plugin->getStateInformation(snap.state);
+            savedSharedReverbPlugin = std::move(snap);
+        } else {
+            savedSharedReverbPlugin.reset();
+        }
+    }
     {
         const SpinLock::ScopedLockType lock(sharedReverbPluginLock);
         sharedReverbPlugin.swap(plugin);
@@ -3833,13 +3854,86 @@ void SonobusAudioProcessor::setupSharedReverbSource(double sampleRate, int block
 
 void SonobusAudioProcessor::prepareSharedReverbPlugin(double sampleRate, int blockSize)
 {
-    const SpinLock::ScopedLockType lock(sharedReverbPluginLock);
-    if (sharedReverbPlugin) {
-        sharedReverbPlugin->releaseResources();
-        sharedReverbPlugin->setRateAndBufferSizeDetails(sampleRate, blockSize);
-        sharedReverbPlugin->prepareToPlay(sampleRate, blockSize);
-        sharedReverbPluginBlockSize = blockSize;
+    bool hasPlugin = false;
+    {
+        const SpinLock::ScopedLockType lock(sharedReverbPluginLock);
+        if (sharedReverbPlugin) {
+            hasPlugin = true;
+            sharedReverbPlugin->releaseResources();
+            sharedReverbPlugin->setRateAndBufferSizeDetails(sampleRate, blockSize);
+            sharedReverbPlugin->prepareToPlay(sampleRate, blockSize);
+            sharedReverbPluginBlockSize = blockSize;
+        }
     }
+    if (!hasPlugin && sampleRate > 0 && blockSize > 0) {
+        bool hasSaved = false;
+        {
+            const ScopedLock savedLock(sharedReverbSavedLock);
+            hasSaved = savedSharedReverbPlugin.has_value();
+        }
+        if (hasSaved && !sharedReverbRestoring.load()) {
+            auto alive = sharedReverbAlive;
+            MessageManager::callAsync([this, alive] {
+                if (alive->load())
+                    restoreSavedSharedReverbPluginIfReady();
+            });
+        }
+    }
+}
+
+void SonobusAudioProcessor::restoreSavedSharedReverbPluginIfReady()
+{
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread()) {
+        auto alive = sharedReverbAlive;
+        MessageManager::callAsync([this, alive] {
+            if (alive->load())
+                restoreSavedSharedReverbPluginIfReady();
+        });
+        return;
+    }
+
+    const double sampleRate = getSampleRate();
+    const int blockSize = currSamplesPerBlock;
+    if (sampleRate <= 0 || blockSize <= 0 || sharedReverbPlugin != nullptr || sharedReverbRestoring.load())
+        return;
+
+    std::optional<roomeffectpresets::SlotSnapshot> snapshot;
+    {
+        const ScopedLock savedLock(sharedReverbSavedLock);
+        snapshot = savedSharedReverbPlugin;
+    }
+    if (!snapshot)
+        return;
+
+    if (!sharedReverbFormats) {
+        sharedReverbFormats = std::make_shared<AudioPluginFormatManager>();
+        sharedReverbFormats->addDefaultFormats();
+    }
+   #if JUCE_PLUGINHOST_LV2
+    for (auto* format : sharedReverbFormats->getFormats()) {
+        if (auto* lv2 = dynamic_cast<juce::LV2PluginFormat*>(format)) {
+            if (lv2->getName() == snapshot->description.pluginFormatName && !lv2->doesPluginStillExist(snapshot->description))
+                lv2->searchPathsForPlugins(lv2->getDefaultLocationsToSearch(), true, false);
+            break;
+        }
+    }
+   #endif
+
+    const uint64_t generation = sharedReverbGeneration.load();
+    sharedReverbRestoring.store(true);
+    auto alive = sharedReverbAlive;
+    auto formats = sharedReverbFormats;
+    formats->createPluginInstanceAsync(snapshot->description, sampleRate, blockSize,
+        [this, alive, formats, snapshot = std::move(*snapshot), generation](std::unique_ptr<AudioPluginInstance> instance, const String&) {
+            juce::ignoreUnused(formats);
+            if (!alive->load())
+                return;
+            sharedReverbRestoring.store(false);
+            if (sharedReverbGeneration.load() != generation || sharedReverbPlugin != nullptr)
+                return;
+            if (instance)
+                setSharedReverbPlugin(std::move(instance), &snapshot.state);
+        });
 }
 
 int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int32_t n, int32_t sourceId)
@@ -5470,8 +5564,8 @@ void SonobusAudioProcessor::setMixerPeerControl(const std::weak_ptr<roompeerrece
                 if (peer->recvChannels > 0) {
                     roommixer::setParticipantPan(static_cast<float>(value), peer->numChanGroups,
                         [&](int group) { return peer->chanGroups[group].params.numChannels; },
-                        [&](int group, int channel) { return getRemotePeerChannelPan(i, group, channel); },
-                        [&](int group, int channel, float pan) { setRemotePeerChannelPan(i, group, channel, pan); });
+                        [&](int group) { return peer->chanGroups[group].params.panStereoHalfWidth; },
+                        [&](int group, int channel, float pan) { setRemotePeerChannelPan(i, group, channel, pan, true); });
                 }
                 break;
             }
@@ -5538,7 +5632,7 @@ bool SonobusAudioProcessor::isRemotePeerUserInGroup(const String & name) const
 }
 
 
-void SonobusAudioProcessor::setRemotePeerChannelPan(int index, int changroup, int chan, float pan)
+void SonobusAudioProcessor::setRemotePeerChannelPan(int index, int changroup, int chan, float pan, bool preserveStereoWidth)
 {
     const ScopedReadLock sl (mCoreLock);
     if (index < mRemotePeers.size()) {
@@ -5546,6 +5640,10 @@ void SonobusAudioProcessor::setRemotePeerChannelPan(int index, int changroup, in
         if (changroup < MAX_CHANGROUPS) {
             if (remote->chanGroups[changroup].params.numChannels == 2 && chan < 2) {
                 remote->chanGroups[changroup].params.panStereo[chan] = pan;
+                if (!preserveStereoWidth) {
+                    const auto& stereo = remote->chanGroups[changroup].params.panStereo;
+                    remote->chanGroups[changroup].params.panStereoHalfWidth = (stereo[1] - stereo[0]) * 0.5f;
+                }
             }
             else if (chan < MAX_CHANNELS){
                 remote->chanGroups[changroup].params.pan[chan] = pan;
@@ -9525,7 +9623,28 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     extraTree.setProperty(roomServerAddressKey, getRoomServerAddress(), nullptr);
     extraTree.setProperty(sharedReverbSendMutedKey, isSharedReverbSendMuted(), nullptr);
     extraTree.setProperty(sharedReverbHearEnabledKey, isSharedReverbHearEnabled(), nullptr);
+    extraTree.setProperty(sharedReverbLevelKey, (double)sharedReverbLevel.get(), nullptr);
+    extraTree.setProperty(sharedReverbWetOnlyKey, isSharedReverbWetOnlyConfirmed(), nullptr);
     extraTree.setProperty(sharedReverbPreFaderKey, isSharedReverbPreFader(), nullptr);
+    {
+        std::optional<roomeffectpresets::SlotSnapshot> snapshot;
+        auto* mm = MessageManager::getInstanceWithoutCreating();
+        if (sharedReverbPlugin && (!mm || mm->isThisTheMessageThread())) {
+            roomeffectpresets::SlotSnapshot live;
+            live.description = sharedReverbPlugin->getPluginDescription();
+            sharedReverbPlugin->getStateInformation(live.state);
+            snapshot = live;
+            const ScopedLock savedLock(sharedReverbSavedLock);
+            savedSharedReverbPlugin = std::move(live);
+        } else {
+            const ScopedLock savedLock(sharedReverbSavedLock);
+            snapshot = savedSharedReverbPlugin;
+        }
+        if (snapshot) {
+            if (auto xml = roomeffectpresets::slotToXml(*snapshot, 0))
+                extraTree.setProperty(sharedReverbPluginKey, xml->toString(), nullptr);
+        }
+    }
     extraTree.setProperty(langOverrideCodeKey, mLangOverrideCode, nullptr);
     extraTree.setProperty(uiScaleFactorKey, (double) mUiScaleFactor, nullptr);
     extraTree.setProperty(useUnivFontKey, mUseUniversalFont, nullptr);
@@ -9616,7 +9735,37 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
         ValueTree extraTree = mState.state.getChildWithName(extraStateCollectionKey);
         setSharedReverbSendMuted((bool)extraTree.getProperty(sharedReverbSendMutedKey, false));
         setSharedReverbHearEnabled((bool)extraTree.getProperty(sharedReverbHearEnabledKey, true));
+        sharedReverbLevel = jlimit(0.0f, 1.0f, (float)(double)extraTree.getProperty(sharedReverbLevelKey, 0.5));
+        setSharedReverbWetOnlyConfirmed((bool)extraTree.getProperty(sharedReverbWetOnlyKey, false));
         setSharedReverbPreFader((bool)extraTree.getProperty(sharedReverbPreFaderKey, false));
+        {
+            const String savedPluginXml = extraTree.getProperty(sharedReverbPluginKey, String()).toString();
+            std::optional<roomeffectpresets::SlotSnapshot> restored;
+            if (savedPluginXml.isNotEmpty()) {
+                if (auto xml = juce::parseXML(savedPluginXml))
+                    restored = roomeffectpresets::slotFromXml(*xml);
+            }
+            if (restored) {
+                {
+                    const ScopedLock savedLock(sharedReverbSavedLock);
+                    savedSharedReverbPlugin = restored;
+                }
+                ++sharedReverbGeneration;
+                if (sharedReverbPlugin
+                    && sharedReverbPlugin->getPluginDescription().createIdentifierString() == restored->description.createIdentifierString()) {
+                    if (restored->state.getSize() > 0) {
+                        auto alive = sharedReverbAlive;
+                        auto stateCopy = restored->state;
+                        MessageManager::callAsync([this, alive, stateCopy] {
+                            if (alive->load() && sharedReverbPlugin)
+                                sharedReverbPlugin->setStateInformation(stateCopy.getData(), (int)stateCopy.getSize());
+                        });
+                    }
+                } else if (!sharedReverbPlugin) {
+                    restoreSavedSharedReverbPluginIfReady();
+                }
+            }
+        }
         if (includecache) {
             ValueTree recentsTree = mState.state.getChildWithName(recentsCollectionKey);
             if (recentsTree.isValid()) {
@@ -9939,6 +10088,7 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree & i
     channelGroupParams[0].pan[0] = item.getProperty(peerMonoPanKey, channelGroupParams[0].pan[0]);
     channelGroupParams[0].panStereo[0] = item.getProperty(peerPan1Key, channelGroupParams[0].panStereo[0]);
     channelGroupParams[0].panStereo[1] = item.getProperty(peerPan2Key, channelGroupParams[0].panStereo[1]);
+    channelGroupParams[0].panStereoHalfWidth = (channelGroupParams[0].panStereo[1] - channelGroupParams[0].panStereo[0]) * 0.5f;
 
     ValueTree compressorTree = item.getChildWithName(compressorStateKey);
     if (compressorTree.isValid()) {

@@ -903,6 +903,25 @@ private:
                 };
                 addAndMakeVisible(sendFormatLabel);
                 addAndMakeVisible(sendFormat);
+
+                sendChannelsLabel.setText(TRANS("Send Channels"), dontSendNotification);
+                sendChannels.setTitle(sendChannelsLabel.getText());
+                sendChannelsLabel.attachToComponent(&sendChannels, true);
+                sendChannels.setTooltip(TRANS("Mono and Stereo mix the inputs from your Input Mixer. Inputs with opposite polarity can cancel in Mono. Use one input, check polarity, or choose Send Stereo. Multichannel sends the inputs separately so listeners can mix them."));
+                sendChannels.addItem(TRANS("Send Mono"), 2);
+                sendChannels.addItem(TRANS("Send Stereo"), 3);
+                sendChannels.addItem(TRANS("Send Multichannel"), 1);
+                sendChannels.setSelectedId(sono->getSendChannels() + 1, dontSendNotification);
+                sendChannels.onChange = [this, sono] {
+                    const int mode = sendChannels.getSelectedId() - 1;
+                    if (mode < 0)
+                        return;
+                    if (auto* param = sono->getValueTreeState().getParameter(SonobusAudioProcessor::paramSendChannels))
+                        param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(mode)));
+                    owner.savePluginState();
+                };
+                addAndMakeVisible(sendChannelsLabel);
+                addAndMakeVisible(sendChannels);
             }
 
             if (owner.getProcessorHasPotentialFeedbackLoop())
@@ -926,6 +945,8 @@ private:
             automaticLatencyButton.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
             if (sendFormat.isVisible())
                 sendFormat.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
+            if (sendChannels.isVisible())
+                sendChannels.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
 
            #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
             streamControls.setBounds (r.removeFromTop (streamControls.getNumRows() * deviceSelector.getItemHeight()));
@@ -966,6 +987,8 @@ private:
         ToggleButton automaticLatencyButton;
         Label sendFormatLabel;
         ComboBox sendFormat;
+        Label sendChannelsLabel;
+        ComboBox sendChannels;
 
         //==============================================================================
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SettingsComponent)

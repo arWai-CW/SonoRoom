@@ -15,6 +15,7 @@ static String monitorLevelKey("monitorlev");
 static String peerMonoPanKey("pan");
 static String peerPan1Key("span1");
 static String peerPan2Key("span2");
+static String peerPanHalfWidthKey("spanhw");
 static String panDestStartKey("pandeststart");
 static String panDestChannelsKey("pandestchans");
 static String monDestStartKey("mondeststart");
@@ -625,6 +626,7 @@ ValueTree ChannelGroupParams::getValueTree() const
 
     channelGroupTree.setProperty(peerPan1Key, panStereo[0], nullptr);
     channelGroupTree.setProperty(peerPan2Key, panStereo[1], nullptr);
+    channelGroupTree.setProperty(peerPanHalfWidthKey, panStereoHalfWidth, nullptr);
     channelGroupTree.setProperty(monReverbSendKey, monReverbSend, nullptr);
     channelGroupTree.setProperty(inReverbSendKey, inReverbSend, nullptr);
     channelGroupTree.setProperty(monitorLevelKey, monitor, nullptr);
@@ -668,6 +670,7 @@ void ChannelGroupParams::setFromValueTree(const ValueTree & channelGroupTree)
     //pan = channelGroupTree.getProperty(peerMonoPanKey, pan);
     panStereo[0] = channelGroupTree.getProperty(peerPan1Key, panStereo[0]);
     panStereo[1] = channelGroupTree.getProperty(peerPan2Key, panStereo[1]);
+    panStereoHalfWidth = channelGroupTree.getProperty(peerPanHalfWidthKey, (panStereo[1] - panStereo[0]) * 0.5f);
     monReverbSend = channelGroupTree.getProperty(monReverbSendKey, monReverbSend);
     inReverbSend = channelGroupTree.getProperty(inReverbSendKey, inReverbSend);
     monitor = channelGroupTree.getProperty(monitorLevelKey, monitor);
@@ -729,6 +732,7 @@ ValueTree ChannelGroupParams::getChannelLayoutValueTree()
         channelGroupTree.setProperty("isMetronome", true, nullptr);
     channelGroupTree.setProperty(peerPan1Key, panStereo[0], nullptr);
     channelGroupTree.setProperty(peerPan2Key, panStereo[1], nullptr);
+    channelGroupTree.setProperty(peerPanHalfWidthKey, panStereoHalfWidth, nullptr);
 
     ValueTree panListTree(stereoPanListKey);
     for (int i=0; i < numChannels && i < MAX_CHANNELS; ++i) {
@@ -752,6 +756,7 @@ void ChannelGroupParams::setFromChannelLayoutValueTree(const ValueTree & layoutv
         isMetronome = name.equalsIgnoreCase("Metronome") || name == TRANS("Metronome");
     panStereo[0] = layoutval.getProperty(peerPan1Key, panStereo[0]);
     panStereo[1] = layoutval.getProperty(peerPan2Key, panStereo[1]);
+    panStereoHalfWidth = (panStereo[1] - panStereo[0]) * 0.5f;
 
     ValueTree panListTree = layoutval.getChildWithName(stereoPanListKey);
     if (panListTree.isValid()) {

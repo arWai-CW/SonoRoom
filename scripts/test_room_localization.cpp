@@ -39,6 +39,8 @@ int main(int argc, char** argv)
                             "Increase tempo by 1 BPM", "Mute in stream", "Stream", "Tempo in BPM (click to type, +/- to nudge)",
                             "LOBBY", "Leave Room", "Jitter buffer", "Copy Link", "View Only", "Waiting for room membership",
                             "Time Signature", "Metronome Time Signature", "No Accent",
+                            "Save", "Channel effect presets...", "No saved presets",
+                            "Save Channel Effect Preset", "Saved preset:", "Loaded preset:", "Deleted preset:",
                             "After installing, reopen Audio Settings or restart SonoRoom. Select CABLE Input here and CABLE Output as Audio Input Capture in OBS." })
         ok &= check(strings.translate(key) != key, key);
 
