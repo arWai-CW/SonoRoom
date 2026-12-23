@@ -204,5 +204,90 @@ int main()
         ok &= check (scriptText.contains ("reopen_old"), "helper reopens the old app after failure");
     }
 
+    //==============================================================================
+    // Windows portable ZIP asset: API digest, sidecar fallback, mode & helper script
+    {
+        const String winZipDownload = "https://github.com/arWai-CW/SonoRoom/releases/download/v1.2.3/SonoRoom-windows-x64.zip";
+        Response winZipApi;
+        winZipApi.status = 200;
+        winZipApi.body = R"({"tag_name":"v1.2.3","body":"notes","assets":[{"name":"SonoRoom-windows-x64-setup.exe","digest":"sha256:)"
+            + String::repeatedString ("cd", 32)
+            + R"("},{"name":"SonoRoom-windows-x64.zip","digest":"sha256:)" + digest + "\"}]}";
+
+        auto winZipResult = latest ([&] (const String& url, bool, int) {
+            return url == String (api) + "latest" ? winZipApi : Response {};
+        }, true, windowsPortableName);
+        ok &= check (winZipResult.release.version == "1.2.3" && winZipResult.release.digest == digest
+                     && assetUrl (winZipResult.release.version, windowsPortableName) == winZipDownload,
+                     "windows portable zip digest parsed from API assets");
+
+        Response noDigestApi;
+        noDigestApi.status = 200;
+        noDigestApi.body = R"({"tag_name":"v1.2.3","body":"notes","assets":[{"name":"SonoRoom-windows-x64.zip"}]})";
+        Response zipChecksum;
+        zipChecksum.status = 200;
+        zipChecksum.body = digest + "\n";
+
+        int zipRequests = 0;
+        winZipResult = latest ([&] (const String& url, bool, int) {
+            ++zipRequests;
+            if (url == String (api) + "latest")
+                return noDigestApi;
+            ok &= check (url == winZipDownload + ".sha256", "windows portable zip sidecar checksum url");
+            return zipChecksum;
+        }, true, windowsPortableName);
+        ok &= check (winZipResult.release.digest == digest && zipRequests == 2,
+                     "windows portable zip sidecar sha256 used when API digest missing");
+
+        ok &= check (String (windowsPortableName) != String (windowsInstallerName)
+                     && String (windowsPortableName) != String (macInstallerName),
+                     "windows portable zip name is distinct from installer and mac zip");
+
+        using WM = WindowsUpdateMode;
+        ok &= check (windowsUpdateMode (true, true, false, true) == WM::installer,
+                     "installed path chooses installer mode");
+        ok &= check (windowsUpdateMode (true, false, true, true) == WM::portableZip,
+                     "writable non-installed path chooses portableZip mode");
+        ok &= check (windowsUpdateMode (true, false, false, true) == WM::none,
+                     "unwritable non-installed path disables in-place update");
+        ok &= check (windowsUpdateMode (false, true, true, true) == WM::none,
+                     "non-standalone never updates in place on Windows");
+        ok &= check (windowsUpdateMode (true, false, true, false) == WM::none,
+                     "missing executable disables in-place update");
+
+        ok &= check (isSafeRelativeZipEntryPath ("SonoRoom.exe")
+                     && isSafeRelativeZipEntryPath ("LICENSE.txt")
+                     && isSafeRelativeZipEntryPath ("sub/file.dll"),
+                     "safe relative zip paths accepted");
+        ok &= check (! isSafeRelativeZipEntryPath ("")
+                     && ! isSafeRelativeZipEntryPath ("../SonoRoom.exe")
+                     && ! isSafeRelativeZipEntryPath ("sub/../../evil.exe")
+                     && ! isSafeRelativeZipEntryPath ("/abs/path.exe")
+                     && ! isSafeRelativeZipEntryPath ("\\abs\\path.exe")
+                     && ! isSafeRelativeZipEntryPath ("C:\\Windows\\evil.exe"),
+                     "unsafe zip entry paths rejected");
+
+        const char* psScript = windowsPortableUpdateHelperScript();
+        const size_t psLen = strlen (psScript);
+        const String psText = String::fromUTF8 (psScript, (int) psLen);
+
+        ok &= check (psText.isNotEmpty() && (size_t) psText.getNumBytesAsUTF8() == psLen,
+                     "windows helper script is valid UTF-8 with no truncation");
+        ok &= check (! psText.containsChar ('\0') && ! psText.containsChar ('\r') && psText.endsWith ("\n"),
+                     "windows helper script has clean LF line endings");
+
+        bool psAsciiOnly = true;
+        for (size_t i = 0; i < psLen; ++i)
+            if ((unsigned char) psScript[i] > 0x7f)
+                psAsciiOnly = false;
+        ok &= check (psAsciiOnly, "windows helper script is pure ASCII");
+
+        ok &= check (psText.contains ("-LiteralPath"), "windows helper uses -LiteralPath for bracket/unicode safety");
+        ok &= check (psText.contains ("SonoRoom.exe"), "windows helper validates SonoRoom.exe");
+        ok &= check (psText.contains ("Reopen-Old"), "windows helper reopens old app after failure");
+        ok &= check (psText.contains ("Move-Item -LiteralPath $backupExe -Destination $TargetExe"),
+                     "windows helper restores backup on rollback");
+    }
+
     return ok ? 0 : 1;
 }

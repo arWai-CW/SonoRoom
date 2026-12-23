@@ -8,6 +8,7 @@ namespace ReleaseUpdate
     inline constexpr auto page = "https://github.com/arWai-CW/SonoRoom/releases";
     inline constexpr auto tagPath = "/arWai-CW/SonoRoom/releases/tag/";
     inline constexpr auto windowsInstallerName = "SonoRoom-windows-x64-setup.exe";
+    inline constexpr auto windowsPortableName = "SonoRoom-windows-x64.zip";
     inline constexpr auto macInstallerName = "SonoRoom-mac.zip";
     inline constexpr auto installerName = windowsInstallerName; // backwards-compatible alias
 
@@ -249,5 +250,172 @@ namespace ReleaseUpdate
         if (! parentWritable || ! bundleWritable)
             return MacUpdateEligibility::notWritable;
         return MacUpdateEligibility::eligible;
+    }
+
+    //==============================================================================
+    // Windows update mode & portable ZIP in-place update helpers.
+
+    enum class WindowsUpdateMode
+    {
+        none,
+        installer,
+        portableZip
+    };
+
+    inline WindowsUpdateMode windowsUpdateMode (bool isStandalone,
+                                                bool matchesInstalledApp,
+                                                bool targetDirWritable,
+                                                bool executableExists)
+    {
+        if (! isStandalone || ! executableExists)
+            return WindowsUpdateMode::none;
+        if (matchesInstalledApp)
+            return WindowsUpdateMode::installer;
+        if (targetDirWritable)
+            return WindowsUpdateMode::portableZip;
+        return WindowsUpdateMode::none;
+    }
+
+    inline bool isSafeRelativeZipEntryPath (const juce::String& entryPath)
+    {
+        if (entryPath.isEmpty())
+            return false;
+
+        const auto normalized = entryPath.replaceCharacter ('\\', '/');
+        if (normalized.startsWithChar ('/') || normalized.containsChar (':'))
+            return false;
+
+        const auto segments = juce::StringArray::fromTokens (normalized, "/", {});
+        for (const auto& segment : segments)
+            if (segment == "..")
+                return false;
+
+        return true;
+    }
+
+    // The Windows portable ZIP in-place update PowerShell helper script.
+    // All paths are passed via CreateProcessW named parameters so arbitrary
+    // Unicode paths (including spaces, brackets, and non-ASCII characters)
+    // are never interpolated into script text. Pure ASCII, LF line endings.
+    inline const char* windowsPortableUpdateHelperScript()
+    {
+        return "param(\n"
+               "    [Parameter(Mandatory = $true)][int]$OldPid,\n"
+               "    [Parameter(Mandatory = $true)][string]$TargetExe,\n"
+               "    [Parameter(Mandatory = $true)][string]$ExtractDir,\n"
+               "    [Parameter(Mandatory = $true)][string]$StageDir\n"
+               ")\n"
+               "\n"
+               "$ErrorActionPreference = 'Stop'\n"
+               "\n"
+               "function Cleanup {\n"
+               "    try {\n"
+               "        if (Test-Path -LiteralPath $StageDir) {\n"
+               "            Remove-Item -LiteralPath $StageDir -Recurse -Force -ErrorAction SilentlyContinue\n"
+               "        }\n"
+               "    } catch {}\n"
+               "}\n"
+               "\n"
+               "function Reopen-Old {\n"
+               "    try {\n"
+               "        if (Test-Path -LiteralPath $TargetExe) {\n"
+               "            $dir = Split-Path -LiteralPath $TargetExe -Parent\n"
+               "            Start-Process -FilePath $TargetExe -WorkingDirectory $dir | Out-Null\n"
+               "        }\n"
+               "    } catch {}\n"
+               "}\n"
+               "\n"
+               "$deadline = (Get-Date).AddSeconds(30)\n"
+               "while ((Get-Date) -lt $deadline) {\n"
+               "    if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) {\n"
+               "        break\n"
+               "    }\n"
+               "    Start-Sleep -Milliseconds 150\n"
+               "}\n"
+               "\n"
+               "if (Get-Process -Id $OldPid -ErrorAction SilentlyContinue) {\n"
+               "    Cleanup\n"
+               "    Reopen-Old\n"
+               "    exit 1\n"
+               "}\n"
+               "\n"
+               "Start-Sleep -Milliseconds 250\n"
+               "\n"
+               "$newExe = Join-Path $ExtractDir 'SonoRoom.exe'\n"
+               "if (-not (Test-Path -LiteralPath $newExe -PathType Leaf)) {\n"
+               "    Cleanup\n"
+               "    Reopen-Old\n"
+               "    exit 1\n"
+               "}\n"
+               "\n"
+               "$targetDir = Split-Path -LiteralPath $TargetExe -Parent\n"
+               "$backupExe = \"$TargetExe.old.$PID\"\n"
+               "$stagedExe = \"$TargetExe.new.$PID\"\n"
+               "\n"
+               "try {\n"
+               "    Copy-Item -LiteralPath $newExe -Destination $stagedExe -Force\n"
+               "} catch {\n"
+               "    Remove-Item -LiteralPath $stagedExe -Force -ErrorAction SilentlyContinue\n"
+               "    Cleanup\n"
+               "    Reopen-Old\n"
+               "    exit 1\n"
+               "}\n"
+               "\n"
+               "$movedOld = $false\n"
+               "for ($i = 0; $i -lt 20; $i++) {\n"
+               "    try {\n"
+               "        Move-Item -LiteralPath $TargetExe -Destination $backupExe -Force\n"
+               "        $movedOld = $true\n"
+               "        break\n"
+               "    } catch {\n"
+               "        Start-Sleep -Milliseconds 250\n"
+               "    }\n"
+               "}\n"
+               "\n"
+               "if (-not $movedOld) {\n"
+               "    Remove-Item -LiteralPath $stagedExe -Force -ErrorAction SilentlyContinue\n"
+               "    Cleanup\n"
+               "    Reopen-Old\n"
+               "    exit 1\n"
+               "}\n"
+               "\n"
+               "$installed = $false\n"
+               "try {\n"
+               "    Move-Item -LiteralPath $stagedExe -Destination $TargetExe -Force\n"
+               "    $installed = $true\n"
+               "} catch {\n"
+               "    $installed = $false\n"
+               "}\n"
+               "\n"
+               "if ($installed) {\n"
+               "    try {\n"
+               "        Get-ChildItem -LiteralPath $ExtractDir -Force | Where-Object {\n"
+               "            $_.Name -ine 'SonoRoom.exe'\n"
+               "        } | ForEach-Object {\n"
+               "            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $targetDir $_.Name) -Recurse -Force -ErrorAction SilentlyContinue\n"
+               "        }\n"
+               "    } catch {}\n"
+               "\n"
+               "    Remove-Item -LiteralPath $backupExe -Force -ErrorAction SilentlyContinue\n"
+               "    Cleanup\n"
+               "    try {\n"
+               "        Start-Process -FilePath $TargetExe -WorkingDirectory $targetDir | Out-Null\n"
+               "    } catch {}\n"
+               "    exit 0\n"
+               "}\n"
+               "\n"
+               "Remove-Item -LiteralPath $stagedExe -Force -ErrorAction SilentlyContinue\n"
+               "Remove-Item -LiteralPath $TargetExe -Force -ErrorAction SilentlyContinue\n"
+               "if ((-not (Test-Path -LiteralPath $TargetExe)) -and (Test-Path -LiteralPath $backupExe)) {\n"
+               "    try {\n"
+               "        Move-Item -LiteralPath $backupExe -Destination $TargetExe -Force\n"
+               "        Cleanup\n"
+               "        Reopen-Old\n"
+               "        exit 1\n"
+               "    } catch {}\n"
+               "}\n"
+               "\n"
+               "Cleanup\n"
+               "exit 1\n";
     }
 }

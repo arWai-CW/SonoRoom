@@ -32,5 +32,6 @@ public:
 private:
     VersionInfo() = default;
 
-    static std::unique_ptr<VersionInfo> fromRelease (const String& version, const String& notes, const String& digest);
+    static std::unique_ptr<VersionInfo> fromRelease (const String& version, const String& notes,
+                                                     const String& digest, const String& assetName);
 };

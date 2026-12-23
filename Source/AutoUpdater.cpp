@@ -6,6 +6,18 @@
 #include "ReleaseUpdate.h"
 #include <array>
 
+#if JUCE_WINDOWS
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #include <cwchar>
+ #include <vector>
+#endif
+
 #if JUCE_MAC
 #include <spawn.h>
 #include <sys/types.h>
@@ -13,6 +25,131 @@
 #include <errno.h>
 #include <unistd.h>
 extern char** environ;
+#endif
+
+#if JUCE_WINDOWS
+namespace WinPortableInPlaceUpdate
+{
+    inline bool extractZip (const File& zipFile, const File& extractDir)
+    {
+        ZipFile zip (zipFile);
+        const int numEntries = zip.getNumEntries();
+        if (numEntries <= 0)
+            return false;
+
+        for (int i = 0; i < numEntries; ++i)
+        {
+            const auto* entry = zip.getEntry (i);
+            if (entry == nullptr || ! ReleaseUpdate::isSafeRelativeZipEntryPath (entry->filename))
+                return false;
+        }
+
+        return zip.uncompressTo (extractDir, true).wasOk();
+    }
+
+    inline bool verifyExecutable (const File& exeFile)
+    {
+        if (! exeFile.existsAsFile() || exeFile.getSize() < 1024)
+            return false;
+
+        FileInputStream input (exeFile);
+        if (! input.openedOk())
+            return false;
+
+        char magic[2] = {};
+        return input.read (magic, 2) == 2 && magic[0] == 'M' && magic[1] == 'Z';
+    }
+
+    inline bool writeHelperScript (const File& file)
+    {
+        file.deleteFile();
+        FileOutputStream output (file);
+        if (! output.openedOk())
+            return false;
+        const char* script = ReleaseUpdate::windowsPortableUpdateHelperScript();
+        if (! output.write (script, strlen (script)))
+            return false;
+        output.flush();
+        return output.getStatus().wasOk();
+    }
+
+    inline String quoteWindowsArg (const String& arg)
+    {
+        String out;
+        out << '"';
+        int backslashes = 0;
+        for (auto ptr = arg.getCharPointer(); ! ptr.isEmpty(); ++ptr)
+        {
+            const auto ch = *ptr;
+            if (ch == '\\')
+            {
+                ++backslashes;
+            }
+            else if (ch == '"')
+            {
+                for (int i = 0; i < backslashes * 2 + 1; ++i)
+                    out << '\\';
+                out << '"';
+                backslashes = 0;
+            }
+            else
+            {
+                for (int i = 0; i < backslashes; ++i)
+                    out << '\\';
+                out << ch;
+                backslashes = 0;
+            }
+        }
+        for (int i = 0; i < backslashes * 2; ++i)
+            out << '\\';
+        out << '"';
+        return out;
+    }
+
+    inline String getPowerShellExecutable()
+    {
+        wchar_t sysDir[MAX_PATH] = {};
+        const auto len = GetSystemDirectoryW (sysDir, MAX_PATH);
+        if (len > 0 && len < MAX_PATH)
+        {
+            const File candidate (String (sysDir) + "\\WindowsPowerShell\\v1.0\\powershell.exe");
+            if (candidate.existsAsFile())
+                return candidate.getFullPathName();
+        }
+        return "powershell.exe";
+    }
+
+    inline bool launchHelperDetached (const File& script, DWORD appPid, const File& targetExe,
+                                      const File& extractDir, const File& stageDir)
+    {
+        String cmdLine;
+        cmdLine << quoteWindowsArg (getPowerShellExecutable())
+                << " -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass"
+                << " -File " << quoteWindowsArg (script.getFullPathName())
+                << " -OldPid " << String ((uint64) appPid)
+                << " -TargetExe " << quoteWindowsArg (targetExe.getFullPathName())
+                << " -ExtractDir " << quoteWindowsArg (extractDir.getFullPathName())
+                << " -StageDir " << quoteWindowsArg (stageDir.getFullPathName());
+
+        const auto wide = cmdLine.toWideCharPointer();
+        std::vector<wchar_t> mutableCmd (wide, wide + wcslen (wide) + 1);
+
+        STARTUPINFOW si {};
+        si.cb = sizeof (si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+
+        PROCESS_INFORMATION pi {};
+        const DWORD flags = CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+        if (! CreateProcessW (nullptr, mutableCmd.data(), nullptr, nullptr, FALSE,
+                              flags, nullptr, nullptr, &si, &pi))
+            return false;
+
+        CloseHandle (pi.hThread);
+        CloseHandle (pi.hProcess);
+        return true;
+    }
+}
 #endif
 
 #if JUCE_MAC
@@ -110,8 +247,19 @@ public:
           asset (update)
     {
        #if JUCE_WINDOWS
-        installer = File::getSpecialLocation (File::tempDirectory)
-                        .getChildFile ("SonoRoom-update-" + Uuid().toString() + ".exe");
+        isPortableZip = (asset.name == ReleaseUpdate::windowsPortableName);
+        if (isPortableZip)
+        {
+            stageDir = File::getSpecialLocation (File::tempDirectory)
+                           .getChildFile ("SonoRoom-update-" + Uuid().toString());
+            installer = stageDir.getChildFile (ReleaseUpdate::windowsPortableName);
+            stageDir.createDirectory();
+        }
+        else
+        {
+            installer = File::getSpecialLocation (File::tempDirectory)
+                            .getChildFile ("SonoRoom-update-" + Uuid().toString() + ".exe");
+        }
        #elif JUCE_MAC
         stageDir = File::getSpecialLocation (File::tempDirectory)
                        .getChildFile ("SonoRoom-update-" + Uuid().toString());
@@ -127,7 +275,7 @@ public:
         if (! launched)
         {
             installer.deleteFile();
-           #if JUCE_MAC
+           #if JUCE_MAC || JUCE_WINDOWS
             if (stageDir.exists())
             {
                 stageDir.setReadOnly (false, true);
@@ -143,7 +291,15 @@ private:
         setProgress (-1.0);
         result = download();
 
-       #if JUCE_MAC
+       #if JUCE_WINDOWS
+        if (isPortableZip)
+        {
+            if (result.wasOk() && ! threadShouldExit())
+                result = extractAndVerify();
+            if (result.wasOk() && ! threadShouldExit())
+                result = writeHelper();
+        }
+       #elif JUCE_MAC
         if (result.wasOk() && ! threadShouldExit())
             result = extractAndVerify();
         if (result.wasOk() && ! threadShouldExit())
@@ -187,7 +343,31 @@ private:
         return Result::ok();
     }
 
-   #if JUCE_MAC
+   #if JUCE_WINDOWS
+    Result extractAndVerify()
+    {
+        extractDir = stageDir.getChildFile ("extracted");
+        if (! extractDir.createDirectory())
+            return Result::fail (TRANS("Could not prepare the update files."));
+
+        if (! WinPortableInPlaceUpdate::extractZip (installer, extractDir))
+            return Result::fail (TRANS("Could not unpack the downloaded update."));
+
+        const auto newExe = extractDir.getChildFile ("SonoRoom.exe");
+        if (! WinPortableInPlaceUpdate::verifyExecutable (newExe))
+            return Result::fail (TRANS("The downloaded update did not contain a valid SonoRoom.exe."));
+
+        return Result::ok();
+    }
+
+    Result writeHelper()
+    {
+        helperScriptFile = stageDir.getChildFile ("sonoroom-update-helper.ps1");
+        if (! WinPortableInPlaceUpdate::writeHelperScript (helperScriptFile))
+            return Result::fail (TRANS("Could not prepare the update helper."));
+        return Result::ok();
+    }
+   #elif JUCE_MAC
     Result extractAndVerify()
     {
         extractDir = stageDir.getChildFile ("extracted");
@@ -239,7 +419,16 @@ private:
         if (result.wasOk())
         {
            #if JUCE_WINDOWS
-            launched = installer.startAsProcess ("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS");
+            if (isPortableZip)
+            {
+                const auto currentExe = File::getSpecialLocation (File::currentExecutableFile);
+                launched = WinPortableInPlaceUpdate::launchHelperDetached (helperScriptFile, GetCurrentProcessId(),
+                                                                           currentExe, extractDir, stageDir);
+            }
+            else
+            {
+                launched = installer.startAsProcess ("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS");
+            }
            #elif JUCE_MAC
             const auto oldApp = File::getSpecialLocation (File::currentExecutableFile)
                                     .getParentDirectory().getParentDirectory().getParentDirectory();
@@ -262,7 +451,10 @@ private:
 
     VersionInfo::Asset asset;
     File installer;
-   #if JUCE_MAC
+   #if JUCE_WINDOWS
+    bool isPortableZip = false;
+    File stageDir, extractDir, helperScriptFile;
+   #elif JUCE_MAC
     File stageDir, extractDir, newApp, helperScriptFile;
    #endif
     Result result = Result::fail (TRANS("Download did not finish."));
@@ -330,21 +522,28 @@ void LatestVersionCheckerAndUpdater::askUserAboutNewVersion (const VersionInfo& 
     const auto isStandalone = JUCEApplicationBase::isStandaloneApp();
 
    #if JUCE_WINDOWS
-    const auto installedApp = File::getSpecialLocation (File::windowsLocalAppData)
-                                  .getChildFile ("Programs").getChildFile ("SonoRoom").getChildFile ("SonoRoom.exe");
-    if (isStandalone && File::getSpecialLocation (File::currentExecutableFile) == installedApp && ! release.assets.empty())
+    if (isStandalone && ! release.assets.empty())
     {
         const auto asset = release.assets.front();
-        AlertWindow::showOkCancelBox (AlertWindow::InfoIcon, title,
-            message + "\n" + TRANS("Download and install it now? SonoRoom will leave any room you are in and close before the update finishes. It will reopen automatically when the update completes."),
-            TRANS("Download and quit to install"), TRANS("Later"), nullptr,
-            ModalCallbackFunction::create ([asset] (int accepted) {
-                if (accepted != 0)
-                    if (auto* updater = getInstanceWithoutCreating())
-                        if (updater->installer == nullptr)
-                            updater->installer = std::make_unique<DownloadAndInstallThread> (asset);
-            }));
-        return;
+        const auto currentExe = File::getSpecialLocation (File::currentExecutableFile);
+        const auto installedApp = File::getSpecialLocation (File::windowsLocalAppData)
+                                      .getChildFile ("Programs").getChildFile ("SonoRoom").getChildFile ("SonoRoom.exe");
+        const bool eligibleInstaller = (asset.name == ReleaseUpdate::windowsInstallerName && currentExe == installedApp);
+        const bool eligiblePortable = (asset.name == ReleaseUpdate::windowsPortableName && currentExe.existsAsFile());
+
+        if (eligibleInstaller || eligiblePortable)
+        {
+            AlertWindow::showOkCancelBox (AlertWindow::InfoIcon, title,
+                message + "\n" + TRANS("Download and install it now? SonoRoom will leave any room you are in and close before the update finishes. It will reopen automatically when the update completes."),
+                TRANS("Download and quit to install"), TRANS("Later"), nullptr,
+                ModalCallbackFunction::create ([asset] (int accepted) {
+                    if (accepted != 0)
+                        if (auto* updater = getInstanceWithoutCreating())
+                            if (updater->installer == nullptr)
+                                updater->installer = std::make_unique<DownloadAndInstallThread> (asset);
+                }));
+            return;
+        }
     }
    #endif
 
