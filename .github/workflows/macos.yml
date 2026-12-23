@@ -11,13 +11,27 @@ on:
         description: Request Windows signing without publishing a release (main only)
         type: boolean
         default: false
+      macos_runner:
+        description: macOS runner image to build the universal binary on
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-latest
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: macos-latest
+    # Use macos-15-intel by default to avoid frequent GitHub macOS arm64 pool
+    # capacity timeouts; Xcode still builds the arm64+x86_64 universal binary.
+    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
     outputs:
       project_version: ${{ steps.build.outputs.project_version }}
     steps:
