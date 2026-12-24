@@ -654,11 +654,6 @@ public:
 
         if (obsMode)
         {
-            if (obsPortableBtn != nullptr && obsPortableBtn->isVisible())
-            {
-                obsPortableBtn->setBounds (chooserRow.removeFromRight (84).reduced (2));
-                chooserRow.removeFromRight (4);
-            }
             if (obsPluginBtn != nullptr && obsPluginBtn->isVisible())
             {
                 obsPluginBtn->setBounds (chooserRow.removeFromRight (96).reduced (2));
@@ -674,6 +669,11 @@ public:
         chooser.setBounds (chooserRow);
 
         auto statusRow = bounds.removeFromTop (rowHeight);
+        if (obsMode && obsPortableBtn != nullptr && obsPortableBtn->isVisible())
+        {
+            obsPortableBtn->setBounds (statusRow.removeFromRight (88).reduced (2));
+            statusRow.removeFromRight (4);
+        }
         reconnect.setBounds (statusRow.withTrimmedLeft (juce::jmax (0, statusRow.getWidth() - 96)).reduced (2));
         if (reconnect.isVisible())
             statusRow.removeFromRight (96);
