@@ -69,17 +69,20 @@ public:
 
     private:
         AudioGate& gate;
-        std::unique_lock<std::mutex> writerLock;
+        std::unique_lock<std::recursive_mutex> writerLock;
     };
 
-    std::unique_lock<std::mutex> lockControl() { return std::unique_lock<std::mutex>(writerMutex); }
+    std::unique_lock<std::recursive_mutex> lockControl()
+    {
+        return std::unique_lock<std::recursive_mutex>(writerMutex);
+    }
 
 private:
     static constexpr uint32_t kPauseBit = 0x80000000u;
     static constexpr uint32_t kReaderMask = 0x7fffffffu;
 
     std::atomic<uint32_t> state { 0u };
-    std::mutex writerMutex;
+    std::recursive_mutex writerMutex;
 };
 
 } // namespace roomaudio

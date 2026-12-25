@@ -16,11 +16,11 @@ SonoRoom is a GPLv3 fork of [SonoBus](https://github.com/sonosaurus/sonobus) by 
 | Room interface | A simple dark-room surface with participant tiles, live meters, mute and volume controls, connection badges, per-peer latency/jitter, and a mic test | The full mixer and connection-oriented interface up front |
 | Shared effects | One room member can host a shared stereo reverb plugin for the whole room; listeners control their own wet level | Each client uses its local master reverb |
 | Streaming | Optional stereo stream output for OBS without giving up the main monitoring device | No dedicated OBS stream-output path |
-| Language and platform polish | Traditional Chinese room UI text, desktop audio-device settings, Windows/macOS installers, update checks, and deep-link registration | Broader upstream platform and plugin coverage, including mobile releases |
+| Language and platform polish | Multi-language room UI (`en`, `zh-hant`, `zh-hans`, `ja`, etc.), UI scaling, desktop audio-device settings, Windows/macOS installers, in-place auto-updates, and deep-link registration | Broader upstream platform and plugin coverage, including mobile releases |
 
-## Simple Room UI in 1.11
+## Simple Room UI and Mixer (1.11–1.16)
 
-Version 1.11 centres the desktop app on a single dark-room Simple view. The first screen is only for joining or creating a room; once inside, participant tiles combine meters, mute and volume controls, direct/relay badges, latency, jitter and loss diagnostics. A built-in mic test, shared reverb, participant mixer, language switcher and UI scaling stay in the same window, while **Advanced** still opens the full SonoBus-style mixer and connection settings.
+SonoRoom centres the desktop app on a single dark-room Simple view. The first screen is only for joining or creating a room; once inside, participant tiles combine meters, mute and volume controls, direct/relay badges, latency, jitter and loss diagnostics. A built-in mic test, shared reverb (including per-peer and global pre-fader send), Studio One-style participant mixer (with per-user receive insert chains, Master FX strip, effect presets, dual L/R peak meters, Send Channels, and non-destructive stereo pan width), per-user metronome controls, language switcher, and UI scaling stay in the same window, while **Advanced** still opens the full SonoBus-style mixer and connection settings.
 
 ![Simple Room participant tile with live network diagnostics](images/sonoroom-readme-simple-room.png)
 
@@ -65,9 +65,10 @@ reverb scanner looks in `%CommonProgramFiles%\VST3` and
 `%LOCALAPPDATA%\Programs\Common\VST3` for x64 VST3 effects. Only the host needs
 to install the reverb plugin.
 
-Installed copies can download and run a verified update after you approve it;
-portable copies open the release page instead. You can disable the launch check
-in Settings; there is no background update service.
+Installed copies and writable portable copies can download and run a verified
+in-place update after you approve it (non-writable portable folders open the
+release page instead). You can disable the launch check in Settings; there is
+no background update service.
 
 For a Windows source build, extract [Steinberg's ASIO SDK 2.3.4](https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip)
 (used under GPLv3), then build with Visual Studio 2022:
@@ -79,7 +80,7 @@ cmake --build build --config Release --target SonoBus_Standalone
 
 ## Try SonoRoom on Mac
 
-Download `SonoRoom-mac.dmg` or `SonoRoom-mac.zip` from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases). Open the DMG or unzip the ZIP, then move `SonoRoom.app` to Applications.
+Download `SonoRoom-mac.dmg` or `SonoRoom-mac.zip` from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases) (requires macOS 10.15 or later). Open the DMG or unzip the ZIP, then move `SonoRoom.app` to Applications. Standalone copies installed in a writable folder (not App Translocated) also support approved in-place updates.
 
 The preview is ad-hoc signed, not notarized by Apple. Only follow these steps for a copy you downloaded from this project's GitHub Releases:
 
@@ -107,11 +108,12 @@ Keep your headphones or interface selected as the main output in the desktop app
 
 ### Option 1: OBS Direct (Recommended — No VB-CABLE or BlackHole needed)
 
-Both the Windows Portable ZIP (`obs-plugin/`) and macOS `.app` bundle include the
-native **SonoRoom Audio** OBS Studio source plugin. Nothing is installed into OBS
-until you choose to:
+Both the Windows installer / Portable ZIP (`obs-plugin/`) and macOS `.app` bundle
+include the native **SonoRoom Audio** OBS Studio source plugin (OBS Direct is
+available on macOS and Windows; Linux uses Option 2 below). Nothing is installed
+into OBS until you choose to:
 
-1. Under **Stream output**, select **OBS Direct (No VB-CABLE)**.
+1. Under **Stream output**, select **OBS Direct**.
 2. Click **Install OBS Plugin** (on Windows, this prompts once for permission to copy
    the plugin into `C:\ProgramData\obs-studio\plugins\`; if you use Portable OBS, click
    **Portable OBS...** to pick its folder without admin rights; on macOS, it installs

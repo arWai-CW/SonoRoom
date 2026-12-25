@@ -170,8 +170,25 @@ namespace MacInPlaceUpdate
         return WIFEXITED (status) ? WEXITSTATUS (status) : -1;
     }
 
+    inline File currentAppBundle()
+    {
+        return File::getSpecialLocation (File::currentExecutableFile)
+                   .getParentDirectory().getParentDirectory().getParentDirectory();
+    }
+
     inline bool extractZip (const File& zip, const File& extractDir)
     {
+        ZipFile archive (zip);
+        const int numEntries = archive.getNumEntries();
+        if (numEntries <= 0)
+            return false;
+        for (int i = 0; i < numEntries; ++i)
+        {
+            const auto* entry = archive.getEntry (i);
+            if (entry == nullptr || ! ReleaseUpdate::isSafeRelativeZipEntryPath (entry->filename))
+                return false;
+        }
+
         const char* argv[] = { "/usr/bin/ditto", "-x", "-k",
                                zip.getFullPathName().toRawUTF8(),
                                extractDir.getFullPathName().toRawUTF8(), nullptr };
@@ -528,8 +545,15 @@ void LatestVersionCheckerAndUpdater::askUserAboutNewVersion (const VersionInfo& 
         const auto currentExe = File::getSpecialLocation (File::currentExecutableFile);
         const auto installedApp = File::getSpecialLocation (File::windowsLocalAppData)
                                       .getChildFile ("Programs").getChildFile ("SonoRoom").getChildFile ("SonoRoom.exe");
-        const bool eligibleInstaller = (asset.name == ReleaseUpdate::windowsInstallerName && currentExe == installedApp);
-        const bool eligiblePortable = (asset.name == ReleaseUpdate::windowsPortableName && currentExe.existsAsFile());
+        const auto mode = ReleaseUpdate::windowsUpdateMode (
+            true,
+            currentExe == installedApp,
+            currentExe.existsAsFile(),
+            currentExe.getParentDirectory().hasWriteAccess());
+        const bool eligibleInstaller = (mode == ReleaseUpdate::WindowsUpdateMode::installer
+                                        && asset.name == ReleaseUpdate::windowsInstallerName);
+        const bool eligiblePortable = (mode == ReleaseUpdate::WindowsUpdateMode::portableZip
+                                       && asset.name == ReleaseUpdate::windowsPortableName);
 
         if (eligibleInstaller || eligiblePortable)
         {
@@ -550,8 +574,7 @@ void LatestVersionCheckerAndUpdater::askUserAboutNewVersion (const VersionInfo& 
    #if JUCE_MAC
     if (! release.assets.empty())
     {
-        const auto appBundle = File::getSpecialLocation (File::currentExecutableFile)
-                                   .getParentDirectory().getParentDirectory().getParentDirectory();
+        const auto appBundle = MacInPlaceUpdate::currentAppBundle();
         const auto eligibility = ReleaseUpdate::macInPlaceUpdateEligibility (
             isStandalone,
             true,

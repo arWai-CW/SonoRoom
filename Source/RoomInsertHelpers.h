@@ -364,8 +364,7 @@ public:
     ~InlinePickerPopover() override
     {
         stopTimer();
-        scanProcess.reset();
-        localScan.reset();
+        scanController.stop();
         setLookAndFeel(nullptr);
     }
 
@@ -428,7 +427,7 @@ private:
 
     void activatePlugin(const juce::PluginDescription& desc)
     {
-        if (scanning || !onPick)
+        if (scanController.isScanning() || !onPick)
             return;
 
         picker.setPickerEnabled(false);
@@ -452,7 +451,7 @@ private:
 
     void startScan()
     {
-        if (scanning)
+        if (scanController.isScanning())
             return;
 
         if (!scanController.start(known, *formats)) {

@@ -15,7 +15,7 @@ if (WIN32)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-# If we are compiling for Mac OS we want to target OS versions down to 10.9
+# Target macOS 10.15+ (required for std::filesystem and modern SDK features)
 option(UniversalBinary "Build universal binary for mac" ON)
 
 if (APPLE)
@@ -727,6 +727,7 @@ option(SONOROOM_BUILD_TESTS "Build SonoRoom tests" OFF)
 if(SONOROOM_BUILD_TESTS)
     enable_testing()
     foreach(_room_test_name IN ITEMS
+        room_audio_gate
         room_shared_reverb_send
         room_device_buffer
         room_jitter_tuning

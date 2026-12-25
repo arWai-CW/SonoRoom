@@ -11,7 +11,8 @@ signing provided by [SignPath.io](https://signpath.io), certificate by
   requests for each release require manual approval.
 
 SignPath signs the Windows setup EXE and `SonoRoom.exe` inside both the installer
-and the portable ZIP. The ZIP itself is not Authenticode-signed. Older releases
+and the portable ZIP. The ZIP itself and the bundled OBS Studio plugin
+(`obs-plugin/sonoroom-obs-source.dll`) are not Authenticode-signed. Older releases
 are not retroactively signed.
 
 ## Privacy policy
