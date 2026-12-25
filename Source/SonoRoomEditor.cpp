@@ -83,7 +83,7 @@ private:
 // ---------------------------------------------------------------------------
 // Meter polling one remote peer.
 // ---------------------------------------------------------------------------
-class SimplePeerMeter : public Component, private Timer
+class SimplePeerMeter : public Component
 {
 public:
     SimplePeerMeter(SonobusAudioProcessor& owner, int peerIndex)
@@ -92,26 +92,25 @@ public:
         setAccessible(false);
         bar.setInterceptsMouseClicks(false, false);
         addAndMakeVisible(bar);
-        startTimerHz(30);
     }
 
-    ~SimplePeerMeter() override { stopTimer(); }
+    ~SimplePeerMeter() override = default;
 
     void resized() override { bar.setBounds(getLocalBounds()); }
     void paint(Graphics&) override {}
 
     float smoothedLevel() const { return bar.level; }
 
-private:
-    void timerCallback() override
+    void tick(double nowMs)
     {
         if (!isShowing())
             return;
         const auto peak = processor.consumeRemotePeerRecvPeak(index);
         const float measured = jlimit(0.0f, 1.0f, (Decibels::gainToDecibels(peak, -60.0f) + 60.0f) / 60.0f);
-        bar.pushLevel(measured, Time::getMillisecondCounterHiRes());
+        bar.pushLevel(measured, nowMs);
     }
 
+private:
     SonobusAudioProcessor& processor;
     const int index;
     SmoothLevelBar bar;
@@ -120,7 +119,7 @@ private:
 // ---------------------------------------------------------------------------
 // The user's own send level, polled from the shared meter source.
 // ---------------------------------------------------------------------------
-class SendLevelMeter : public Component, public SettableTooltipClient, private Timer
+class SendLevelMeter : public Component, public SettableTooltipClient
 {
 public:
     explicit SendLevelMeter(foleys::LevelMeterSource& source) : meterSource(source)
@@ -129,16 +128,14 @@ public:
         setTooltip(TRANS("Your input"));
         bar.setInterceptsMouseClicks(false, false);
         addAndMakeVisible(bar);
-        startTimerHz(30);
     }
 
-    ~SendLevelMeter() override { stopTimer(); }
+    ~SendLevelMeter() override = default;
 
     void resized() override { bar.setBounds(getLocalBounds()); }
     void paint(Graphics&) override {}
 
-private:
-    void timerCallback() override
+    void tick(double nowMs)
     {
         if (!isShowing())
             return;
@@ -146,9 +143,10 @@ private:
         for (int ch = 0; ch < meterSource.getNumChannels(); ++ch)
             maxLevel = jmax(maxLevel, meterSource.getMaxLevel(ch));
         const float measured = jlimit(0.0f, 1.0f, (Decibels::gainToDecibels(maxLevel, -60.0f) + 60.0f) / 60.0f);
-        bar.pushLevel(measured, Time::getMillisecondCounterHiRes());
+        bar.pushLevel(measured, nowMs);
     }
 
+private:
     foleys::LevelMeterSource& meterSource;
     SmoothLevelBar bar;
 };
@@ -157,7 +155,7 @@ private:
 // Large participant tile: name, live meter and speaking glow are the visual
 // focus. Volume and mute live inside the tile.
 // ---------------------------------------------------------------------------
-class ParticipantTile : public Component, private Timer
+class ParticipantTile : public Component
 {
 public:
     static constexpr int minimumHeight = 260;
@@ -197,10 +195,18 @@ public:
             addAndMakeVisible(child);
 
         revealMs = Time::getMillisecondCounterHiRes();
-        startTimerHz(30);
     }
 
-    ~ParticipantTile() override { stopTimer(); }
+    ~ParticipantTile() override = default;
+
+    void tick(double nowMs)
+    {
+        meter.tick(nowMs);
+        const bool entranceRunning = nowMs - revealMs < 380.0;
+        const float act = jlimit(0.0f, 1.0f, (meter.smoothedLevel() - 0.03f) / 0.16f);
+        if (entranceRunning || act > 0.01f || activity > 0.01f)
+            repaint();
+    }
 
     void staggerReveal(double offsetMs) { revealMs += offsetMs; }
 
@@ -405,15 +411,6 @@ public:
     }
 
 private:
-    void timerCallback() override
-    {
-        const double nowMs = Time::getMillisecondCounterHiRes();
-        const bool entranceRunning = nowMs - revealMs < 380.0;
-        const float act = jlimit(0.0f, 1.0f, (meter.smoothedLevel() - 0.03f) / 0.16f);
-        if (entranceRunning || act > 0.01f || activity > 0.01f)
-            repaint();
-    }
-
     bool representsPeer(SonobusAudioProcessor& processor, int index) const
     {
         return index < processor.getNumberRemotePeers() && processor.getRemotePeerUserName(index) == userName;
@@ -993,13 +990,17 @@ public:
 
     void timerCallback() override
     {
-        if (chip.isVisible() && Time::getMillisecondCounterHiRes() - chipSinceMs > 2600.0) {
+        const double nowMs = Time::getMillisecondCounterHiRes();
+        if (chip.isVisible() && nowMs - chipSinceMs > 2600.0) {
             chip.setVisible(false);
             repaint();
         }
         if (inRoom && waiting.isVisible())
             repaint();
         if (inRoom) {
+            meter.tick(nowMs);
+            for (auto* tile : participantTiles)
+                tile->tick(nowMs);
             const bool metActive = processor.isMetronomeActiveForUser();
             if (metActive != lastMetStripActive) {
                 lastMetStripActive = metActive;
@@ -2132,16 +2133,16 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
 
     // UI scale selector next to the language combo
     {
-        const float scaleValues[] = { 0.80f, 0.90f, 1.00f, 1.10f, 1.25f, 1.50f, 1.75f, 2.00f };
-        const char* scaleNames[] = { "80%", "90%", "100%", "110%", "125%", "150%", "175%", "200%" };
-        for (int i = 0; i < (int) numElementsInArray(scaleValues); ++i)
-            roomHome->uiScale.addItem(scaleNames[i], i + 1);
+        static constexpr float kUiScaleValues[] = { 0.80f, 0.90f, 1.00f, 1.10f, 1.25f, 1.50f, 1.75f, 2.00f };
+        static constexpr const char* kUiScaleNames[] = { "80%", "90%", "100%", "110%", "125%", "150%", "175%", "200%" };
+        for (int i = 0; i < (int) numElementsInArray(kUiScaleValues); ++i)
+            roomHome->uiScale.addItem(kUiScaleNames[i], i + 1);
 
         const float initialScale = processor.getUiScaleFactor();
         int initialId = 3; // 100%
         float bestDiff = std::numeric_limits<float>::max();
-        for (int i = 0; i < (int) numElementsInArray(scaleValues); ++i) {
-            const float diff = std::abs(scaleValues[i] - initialScale);
+        for (int i = 0; i < (int) numElementsInArray(kUiScaleValues); ++i) {
+            const float diff = std::abs(kUiScaleValues[i] - initialScale);
             if (diff < bestDiff) { bestDiff = diff; initialId = i + 1; }
         }
         roomHome->uiScale.setSelectedId(initialId, dontSendNotification);
@@ -2149,10 +2150,9 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         roomHome->uiScale.onChange = [this] {
             if (!roomHome)
                 return;
-            const float scaleValuesLive[] = { 0.80f, 0.90f, 1.00f, 1.10f, 1.25f, 1.50f, 1.75f, 2.00f };
             const int idx = roomHome->uiScale.getSelectedId() - 1;
-            if (isPositiveAndBelow(idx, (int) numElementsInArray(scaleValuesLive)))
-                applyUiScaleLive(scaleValuesLive[idx]);
+            if (isPositiveAndBelow(idx, (int) numElementsInArray(kUiScaleValues)))
+                applyUiScaleLive(kUiScaleValues[idx]);
         };
 
         // apply persisted scale on startup

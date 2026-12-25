@@ -25,6 +25,7 @@
 #include "SoundboardChannelProcessor.h"
 #include "RoomServerAddress.h"
 #include "RoomPeerReceiveInsert.h"
+#include "RoomSharedReverbHost.h"
 #include "RoomEffectPresets.h"
 #include "RoomStreamMix.h"
 
@@ -334,7 +335,7 @@ public:
     void requestSharedReverb(bool enable);
     bool setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin, const MemoryBlock* savedState = nullptr);
     void clearSharedReverbPlugin();
-    AudioPluginInstance* getSharedReverbPlugin() const { return sharedReverbPlugin.get(); }
+    AudioPluginInstance* getSharedReverbPlugin() const { return sharedReverbHostPlugin.getForEditorOnMessageThread(); }
     bool hasSharedReverbPlugin() const;
     String getSharedReverbPluginName() const;
     String getSharedReverbPluginIdentifier() const;
@@ -1117,11 +1118,8 @@ private:
     juce::AudioBuffer<float> selfStreamWorkBuffer;
     juce::AudioBuffer<float> streamMixBuffer;
     roomstream::FreshMix streamMixReady;
-    mutable SpinLock sharedReverbPluginLock;
-    std::unique_ptr<AudioPluginInstance> sharedReverbPlugin;
+    roomsharedreverb::PluginHost sharedReverbHostPlugin;
     std::unique_ptr<DocumentWindow> sharedReverbPluginEditor;
-    int sharedReverbPluginBlockSize = 0;
-    MidiBuffer sharedReverbMidi;
     aoo::isource::pointer sharedReverbSource;
     std::vector<std::pair<EndpointState*, int32_t>> sharedReverbDestinations;
     String sharedReverbRoom, sharedReverbHost;

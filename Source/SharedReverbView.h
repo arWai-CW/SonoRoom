@@ -2,6 +2,7 @@
 
 #include "RoomPluginPicker.h"
 #include "RoomPluginScan.h"
+#include "RoomPluginScanController.h"
 #include "RoomSharedReverbSend.h"
 #include "RoomStyle.h"
 #include "SonobusPluginProcessor.h"
@@ -330,24 +331,16 @@ private:
     void timerCallback() override
     {
         updateControls();
-        if (!scanning)
+        if (!scanController.isScanning())
             return;
-        if (scanProcess) {
-            if (scanProcess->running()) {
-                showScanProgress(scanProcess->progress());
-                return;
-            }
-            auto result = scanProcess->result();
-            scanProcess->saveGuard();
-            if (!result || !result->hasTagName("KNOWNPLUGINS")) {
-                finishScan(TRANS("Plugin scan stopped unexpectedly. Try scanning again."));
-                return;
-            }
-            known.recreateFromXml(*result);
-        } else if (localScan) {
-            if (localScan->step([this](const auto& progress) { showScanProgress(progress); }))
-                return;
-            roomplugins::removeMissingTypes(known, formats);
+        const auto state = scanController.step(known, formats, [this](const auto& progress) {
+            showScanProgress(progress);
+        });
+        if (state == roomplugins::ScanController::StepState::running)
+            return;
+        if (state == roomplugins::ScanController::StepState::failed) {
+            finishScan(TRANS("Plugin scan stopped unexpectedly. Try scanning again."));
+            return;
         }
         refreshPluginChoices();
         saveCachedPluginList();
@@ -364,9 +357,7 @@ private:
 
     void finishScan(const juce::String& message)
     {
-        scanProcess.reset();
-        localScan.reset();
-        scanning = false;
+        scanController.stop();
         scanProgressBar.setVisible(false);
         detail.setText(message, juce::dontSendNotification);
         resized();
@@ -404,20 +395,10 @@ private:
 
     void beginScan()
     {
-        roomplugins::dataDirectory().createDirectory();
-       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
-        if (juce::JUCEApplicationBase::isStandaloneApp()) {
-            scanProcess = std::make_unique<roomplugins::ScanProcess>();
-            if (!scanProcess->start(known)) {
-                finishScan(TRANS("Could not start the plugin scan."));
-                return;
-            }
-        } else
-       #endif
-        {
-            localScan = std::make_unique<roomplugins::Scan>(known, formats, roomplugins::scanGuardFile());
+        if (!scanController.start(known, formats)) {
+            finishScan(TRANS("Could not start the plugin scan."));
+            return;
         }
-        scanning = true;
         showScanProgress({});
         scanProgressBar.setVisible(true);
         resized();
@@ -434,15 +415,7 @@ private:
         bypassButton.setToggleState(false, juce::dontSendNotification);
         loading = true;
         updateControls();
-       #if JUCE_PLUGINHOST_LV2
-        for (auto* format : formats.getFormats()) {
-            if (auto* lv2 = dynamic_cast<juce::LV2PluginFormat*>(format)) {
-                if (lv2->getName() == description.pluginFormatName && !lv2->doesPluginStillExist(description))
-                    lv2->searchPathsForPlugins(lv2->getDefaultLocationsToSearch(), true, false);
-                break;
-            }
-        }
-       #endif
+        roomplugins::ensureLv2FormatRefreshed(formats, description);
         auto safe = juce::Component::SafePointer<SharedReverbView>(this);
         formats.createPluginInstanceAsync(description, processor.getSampleRate(),
             processor.getCurrSamplesPerBlock(),
@@ -542,6 +515,7 @@ private:
             repaint(pluginPillBounds);
         }
 
+        const bool scanning = scanController.isScanning();
         enable.setButtonText(hosting ? TRANS("Stop hosting") : TRANS("Start hosting"));
         enable.setEnabled(hosting || (available && free && havePlugin && !busy && wetOnly.getToggleState()));
         scan.setEnabled(free && !scanning && !busy);
@@ -597,7 +571,7 @@ private:
         } else if (!embedded && getHeight() != getPreferredHeight()) {
             setSize(420, getPreferredHeight());
         }
-        if (scanning && !free && !hosting)
+        if (scanController.isScanning() && !free && !hosting)
             finishScan(TRANS("Plugin scan stopped because another player started hosting."));
         if (!free && !hosting)
             processor.closeSharedReverbPluginEditor();
@@ -617,9 +591,8 @@ private:
     juce::AudioPluginFormatManager formats;
     juce::KnownPluginList known;
     juce::Array<juce::PluginDescription> descriptions;
-    std::unique_ptr<roomplugins::Scan> localScan;
-    std::unique_ptr<roomplugins::ScanProcess> scanProcess;
-    bool scanning = false, loading = false;
+    roomplugins::ScanController scanController;
+    bool loading = false;
     bool embedded = false;
     bool lastHosting = false;
     bool hostMeterActive = false, sendMeterActive = false;

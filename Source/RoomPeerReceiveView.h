@@ -794,10 +794,7 @@ private:
 
     void startScan()
     {
-        roomplugins::dataDirectory().createDirectory();
-        scanProcess = std::make_unique<roomplugins::ScanProcess>();
-        if (!scanProcess->start(known)) {
-            scanProcess.reset();
+        if (!scanController.start(known, *formats)) {
             detail.setText(TRANS("Could not start the plugin scan."), juce::dontSendNotification);
         } else {
             detail.setText(TRANS(juce::String::fromUTF8("Scanning installed plugins\xE2\x80\xA6")), juce::dontSendNotification);
@@ -807,12 +804,9 @@ private:
 
     void timerCallback() override
     {
-        if (scanProcess && !scanProcess->running()) {
-            auto xml = scanProcess->result();
-            scanProcess->saveGuard();
-            scanProcess.reset();
-            if (xml && xml->hasTagName("KNOWNPLUGINS")) {
-                known.recreateFromXml(*xml);
+        if (scanController.isScanning()) {
+            const auto state = scanController.step(known, *formats, {});
+            if (state == roomplugins::ScanController::StepState::succeeded) {
                 refreshChoices();
                 if (auto cache = known.createXml()) {
                     cache->deleteAllChildElementsWithTagName("BLACKLISTED");
@@ -820,7 +814,7 @@ private:
                 }
                 detail.setText(descriptions.isEmpty() ? TRANS("No compatible plugins found.") : juce::String(),
                                juce::dontSendNotification);
-            } else {
+            } else if (state == roomplugins::ScanController::StepState::failed) {
                 detail.setText(TRANS("Plugin scan did not finish. Scan again to skip the failing plugin."),
                                juce::dontSendNotification);
             }
@@ -887,7 +881,7 @@ private:
         const auto channels = slot ? slot->getReceiveChannels() : 0;
         const auto playback = slot ? slot->getPlayback() : Insert::Playback {};
         const bool supported = channels == 1 || channels == 2;
-        const bool busy = loading || scanProcess != nullptr;
+        const bool busy = loading || scanController.isScanning();
         scan.setEnabled(slot && !busy);
         const bool hasSelectedPreset = selectedPresetEntry() != nullptr;
         presetBox.setEnabled(slot && !busy);
@@ -978,7 +972,7 @@ private:
     std::shared_ptr<juce::AudioPluginFormatManager> formats = std::make_shared<juce::AudioPluginFormatManager>();
     juce::KnownPluginList known;
     juce::Array<juce::PluginDescription> descriptions;
-    std::unique_ptr<roomplugins::ScanProcess> scanProcess;
+    roomplugins::ScanController scanController;
     juce::SharedResourcePointer<roomplugins::EditorManager> editorManager;
     juce::Label scope, status, detail;
     juce::ComboBox presetBox;

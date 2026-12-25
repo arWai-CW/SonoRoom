@@ -36,24 +36,41 @@ constexpr SendTapMode nextPeerTapMode(bool globalPreFader, SendTapMode current)
     return tapModeForTarget(globalPreFader, !isEffectivePreFader(globalPreFader, current));
 }
 
+struct PeerMixContext
+{
+    bool hosting = false;
+    bool sameRoom = false;
+    bool recvAllow = false;
+    bool recvActive = false;
+    bool resetSafetyMuted = false;
+    bool mainRecvMuted = false;
+    bool effectivePreFader = false;
+
+    constexpr bool shouldMix() const noexcept
+    {
+        return hosting && sameRoom && recvAllow && recvActive && !resetSafetyMuted && !mainRecvMuted;
+    }
+
+    constexpr bool shouldMixPreFader() const noexcept { return shouldMix() && effectivePreFader; }
+    constexpr bool shouldMixPostFader() const noexcept { return shouldMix() && !effectivePreFader; }
+};
+
 constexpr bool shouldMixPeerToSharedReverb(bool hosting, bool sameRoom, bool recvAllow,
                                            bool recvActive, bool resetSafetyMuted, bool mainRecvMuted)
 {
-    return hosting && sameRoom && recvAllow && recvActive && !resetSafetyMuted && !mainRecvMuted;
+    return PeerMixContext { hosting, sameRoom, recvAllow, recvActive, resetSafetyMuted, mainRecvMuted, false }.shouldMix();
 }
 
 constexpr bool shouldMixPeerPreFader(bool hosting, bool sameRoom, bool recvAllow, bool recvActive,
                                      bool resetSafetyMuted, bool mainRecvMuted, bool effectivePreFader)
 {
-    return shouldMixPeerToSharedReverb(hosting, sameRoom, recvAllow, recvActive, resetSafetyMuted, mainRecvMuted)
-        && effectivePreFader;
+    return PeerMixContext { hosting, sameRoom, recvAllow, recvActive, resetSafetyMuted, mainRecvMuted, effectivePreFader }.shouldMixPreFader();
 }
 
 constexpr bool shouldMixPeerPostFader(bool hosting, bool sameRoom, bool recvAllow, bool recvActive,
                                       bool resetSafetyMuted, bool mainRecvMuted, bool effectivePreFader)
 {
-    return shouldMixPeerToSharedReverb(hosting, sameRoom, recvAllow, recvActive, resetSafetyMuted, mainRecvMuted)
-        && !effectivePreFader;
+    return PeerMixContext { hosting, sameRoom, recvAllow, recvActive, resetSafetyMuted, mainRecvMuted, effectivePreFader }.shouldMixPostFader();
 }
 
 constexpr int hostMeterChannelCount(int sendChannels)

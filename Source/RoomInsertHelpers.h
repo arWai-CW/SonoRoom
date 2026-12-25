@@ -6,6 +6,7 @@
 #include "RoomPeerReceiveInsert.h"
 #include "RoomPluginPicker.h"
 #include "RoomPluginScan.h"
+#include "RoomPluginScanController.h"
 #include "RoomStyle.h"
 
 #include <algorithm>
@@ -454,22 +455,11 @@ private:
         if (scanning)
             return;
 
-        dataDirectory().createDirectory();
-       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
-        if (juce::JUCEApplicationBase::isStandaloneApp()) {
-            scanProcess = std::make_unique<ScanProcess>();
-            if (!scanProcess->start(known)) {
-                scanProcess.reset();
-                setStatus(TRANS("Could not start the plugin scan."), true);
-                return;
-            }
-        } else
-       #endif
-        {
-            localScan = std::make_unique<Scan>(known, *formats, scanGuardFile());
+        if (!scanController.start(known, *formats)) {
+            setStatus(TRANS("Could not start the plugin scan."), true);
+            return;
         }
 
-        scanning = true;
         picker.setPickerEnabled(false);
         scanButton.setEnabled(false);
         setStatus(TRANS("Scanning installed plugins..."));
@@ -479,9 +469,7 @@ private:
     void finishScan(const juce::String& message, bool isError)
     {
         stopTimer();
-        scanProcess.reset();
-        localScan.reset();
-        scanning = false;
+        scanController.stop();
         picker.setPickerEnabled(true);
         scanButton.setEnabled(true);
         setStatus(message, isError);
@@ -489,35 +477,21 @@ private:
 
     void timerCallback() override
     {
-        if (!scanning) {
+        if (!scanController.isScanning()) {
             stopTimer();
             return;
         }
 
-        if (scanProcess) {
-            if (scanProcess->running()) {
-                const auto progress = scanProcess->progress();
-                setStatus(progress.name.isEmpty()
-                              ? TRANS("Scanning installed plugins...")
-                              : TRANS("Scanning: ") + progress.name);
-                return;
-            }
-            auto xml = scanProcess->result();
-            scanProcess->saveGuard();
-            if (!xml || !xml->hasTagName("KNOWNPLUGINS")) {
-                finishScan(TRANS("Plugin scan did not finish. Scan again to skip the failing plugin."), true);
-                return;
-            }
-            known.recreateFromXml(*xml);
-        } else if (localScan) {
-            if (localScan->step([this](const Progress& progress) {
-                    setStatus(progress.name.isEmpty()
-                                  ? TRANS("Scanning installed plugins...")
-                                  : TRANS("Scanning: ") + progress.name);
-                })) {
-                return;
-            }
-            removeMissingTypes(known, *formats);
+        const auto state = scanController.step(known, *formats, [this](const Progress& progress) {
+            setStatus(progress.name.isEmpty()
+                          ? TRANS("Scanning installed plugins...")
+                          : TRANS("Scanning: ") + progress.name);
+        });
+        if (state == ScanController::StepState::running)
+            return;
+        if (state == ScanController::StepState::failed) {
+            finishScan(TRANS("Plugin scan did not finish. Scan again to skip the failing plugin."), true);
+            return;
         }
 
         refreshChoices();
@@ -531,10 +505,8 @@ private:
     roomstyle::RoomLookAndFeel lookAndFeel;
     std::shared_ptr<juce::AudioPluginFormatManager> formats = std::make_shared<juce::AudioPluginFormatManager>();
     juce::KnownPluginList known;
-    std::unique_ptr<ScanProcess> scanProcess;
-    std::unique_ptr<Scan> localScan;
+    ScanController scanController;
     bool allowAllNonInstrumentFormats = false;
-    bool scanning = false;
     PickWithFormatsCallback onPick;
 
     juce::Label titleLabel;
