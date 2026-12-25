@@ -20,8 +20,20 @@ int main()
         for (bool reverbMuted : { false, true }) {
             const roomsharedreverb::SendState hosting { true, micMuted, reverbMuted };
             assert(hosting.mixHostInput() == !micMuted);
+            assert(hosting.processPlugin());
             assert(hosting.sendWetAudio() == !reverbMuted);
             assert(hosting.sendToPeer(true, true, true) == !reverbMuted);
+
+            const roomsharedreverb::SendState bypassed { true, micMuted, reverbMuted, true };
+            assert(bypassed.mixHostInput() == !micMuted);
+            assert(!bypassed.processPlugin());
+            assert(!bypassed.sendWetAudio());
+            assert(!bypassed.sendToPeer(true, true, true));
+
+            const roomsharedreverb::SendState active { true, micMuted, reverbMuted, false };
+            assert(active.processPlugin());
+            assert(active.sendWetAudio() == !reverbMuted);
+            assert(active.sendToPeer(true, true, true) == !reverbMuted);
         }
     }
 
@@ -32,6 +44,7 @@ int main()
 
     const roomsharedreverb::SendState listening { false, false, false };
     assert(!listening.mixHostInput());
+    assert(!listening.processPlugin());
     assert(!listening.sendWetAudio());
     assert(!listening.sendToPeer(true, true, true));
 

@@ -71,9 +71,11 @@ struct SendState
     bool hosting;
     bool micMuted;
     bool reverbMuted;
+    bool pluginBypassed = false;
 
     constexpr bool mixHostInput() const { return hosting && !micMuted; }
-    constexpr bool sendWetAudio() const { return hosting && !reverbMuted; }
+    constexpr bool processPlugin() const { return hosting && !pluginBypassed; }
+    constexpr bool sendWetAudio() const { return hosting && !reverbMuted && !pluginBypassed; }
 
     constexpr bool sendToPeer(bool sinkReady, bool peerSendAllowed, bool peerSupportsReverb) const
     {

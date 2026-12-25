@@ -110,6 +110,8 @@ public:
 
     int getFilteredCount() const { return filtered.size(); }
 
+    void focusSearch() { searchBox.grabKeyboardFocus(); }
+
     std::function<void(const juce::PluginDescription&)> onActivate;
 
     // ------------------------------------------------------------------
@@ -146,8 +148,9 @@ private:
             if (searchBox.getText().isNotEmpty()) {
                 searchBox.clear();
                 applyFilter(true);
+                return true;
             }
-            return true;
+            return false;
         }
         return false;
     }

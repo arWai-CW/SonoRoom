@@ -843,7 +843,7 @@ public:
             }
         }
         drawerPeerName = peerName;
-        drawer.setContent(std::make_unique<roompeerreceive::View>(std::move(target)), roompeerreceive::View::preferredHeight);
+        drawer.setContent(std::make_unique<roompeerreceive::View>(std::move(target), peerName), roompeerreceive::View::preferredHeight);
         drawerKind = DrawerKind::peerInserts;
         drawer.setDrawerTitle(TRANS("Inserts") + " " + String::fromUTF8("\xC2\xB7") + " " + peerName);
         resized();

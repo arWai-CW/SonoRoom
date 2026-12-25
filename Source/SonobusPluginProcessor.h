@@ -329,16 +329,23 @@ public:
     bool leaveServerGroup(const String & group);
     String getCurrentJoinedGroup() const ;
     bool isSharedReverbAvailable() const;
-    bool isSharedReverbHosting() const { return sharedReverbHosting; }
+    bool isSharedReverbHosting() const { return sharedReverbHosting.load(std::memory_order_acquire); }
     String getSharedReverbHost() const;
     void requestSharedReverb(bool enable);
     bool setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin, const MemoryBlock* savedState = nullptr);
+    void clearSharedReverbPlugin();
     AudioPluginInstance* getSharedReverbPlugin() const { return sharedReverbPlugin.get(); }
+    bool hasSharedReverbPlugin() const;
+    String getSharedReverbPluginName() const;
+    String getSharedReverbPluginIdentifier() const;
+    int getSharedReverbLatencySamples() const;
     bool isSharedReverbPluginRestoring() const { return sharedReverbRestoring.load(); }
     void showSharedReverbPluginEditor(const std::function<std::unique_ptr<DocumentWindow>(AudioPluginInstance&)>& create);
     void closeSharedReverbPluginEditor() { sharedReverbPluginEditor.reset(); }
     void setSharedReverbSendMuted(bool muted);
     bool isSharedReverbSendMuted() const { return sharedReverbSendMuted.get(); }
+    void setSharedReverbBypassed(bool bypassed);
+    bool isSharedReverbBypassed() const { return sharedReverbBypassed.get(); }
     void setSharedReverbHearEnabled(bool enabled) { sharedReverbHearEnabled = enabled; }
     bool isSharedReverbHearEnabled() const { return sharedReverbHearEnabled.get(); }
     void setSharedReverbWetOnlyConfirmed(bool confirmed) { sharedReverbWetOnly = confirmed; }
@@ -1109,7 +1116,7 @@ private:
     juce::AudioBuffer<float> selfStreamWorkBuffer;
     juce::AudioBuffer<float> streamMixBuffer;
     roomstream::FreshMix streamMixReady;
-    SpinLock sharedReverbPluginLock;
+    mutable SpinLock sharedReverbPluginLock;
     std::unique_ptr<AudioPluginInstance> sharedReverbPlugin;
     std::unique_ptr<DocumentWindow> sharedReverbPluginEditor;
     int sharedReverbPluginBlockSize = 0;
@@ -1117,10 +1124,11 @@ private:
     aoo::isource::pointer sharedReverbSource;
     std::vector<std::pair<EndpointState*, int32_t>> sharedReverbDestinations;
     String sharedReverbRoom, sharedReverbHost;
-    bool sharedReverbAvailable = false;
-    bool sharedReverbHosting = false;
+    std::atomic<bool> sharedReverbAvailable { false };
+    std::atomic<bool> sharedReverbHosting { false };
     bool sharedReverbSourceRunning = false;
     Atomic<bool> sharedReverbSendMuted { false };
+    Atomic<bool> sharedReverbBypassed { false };
     Atomic<bool> sharedReverbWetOnly { false };
     Atomic<bool> sharedReverbPreFader { false };
     CriticalSection sharedReverbSavedLock;

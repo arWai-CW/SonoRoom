@@ -26,16 +26,26 @@ public:
         setLookAndFeel(&roomLookAndFeel);
         status.setFont(roomstyle::roomFont(13.5f, juce::Font::bold));
         status.setColour(juce::Label::textColourId, roomstyle::textPrimary);
-        detail.setFont(roomstyle::roomFont(12.5f));
+        pluginSummary.setFont(roomstyle::roomFont(12.0f));
+        pluginSummary.setColour(juce::Label::textColourId, roomstyle::textSecondary);
+        pluginSummary.setJustificationType(juce::Justification::centredLeft);
+        pluginSummary.setMinimumHorizontalScale(0.85f);
+        detail.setFont(roomstyle::roomFont(12.0f));
         detail.setColour(juce::Label::textColourId, roomstyle::textMuted);
         mute.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         sendMute.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         preFaderSend.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         wetOnly.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
+        bypassButton.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
+
         formats.addDefaultFormats();
         loadCachedPluginList();
+
         scan.setButtonText(TRANS("Scan installed plugins"));
         edit.setButtonText(TRANS("Open plugin editor"));
+        removeButton.setButtonText(TRANS("Remove"));
+        removeButton.setTooltip(TRANS("Remove Plugin"));
+        bypassButton.setButtonText(TRANS("Bypass"));
         enable.setButtonText(TRANS("Start hosting"));
         wetOnly.setButtonText(TRANS("Plugin is set to 100% wet"));
         wetOnly.setToggleState(processor.isSharedReverbWetOnlyConfirmed(), juce::dontSendNotification);
@@ -43,6 +53,19 @@ public:
             processor.setSharedReverbWetOnlyConfirmed(wetOnly.getToggleState());
             updateControls();
         };
+        bypassButton.setToggleState(processor.isSharedReverbBypassed(), juce::dontSendNotification);
+        bypassButton.onClick = [this] {
+            processor.setSharedReverbBypassed(bypassButton.getToggleState());
+            updateControls();
+        };
+        removeButton.onClick = [this] {
+            processor.clearSharedReverbPlugin();
+            lastPluginId.clear();
+            picker.setSelectedIdentifier({});
+            detail.setText({}, juce::dontSendNotification);
+            updateControls();
+        };
+
         level.setRange(0.0, 1.0, 0.01);
         level.textFromValueFunction = [](double v) {
             return juce::String(juce::roundToInt(v * 100.0)) + "%";
@@ -57,8 +80,8 @@ public:
         mute.setButtonText(TRANS("Hear shared reverb"));
         sendMute.setButtonText(TRANS("Mute shared reverb send"));
         sendMute.onClick = [this] { processor.setSharedReverbSendMuted(sendMute.getToggleState()); };
-        preFaderSend.setButtonText(TRANS("Pre-fader send (default)"));
-        preFaderSend.setTooltip(TRANS("Send room audio to shared reverb before channel faders"));
+        preFaderSend.setButtonText(TRANS("Pre-fader send"));
+        preFaderSend.setTooltip(TRANS("Send room audio to shared reverb before channel faders (default: post-fader)"));
         preFaderSend.setToggleState(processor.isSharedReverbPreFader(), juce::dontSendNotification);
         preFaderSend.onClick = [this] { processor.setSharedReverbPreFader(preFaderSend.getToggleState()); };
         for (auto* label : { &hostLevelLabel, &sendLevelLabel }) {
@@ -84,13 +107,14 @@ public:
             auto host = processor.getSharedReverbHost();
             processor.requestSharedReverb(host.isEmpty() && wetOnly.getToggleState());
         };
-        if (auto* plugin = processor.getSharedReverbPlugin()) {
-            lastPluginId = plugin->getPluginDescription().createIdentifierString();
+        if (processor.hasSharedReverbPlugin()) {
+            lastPluginId = processor.getSharedReverbPluginIdentifier();
             picker.setSelectedIdentifier(lastPluginId);
         }
         for (auto* control : std::initializer_list<juce::Component*>{
-                &status, &scan, &picker, &edit, &wetOnly, &enable, &sendMute, &preFaderSend, &hostLevelLabel,
-                &hostMeter, &sendLevelLabel, &sendMeter, &mute, &level, &detail})
+                &status, &pluginSummary, &scan, &picker, &edit, &removeButton, &bypassButton, &wetOnly,
+                &enable, &sendMute, &preFaderSend, &hostLevelLabel, &hostMeter, &sendLevelLabel,
+                &sendMeter, &mute, &level, &detail })
             addAndMakeVisible(control);
         addChildComponent(scanProgressBar);
         scanProgressBar.setPercentageDisplay(false);
@@ -127,10 +151,12 @@ public:
         static constexpr int marginX = 14;
         static constexpr int marginTop = 12;
         static constexpr int marginBottom = 14;
-        static constexpr int statusH = 28, gapAfterStatus = 6;
-        static constexpr int scanH = 32, gapAfterScan = 8;
-        static constexpr int pickerH = 138, gapAfterPicker = 8;
-        static constexpr int editorRowH = 34, gapAfterEditorRow = 6;
+        static constexpr int statusH = 26, gapAfterStatus = 4;
+        static constexpr int pillH = 26, gapAfterPill = 6;
+        static constexpr int scanH = 30, gapAfterScan = 8;
+        static constexpr int pickerH = 136, gapAfterPicker = 8;
+        static constexpr int actionRowH = 30, gapAfterActionRow = 6;
+        static constexpr int wetRowH = 26, gapAfterWetRow = 6;
         static constexpr int enableH = 34, gapAfterEnable = 10;
         static constexpr int divider1PadBefore = 0, divider1PadAfter = 10;
         static constexpr int meterRowH = 26, meterGap = 4;
@@ -149,17 +175,19 @@ public:
             && processor.getSharedReverbHost() == processor.getCurrentUsername();
         int h = M::marginTop;
         h += M::statusH + M::gapAfterStatus;
+        h += M::pillH + M::gapAfterPill;
         h += M::scanH + M::gapAfterScan;
         h += M::pickerH + M::gapAfterPicker;
-        h += M::editorRowH + M::gapAfterEditorRow;
+        h += M::actionRowH + M::gapAfterActionRow;
+        h += M::wetRowH + M::gapAfterWetRow;
         h += M::enableH + M::gapAfterEnable;
-        h += M::divider1PadBefore + 1 + M::divider1PadAfter; // divider hairline + padding
+        h += M::divider1PadBefore + 1 + M::divider1PadAfter;
         if (hosting) {
-            h += M::meterRowH + M::meterGap;   // host meter row
-            h += M::meterRowH + M::meterGap;   // send meter row
+            h += M::meterRowH + M::meterGap;
+            h += M::meterRowH + M::meterGap;
             h += M::sendMuteH + M::gapAfterSendMute;
             h += M::preFaderH + M::gapAfterPreFader;
-            h += 1 + M::divider2PadAfter;      // divider hairline + padding
+            h += 1 + M::divider2PadAfter;
         }
         h += M::muteH + M::gapAfterMute;
         h += M::levelH + M::gapAfterLevel;
@@ -173,12 +201,15 @@ public:
     {
         scan.setButtonText(TRANS("Scan installed plugins"));
         edit.setButtonText(TRANS("Open plugin editor"));
+        removeButton.setButtonText(TRANS("Remove"));
+        removeButton.setTooltip(TRANS("Remove Plugin"));
+        bypassButton.setButtonText(TRANS("Bypass"));
         wetOnly.setButtonText(TRANS("Plugin is set to 100% wet"));
         level.setTooltip(TRANS("Shared reverb wet level"));
         mute.setButtonText(TRANS("Hear shared reverb"));
         sendMute.setButtonText(TRANS("Mute shared reverb send"));
-        preFaderSend.setButtonText(TRANS("Pre-fader send (default)"));
-        preFaderSend.setTooltip(TRANS("Send room audio to shared reverb before channel faders"));
+        preFaderSend.setButtonText(TRANS("Pre-fader send"));
+        preFaderSend.setTooltip(TRANS("Send room audio to shared reverb before channel faders (default: post-fader)"));
         picker.setPlaceholder(TRANS("Filter plugins..."));
         picker.setEmptyText(TRANS("No compatible plugins found."));
         picker.setActionButtonText(TRANS("Load"));
@@ -188,11 +219,20 @@ public:
     void paint(juce::Graphics& g) override
     {
         g.fillAll(roomstyle::inkBg);
+        if (!pluginPillBounds.isEmpty()) {
+            const auto pill = pluginPillBounds.toFloat().reduced(0.5f);
+            g.setColour(roomstyle::surface);
+            g.fillRoundedRectangle(pill, 5.0f);
+            g.setColour(pillHasPlugin
+                            ? (pillBypassed ? roomstyle::edge : roomstyle::violetAccent.withAlpha(0.55f))
+                            : roomstyle::edge);
+            g.drawRoundedRectangle(pill, 5.0f, 1.0f);
+        }
         g.setColour(juce::Colour(0x18ffffff));
         if (sectionDivider1Y > 0)
-            g.fillRect(14, sectionDivider1Y, getWidth() - 28, 1);
+            g.fillRect(LayoutMetrics::marginX, sectionDivider1Y, getWidth() - 2 * LayoutMetrics::marginX, 1);
         if (sectionDivider2Y > 0)
-            g.fillRect(14, sectionDivider2Y, getWidth() - 28, 1);
+            g.fillRect(LayoutMetrics::marginX, sectionDivider2Y, getWidth() - 2 * LayoutMetrics::marginX, 1);
     }
 
     // Cursor-based vertical layout: every row gets its full height straight
@@ -213,15 +253,30 @@ public:
 
         status.setBounds(row(M::statusH));
         y += M::gapAfterStatus;
+
+        pluginPillBounds = row(M::pillH);
+        pluginSummary.setBounds(pluginPillBounds.reduced(8, 1));
+        y += M::gapAfterPill;
+
         scan.setBounds(row(M::scanH));
         y += M::gapAfterScan;
+
         picker.setBounds(row(M::pickerH));
         y += M::gapAfterPicker;
-        auto editorRow = row(M::editorRowH);
-        edit.setBounds(editorRow.removeFromLeft(juce::jmin(168, editorRow.getWidth() / 2)).reduced(0, 1));
-        editorRow.removeFromLeft(8);
-        wetOnly.setBounds(editorRow);
-        y += M::gapAfterEditorRow;
+
+        auto actionRow = row(M::actionRowH);
+        const int bypassW = juce::jlimit(64, 78, juce::roundToInt(w * 0.25f));
+        const int removeW = juce::jlimit(58, 74, juce::roundToInt(w * 0.22f));
+        bypassButton.setBounds(actionRow.removeFromRight(bypassW));
+        actionRow.removeFromRight(6);
+        removeButton.setBounds(actionRow.removeFromRight(removeW).reduced(0, 1));
+        actionRow.removeFromRight(6);
+        edit.setBounds(actionRow.reduced(0, 1));
+        y += M::gapAfterActionRow;
+
+        wetOnly.setBounds(row(M::wetRowH));
+        y += M::gapAfterWetRow;
+
         enable.setBounds(row(M::enableH));
         y += M::gapAfterEnable;
 
@@ -229,8 +284,6 @@ public:
         y += 1 + M::divider1PadAfter;
 
         if (sendMute.isVisible()) {
-            // meter rows: label width proportional to available width so the
-            // meter never collapses or overlaps at narrow (~360-400px) drawers
             const int labelW = juce::jmin(130, juce::jmax(88, (int)(w * 0.42f)));
 
             auto hostRow = row(M::meterRowH);
@@ -376,7 +429,9 @@ private:
     void loadPlugin(const juce::PluginDescription& description)
     {
         processor.setSharedReverbWetOnlyConfirmed(false);
+        processor.setSharedReverbBypassed(false);
         wetOnly.setToggleState(false, juce::dontSendNotification);
+        bypassButton.setToggleState(false, juce::dontSendNotification);
         loading = true;
         updateControls();
        #if JUCE_PLUGINHOST_LV2
@@ -396,11 +451,9 @@ private:
                     return;
                 safe->loading = false;
                 const bool ok = instance && safe->processor.setSharedReverbPlugin(std::move(instance));
-                if (ok) {
-                    if (auto* plugin = safe->processor.getSharedReverbPlugin()) {
-                        safe->lastPluginId = plugin->getPluginDescription().createIdentifierString();
-                        safe->picker.setSelectedIdentifier(safe->lastPluginId);
-                    }
+                if (ok && safe->processor.hasSharedReverbPlugin()) {
+                    safe->lastPluginId = safe->processor.getSharedReverbPluginIdentifier();
+                    safe->picker.setSelectedIdentifier(safe->lastPluginId);
                 }
                 safe->detail.setText(ok ? TRANS("Set the plugin's output to 100% wet.")
                                         : error.isNotEmpty() ? error : TRANS("This slot requires a stereo effect."),
@@ -428,34 +481,76 @@ private:
         const bool hosting = host.isNotEmpty() && host == processor.getCurrentUsername();
         const bool available = processor.isSharedReverbAvailable();
         const bool free = host.isEmpty();
-        const auto* currentPlugin = processor.getSharedReverbPlugin();
-        const bool havePlugin = currentPlugin != nullptr;
+        const bool havePlugin = processor.hasSharedReverbPlugin();
         const bool restoring = processor.isSharedReverbPluginRestoring();
         const bool busy = loading || restoring;
+        const bool bypassed = processor.isSharedReverbBypassed();
+
         if (havePlugin) {
-            const auto currentId = currentPlugin->getPluginDescription().createIdentifierString();
+            const auto currentId = processor.getSharedReverbPluginIdentifier();
             if (currentId != lastPluginId) {
                 lastPluginId = currentId;
                 picker.setSelectedIdentifier(lastPluginId);
                 if (detail.getText() == TRANS(juce::String::fromUTF8("Restoring saved reverb plugin\xE2\x80\xA6")))
                     detail.setText({}, juce::dontSendNotification);
             }
-        } else if (restoring) {
-            detail.setText(TRANS(juce::String::fromUTF8("Restoring saved reverb plugin\xE2\x80\xA6")), juce::dontSendNotification);
+        } else {
+            if (lastPluginId.isNotEmpty()) {
+                lastPluginId.clear();
+                picker.setSelectedIdentifier({});
+            }
+            if (restoring)
+                detail.setText(TRANS(juce::String::fromUTF8("Restoring saved reverb plugin\xE2\x80\xA6")), juce::dontSendNotification);
         }
+
         const bool wetConfirmed = processor.isSharedReverbWetOnlyConfirmed();
         if (wetOnly.getToggleState() != wetConfirmed)
             wetOnly.setToggleState(wetConfirmed, juce::dontSendNotification);
+        if (bypassButton.getToggleState() != bypassed)
+            bypassButton.setToggleState(bypassed, juce::dontSendNotification);
+
         status.setText(!available ? TRANS("Join a room on a shared-reverb-capable server.")
                                   : free ? TRANS("Shared reverb is available")
                                          : TRANS("Shared reverb host: ") + host,
                        juce::dontSendNotification);
+
+        juce::String summaryText;
+        if (havePlugin) {
+            summaryText = processor.getSharedReverbPluginName();
+            const double sampleRate = processor.getSampleRate();
+            if (sampleRate > 0.0) {
+                const int latencySamples = processor.getSharedReverbLatencySamples();
+                summaryText += juce::String::fromUTF8(" \xC2\xB7 ")
+                    + juce::String(1000.0 * latencySamples / sampleRate, 2) + " ms";
+            }
+            if (bypassed)
+                summaryText += juce::String::fromUTF8(" \xC2\xB7 ") + TRANS("Bypassed");
+        } else if (restoring) {
+            summaryText = TRANS(juce::String::fromUTF8("Restoring saved reverb plugin\xE2\x80\xA6"));
+        } else {
+            summaryText = TRANS("No plugin loaded");
+        }
+        pluginSummary.setText(summaryText, juce::dontSendNotification);
+        pluginSummary.setTooltip(summaryText);
+        pluginSummary.setColour(juce::Label::textColourId,
+                                !havePlugin ? roomstyle::textMuted
+                                            : bypassed ? roomstyle::textMuted
+                                            : roomstyle::textPrimary);
+        if (pillHasPlugin != havePlugin || pillBypassed != bypassed) {
+            pillHasPlugin = havePlugin;
+            pillBypassed = bypassed;
+            repaint(pluginPillBounds);
+        }
+
         enable.setButtonText(hosting ? TRANS("Stop hosting") : TRANS("Start hosting"));
         enable.setEnabled(hosting || (available && free && havePlugin && !busy && wetOnly.getToggleState()));
         scan.setEnabled(free && !scanning && !busy);
         picker.setPickerEnabled(free && !scanning && !busy);
         edit.setEnabled((free || hosting) && havePlugin && !busy);
+        removeButton.setEnabled(havePlugin && !busy);
+        bypassButton.setEnabled(havePlugin && !busy);
         wetOnly.setEnabled(free && havePlugin && !busy);
+
         const bool sendMuted = processor.isSharedReverbSendMuted();
         const bool micMuted = processor.getValueTreeState()
             .getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0.0f;
@@ -488,7 +583,7 @@ private:
         const bool hostingChanged = (hosting != lastHosting);
         lastHosting = hosting;
         for (auto* control : std::initializer_list<juce::Component*>{
-                &sendMute, &preFaderSend, &hostLevelLabel, &hostMeter, &sendLevelLabel, &sendMeter})
+                &sendMute, &preFaderSend, &hostLevelLabel, &hostMeter, &sendLevelLabel, &sendMeter })
             control->setVisible(hosting);
         if (hostingChanged) {
             if (embedded) {
@@ -510,9 +605,9 @@ private:
 
     roomstyle::RoomLookAndFeel roomLookAndFeel;
     SonobusAudioProcessor& processor;
-    juce::Label status, detail, hostLevelLabel, sendLevelLabel;
-    juce::TextButton scan, edit, enable;
-    juce::ToggleButton wetOnly, mute, sendMute, preFaderSend;
+    juce::Label status, pluginSummary, detail, hostLevelLabel, sendLevelLabel;
+    juce::TextButton scan, edit, removeButton, enable;
+    juce::ToggleButton wetOnly, bypassButton, mute, sendMute, preFaderSend;
     inline static const auto meterFlags = foleys::LevelMeter::Horizontal | foleys::LevelMeter::Minimal;
     foleys::LevelMeter hostMeter { meterFlags }, sendMeter { meterFlags };
     juce::Slider level;
@@ -528,6 +623,8 @@ private:
     bool embedded = false;
     bool lastHosting = false;
     bool hostMeterActive = false, sendMeterActive = false;
+    bool pillHasPlugin = false, pillBypassed = false;
+    juce::Rectangle<int> pluginPillBounds;
     juce::String lastPluginId;
     int sectionDivider1Y = 0, sectionDivider2Y = 0;
 };

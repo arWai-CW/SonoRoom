@@ -1,7 +1,37 @@
 #pragma once
 
+#include <algorithm>
+#include <cstddef>
+#include <utility>
+
 namespace roompeerreceive
 {
+template <typename SwapFn>
+inline int reorderRange(int count, int from, int to, SwapFn&& swapFn)
+{
+    if (count <= 0 || from < 0 || from >= count)
+        return from;
+    const int clampedTo = std::clamp(to, 0, count - 1);
+    if (from < clampedTo) {
+        for (int i = from; i < clampedTo; ++i)
+            swapFn(i, i + 1);
+    } else if (from > clampedTo) {
+        for (int i = from; i > clampedTo; --i)
+            swapFn(i, i - 1);
+    }
+    return clampedTo;
+}
+
+template <typename Container>
+inline int reorderRange(Container& items, int from, int to)
+{
+    const int count = static_cast<int>(items.size());
+    return reorderRange(count, from, to, [&](int a, int b) {
+        using std::swap;
+        swap(items[static_cast<std::size_t>(a)], items[static_cast<std::size_t>(b)]);
+    });
+}
+
 template <typename Slots, typename Enabled, typename Process>
 void processChain(Slots& slots, Enabled&& enabled, Process&& process)
 {

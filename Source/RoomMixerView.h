@@ -5,8 +5,10 @@
 // vertical strip chrome so every horizontal band lines up across the console.
 
 #include "Metronome.h"
+#include "RoomInsertHelpers.h"
 #include "RoomPeerReceiveView.h"
 #include "SonobusPluginProcessor.h"
+#include <cstdint>
 
 namespace roommixer
 {
@@ -41,6 +43,7 @@ namespace bands
 {
 constexpr int insertHeader = 22;
 constexpr int insertWell = 164;
+constexpr int insertWellMin = 76;
 constexpr int insertsTotal = insertHeader + insertWell; // 186
 constexpr int sendsHeader = 20;
 constexpr int sendsWell = 60;
@@ -52,7 +55,7 @@ constexpr int footer = 40;
 constexpr int faderMin = 170;
 constexpr int fixedHeight = insertsTotal + sendsTotal + colorBar + panSection + buttonsSection + footer;
 constexpr int stripMinHeight = fixedHeight + faderMin;
-constexpr int embeddedMinHeight = fixedHeight - insertWell + 40 + 100;
+constexpr int embeddedMinHeight = fixedHeight - insertWell + insertWellMin + 100;
 } // namespace bands
 
 // ---------------------------------------------------------------------------
@@ -90,6 +93,41 @@ public:
         g.setColour(colour);
         g.strokePath(arc, juce::PathStrokeType(thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.drawLine(cx, area.getY(), cx, cy + radius * 0.15f, thickness);
+    }
+};
+
+// ---------------------------------------------------------------------------
+// PresetIcon: compact 3-line preset menu icon button matching PowerIcon chrome.
+// ---------------------------------------------------------------------------
+class PresetIcon final : public juce::Button
+{
+public:
+    PresetIcon() : juce::Button("presets") {}
+
+    void paintButton(juce::Graphics& g, bool hovered, bool pressed) override
+    {
+        auto bounds = getLocalBounds().toFloat().reduced(0.5f);
+        if (pressed) {
+            g.setColour(juce::Colour(0x28ffffff));
+            g.fillRoundedRectangle(bounds, 2.5f);
+        } else if (hovered) {
+            g.setColour(juce::Colour(0x18ffffff));
+            g.fillRoundedRectangle(bounds, 2.5f);
+        }
+        auto colour = !isEnabled() ? console::textFaint
+                      : (hovered || pressed) ? console::textBright
+                                             : console::textDim;
+        g.setColour(colour);
+        auto area = getLocalBounds().toFloat().reduced(2.0f, 3.0f);
+        const float x = area.getX() + 1.0f;
+        const float w = juce::jmax(4.0f, area.getWidth() - 2.0f);
+        const float h = 1.4f;
+        const float yTop = area.getY() + 1.0f;
+        const float yBot = area.getBottom() - h - 1.0f;
+        const float yMid = (yTop + yBot) * 0.5f;
+        g.fillRoundedRectangle(x, yTop, w, h, 0.7f);
+        g.fillRoundedRectangle(x, yMid, w, h, 0.7f);
+        g.fillRoundedRectangle(x, yBot, w * 0.65f, h, 0.7f);
     }
 };
 
@@ -700,7 +738,7 @@ public:
         int insertWellHeight = bands::insertWell;
         const int faderSlack = area.getHeight() - bands::fixedHeight;
         if (faderSlack < 90)
-            insertWellHeight = juce::jmax(40, insertWellHeight - (90 - faderSlack));
+            insertWellHeight = juce::jmax(bands::insertWellMin, insertWellHeight - (90 - faderSlack));
         insertHeaderRect = area.removeFromTop(bands::insertHeader).reduced(0, 0);
         insertWellRect = area.removeFromTop(insertWellHeight);
         sendsHeaderRect = area.removeFromTop(bands::sendsHeader);
@@ -775,70 +813,736 @@ public:
 };
 
 // ---------------------------------------------------------------------------
-// InsertSlotRow: one compact row in the inserts well for a peer strip.
-// Clickable power glyph toggles bypass; clicking the name opens the
-// peer's plugin window.
+// InsertSlotRow: one compact studio insert slot used across PeerStrip,
+// SelfStreamStrip, and SharedReverbStrip. Left power pill toggles bypass,
+// body opens the plugin editor or starts a drag reorder, right chevron opens
+// the context menu.
 // ---------------------------------------------------------------------------
-class InsertSlotRow final : public juce::Component
+class InsertSlotRow final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    InsertSlotRow() { setInterceptsMouseClicks(true, false); }
+    enum class HoverZone { none, power, body, menu };
+
+    InsertSlotRow()
+    {
+        setInterceptsMouseClicks(true, false);
+        updateTooltip();
+    }
 
     std::function<void(int, bool)> onToggleBypass;
-    std::function<void(int)> onOpen;
+    std::function<void(int)> onOpenEditor;
+    std::function<void(int, juce::Component&)> onAdd;
+    std::function<void(int, juce::Point<int>)> onContextMenu;
+    std::function<void(juce::Point<int>, juce::Component&)> onEmptyContextMenu;
+
     int slot = -1;
     bool occupied = false;
     bool bypassed = false;
+    bool editorOpen = false;
+    bool dragEnabled = true;
+    bool isNextEmptySlot = false;
     juce::String pluginName;
+    juce::String emptyHint;
+    juce::String dragSourceKey;
+
+    void updateTooltip()
+    {
+        juce::String next;
+        if (!occupied) {
+            next = emptyHint.isNotEmpty() ? emptyHint : TRANS("Click to insert plugin");
+        } else if (hoverZone == HoverZone::power) {
+            next = bypassed ? TRANS("Enable plugin (Alt+Click)") : TRANS("Bypass plugin (Alt+Click)");
+        } else if (hoverZone == HoverZone::menu) {
+            next = TRANS("Plugin options (Right-click)");
+        } else {
+            next = pluginName + juce::String::fromUTF8(" \xE2\x80\x94 ")
+                 + (dragEnabled
+                        ? TRANS(juce::String::fromUTF8("Click to open UI \xC2\xB7 Drag to reorder \xC2\xB7 Alt+Click to bypass"))
+                        : TRANS(juce::String::fromUTF8("Click to open UI \xC2\xB7 Alt+Click to bypass")));
+        }
+        if (next != getTooltip())
+            setTooltip(next);
+    }
 
     void paint(juce::Graphics& g) override
     {
-        auto bounds = getLocalBounds().reduced(3, 0);
+        const auto card = getLocalBounds().toFloat().reduced(1.0f, 1.0f);
+        if (card.getWidth() < 4.0f || card.getHeight() < 4.0f)
+            return;
+
+        constexpr float corner = 3.0f;
+        const bool hovered = hoverZone != HoverZone::none;
+
         if (!occupied) {
-            // Studio One style: empty slots stay a clean recessed well, only a
-            // subtle hover hint shows that clicking opens the insert window.
-            if (isMouseOver()) {
-                g.setColour(juce::Colour(0x0affffff));
-                g.fillRect(getLocalBounds());
+            if (emptyHint.isNotEmpty()) {
+                g.setColour(hovered ? juce::Colour(0x14ffffff) : console::well.darker(0.08f));
+                g.fillRoundedRectangle(card, corner);
+                g.setColour(hovered ? console::blue.withAlpha(0.55f) : console::border.brighter(0.14f));
+                g.drawRoundedRectangle(card, corner, 1.0f);
+                g.setColour(hovered ? console::textBright : console::textDim);
+                g.setFont(console::stripFont(10.0f));
+                g.drawText(emptyHint, card.toNearestInt().reduced(6, 0),
+                           juce::Justification::centredLeft, true);
+            } else if (hovered) {
+                g.setColour(juce::Colour(0x14ffffff));
+                g.fillRoundedRectangle(card, corner);
+                if (isNextEmptySlot) {
+                    g.setColour(console::textDim);
+                    g.setFont(console::stripFont(9.5f));
+                    g.drawText(TRANS("+ Add..."), card.toNearestInt().reduced(6, 0),
+                               juce::Justification::centredLeft, true);
+                }
             }
             return;
         }
-        // power glyph
-        auto powerArea = juce::Rectangle<float>((float)bounds.getX(), (float)bounds.getY() + 3.0f, 14.0f, 14.0f);
-        const juce::Colour glyph = bypassed ? console::textFaint : console::blue;
-        const float cx = powerArea.getCentreX();
-        const float cy = powerArea.getCentreY() + 0.5f;
-        const float radius = 4.6f;
+
+        // Occupied card fill & border
+        if (bypassed) {
+            g.setColour(console::well.darker(0.18f));
+            g.fillRoundedRectangle(card, corner);
+            g.setColour(console::border);
+            g.drawRoundedRectangle(card, corner, 1.0f);
+        } else {
+            g.setColour(console::well.brighter(hoverZone == HoverZone::body ? 0.14f : 0.10f));
+            g.fillRoundedRectangle(card, corner);
+            g.setColour(editorOpen ? console::blue.withAlpha(0.75f) : console::border.brighter(0.18f));
+            g.drawRoundedRectangle(card, corner, editorOpen ? 1.2f : 1.0f);
+        }
+
+        // Left power pill hitbox (x: 2..20)
+        const auto powerPill = juce::Rectangle<float>(2.0f, card.getY() + 1.5f,
+                                                      18.0f, juce::jmax(4.0f, card.getHeight() - 3.0f));
+        const float pillCorner = 2.5f;
+        if (bypassed) {
+            g.setColour(console::well.darker(0.30f));
+            g.fillRoundedRectangle(powerPill, pillCorner);
+        } else {
+            g.setColour(console::blue.withAlpha(0.24f));
+            g.fillRoundedRectangle(powerPill, pillCorner);
+        }
+        if (hoverZone == HoverZone::power) {
+            g.setColour(juce::Colour(0x28ffffff));
+            g.fillRoundedRectangle(powerPill, pillCorner);
+        }
+        g.setColour(bypassed ? console::border.brighter(0.06f) : console::blue.withAlpha(0.45f));
+        g.drawRoundedRectangle(powerPill, pillCorner, 0.8f);
+
+        // Power glyph inside the pill
+        const float cx = powerPill.getCentreX();
+        const float cy = powerPill.getCentreY() + 0.4f;
+        const float radius = juce::jlimit(2.0f, 3.8f, powerPill.getHeight() * 0.28f);
+        const float stroke = 1.25f;
+        juce::Colour glyph = bypassed ? console::textFaint : console::blue;
+        if (hoverZone == HoverZone::power)
+            glyph = glyph.brighter(0.28f);
         juce::Path arc;
         arc.addCentredArc(cx, cy, radius, radius, 0.0f,
                           juce::MathConstants<float>::pi * 0.28f,
                           juce::MathConstants<float>::pi * 1.72f, true);
         g.setColour(glyph);
-        g.strokePath(arc, juce::PathStrokeType(1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.drawLine(cx, powerArea.getY() + 0.5f, cx, cy + 1.0f, 1.3f);
-        g.setColour(bypassed ? console::textDim : console::textBright);
-        g.setFont(console::stripFont(10.5f));
-        g.drawFittedText(pluginName, bounds.withTrimmedLeft(18), juce::Justification::centredLeft, 1);
-        if (isMouseOver()) {
-            g.setColour(juce::Colour(0x0affffff));
-            g.fillRect(getLocalBounds());
+        g.strokePath(arc, juce::PathStrokeType(stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.drawLine(cx, cy - radius - 1.2f, cx, cy + 0.5f, stroke);
+
+        // Right menu chevron (shown on hover)
+        const int rightTrim = hovered ? 16 : 4;
+        if (hovered) {
+            const auto menuArea = juce::Rectangle<float>((float)(getWidth() - 16), card.getY() + 1.5f,
+                                                         14.0f, juce::jmax(4.0f, card.getHeight() - 3.0f));
+            if (hoverZone == HoverZone::menu) {
+                g.setColour(juce::Colour(0x22ffffff));
+                g.fillRoundedRectangle(menuArea, 2.0f);
+            }
+            const float mx = menuArea.getCentreX();
+            const float my = menuArea.getCentreY() + 0.5f;
+            juce::Path chev;
+            chev.addTriangle(mx - 3.0f, my - 1.5f, mx + 3.0f, my - 1.5f, mx, my + 2.2f);
+            g.setColour(hoverZone == HoverZone::menu ? console::textBright : console::textDim);
+            g.fillPath(chev);
         }
+
+        // Plugin name
+        const auto nameRect = getLocalBounds().withLeft(23).withTrimmedRight(rightTrim);
+        if (nameRect.getWidth() > 2) {
+            const auto font = console::stripFont(10.0f);
+            g.setFont(font);
+            g.setColour(bypassed ? console::textFaint : console::textBright);
+            g.drawText(pluginName, nameRect, juce::Justification::centredLeft, true);
+
+            if (bypassed) {
+                const float textW = juce::jmin((float)nameRect.getWidth(), font.getStringWidthFloat(pluginName));
+                if (textW > 1.0f) {
+                    const float strikeY = (float)nameRect.getCentreY() + 0.5f;
+                    g.setColour(console::textFaint.brighter(0.18f));
+                    g.drawLine((float)nameRect.getX(), strikeY,
+                               (float)nameRect.getX() + textW, strikeY, 1.0f);
+                }
+            }
+        }
+    }
+
+    void mouseEnter(const juce::MouseEvent& e) override
+    {
+        setHoverZone(hitZone(e.x));
+    }
+
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        setHoverZone(hitZone(e.x));
+    }
+
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        setHoverZone(HoverZone::none);
     }
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        if (!occupied) {
-            if (onOpen)
-                onOpen(slot);
+        dragStarted = false;
+        handledOnDown = false;
+
+        if (e.mods.isPopupMenu()) {
+            if (occupied && onContextMenu)
+                onContextMenu(slot, e.getScreenPosition());
+            else if (!occupied && onEmptyContextMenu)
+                onEmptyContextMenu(e.getScreenPosition(), *this);
+            else if (!occupied && onAdd)
+                onAdd(slot, *this);
+            handledOnDown = true;
             return;
         }
-        if (e.x < 20) {
-            if (onToggleBypass)
-                onToggleBypass(slot, !bypassed);
-        } else if (onOpen) {
-            onOpen(slot);
+
+        if (occupied) {
+            const auto zone = hitZone(e.x);
+            if (zone == HoverZone::power || e.mods.isAltDown() || e.mods.isMiddleButtonDown()) {
+                if (onToggleBypass)
+                    onToggleBypass(slot, !bypassed);
+                handledOnDown = true;
+                return;
+            }
+            if (zone == HoverZone::menu) {
+                if (onContextMenu)
+                    onContextMenu(slot, e.getScreenPosition());
+                handledOnDown = true;
+                return;
+            }
         }
     }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (occupied && dragEnabled && !handledOnDown && !dragStarted
+            && e.getDistanceFromDragStart() >= 5) {
+            dragStarted = true;
+            if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor(this)) {
+                auto snapshot = createComponentSnapshot(getLocalBounds(), true, 1.0f);
+                juce::Image translucent(juce::Image::ARGB,
+                                        juce::jmax(1, snapshot.getWidth()),
+                                        juce::jmax(1, snapshot.getHeight()),
+                                        true);
+                {
+                    juce::Graphics sg(translucent);
+                    sg.setOpacity(0.82f);
+                    sg.drawImageAt(snapshot, 0, 0);
+                }
+                container->startDragging(dragSourceKey + ":" + juce::String(slot),
+                                         this, juce::ScaledImage(translucent), true);
+            }
+        }
+    }
+
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (handledOnDown || dragStarted || !getLocalBounds().contains(e.getPosition()))
+            return;
+        if (!occupied) {
+            if (onAdd)
+                onAdd(slot, *this);
+        } else {
+            if (onOpenEditor)
+                onOpenEditor(slot);
+        }
+    }
+
+private:
+    HoverZone hitZone(int x) const
+    {
+        if (!occupied)
+            return HoverZone::body;
+        if (x <= 20)
+            return HoverZone::power;
+        if (x >= getWidth() - 16)
+            return HoverZone::menu;
+        return HoverZone::body;
+    }
+
+    void setHoverZone(HoverZone z)
+    {
+        if (hoverZone == z)
+            return;
+        hoverZone = z;
+        setMouseCursor((!occupied || z == HoverZone::power || z == HoverZone::menu)
+                           ? juce::MouseCursor::PointingHandCursor
+                           : juce::MouseCursor::NormalCursor);
+        updateTooltip();
+        repaint();
+    }
+
+    HoverZone hoverZone = HoverZone::none;
+    bool dragStarted = false;
+    bool handledOnDown = false;
+};
+
+// ---------------------------------------------------------------------------
+// InsertRack: 8-slot channel insert rack with fixed 20px rows inside a
+// scrollable Viewport, inline plugin picker, shared EditorManager, bypass
+// toggle, context menu, channel preset menu, and drag-to-reorder.
+// ---------------------------------------------------------------------------
+class InsertRack final : public juce::Component
+{
+public:
+    static constexpr int capacity = roompeerreceive::Insert::capacity;
+    static constexpr int rowHeight = 20;
+
+    std::function<void(int occupiedCount, bool anyActive)> onStateChanged;
+    std::function<void()> onOpenPanel;
+
+    InsertRack(std::weak_ptr<roompeerreceive::Insert> targetIn, juce::String channelNameIn)
+        : target(std::move(targetIn)),
+          channelName(std::move(channelNameIn)),
+          dragKey(juce::String::toHexString(reinterpret_cast<std::uintptr_t>(this))),
+          slotList(*this)
+    {
+        for (int i = 0; i < capacity; ++i) {
+            auto& row = slotList.rows[(size_t)i];
+            row.slot = i;
+            row.dragEnabled = true;
+            row.dragSourceKey = dragKey;
+            row.onToggleBypass = [this](int slot, bool state) {
+                if (auto insert = target.lock())
+                    insert->setBypassed(slot, state);
+                refresh();
+            };
+            row.onOpenEditor = [this](int slot) { openEditor(slot); };
+            row.onAdd = [this](int slot, juce::Component& anchor) {
+                openPickerForSlot(anchor, slot, false);
+            };
+            row.onContextMenu = [this](int slot, juce::Point<int> screenPos) {
+                showContextMenu(slot, screenPos);
+            };
+            row.onEmptyContextMenu = [this](juce::Point<int> screenPos, juce::Component& anchor) {
+                showEmptyContextMenu(screenPos, anchor);
+            };
+            slotList.addChildComponent(row);
+        }
+
+        viewport.setViewedComponent(&slotList, false);
+        viewport.setScrollBarsShown(true, false, true, false);
+        viewport.setScrollBarThickness(5);
+        viewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
+        addAndMakeVisible(viewport);
+        updateSlotListLayout();
+    }
+
+    void setChannelName(const juce::String& name)
+    {
+        channelName = name;
+    }
+
+    void openAddPicker(juce::Component& anchor)
+    {
+        auto insert = target.lock();
+        if (!insert)
+            return;
+        const int occupied = insert->occupiedCount();
+        if (occupied >= capacity)
+            return;
+        openPickerForSlot(anchor, occupied, false);
+    }
+
+    void refresh()
+    {
+        const auto insert = target.lock();
+        const auto slots = insert ? insert->getSlots()
+                                  : std::array<roompeerreceive::Insert::SlotStatus, capacity> {};
+        int occupied = 0;
+        bool anyActive = false;
+        for (int i = 0; i < capacity; ++i) {
+            if (slots[(size_t)i].plugin) {
+                ++occupied;
+                if (!slots[(size_t)i].bypassed)
+                    anyActive = true;
+            }
+        }
+
+        for (int i = 0; i < capacity; ++i) {
+            const auto& slot = slots[(size_t)i];
+            auto& row = slotList.rows[(size_t)i];
+            const bool nextOccupied = slot.plugin != nullptr;
+            const bool nextBypassed = slot.bypassed;
+            const bool nextEditorOpen = slot.plugin && editorManager->isOpen(slot.plugin.get());
+            const bool nextIsEmptyCue = !nextOccupied && (i == occupied);
+            const juce::String nextName = slot.plugin ? slot.plugin->getName() : juce::String();
+
+            const bool changed = (row.occupied != nextOccupied)
+                              || (row.bypassed != nextBypassed)
+                              || (row.editorOpen != nextEditorOpen)
+                              || (row.isNextEmptySlot != nextIsEmptyCue)
+                              || (row.pluginName != nextName);
+            if (changed) {
+                row.occupied = nextOccupied;
+                row.bypassed = nextBypassed;
+                row.editorOpen = nextEditorOpen;
+                row.isNextEmptySlot = nextIsEmptyCue;
+                row.pluginName = nextName;
+                row.updateTooltip();
+                row.repaint();
+            }
+        }
+
+        const bool stateChanged = !stateInitialized
+                               || (occupied != lastOccupied)
+                               || (anyActive != lastAnyActive);
+        const bool countChanged = !stateInitialized || (occupied != lastOccupied);
+        stateInitialized = true;
+        lastOccupied = occupied;
+        lastAnyActive = anyActive;
+
+        if (countChanged)
+            updateSlotListLayout();
+
+        if (onStateChanged && stateChanged)
+            onStateChanged(occupied, anyActive);
+    }
+
+    void refreshLocalizedText()
+    {
+        for (auto& row : slotList.rows) {
+            row.updateTooltip();
+            row.repaint();
+        }
+    }
+
+    void resized() override
+    {
+        viewport.setBounds(getLocalBounds());
+        updateSlotListLayout();
+    }
+
+private:
+    class SlotList final : public juce::Component, public juce::DragAndDropTarget
+    {
+    public:
+        explicit SlotList(InsertRack& ownerIn) : owner(ownerIn) {}
+
+        InsertSlotRow rows[capacity];
+        int dragFromSlot = -1;
+        int dropInsertBefore = -1;
+
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            handledPopupOnDown = false;
+            if (e.mods.isPopupMenu()) {
+                owner.showEmptyContextMenu(e.getScreenPosition(), *this);
+                handledPopupOnDown = true;
+            }
+        }
+
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            if (handledPopupOnDown || !getLocalBounds().contains(e.getPosition()))
+                return;
+            auto insert = owner.target.lock();
+            if (insert && insert->occupiedCount() < capacity)
+                owner.openAddPicker(*this);
+        }
+
+        void paintOverChildren(juce::Graphics& g) override
+        {
+            if (dropInsertBefore < 0 || dropInsertBefore > capacity)
+                return;
+
+            float lineY = 1.0f;
+            if (dropInsertBefore == 0)
+                lineY = (float)rows[0].getY() + 1.0f;
+            else if (dropInsertBefore < capacity && rows[(size_t)dropInsertBefore].isVisible())
+                lineY = (float)rows[(size_t)dropInsertBefore].getY();
+            else
+                lineY = (float)rows[(size_t)juce::jmax(0, dropInsertBefore - 1)].getBottom() - 1.0f;
+
+            const float left = 2.0f;
+            const float right = juce::jmax(left + 4.0f, (float)getWidth() - 2.0f);
+            g.setColour(console::blue);
+            g.fillRect(left, lineY - 1.0f, right - left, 2.0f);
+            g.fillRect(left, lineY - 2.0f, 4.0f, 4.0f);
+            g.fillRect(right - 4.0f, lineY - 2.0f, 4.0f, 4.0f);
+        }
+
+        // -- juce::DragAndDropTarget -------------------------------------
+        bool isInterestedInDragSource(const SourceDetails& details) override
+        {
+            return owner.parseDragSlot(details) >= 0;
+        }
+
+        void itemDragEnter(const SourceDetails& details) override
+        {
+            updateDropTarget(details);
+        }
+
+        void itemDragMove(const SourceDetails& details) override
+        {
+            updateDropTarget(details);
+        }
+
+        void itemDragExit(const SourceDetails&) override
+        {
+            if (dropInsertBefore != -1 || dragFromSlot != -1) {
+                dropInsertBefore = -1;
+                dragFromSlot = -1;
+                repaint();
+            }
+        }
+
+        void itemDropped(const SourceDetails& details) override
+        {
+            const int from = owner.parseDragSlot(details);
+            const int insertBefore = dropInsertBefore;
+            dropInsertBefore = -1;
+            dragFromSlot = -1;
+            repaint();
+
+            if (from < 0 || insertBefore < 0)
+                return;
+            const int dest = (insertBefore > from) ? (insertBefore - 1) : insertBefore;
+            if (auto insert = owner.target.lock())
+                insert->move(from, dest);
+            owner.refresh();
+        }
+
+    private:
+        int computeInsertBefore(int localY, int occupied) const
+        {
+            if (occupied <= 0)
+                return 0;
+            const int clampedOccupied = juce::jmin(occupied, capacity);
+            for (int r = 0; r < clampedOccupied; ++r) {
+                if (localY < rows[(size_t)r].getBounds().getCentreY())
+                    return r;
+            }
+            return clampedOccupied;
+        }
+
+        void updateDropTarget(const SourceDetails& details)
+        {
+            const int from = owner.parseDragSlot(details);
+            if (from < 0)
+                return;
+            auto insert = owner.target.lock();
+            const int occupied = insert ? insert->occupiedCount() : 0;
+            int candidate = computeInsertBefore(details.localPosition.y, occupied);
+            if (candidate == from || candidate == from + 1)
+                candidate = -1;
+            if (candidate != dropInsertBefore || from != dragFromSlot) {
+                dragFromSlot = from;
+                dropInsertBefore = candidate;
+                repaint();
+            }
+        }
+
+        InsertRack& owner;
+        bool handledPopupOnDown = false;
+    };
+
+    void updateSlotListLayout()
+    {
+        const int vw = viewport.getWidth();
+        const int vh = viewport.getHeight();
+        const int visibleRows = juce::jmin(capacity, juce::jmax(0, lastOccupied) + 1);
+        const int neededHeight = visibleRows * rowHeight;
+        const bool needsVBar = (vh > 0) && (neededHeight > vh);
+        const int contentW = juce::jmax(0, vw - (needsVBar ? viewport.getScrollBarThickness() : 0));
+        const int contentH = juce::jmax(vh, neededHeight);
+        slotList.setSize(contentW, contentH);
+        for (int i = 0; i < capacity; ++i) {
+            const bool show = (i < visibleRows);
+            slotList.rows[(size_t)i].setVisible(show);
+            if (show)
+                slotList.rows[(size_t)i].setBounds(0, i * rowHeight, contentW, rowHeight);
+        }
+    }
+
+    int parseDragSlot(const juce::DragAndDropTarget::SourceDetails& details) const
+    {
+        const auto desc = details.description.toString();
+        const auto prefix = dragKey + ":";
+        if (!desc.startsWith(prefix))
+            return -1;
+        const int slot = desc.substring(prefix.length()).getIntValue();
+        return (slot >= 0 && slot < capacity) ? slot : -1;
+    }
+
+    void openEditor(int slot)
+    {
+        auto insert = target.lock();
+        if (!insert)
+            return;
+        auto plugin = insert->getPlugin(slot);
+        if (!plugin)
+            return;
+        editorManager->openOrFocus(std::move(plugin), target, channelName, getTopLevelComponent());
+        refresh();
+    }
+
+    void openPickerForSlot(juce::Component& anchor, int slotIndex, bool isReplace)
+    {
+        auto insert = target.lock();
+        if (!insert)
+            return;
+        const int occupied = insert->occupiedCount();
+        juce::Component::SafePointer<InsertRack> safe(this);
+        if (!isReplace) {
+            const int targetSlot = std::min(slotIndex, occupied);
+            if (targetSlot >= capacity)
+                return;
+            roomplugins::showChannelInsertPicker(
+                anchor, target, targetSlot,
+                channelName + " - " + TRANS("Add Insert"), {},
+                [safe] {
+                    if (safe)
+                        safe->refresh();
+                });
+            return;
+        }
+
+        const auto current = insert->getPlugin(slotIndex);
+        const auto currentId = current ? current->getPluginDescription().createIdentifierString() : juce::String();
+        roomplugins::InlinePickerPopover::show(
+            anchor,
+            channelName + " - " + TRANS("Replace Plugin"),
+            false,
+            currentId,
+            [targetWeak = target, slotIndex, safe](const juce::PluginDescription& desc,
+                                                   std::shared_ptr<juce::AudioPluginFormatManager> formats,
+                                                   roomplugins::InlinePickerPopover::DoneCallback done) {
+                roomplugins::loadIntoInsert(
+                    desc, std::move(formats), targetWeak, slotIndex,
+                    [safe] {
+                        if (safe)
+                            safe->refresh();
+                    },
+                    std::move(done));
+            },
+            TRANS("Replace"));
+    }
+
+    void showEmptyContextMenu(juce::Point<int> screenPos, juce::Component& anchor)
+    {
+        auto insert = target.lock();
+        if (!insert)
+            return;
+        const int occupied = insert->occupiedCount();
+        juce::PopupMenu menu;
+        juce::Component::SafePointer<InsertRack> safe(this);
+        juce::Component::SafePointer<juce::Component> safeAnchor(&anchor);
+        menu.addItem(TRANS("Add Insert..."), occupied < capacity, false, [safe, safeAnchor] {
+            if (safe && safeAnchor)
+                safe->openAddPicker(*safeAnchor);
+        });
+        menu.addSeparator();
+        roomplugins::populatePresetMenu(
+            menu, target, channelName, this,
+            [safe] {
+                if (safe)
+                    safe->refresh();
+            },
+            onOpenPanel);
+        menu.showMenuAsync(
+            juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }));
+    }
+
+    void showContextMenu(int slot, juce::Point<int> screenPos)
+    {
+        auto insert = target.lock();
+        if (!insert)
+            return;
+        const auto slots = insert->getSlots();
+        const auto& info = slots[(size_t)slot];
+        if (!info.plugin)
+            return;
+
+        const int occupied = insert->occupiedCount();
+        const bool wasBypassed = info.bypassed;
+        const auto expected = info.plugin;
+
+        juce::Component::SafePointer<InsertRack> safe(this);
+        juce::PopupMenu menu;
+        menu.addItem(1, TRANS("Open Plugin UI"));
+        menu.addItem(2, TRANS("Bypass"), true, wasBypassed);
+        menu.addSeparator();
+        menu.addItem(3, TRANS("Replace Plugin..."));
+        menu.addItem(4, TRANS("Move Up"), slot > 0);
+        menu.addItem(5, TRANS("Move Down"), slot + 1 < occupied);
+        menu.addSeparator();
+        menu.addItem(6, TRANS("Remove"));
+        menu.addSeparator();
+
+        juce::PopupMenu presetMenu;
+        roomplugins::populatePresetMenu(
+            presetMenu, target, channelName, this,
+            [safe] {
+                if (safe)
+                    safe->refresh();
+            },
+            onOpenPanel);
+        menu.addSubMenu(TRANS("Channel Presets"), presetMenu);
+
+        menu.showMenuAsync(
+            juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),
+            [safe, slot, wasBypassed, expected](int result) {
+                if (!safe || result == 0)
+                    return;
+                auto locked = safe->target.lock();
+                if (!locked || locked->getPlugin(slot) != expected)
+                    return;
+
+                switch (result) {
+                    case 1:
+                        safe->openEditor(slot);
+                        break;
+                    case 2:
+                        locked->setBypassed(slot, !wasBypassed);
+                        safe->refresh();
+                        break;
+                    case 3:
+                        safe->openPickerForSlot(safe->slotList.rows[(size_t)slot], slot, true);
+                        break;
+                    case 4:
+                        locked->move(slot, slot - 1);
+                        safe->refresh();
+                        break;
+                    case 5:
+                        locked->move(slot, slot + 1);
+                        safe->refresh();
+                        break;
+                    case 6:
+                        safe->editorManager->closeFor(expected.get());
+                        locked->remove(slot);
+                        safe->refresh();
+                        break;
+                    default:
+                        break;
+                }
+            });
+    }
+
+    std::weak_ptr<roompeerreceive::Insert> target;
+    juce::String channelName;
+    juce::String dragKey;
+    juce::SharedResourcePointer<roomplugins::EditorManager> editorManager;
+    SlotList slotList;
+    juce::Viewport viewport;
+    int lastOccupied = -1;
+    bool lastAnyActive = false;
+    bool stateInitialized = false;
 };
 
 inline juce::String panText(double pan)
@@ -861,7 +1565,11 @@ public:
 
     PeerStrip(SonobusAudioProcessor& p, const Peer& peer,
               std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {})
-        : StripBase(juce::Colour(0xffd8be4e), width), processor(p), target(peer.insert), openInsertsFn(std::move(openInsertsFnIn))
+        : StripBase(juce::Colour(0xffd8be4e), width),
+          processor(p),
+          target(peer.insert),
+          openInsertsFn(std::move(openInsertsFnIn)),
+          insertRack(peer.insert, peer.name)
     {
         insertHeaderLabel.setText(TRANS("Inserts"), juce::dontSendNotification);
         sendsHeaderLabel.setText(TRANS("Sends"), juce::dontSendNotification);
@@ -869,20 +1577,45 @@ public:
         bypassAll.setTooltip(TRANS("Bypass all insert plugins"));
         // power glyph is lit while any insert is active; clicking it when lit
         // bypasses everything, clicking it when dark re-engages the chain.
-        // State is derived from the chain in refreshSlots(), not from clicks.
+        // State is derived from the chain in InsertRack::refresh().
         bypassAll.setClickingTogglesState(false);
         bypassAll.onClick = [this] {
             const bool makeBypassed = bypassAll.getToggleState(); // lit means active: bypass all
             if (auto insert = target.lock())
                 for (int i = 0; i < roompeerreceive::Insert::capacity; ++i)
-                    insert->setBypassed(i, makeBypassed);
-            refreshSlots();
+                    if (insert->getPlugin(i))
+                        insert->setBypassed(i, makeBypassed);
+            insertRack.refresh();
         };
         addAndMakeVisible(bypassAll);
+        presetButton.setTooltip(TRANS("Channel effect presets..."));
+        presetButton.onClick = [this] {
+            juce::PopupMenu menu;
+            juce::Component::SafePointer<PeerStrip> safe(this);
+            roomplugins::populatePresetMenu(
+                menu, target, footerName, this,
+                [safe] {
+                    if (safe)
+                        safe->insertRack.refresh();
+                },
+                [safe] {
+                    if (safe)
+                        safe->openInsertWindow();
+                });
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetButton));
+        };
+        addAndMakeVisible(presetButton);
         addButton.setButtonText("+");
-        addButton.setTooltip(TRANS("Add or manage insert plugins"));
-        addButton.onClick = [this] { openInsertWindow(); };
+        addButton.setTooltip(TRANS("Add insert plugin"));
+        addButton.onClick = [this] { insertRack.openAddPicker(addButton); };
         addAndMakeVisible(addButton);
+        insertRack.onOpenPanel = [this] { openInsertWindow(); };
+        insertRack.onStateChanged = [this](int occupied, bool anyActive) {
+            bypassAll.setEnabled(occupied > 0);
+            bypassAll.setToggleState(anyActive, juce::dontSendNotification);
+            addButton.setEnabled(occupied < roompeerreceive::Insert::capacity);
+        };
+        addAndMakeVisible(insertRack);
         fx.setClickingTogglesState(false);
         // read-only status indicator: lit while shared reverb is active in the
         // room. Per-peer sends into the shared reverb are not a mixer control.
@@ -890,16 +1623,6 @@ public:
         sendPower.setInterceptsMouseClicks(false, false);
         sendPower.setTooltip(TRANS("Shared reverb active in the room"));
         addAndMakeVisible(sendPower);
-        for (int i = 0; i < rowsToShow; ++i) {
-            rows[(size_t)i].slot = i;
-            rows[(size_t)i].onToggleBypass = [this](int slot, bool state) {
-                if (auto insert = target.lock())
-                    insert->setBypassed(slot, state);
-                refreshSlots();
-            };
-            rows[(size_t)i].onOpen = [this](int) { openInsertWindow(); };
-            addAndMakeVisible(rows[(size_t)i]);
-        }
         sendStatus.setFont(console::stripFont(10.0f));
         sendStatus.setColour(juce::Label::textColourId, console::textDim);
         sendStatus.setJustificationType(juce::Justification::centredLeft);
@@ -918,7 +1641,7 @@ public:
         solo.setTooltip(TRANS("Solo"));
         solo.onClick = [this] { change(Control::solo, solo.getToggleState() ? 1.0 : 0.0); };
         fx.setButtonText("FX");
-        fx.setTooltip(TRANS("Open insert plugins"));
+        fx.setTooltip(TRANS("Channel presets & insert chain"));
         fx.onClick = [this] { openInsertWindow(); };
         for (auto* b : { &mute, &solo, &fx })
             addAndMakeVisible(b);
@@ -983,18 +1706,17 @@ public:
         preFaderButton.setTooltip(peer.reverbPreFaderOverridden
             ? TRANS("Pre-fader send to shared reverb (channel override)")
             : TRANS("Pre-fader send to shared reverb"));
-        refreshSlots();
+        insertRack.setChannelName(peer.name);
+        insertRack.refresh();
     }
 
     void layoutContent() override
     {
         bypassAll.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 3, 16, bands::insertHeader - 6);
-        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 21, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 42, bands::insertHeader);
+        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 20, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 58, bands::insertHeader);
+        presetButton.setBounds(insertHeaderRect.getRight() - 37, insertHeaderRect.getY() + 2, 16, bands::insertHeader - 4);
         addButton.setBounds(insertHeaderRect.getRight() - 19, insertHeaderRect.getY() + 2, 16, bands::insertHeader - 4);
-        auto well = insertWellRect.reduced(4, 3);
-        const int rowHeight = juce::jmax(14, well.getHeight() / rowsToShow);
-        for (int i = 0; i < rowsToShow; ++i)
-            rows[(size_t)i].setBounds(rowOf(well, i, rowHeight));
+        insertRack.setBounds(insertWellRect.reduced(4, 2));
         // sends header: power icon + label, matching the bus strips
         sendPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getY() + 2, 16, bands::sendsHeader - 4);
         sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 21, sendsHeaderRect.getY(), sendsHeaderRect.getWidth() - 24, bands::sendsHeader);
@@ -1038,23 +1760,6 @@ private:
         insertWindow->toFront(true);
     }
 
-    void refreshSlots()
-    {
-        const auto insert = target.lock();
-        const auto slots = insert ? insert->getSlots() : std::array<roompeerreceive::Insert::SlotStatus, roompeerreceive::Insert::capacity> {};
-        bool anyActive = false;
-        for (int i = 0; i < rowsToShow; ++i) {
-            const auto& slot = slots[(size_t)i];
-            rows[(size_t)i].occupied = slot.plugin != nullptr;
-            rows[(size_t)i].bypassed = slot.bypassed;
-            rows[(size_t)i].pluginName = slot.plugin ? slot.plugin->getName() : juce::String();
-            rows[(size_t)i].repaint();
-            if (slot.plugin && !slot.bypassed)
-                anyActive = true;
-        }
-        bypassAll.setToggleState(anyActive, juce::dontSendNotification);
-    }
-
     void change(Control control, double value) { processor.setMixerPeerControl(target, control, value); }
 
 public:
@@ -1065,27 +1770,29 @@ public:
         sendsHeaderLabel.setText(TRANS("Sends"), juce::dontSendNotification);
         routingLabel.setText(TRANS("Input"), juce::dontSendNotification);
         bypassAll.setTooltip(TRANS("Bypass all insert plugins"));
-        addButton.setTooltip(TRANS("Add or manage insert plugins"));
+        presetButton.setTooltip(TRANS("Channel effect presets..."));
+        addButton.setTooltip(TRANS("Add insert plugin"));
         sendPower.setTooltip(TRANS("Shared reverb active in the room"));
         mute.setTooltip(TRANS("Mute"));
         solo.setTooltip(TRANS("Solo"));
-        fx.setTooltip(TRANS("Open insert plugins"));
+        fx.setTooltip(TRANS("Channel presets & insert chain"));
         fader.setTitle(TRANS("Level"));
         sendStatus.setText(TRANS("Shared Reverb"), juce::dontSendNotification);
         preFaderButton.setButtonText(TRANS("Pre-Fader"));
         preFaderButton.setTooltip(TRANS("Pre-fader send to shared reverb"));
+        insertRack.refreshLocalizedText();
         repaint();
     }
 
 private:
-    static constexpr int rowsToShow = 7;
     SonobusAudioProcessor& processor;
     std::weak_ptr<roompeerreceive::Insert> target;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
     std::unique_ptr<roompeerreceive::Window> insertWindow;
     PowerIcon bypassAll, sendPower;
+    PresetIcon presetButton;
     juce::TextButton addButton;
-    InsertSlotRow rows[rowsToShow];
+    InsertRack insertRack;
     juce::Label sendStatus { {}, TRANS("Shared Reverb") };
     StudioButton preFaderButton { "Pre", console::amberSolo };
     StudioButton mute { "M", console::redMute };
@@ -1105,7 +1812,10 @@ public:
 
     explicit SelfStreamStrip(SonobusAudioProcessor& p,
                              std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {})
-        : StripBase(juce::Colour(0xff34d399), width), processor(p), openInsertsFn(std::move(openInsertsFnIn))
+        : StripBase(juce::Colour(0xff34d399), width),
+          processor(p),
+          openInsertsFn(std::move(openInsertsFnIn)),
+          insertRack(p.getSelfStreamInsert(), TRANS("You (Stream)"))
     {
         insertHeaderLabel.setText(TRANS("Inserts"), juce::dontSendNotification);
         sendsHeaderLabel.setText(TRANS("Stream"), juce::dontSendNotification);
@@ -1119,24 +1829,39 @@ public:
             const bool makeBypassed = bypassAll.getToggleState();
             if (auto insert = processor.getSelfStreamInsert().lock())
                 for (int i = 0; i < roompeerreceive::Insert::capacity; ++i)
-                    insert->setBypassed(i, makeBypassed);
-            refreshSlots();
+                    if (insert->getPlugin(i))
+                        insert->setBypassed(i, makeBypassed);
+            insertRack.refresh();
         };
         addAndMakeVisible(bypassAll);
+        presetButton.setTooltip(TRANS("Channel effect presets..."));
+        presetButton.onClick = [this] {
+            juce::PopupMenu menu;
+            juce::Component::SafePointer<SelfStreamStrip> safe(this);
+            roomplugins::populatePresetMenu(
+                menu, processor.getSelfStreamInsert(), footerName, this,
+                [safe] {
+                    if (safe)
+                        safe->insertRack.refresh();
+                },
+                [safe] {
+                    if (safe)
+                        safe->openInsertWindow();
+                });
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetButton));
+        };
+        addAndMakeVisible(presetButton);
         addButton.setButtonText("+");
-        addButton.setTooltip(TRANS("Add or manage insert plugins"));
-        addButton.onClick = [this] { openInsertWindow(); };
+        addButton.setTooltip(TRANS("Add insert plugin"));
+        addButton.onClick = [this] { insertRack.openAddPicker(addButton); };
         addAndMakeVisible(addButton);
-        for (int i = 0; i < rowsToShow; ++i) {
-            rows[(size_t)i].slot = i;
-            rows[(size_t)i].onToggleBypass = [this](int slot, bool state) {
-                if (auto insert = processor.getSelfStreamInsert().lock())
-                    insert->setBypassed(slot, state);
-                refreshSlots();
-            };
-            rows[(size_t)i].onOpen = [this](int) { openInsertWindow(); };
-            addAndMakeVisible(rows[(size_t)i]);
-        }
+        insertRack.onOpenPanel = [this] { openInsertWindow(); };
+        insertRack.onStateChanged = [this](int occupied, bool anyActive) {
+            bypassAll.setEnabled(occupied > 0);
+            bypassAll.setToggleState(anyActive, juce::dontSendNotification);
+            addButton.setEnabled(occupied < roompeerreceive::Insert::capacity);
+        };
+        addAndMakeVisible(insertRack);
 
         // emerald-tinted purpose badge in the sends well
         streamBadge.setText(TRANS("Stream Output"), juce::dontSendNotification);
@@ -1157,7 +1882,7 @@ public:
         audition.setTooltip(TRANS("Audition your stream effects locally"));
         audition.onClick = [this] { processor.setSelfStreamAudition(audition.getToggleState()); };
         fx.setButtonText("FX");
-        fx.setTooltip(TRANS("Open insert plugins"));
+        fx.setTooltip(TRANS("Channel presets & insert chain"));
         fx.onClick = [this] { openInsertWindow(); };
         for (auto* b : { &mute, &audition, &fx })
             addAndMakeVisible(b);
@@ -1191,12 +1916,10 @@ public:
     void layoutContent() override
     {
         bypassAll.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 3, 16, bands::insertHeader - 6);
-        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 21, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 42, bands::insertHeader);
+        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 20, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 58, bands::insertHeader);
+        presetButton.setBounds(insertHeaderRect.getRight() - 37, insertHeaderRect.getY() + 2, 16, bands::insertHeader - 4);
         addButton.setBounds(insertHeaderRect.getRight() - 19, insertHeaderRect.getY() + 2, 16, bands::insertHeader - 4);
-        auto well = insertWellRect.reduced(4, 3);
-        const int rowHeight = juce::jmax(14, well.getHeight() / rowsToShow);
-        for (int i = 0; i < rowsToShow; ++i)
-            rows[(size_t)i].setBounds(rowOf(well, i, rowHeight));
+        insertRack.setBounds(insertWellRect.reduced(4, 2));
         sendPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getY() + 2, 16, bands::sendsHeader - 4);
         sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 21, sendsHeaderRect.getY(), sendsHeaderRect.getWidth() - 24, bands::sendsHeader);
         streamBadge.setBounds(sendsWellRect.reduced(4, 0).withTrimmedTop(8).withHeight(20));
@@ -1224,13 +1947,16 @@ public:
         routingLabel.setText(TRANS("Input"), juce::dontSendNotification);
         footerName = TRANS("You (Stream)");
         bypassAll.setTooltip(TRANS("Bypass all insert plugins"));
-        addButton.setTooltip(TRANS("Add or manage insert plugins"));
+        presetButton.setTooltip(TRANS("Channel effect presets..."));
+        addButton.setTooltip(TRANS("Add insert plugin"));
         streamBadge.setText(TRANS("Stream Output"), juce::dontSendNotification);
         sendPower.setTooltip(TRANS("Stream Output"));
         mute.setTooltip(TRANS("Mute in stream"));
         audition.setTooltip(TRANS("Audition your stream effects locally"));
-        fx.setTooltip(TRANS("Open insert plugins"));
+        fx.setTooltip(TRANS("Channel presets & insert chain"));
         fader.setTitle(TRANS("Level"));
+        insertRack.setChannelName(TRANS("You (Stream)"));
+        insertRack.refreshLocalizedText();
         repaint();
     }
 
@@ -1250,23 +1976,6 @@ private:
         insertWindow->toFront(true);
     }
 
-    void refreshSlots()
-    {
-        const auto insert = processor.getSelfStreamInsert().lock();
-        const auto slots = insert ? insert->getSlots() : std::array<roompeerreceive::Insert::SlotStatus, roompeerreceive::Insert::capacity> {};
-        bool anyActive = false;
-        for (int i = 0; i < rowsToShow; ++i) {
-            const auto& slot = slots[(size_t)i];
-            rows[(size_t)i].occupied = slot.plugin != nullptr;
-            rows[(size_t)i].bypassed = slot.bypassed;
-            rows[(size_t)i].pluginName = slot.plugin ? slot.plugin->getName() : juce::String();
-            rows[(size_t)i].repaint();
-            if (slot.plugin && !slot.bypassed)
-                anyActive = true;
-        }
-        bypassAll.setToggleState(anyActive, juce::dontSendNotification);
-    }
-
     void timerCallback() override
     {
         float left = 0.0f, right = 0.0f;
@@ -1283,16 +1992,16 @@ private:
         panPlate.setText(panText(panBar.getValue()));
         mute.setToggleState(processor.getSelfStreamMuted(), juce::dontSendNotification);
         audition.setToggleState(processor.getSelfStreamAudition(), juce::dontSendNotification);
-        refreshSlots();
+        insertRack.refresh();
     }
 
-    static constexpr int rowsToShow = 7;
     SonobusAudioProcessor& processor;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
     std::unique_ptr<roompeerreceive::Window> insertWindow;
     PowerIcon bypassAll, sendPower;
+    PresetIcon presetButton;
     juce::TextButton addButton;
-    InsertSlotRow rows[rowsToShow];
+    InsertRack insertRack;
     juce::Label streamBadge;
     StudioButton mute { "M", console::redMute };
     StudioButton audition { "S", console::amberSolo };
@@ -1644,64 +2353,78 @@ public:
         : StripBase(juce::Colour(0xff39b5b0), width), processor(p), openSharedReverb(std::move(openSharedReverbIn))
     {
         insertHeaderLabel.setText(TRANS("Reverb"), juce::dontSendNotification);
-        sendsHeaderLabel.setText(TRANS("Sends"), juce::dontSendNotification);
+        sendsHeaderLabel.setText(TRANS("Status"), juce::dontSendNotification);
         routingLabel.setText(TRANS("Return"), juce::dontSendNotification);
         footerTag = "FX";
         footerName = TRANS("Shared Reverb");
 
-        power.setTooltip(TRANS("Host the shared reverb"));
-        // hosting state is owned by the processor and mirrored by the timer,
-        // so these buttons must not toggle themselves on click
-        power.setClickingTogglesState(false);
-        power.onClick = [this] { toggleHosting(); };
-        addAndMakeVisible(power);
         addButton.setButtonText("+");
-        addButton.setTooltip(TRANS("Open shared reverb setup"));
-        addButton.onClick = [this] { if (openSharedReverb) openSharedReverb(); };
+        addButton.setTooltip(TRANS("Select or replace shared reverb plugin"));
+        addButton.onClick = [this] { openReverbPicker(addButton); };
         addAndMakeVisible(addButton);
 
-        pluginRow.setInterceptsMouseClicks(true, false);
-        pluginRow.onClick = [this] { if (openSharedReverb) openSharedReverb(); };
-        addAndMakeVisible(pluginRow);
+        reverbSlot.slot = 0;
+        reverbSlot.dragEnabled = false;
+        reverbSlot.emptyHint = TRANS("+ Select reverb...");
+        reverbSlot.updateTooltip();
+        reverbSlot.onAdd = [this](int, juce::Component& anchor) { openReverbPicker(anchor); };
+        reverbSlot.onOpenEditor = [this](int) { openSharedReverbPluginEditor(); };
+        reverbSlot.onToggleBypass = [this](int, bool state) {
+            processor.setSharedReverbBypassed(state);
+            timerCallback();
+        };
+        reverbSlot.onContextMenu = [this](int, juce::Point<int> screenPos) {
+            showReverbContextMenu(screenPos);
+        };
+        addAndMakeVisible(reverbSlot);
+
         status.setFont(console::stripFont(9.5f));
         status.setColour(juce::Label::textColourId, console::textDim);
         status.setJustificationType(juce::Justification::centredLeft);
+        status.setMinimumHorizontalScale(0.85f);
         addAndMakeVisible(status);
-        setup.setButtonText(TRANS("Setup"));
-        setup.setClickingTogglesState(false);
-        setup.onClick = [this] { if (openSharedReverb) openSharedReverb(); };
-        addAndMakeVisible(setup);
 
-        sendRow.setButtonText(TRANS("Send"));
-        sendRow.setTooltip(TRANS("Send shared reverb to the room"));
-        sendRow.onClick = [this] {
-            processor.setSharedReverbSendMuted(!sendRow.getToggleState());
+        hostButton.setButtonText(TRANS("Host Reverb"));
+        hostButton.setTooltip(TRANS("Start or stop hosting the shared reverb"));
+        hostButton.setClickingTogglesState(false);
+        hostButton.onClick = [this] { handleHostButton(); };
+        addAndMakeVisible(hostButton);
+
+        // Role-aware Sends section: host controls vs listener status
+        sendMuteButton.setButtonText(TRANS("Mute Send"));
+        sendMuteButton.setTooltip(TRANS("Mute shared reverb send to the room"));
+        sendMuteButton.onClick = [this] {
+            processor.setSharedReverbSendMuted(sendMuteButton.getToggleState());
         };
-        addAndMakeVisible(sendRow);
+        addChildComponent(sendMuteButton);
+
         preFaderButton.setButtonText(TRANS("Pre-Fader"));
         preFaderButton.setTooltip(TRANS("Default Pre-Fader send to shared reverb"));
         preFaderButton.onClick = [this] {
             processor.setSharedReverbPreFader(preFaderButton.getToggleState());
         };
-        addAndMakeVisible(preFaderButton);
-        sendsPower.setTooltip(TRANS("Send shared reverb to the room"));
-        sendsPower.setClickingTogglesState(false);
-        sendsPower.onClick = [this] {
-            processor.setSharedReverbSendMuted(!processor.isSharedReverbSendMuted());
-        };
-        addAndMakeVisible(sendsPower);
+        addChildComponent(preFaderButton);
 
+        listenerStatus.setFont(console::stripFont(10.0f));
+        listenerStatus.setColour(juce::Label::textColourId, console::textDim);
+        listenerStatus.setJustificationType(juce::Justification::centred);
+        addAndMakeVisible(listenerStatus);
+
+        // Buttons section aligned with PeerStrip / SelfStreamStrip
         mute.setButtonText("M");
         mute.setTooltip(TRANS("Mute local shared reverb return"));
         mute.onClick = [this] {
             processor.setSharedReverbHearEnabled(!mute.getToggleState());
         };
-        onButton.setButtonText("ON");
-        onButton.setTooltip(TRANS("Host the shared reverb"));
-        onButton.setClickingTogglesState(false);
-        onButton.onClick = [this] { toggleHosting(); };
-        for (auto* b : { &mute, &onButton })
-            addAndMakeVisible(b);
+        fx.setButtonText("FX");
+        fx.setClickingTogglesState(false);
+        fx.setTooltip(TRANS("Open shared reverb setup"));
+        fx.onClick = [this] {
+            if (openSharedReverb)
+                openSharedReverb();
+        };
+        addAndMakeVisible(mute);
+        addAndMakeVisible(fx);
 
         panBar.setEnabled(false);
         fader.setRange(0.0, 1.0);
@@ -1712,31 +2435,44 @@ public:
             processor.sharedReverbLevel = (float)fader.getValue();
             dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels((float)fader.getValue()), 1));
         };
-        meter.setMeterSource(&processor.getSharedReverbSendMeterSource(), 1);
-        setChannelMode(1);
         startTimerHz(10);
         timerCallback();
     }
 
     void layoutContent() override
     {
-        power.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 3, 16, bands::insertHeader - 6);
-        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 21, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 42, bands::insertHeader);
-        addButton.setBounds(insertHeaderRect.getRight() - 19, insertHeaderRect.getY() + 2, 16, bands::insertHeader - 4);
-        auto well = insertWellRect.reduced(8, 6);
-        pluginRow.setBounds(well.removeFromTop(juce::jmin(20, well.getHeight())));
-        well.removeFromTop(2);
-        status.setBounds(well.removeFromTop(juce::jmin(30, well.getHeight())));
-        well.removeFromTop(2);
-        setup.setBounds(well.removeFromTop(juce::jmin(20, well.getHeight())));
-        sendsPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getY() + 2, 16, bands::sendsHeader - 4);
-        sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 21, sendsHeaderRect.getY(), sendsHeaderRect.getWidth() - 24, bands::sendsHeader);
-        sendRow.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(6).withHeight(20));
+        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 6, insertHeaderRect.getY(),
+                                    insertHeaderRect.getWidth() - 27, bands::insertHeader);
+        addButton.setBounds(insertHeaderRect.getRight() - 19, insertHeaderRect.getY() + 2,
+                            16, bands::insertHeader - 4);
+
+        auto well = insertWellRect;
+        if (well.getHeight() < 90) {
+            well = well.reduced(4, 3);
+            reverbSlot.setBounds(well.removeFromTop(juce::jmin(20, well.getHeight())));
+            well.removeFromTop(2);
+            status.setBounds(well.removeFromTop(juce::jmin(16, well.getHeight())));
+            well.removeFromTop(2);
+            hostButton.setBounds(well.removeFromTop(juce::jmin(20, well.getHeight())).reduced(2, 0));
+        } else {
+            well = well.reduced(4, 6);
+            reverbSlot.setBounds(well.removeFromTop(juce::jmin(22, well.getHeight())));
+            well.removeFromTop(5);
+            status.setBounds(well.removeFromTop(juce::jmin(24, well.getHeight())));
+            well.removeFromTop(5);
+            hostButton.setBounds(well.removeFromTop(juce::jmin(22, well.getHeight())).reduced(2, 0));
+        }
+
+        sendsHeaderLabel.setBounds(sendsHeaderRect);
+        sendMuteButton.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(6).withHeight(20));
         preFaderButton.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(30).withHeight(20));
+        listenerStatus.setBounds(sendsWellRect.reduced(6, 4));
+
         auto buttonsArea = buttonsRect.reduced(7, 4);
         auto row1 = buttonsArea.removeFromTop(19);
-        mute.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
-        onButton.setBounds(row1.reduced(1, 0));
+        mute.setBounds(row1.reduced(1, 0));
+        buttonsArea.removeFromTop(2);
+        fx.setBounds(buttonsArea.removeFromTop(17).reduced(1, 0));
     }
 
 public:
@@ -1744,56 +2480,256 @@ public:
     {
         StripBase::refreshLocalizedText();
         insertHeaderLabel.setText(TRANS("Reverb"), juce::dontSendNotification);
-        sendsHeaderLabel.setText(TRANS("Sends"), juce::dontSendNotification);
         routingLabel.setText(TRANS("Return"), juce::dontSendNotification);
         footerName = TRANS("Shared Reverb");
-        power.setTooltip(TRANS("Host the shared reverb"));
-        addButton.setTooltip(TRANS("Open shared reverb setup"));
-        setup.setButtonText(TRANS("Setup"));
-        sendRow.setButtonText(TRANS("Send"));
-        sendRow.setTooltip(TRANS("Send shared reverb to the room"));
+        addButton.setTooltip(TRANS("Select or replace shared reverb plugin"));
+        reverbSlot.emptyHint = TRANS("+ Select reverb...");
+        reverbSlot.updateTooltip();
+        hostButton.setTooltip(TRANS("Start or stop hosting the shared reverb"));
+        sendMuteButton.setButtonText(TRANS("Mute Send"));
+        sendMuteButton.setTooltip(TRANS("Mute shared reverb send to the room"));
         preFaderButton.setButtonText(TRANS("Pre-Fader"));
         preFaderButton.setTooltip(TRANS("Default Pre-Fader send to shared reverb"));
-        sendsPower.setTooltip(TRANS("Send shared reverb to the room"));
         mute.setTooltip(TRANS("Mute local shared reverb return"));
-        onButton.setTooltip(TRANS("Host the shared reverb"));
+        fx.setTooltip(TRANS("Open shared reverb setup"));
         fader.setTitle(TRANS("Shared reverb wet level"));
+        timerCallback();
         repaint();
     }
 
 private:
-    void toggleHosting()
+    class ReverbEditorWindow final : public juce::DocumentWindow
     {
-        if (processor.getSharedReverbPlugin() && processor.isSharedReverbAvailable())
-            processor.requestSharedReverb(!processor.isSharedReverbHosting());
-        else if (openSharedReverb)
-            openSharedReverb();
+    public:
+        explicit ReverbEditorWindow(const juce::String& title)
+            : juce::DocumentWindow(title, roomstyle::inkBg, closeButton)
+        {
+            setUsingNativeTitleBar(true);
+            setAlwaysOnTop(true);
+        }
+
+        ~ReverbEditorWindow() override
+        {
+            clearContentComponent();
+        }
+
+        void closeButtonPressed() override { setVisible(false); }
+    };
+
+    void openSharedReverbPluginEditor()
+    {
+        processor.showSharedReverbPluginEditor([](auto& plugin) {
+            auto* content = plugin.hasEditor() ? plugin.createEditorIfNeeded() : nullptr;
+            if (!content)
+                content = new juce::GenericAudioProcessorEditor(plugin);
+            auto editor = std::make_unique<ReverbEditorWindow>(plugin.getName());
+            editor->setResizable(content->isResizable(), false);
+            editor->setContentOwned(content, true);
+            editor->centreWithSize(editor->getWidth(), editor->getHeight());
+            return editor;
+        });
+    }
+
+    void openReverbPicker(juce::Component& anchor)
+    {
+        const auto currentId = processor.getSharedReverbPluginIdentifier();
+        const auto actionText = processor.hasSharedReverbPlugin() ? TRANS("Replace") : TRANS("Load");
+        juce::Component::SafePointer<SharedReverbStrip> safe(this);
+        roomplugins::InlinePickerPopover::show(
+            anchor,
+            TRANS("Shared Reverb Plugin"),
+            true,
+            currentId,
+            [safe](const juce::PluginDescription& desc,
+                   std::shared_ptr<juce::AudioPluginFormatManager> formats,
+                   roomplugins::InlinePickerPopover::DoneCallback done) {
+                if (!safe) {
+                    if (done)
+                        done({});
+                    return;
+                }
+                const double sampleRate = safe->processor.getSampleRate();
+                const int blockSize = safe->processor.getCurrSamplesPerBlock();
+                if (sampleRate <= 0.0 || blockSize <= 0) {
+                    if (done)
+                        done(TRANS("Audio device stopped."));
+                    return;
+                }
+                if (!formats) {
+                    formats = std::make_shared<juce::AudioPluginFormatManager>();
+                    formats->addDefaultFormats();
+                }
+                formats->createPluginInstanceAsync(
+                    desc, sampleRate, blockSize,
+                    [safe, formats, desc, done = std::move(done)](
+                        std::unique_ptr<juce::AudioPluginInstance> plugin,
+                        const juce::String& error) mutable {
+                        juce::ignoreUnused(formats);
+                        if (!safe)
+                            return;
+                        if (!plugin) {
+                            if (done)
+                                done(error.isNotEmpty() ? error : TRANS("Could not load plugin."));
+                            return;
+                        }
+                        const auto oldId = safe->processor.getSharedReverbPluginIdentifier();
+                        const auto newId = desc.createIdentifierString();
+                        if (!safe->processor.setSharedReverbPlugin(std::move(plugin))) {
+                            if (done)
+                                done(TRANS("The reverb plugin must support stereo input and output."));
+                            return;
+                        }
+                        if (oldId != newId) {
+                            safe->processor.setSharedReverbWetOnlyConfirmed(false);
+                            safe->processor.setSharedReverbBypassed(false);
+                        }
+                        safe->timerCallback();
+                        if (done)
+                            done({});
+                    });
+            },
+            actionText);
+    }
+
+    void handleHostButton()
+    {
+        if (!processor.hasSharedReverbPlugin()) {
+            openReverbPicker(reverbSlot);
+            return;
+        }
+        if (processor.isSharedReverbHosting()) {
+            processor.requestSharedReverb(false);
+            return;
+        }
+        if (processor.isSharedReverbWetOnlyConfirmed()) {
+            processor.requestSharedReverb(true);
+            return;
+        }
+        juce::Component::SafePointer<SharedReverbStrip> safe(this);
+        roomplugins::WetOnlyConfirmPopover::show(
+            hostButton,
+            processor.getSharedReverbPluginName(),
+            [safe] {
+                if (safe)
+                    safe->openSharedReverbPluginEditor();
+            },
+            [safe] {
+                if (!safe)
+                    return;
+                safe->processor.setSharedReverbWetOnlyConfirmed(true);
+                safe->processor.requestSharedReverb(true);
+            });
+    }
+
+    void showReverbContextMenu(juce::Point<int> screenPos)
+    {
+        if (!processor.hasSharedReverbPlugin())
+            return;
+
+        const bool wasBypassed = processor.isSharedReverbBypassed();
+        juce::PopupMenu menu;
+        menu.addItem(1, TRANS("Open Plugin UI"));
+        menu.addItem(2, TRANS("Bypass"), true, wasBypassed);
+        menu.addSeparator();
+        menu.addItem(3, TRANS("Replace Plugin..."));
+        menu.addItem(4, TRANS("Remove Plugin"));
+        menu.addSeparator();
+        menu.addItem(5, TRANS("Shared Reverb Setup..."));
+
+        juce::Component::SafePointer<SharedReverbStrip> safe(this);
+        menu.showMenuAsync(
+            juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),
+            [safe, wasBypassed](int result) {
+                if (!safe || result == 0)
+                    return;
+                switch (result) {
+                    case 1:
+                        safe->openSharedReverbPluginEditor();
+                        break;
+                    case 2:
+                        safe->processor.setSharedReverbBypassed(!wasBypassed);
+                        safe->timerCallback();
+                        break;
+                    case 3:
+                        safe->openReverbPicker(safe->reverbSlot);
+                        break;
+                    case 4:
+                        safe->processor.clearSharedReverbPlugin();
+                        safe->timerCallback();
+                        break;
+                    case 5:
+                        if (safe->openSharedReverb)
+                            safe->openSharedReverb();
+                        break;
+                    default:
+                        break;
+                }
+            });
     }
 
     void timerCallback() override
     {
         const bool hosting = processor.isSharedReverbHosting();
-        power.setToggleState(hosting, juce::dontSendNotification);
-        onButton.setToggleState(hosting, juce::dontSendNotification);
+        const bool available = processor.isSharedReverbAvailable();
+        const auto hostName = processor.getSharedReverbHost();
+        const bool bypassed = processor.isSharedReverbBypassed();
+
         const auto* plugin = processor.getSharedReverbPlugin();
-        pluginRow.pluginName = plugin ? plugin->getName() : TRANS("Select plugin...");
-        pluginRow.hasPlugin = plugin != nullptr;
-        pluginRow.repaint();
+        const bool hasPlugin = plugin != nullptr;
+        const juce::String pluginName = hasPlugin ? plugin->getName() : juce::String();
+        bool editorOpen = false;
+        if (plugin != nullptr) {
+            if (auto* ed = plugin->getActiveEditor())
+                if (auto* top = ed->getTopLevelComponent())
+                    editorOpen = top->isVisible();
+        }
+
+        if (reverbSlot.occupied != hasPlugin
+            || reverbSlot.bypassed != bypassed
+            || reverbSlot.pluginName != pluginName
+            || reverbSlot.editorOpen != editorOpen) {
+            reverbSlot.occupied = hasPlugin;
+            reverbSlot.bypassed = bypassed;
+            reverbSlot.pluginName = pluginName;
+            reverbSlot.editorOpen = editorOpen;
+            reverbSlot.updateTooltip();
+            reverbSlot.repaint();
+        }
+
         juce::String statusText;
-        if (hosting)
-            statusText = TRANS("Hosting");
-        else if (processor.getSharedReverbHost().isNotEmpty())
-            statusText = TRANS("Host:") + " " + processor.getSharedReverbHost();
-        else if (processor.isSharedReverbAvailable())
+        if (hosting) {
+            statusText = bypassed
+                ? TRANS("Hosting") + juce::String::fromUTF8(" \xC2\xB7 ") + TRANS("Bypassed")
+                : TRANS("Hosting");
+        } else if (hostName.isNotEmpty()) {
+            statusText = TRANS("Host:") + " " + hostName;
+        } else if (available) {
             statusText = TRANS("Ready");
-        else
+        } else {
             statusText = TRANS("Unavailable");
+        }
         status.setText(statusText, juce::dontSendNotification);
-        sendRow.setToggleState(!processor.isSharedReverbSendMuted(), juce::dontSendNotification);
-        sendsPower.setToggleState(!processor.isSharedReverbSendMuted(), juce::dontSendNotification);
-        sendsPower.setEnabled(processor.isSharedReverbAvailable());
-        preFaderButton.setToggleState(processor.isSharedReverbPreFader(), juce::dontSendNotification);
-        preFaderButton.setEnabled(hosting);
+
+        hostButton.setButtonText(hosting ? TRANS("Hosting") : TRANS("Host Reverb"));
+        hostButton.setToggleState(hosting, juce::dontSendNotification);
+        hostButton.setEnabled(available && (hosting || hostName.isEmpty()));
+
+        // Role-aware sends band
+        sendsHeaderLabel.setText(hosting ? TRANS("Host Send") : TRANS("Status"),
+                                 juce::dontSendNotification);
+        sendMuteButton.setVisible(hosting);
+        preFaderButton.setVisible(hosting);
+        listenerStatus.setVisible(!hosting);
+        if (hosting) {
+            sendMuteButton.setToggleState(processor.isSharedReverbSendMuted(), juce::dontSendNotification);
+            preFaderButton.setToggleState(processor.isSharedReverbPreFader(), juce::dontSendNotification);
+        } else {
+            listenerStatus.setText(hostName.isNotEmpty()
+                                       ? TRANS("Receiving")
+                                       : (available ? TRANS("Room Idle") : TRANS("Offline")),
+                                   juce::dontSendNotification);
+        }
+
         mute.setToggleState(!processor.isSharedReverbHearEnabled(), juce::dontSendNotification);
         if (!fader.isMouseButtonDown(true)) {
             const float level = processor.sharedReverbLevel.get();
@@ -1802,42 +2738,30 @@ private:
             dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(level), 1));
         }
         panPlate.setText("ST");
-        auto& wanted = hosting ? processor.getSharedReverbHostMeterSource() : processor.getSharedReverbSendMeterSource();
-        const int revChans = hosting ? 2 : 1;
-        meter.setMeterSource(&wanted, revChans);
-        setChannelMode(revChans);
-    }
 
-    struct PluginRow final : juce::Component
-    {
-        std::function<void()> onClick;
-        juce::String pluginName;
-        bool hasPlugin = false;
-        void paint(juce::Graphics& g) override
-        {
-            auto bounds = getLocalBounds().toFloat().reduced(0.5f);
-            g.setColour(console::border);
-            g.fillRect(bounds);
-            g.setColour(console::well.brighter(0.06f));
-            g.fillRect(bounds.reduced(1.0f));
-            g.setColour(hasPlugin ? console::textBright : console::textDim);
-            g.setFont(console::stripFont(10.0f));
-            g.drawFittedText(pluginName, bounds.toNearestInt().reduced(4, 0), juce::Justification::centred, 1);
+        const int meterKey = hosting ? 1 : 0;
+        if (meterKey != lastMeterHosting) {
+            lastMeterHosting = meterKey;
+            auto& wanted = hosting ? processor.getSharedReverbHostMeterSource()
+                                   : processor.getSharedReverbSendMeterSource();
+            const int revChans = hosting ? 2 : 1;
+            meter.setMeterSource(&wanted, revChans);
+            setChannelMode(revChans);
         }
-        void mouseDown(const juce::MouseEvent&) override { if (onClick) onClick(); }
-    };
+    }
 
     SonobusAudioProcessor& processor;
     std::function<void()> openSharedReverb;
-    PowerIcon power, sendsPower;
+    int lastMeterHosting = -1;
     juce::TextButton addButton;
-    PluginRow pluginRow;
+    InsertSlotRow reverbSlot;
     juce::Label status;
-    StudioButton setup { {}, console::blue };
-    StudioButton sendRow { {}, console::blue };
+    StudioButton hostButton { {}, console::blue };
+    StudioButton sendMuteButton { {}, console::amberSolo };
     StudioButton preFaderButton { {}, console::amberSolo };
+    juce::Label listenerStatus;
     StudioButton mute { "M", console::redMute };
-    StudioButton onButton { "ON", console::blue };
+    StudioButton fx { "FX", console::blue };
 };
 
 // ---------------------------------------------------------------------------
@@ -1918,7 +2842,9 @@ private:
 // ---------------------------------------------------------------------------
 // View: peer bay (scrollable) + divider + pinned right bus bay
 // ---------------------------------------------------------------------------
-class View final : public juce::Component, private juce::Timer
+class View final : public juce::Component,
+                   public juce::DragAndDropContainer,
+                   private juce::Timer
 {
 public:
     static constexpr int busWidth = 20 + MetronomeStrip::width + 8 + SharedReverbStrip::width + 8 + MasterStrip::width;

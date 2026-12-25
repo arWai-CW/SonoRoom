@@ -67,4 +67,48 @@ int main()
     assert(network.data == original);
     std::cout << "Receive chain order, middle-slot bypass and source isolation passed.\n";
     std::cout << "Receive insert isolation passed for mono, stereo and oversized blocks.\n";
+
+    // Insert-and-shift reorder helper tests
+    {
+        // Drag up: 3 -> 0
+        std::array<int, 4> items { 10, 20, 30, 40 };
+        assert(roompeerreceive::reorderRange(items, 3, 0) == 0);
+        assert((items == std::array<int, 4> { 40, 10, 20, 30 }));
+
+        // Drag down: 0 -> 3
+        items = { 10, 20, 30, 40 };
+        assert(roompeerreceive::reorderRange(items, 0, 3) == 3);
+        assert((items == std::array<int, 4> { 20, 30, 40, 10 }));
+
+        // Adjacent swap up and down
+        items = { 10, 20, 30, 40 };
+        assert(roompeerreceive::reorderRange(items, 2, 1) == 1);
+        assert((items == std::array<int, 4> { 10, 30, 20, 40 }));
+        assert(roompeerreceive::reorderRange(items, 1, 2) == 2);
+        assert((items == std::array<int, 4> { 10, 20, 30, 40 }));
+
+        // Same index no-op
+        assert(roompeerreceive::reorderRange(items, 1, 1) == 1);
+        assert((items == std::array<int, 4> { 10, 20, 30, 40 }));
+
+        // Out-of-bounds destination clamped, out-of-bounds source ignored
+        assert(roompeerreceive::reorderRange(items, 1, 99) == 3);
+        assert((items == std::array<int, 4> { 10, 30, 40, 20 }));
+        assert(roompeerreceive::reorderRange(items, 3, -5) == 0);
+        assert((items == std::array<int, 4> { 20, 10, 30, 40 }));
+        const auto beforeInvalid = items;
+        assert(roompeerreceive::reorderRange(items, -1, 2) == -1);
+        assert(items == beforeInvalid);
+        assert(roompeerreceive::reorderRange(items, 4, 0) == 4);
+        assert(items == beforeInvalid);
+
+        // Partial count (occupied subset of fixed-capacity storage)
+        std::array<int, 5> slots { 1, 2, 3, -1, -1 };
+        auto swapPair = [&](int a, int b) { std::swap(slots[a], slots[b]); };
+        assert(roompeerreceive::reorderRange(3, 2, 4, swapPair) == 2);
+        assert((slots == std::array<int, 5> { 1, 2, 3, -1, -1 }));
+        assert(roompeerreceive::reorderRange(3, 2, 0, swapPair) == 0);
+        assert((slots == std::array<int, 5> { 3, 1, 2, -1, -1 }));
+    }
+    std::cout << "Receive insert reorderRange tests passed.\n";
 }

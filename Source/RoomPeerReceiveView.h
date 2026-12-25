@@ -1,16 +1,7 @@
 #pragma once
 
 #include "RoomEffectPresets.h"
-#include "RoomPeerReceiveInsert.h"
-#include "RoomPluginPicker.h"
-#include "RoomPluginScan.h"
-#include "RoomStyle.h"
-
-#if JUCE_LINUX
-#include <cstdint>
-
-struct _XDisplay;
-#endif
+#include "RoomInsertHelpers.h"
 
 namespace roompeerreceive
 {
@@ -30,15 +21,52 @@ public:
 class View final : public juce::Component, private juce::Timer
 {
 public:
-    static constexpr int preferredHeight = 524;
+    struct LayoutMetrics
+    {
+        static constexpr int pad = 12;
+        static constexpr int scopeH = 22, gapAfterScope = 4;
+        static constexpr int presetH = 28, gapAfterPreset = 6;
+        static constexpr int slotH = 27, slotGap = 2;
+        static constexpr int gapAfterSlots = 6;
+        static constexpr int statusH = 20, gapAfterStatus = 4;
+        static constexpr int pickerH = 136, gapAfterPicker = 4;
+        static constexpr int scanH = 26, gapAfterScan = 4;
+        static constexpr int buttonsH = 30, gapAfterButtons = 4;
+        static constexpr int detailH = 22;
+    };
 
-    explicit View(std::weak_ptr<Insert> target) : insert(std::move(target))
+    static constexpr int preferredHeight =
+        LayoutMetrics::pad * 2
+        + LayoutMetrics::scopeH + LayoutMetrics::gapAfterScope
+        + LayoutMetrics::presetH + LayoutMetrics::gapAfterPreset
+        + Insert::capacity * LayoutMetrics::slotH
+        + (Insert::capacity - 1) * LayoutMetrics::slotGap
+        + LayoutMetrics::gapAfterSlots
+        + LayoutMetrics::statusH + LayoutMetrics::gapAfterStatus
+        + LayoutMetrics::pickerH + LayoutMetrics::gapAfterPicker
+        + LayoutMetrics::scanH + LayoutMetrics::gapAfterScan
+        + LayoutMetrics::buttonsH + LayoutMetrics::gapAfterButtons
+        + LayoutMetrics::detailH;
+
+    explicit View(std::weak_ptr<Insert> target, juce::String channelNameIn = {})
+        : insert(std::move(target)),
+          channelName(std::move(channelNameIn))
     {
         formats->addDefaultFormats();
         if (auto xml = juce::parseXML(roomplugins::cacheFile()))
             known.recreateFromXml(*xml);
 
-        scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")), juce::dontSendNotification);
+        scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")),
+                      juce::dontSendNotification);
+        scope.setFont(roomstyle::roomFont(12.5f, juce::Font::bold));
+        scope.setColour(juce::Label::textColourId, roomstyle::textSecondary);
+
+        status.setFont(roomstyle::roomFont(12.0f));
+        status.setColour(juce::Label::textColourId, roomstyle::textSecondary);
+
+        detail.setFont(roomstyle::roomFont(11.5f));
+        detail.setColour(juce::Label::textColourId, roomstyle::textMuted);
+
         presetBox.setTextWhenNothingSelected(TRANS("Channel effect presets..."));
         presetBox.setTextWhenNoChoicesAvailable(TRANS("No saved presets"));
         presetBox.onChange = [this] { refresh(); };
@@ -48,26 +76,26 @@ public:
         loadPresetButton.onClick = [this] { loadSelectedPreset(); };
         savePresetButton.onClick = [this] { saveCurrentPreset(); };
         deletePresetButton.onClick = [this] { deleteSelectedPreset(); };
+
         scan.setButtonText(TRANS("Scan installed plugins"));
         edit.setButtonText(TRANS("Edit"));
+        edit.setTooltip(TRANS("Open Plugin UI"));
         remove.setButtonText(TRANS("Remove"));
+        remove.setTooltip(TRANS("Remove Plugin"));
         up.setButtonText(TRANS("Move up"));
         down.setButtonText(TRANS("Move down"));
         bypass.setButtonText(TRANS("Bypass"));
+        bypass.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
+
         picker.setPlaceholder(TRANS("Filter plugins..."));
         picker.setEmptyText(TRANS("No compatible plugins found."));
         picker.setActionButtonText(TRANS("Insert"));
         picker.setPickerEnabled(false);
+
         scan.onClick = [this] { startScan(); };
         picker.onActivate = [this](const juce::PluginDescription& desc) { loadPlugin(desc); };
         edit.onClick = [this] { openEditor(); };
-        remove.onClick = [this] {
-            editor.reset();
-            if (auto slot = insert.lock())
-                slot->remove(selectedSlot());
-            detail.setText({}, juce::dontSendNotification);
-            refresh();
-        };
+        remove.onClick = [this] { removePluginAt(selectedSlot()); };
         bypass.onClick = [this] {
             if (auto slot = insert.lock())
                 slot->setBypassed(selectedSlot(), bypass.getToggleState());
@@ -75,12 +103,32 @@ public:
         };
         up.onClick = [this] { moveSlot(-1); };
         down.onClick = [this] { moveSlot(1); };
+
         for (int i = 0; i < Insert::capacity; ++i) {
-            rows[i].setRadioGroupId(1);
-            rows[i].setClickingTogglesState(true);
-            rows[i].onClick = [this, i] {
+            rows[i].slotIndex = i;
+            rows[i].onOpen = [this, i] {
+                selectedIndex = i;
+                openEditorFor(i);
+                refresh();
+            };
+            rows[i].onSelectEmpty = [this, i] {
                 selectedIndex = i;
                 refresh();
+                picker.focusSearch();
+            };
+            rows[i].onToggleBypass = [this, i] {
+                if (auto slot = insert.lock()) {
+                    const auto chain = slot->getSlots();
+                    if (chain[i].plugin)
+                        slot->setBypassed(i, !chain[i].bypassed);
+                }
+                refresh();
+            };
+            rows[i].onRemove = [this, i] { removePluginAt(i); };
+            rows[i].onContextMenu = [this, i](juce::Point<int> screenPos) {
+                selectedIndex = i;
+                refresh();
+                showSlotContextMenu(i, screenPos);
             };
             addAndMakeVisible(rows[i]);
         }
@@ -88,7 +136,7 @@ public:
         setLookAndFeel(&lookAndFeel);
         for (auto* control : std::initializer_list<juce::Component*>{
                 &scope, &presetBox, &loadPresetButton, &savePresetButton, &deletePresetButton,
-                &status, &detail, &scan, &picker, &bypass, &edit, &remove, &up, &down})
+                &status, &detail, &scan, &picker, &bypass, &edit, &remove, &up, &down })
             addAndMakeVisible(control);
 
         refreshPresets();
@@ -103,14 +151,19 @@ public:
         startTimerHz(5);
     }
 
-    ~View() override { setLookAndFeel(nullptr); }
+    ~View() override
+    {
+        stopTimer();
+        setLookAndFeel(nullptr);
+    }
 
     // Re-applies every static localized string after a live language change.
     // Dynamic, state-dependent strings (row labels, status, detail) are
     // refreshed continuously by refresh().
     void refreshLocalizedText()
     {
-        scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")), juce::dontSendNotification);
+        scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")),
+                      juce::dontSendNotification);
         presetBox.setTextWhenNothingSelected(TRANS("Channel effect presets..."));
         presetBox.setTextWhenNoChoicesAvailable(TRANS("No saved presets"));
         loadPresetButton.setButtonText(TRANS("Load"));
@@ -118,7 +171,9 @@ public:
         deletePresetButton.setButtonText(TRANS("Delete"));
         scan.setButtonText(TRANS("Scan installed plugins"));
         edit.setButtonText(TRANS("Edit"));
+        edit.setTooltip(TRANS("Open Plugin UI"));
         remove.setButtonText(TRANS("Remove"));
+        remove.setTooltip(TRANS("Remove Plugin"));
         up.setButtonText(TRANS("Move up"));
         down.setButtonText(TRANS("Move down"));
         bypass.setButtonText(TRANS("Bypass"));
@@ -133,31 +188,337 @@ public:
         return !insert.owner_before(target) && !target.owner_before(insert);
     }
 
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(roomstyle::inkBg);
+    }
+
     void resized() override
     {
-        auto area = getLocalBounds().reduced(12);
-        scope.setBounds(area.removeFromTop(24));
-        auto presetRow = area.removeFromTop(28);
-        deletePresetButton.setBounds(presetRow.removeFromRight(58).reduced(2, 1));
-        savePresetButton.setBounds(presetRow.removeFromRight(54).reduced(2, 1));
-        loadPresetButton.setBounds(presetRow.removeFromRight(54).reduced(2, 1));
+        using M = LayoutMetrics;
+        auto area = getLocalBounds().reduced(M::pad);
+
+        scope.setBounds(area.removeFromTop(M::scopeH));
+        area.removeFromTop(M::gapAfterScope);
+
+        auto presetRow = area.removeFromTop(M::presetH);
+        const int presetBtnW = area.getWidth() < 280 ? 44 : 52;
+        deletePresetButton.setBounds(presetRow.removeFromRight(presetBtnW + 4).reduced(2, 1));
+        savePresetButton.setBounds(presetRow.removeFromRight(presetBtnW).reduced(2, 1));
+        loadPresetButton.setBounds(presetRow.removeFromRight(presetBtnW).reduced(2, 1));
         presetBox.setBounds(presetRow.reduced(0, 1));
-        area.removeFromTop(4);
-        for (auto& row : rows)
-            row.setBounds(area.removeFromTop(25).reduced(0, 1));
-        status.setBounds(area.removeFromTop(24));
-        picker.setBounds(area.removeFromTop(132));
-        scan.setBounds(area.removeFromTop(26));
-        auto buttons = area.removeFromTop(30);
-        bypass.setBounds(buttons.removeFromLeft(76));
-        edit.setBounds(buttons.removeFromLeft(52).reduced(2, 2));
-        remove.setBounds(buttons.removeFromLeft(76).reduced(2, 2));
-        up.setBounds(buttons.removeFromLeft(50).reduced(2, 2));
-        down.setBounds(buttons.removeFromLeft(58).reduced(2, 2));
-        detail.setBounds(area);
+        area.removeFromTop(M::gapAfterPreset);
+
+        for (int i = 0; i < Insert::capacity; ++i) {
+            rows[i].setBounds(area.removeFromTop(M::slotH));
+            if (i + 1 < Insert::capacity)
+                area.removeFromTop(M::slotGap);
+        }
+        area.removeFromTop(M::gapAfterSlots);
+
+        status.setBounds(area.removeFromTop(M::statusH));
+        area.removeFromTop(M::gapAfterStatus);
+
+        picker.setBounds(area.removeFromTop(M::pickerH));
+        area.removeFromTop(M::gapAfterPicker);
+
+        scan.setBounds(area.removeFromTop(M::scanH));
+        area.removeFromTop(M::gapAfterScan);
+
+        auto buttons = area.removeFromTop(M::buttonsH);
+        const int bw = buttons.getWidth();
+        const int bypassW = juce::jlimit(58, 76, juce::roundToInt(bw * 0.22f));
+        const int editW = juce::jlimit(42, 56, juce::roundToInt(bw * 0.16f));
+        const int removeW = juce::jlimit(54, 74, juce::roundToInt(bw * 0.22f));
+        const int upW = juce::jlimit(44, 62, juce::roundToInt(bw * 0.19f));
+        bypass.setBounds(buttons.removeFromLeft(bypassW));
+        edit.setBounds(buttons.removeFromLeft(editW).reduced(2, 2));
+        remove.setBounds(buttons.removeFromLeft(removeW).reduced(2, 2));
+        up.setBounds(buttons.removeFromLeft(upW).reduced(2, 2));
+        down.setBounds(buttons.reduced(2, 2));
+        area.removeFromTop(M::gapAfterButtons);
+
+        detail.setBounds(area.removeFromTop(M::detailH));
     }
 
 private:
+    class PowerButton final : public juce::Button
+    {
+    public:
+        PowerButton() : juce::Button("power") {}
+
+        void setBypassedState(bool isBypassed)
+        {
+            if (bypassed != isBypassed) {
+                bypassed = isBypassed;
+                repaint();
+            }
+        }
+
+        void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override
+        {
+            const auto bounds = getLocalBounds().toFloat().reduced(2.0f);
+            const float alpha = isEnabled() ? 1.0f : 0.4f;
+            if (shouldDrawButtonAsHighlighted || shouldDrawButtonAsDown) {
+                g.setColour((bypassed ? roomstyle::textMuted : roomstyle::greenSpeak)
+                                .withAlpha(shouldDrawButtonAsDown ? 0.28f : 0.16f));
+                g.fillRoundedRectangle(bounds, 4.0f);
+            }
+
+            const auto colour = (bypassed ? roomstyle::textMuted : roomstyle::greenSpeak)
+                                    .withMultipliedAlpha(alpha);
+            g.setColour(colour);
+
+            const auto cx = bounds.getCentreX();
+            const auto cy = bounds.getCentreY();
+            const float r = juce::jmin(bounds.getWidth(), bounds.getHeight()) * 0.30f;
+
+            juce::Path arc;
+            arc.addCentredArc(cx, cy + 0.5f, r, r, 0.0f, 0.55f, juce::MathConstants<float>::twoPi - 0.55f, true);
+            g.strokePath(arc, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.drawLine(cx, cy - r - 1.0f, cx, cy - 0.3f, 1.6f);
+        }
+
+    private:
+        bool bypassed = false;
+    };
+
+    class RemoveButton final : public juce::Button
+    {
+    public:
+        RemoveButton() : juce::Button("remove") {}
+
+        void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override
+        {
+            const auto bounds = getLocalBounds().toFloat().reduced(2.0f);
+            const float alpha = isEnabled() ? 1.0f : 0.4f;
+            if (shouldDrawButtonAsHighlighted || shouldDrawButtonAsDown) {
+                g.setColour(roomstyle::redDestruct.withAlpha(shouldDrawButtonAsDown ? 0.30f : 0.18f));
+                g.fillRoundedRectangle(bounds, 4.0f);
+            }
+
+            g.setColour((shouldDrawButtonAsHighlighted ? roomstyle::redMutedText : roomstyle::textMuted)
+                            .withMultipliedAlpha(alpha));
+            const auto c = bounds.getCentre();
+            const float d = 3.5f;
+            g.drawLine(c.x - d, c.y - d, c.x + d, c.y + d, 1.5f);
+            g.drawLine(c.x + d, c.y - d, c.x - d, c.y + d, 1.5f);
+        }
+    };
+
+    class SlotRow final : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        int slotIndex = 0;
+        std::function<void()> onOpen;
+        std::function<void()> onSelectEmpty;
+        std::function<void()> onToggleBypass;
+        std::function<void()> onRemove;
+        std::function<void(juce::Point<int>)> onContextMenu;
+
+        SlotRow()
+        {
+            powerButton.onClick = [this] {
+                if (onToggleBypass)
+                    onToggleBypass();
+            };
+            removeButton.onClick = [this] {
+                if (onRemove)
+                    onRemove();
+            };
+            addChildComponent(powerButton);
+            addChildComponent(removeButton);
+            setRepaintsOnMouseActivity(true);
+        }
+
+        void update(bool isOccupied,
+                    bool isBypassed,
+                    bool isInactive,
+                    bool isSelected,
+                    bool isEditorOpen,
+                    bool isEnabledState,
+                    const juce::String& nameText,
+                    const juce::String& latencyStr,
+                    const juce::String& suffixStr,
+                    const juce::String& tooltipStr)
+        {
+            const bool changed = occupied != isOccupied
+                || bypassed != isBypassed
+                || inactive != isInactive
+                || selected != isSelected
+                || editorOpen != isEditorOpen
+                || pluginName != nameText
+                || latencyText != latencyStr
+                || statusSuffix != suffixStr;
+
+            occupied = isOccupied;
+            bypassed = isBypassed;
+            inactive = isInactive;
+            selected = isSelected;
+            editorOpen = isEditorOpen;
+            pluginName = nameText;
+            latencyText = latencyStr;
+            statusSuffix = suffixStr;
+
+            setEnabled(isEnabledState);
+            powerButton.setVisible(occupied);
+            powerButton.setBypassedState(bypassed);
+            powerButton.setTooltip(bypassed ? TRANS("Enable plugin") : TRANS("Bypass plugin"));
+            removeButton.setVisible(occupied);
+            removeButton.setTooltip(TRANS("Remove Plugin"));
+
+            setMouseCursor(isEnabledState ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+
+            if (lastTooltip != tooltipStr) {
+                lastTooltip = tooltipStr;
+                setTooltip(tooltipStr);
+            }
+
+            if (changed) {
+                resized();
+                repaint();
+            }
+        }
+
+        void resized() override
+        {
+            auto bounds = getLocalBounds();
+            if (occupied) {
+                powerButton.setBounds(bounds.removeFromLeft(22).withSizeKeepingCentre(20, 20));
+                removeButton.setBounds(bounds.removeFromRight(22).withSizeKeepingCentre(20, 20));
+            } else {
+                powerButton.setBounds({});
+                removeButton.setBounds({});
+            }
+        }
+
+        void mouseEnter(const juce::MouseEvent&) override
+        {
+            hovered = true;
+            repaint();
+        }
+
+        void mouseExit(const juce::MouseEvent&) override
+        {
+            hovered = false;
+            repaint();
+        }
+
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (!isEnabled())
+                return;
+            if (e.mods.isPopupMenu()) {
+                if (occupied && onContextMenu)
+                    onContextMenu(e.getScreenPosition());
+                return;
+            }
+            if (occupied) {
+                if (e.mods.isAltDown()) {
+                    if (onToggleBypass)
+                        onToggleBypass();
+                } else if (onOpen) {
+                    onOpen();
+                }
+            } else if (onSelectEmpty) {
+                onSelectEmpty();
+            }
+        }
+
+        void paint(juce::Graphics& g) override
+        {
+            const auto bounds = getLocalBounds().toFloat().reduced(0.5f);
+            const float alpha = isEnabled() ? 1.0f : 0.45f;
+
+            if (selected)
+                g.setColour(roomstyle::violetDeep.withAlpha(0.28f));
+            else if (hovered && isEnabled())
+                g.setColour(roomstyle::surfaceHigh);
+            else
+                g.setColour(occupied ? roomstyle::surface : roomstyle::surface.withAlpha(0.55f));
+            g.fillRoundedRectangle(bounds, 4.0f);
+
+            g.setColour(selected ? roomstyle::violetAccent : roomstyle::edge);
+            g.drawRoundedRectangle(bounds, 4.0f, selected ? 1.25f : 1.0f);
+
+            auto textArea = getLocalBounds().reduced(0, 1);
+            if (occupied) {
+                textArea.removeFromLeft(24);
+                textArea.removeFromRight(24);
+            } else {
+                textArea.removeFromLeft(8);
+                textArea.removeFromRight(8);
+            }
+
+            const auto indexStr = juce::String(slotIndex + 1) + ". ";
+            const auto indexFont = roomstyle::roomFont(11.5f, juce::Font::plain);
+            const int indexW = indexFont.getStringWidth(indexStr) + 2;
+            g.setFont(indexFont);
+            g.setColour((selected ? roomstyle::violetAccent : roomstyle::textMuted).withMultipliedAlpha(alpha));
+            g.drawText(indexStr, textArea.removeFromLeft(indexW), juce::Justification::centredLeft, false);
+
+            if (!occupied) {
+                g.setFont(roomstyle::roomFont(12.0f));
+                g.setColour(roomstyle::textMuted.withMultipliedAlpha(alpha));
+                g.drawText(TRANS("Empty"), textArea, juce::Justification::centredLeft, true);
+                return;
+            }
+
+            juce::String rightText = latencyText;
+            if (statusSuffix.isNotEmpty())
+                rightText += statusSuffix;
+            const auto rightFont = roomstyle::roomFont(10.5f);
+            const int rightW = rightText.isNotEmpty()
+                ? juce::jmin(rightFont.getStringWidth(rightText) + 6, textArea.getWidth() / 2)
+                : 0;
+            auto rightArea = textArea.removeFromRight(rightW);
+
+            if (editorOpen && textArea.getWidth() > 14) {
+                auto dotArea = textArea.removeFromRight(10);
+                g.setColour(roomstyle::violetAccent.withMultipliedAlpha(alpha));
+                g.fillEllipse(dotArea.withSizeKeepingCentre(5, 5).toFloat());
+            }
+
+            const auto nameFont = roomstyle::roomFont(12.0f, selected ? juce::Font::bold : juce::Font::plain);
+            g.setFont(nameFont);
+            const auto nameColour = (bypassed ? roomstyle::textMuted
+                                              : inactive ? roomstyle::textSecondary
+                                              : roomstyle::textPrimary).withMultipliedAlpha(alpha);
+            g.setColour(nameColour);
+            g.drawText(pluginName, textArea, juce::Justification::centredLeft, true);
+
+            if (bypassed && pluginName.isNotEmpty() && textArea.getWidth() > 0) {
+                const int drawnW = juce::jmin(nameFont.getStringWidth(pluginName), textArea.getWidth());
+                const float midY = textArea.toFloat().getCentreY() + 0.5f;
+                g.setColour(roomstyle::textMuted.withMultipliedAlpha(alpha * 0.9f));
+                g.drawHorizontalLine(juce::roundToInt(midY),
+                                     textArea.toFloat().getX(),
+                                     textArea.toFloat().getX() + (float)drawnW);
+            }
+
+            if (rightW > 0) {
+                g.setFont(rightFont);
+                g.setColour((inactive && !bypassed ? roomstyle::redMutedText.withAlpha(0.8f)
+                                                   : roomstyle::textMuted).withMultipliedAlpha(alpha));
+                g.drawText(rightText, rightArea, juce::Justification::centredRight, true);
+            }
+        }
+
+    private:
+        PowerButton powerButton;
+        RemoveButton removeButton;
+        bool occupied = false;
+        bool bypassed = false;
+        bool inactive = false;
+        bool selected = false;
+        bool editorOpen = false;
+        bool hovered = false;
+        juce::String pluginName;
+        juce::String latencyText;
+        juce::String statusSuffix;
+        juce::String lastTooltip;
+    };
+
     struct PresetLoadBatch
     {
         struct LoadedSlot
@@ -195,10 +556,7 @@ private:
             if (wanted.isNotEmpty() && presets[(size_t)i].name.equalsIgnoreCase(wanted))
                 selectedId = i + 1;
         }
-        if (selectedId > 0)
-            presetBox.setSelectedId(selectedId, juce::dontSendNotification);
-        else
-            presetBox.setSelectedId(0, juce::dontSendNotification);
+        presetBox.setSelectedId(selectedId, juce::dontSendNotification);
     }
 
     void saveCurrentPreset()
@@ -278,7 +636,7 @@ private:
                 refresh();
                 return;
             }
-            editor.reset();
+            editorManager->closeForInsert(insert);
             target->clear();
             int outIndex = 0;
             int installed = 0;
@@ -314,7 +672,9 @@ private:
                 if (plugin) {
                     batch->loaded.push_back({ std::move(plugin), item.state, item.bypassed });
                 } else {
-                    batch->failedNames.add(item.description.name.isNotEmpty() ? item.description.name : item.description.fileOrIdentifier);
+                    batch->failedNames.add(item.description.name.isNotEmpty()
+                                               ? item.description.name
+                                               : item.description.fileOrIdentifier);
                 }
                 safe->loadNextPresetSlot(batch, index + 1);
             });
@@ -334,16 +694,90 @@ private:
         }
         refresh();
     }
+
     int selectedSlot() const { return selectedIndex; }
 
     void moveSlot(int direction)
     {
         const int from = selectedSlot(), to = from + direction;
+        moveSlotFromTo(from, to);
+    }
+
+    void moveSlotFromTo(int from, int to)
+    {
         if (auto slot = insert.lock(); slot && juce::isPositiveAndBelow(to, Insert::capacity)) {
             slot->move(from, to);
             selectedIndex = to;
         }
         refresh();
+    }
+
+    void removePluginAt(int index)
+    {
+        if (auto slot = insert.lock()) {
+            if (auto plugin = slot->getPlugin(index))
+                editorManager->closeFor(plugin.get());
+            slot->remove(index);
+        }
+        detail.setText({}, juce::dontSendNotification);
+        refresh();
+    }
+
+    void showSlotContextMenu(int index, juce::Point<int> screenPos)
+    {
+        auto slot = insert.lock();
+        if (!slot)
+            return;
+        const auto chain = slot->getSlots();
+        if (!juce::isPositiveAndBelow(index, Insert::capacity) || !chain[index].plugin)
+            return;
+
+        int count = 0;
+        for (const auto& item : chain)
+            if (item.plugin)
+                ++count;
+
+        juce::PopupMenu menu;
+        menu.addItem(1, TRANS("Open Plugin UI"), !loading);
+        menu.addItem(2, TRANS("Bypass"), !loading, chain[index].bypassed);
+        menu.addSeparator();
+        menu.addItem(3, TRANS("Move Up"), !loading && index > 0);
+        menu.addItem(4, TRANS("Move Down"), !loading && index + 1 < count);
+        menu.addSeparator();
+        menu.addItem(5, TRANS("Remove Plugin"), !loading);
+
+        juce::Component::SafePointer<View> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),
+            [safe, index](int result) {
+                if (!safe)
+                    return;
+                auto locked = safe->insert.lock();
+                if (!locked)
+                    return;
+                switch (result) {
+                    case 1:
+                        safe->openEditorFor(index);
+                        break;
+                    case 2: {
+                        const auto slots = locked->getSlots();
+                        if (juce::isPositiveAndBelow(index, Insert::capacity) && slots[index].plugin)
+                            locked->setBypassed(index, !slots[index].bypassed);
+                        break;
+                    }
+                    case 3:
+                        safe->moveSlotFromTo(index, index - 1);
+                        return;
+                    case 4:
+                        safe->moveSlotFromTo(index, index + 1);
+                        return;
+                    case 5:
+                        safe->removePluginAt(index);
+                        return;
+                    default:
+                        return;
+                }
+                safe->refresh();
+            });
     }
 
     void refreshChoices()
@@ -419,8 +853,8 @@ private:
                     if (target->getPlugin(index) != expected) {
                         safe->detail.setText(TRANS("The chain changed. Choose the plugin again."), juce::dontSendNotification);
                     } else {
-                        if (safe->editor && safe->editor->plugin == expected)
-                            safe->editor.reset();
+                        if (expected)
+                            safe->editorManager->closeFor(expected.get());
                         safe->detail.setText(target->install(index, std::move(plugin)) ? juce::String()
                             : TRANS(juce::String::fromUTF8("The effect must support this participant\xE2\x80\x99s mono or stereo layout.")),
                             juce::dontSendNotification);
@@ -432,48 +866,18 @@ private:
             });
     }
 
-    void showEditorWindow(juce::Component& window)
-    {
-#if JUCE_LINUX
-        const auto child = reinterpret_cast<std::uintptr_t>(window.getWindowHandle());
-        const auto owner = reinterpret_cast<std::uintptr_t>(getTopLevelComponent()->getWindowHandle());
-        if (child && owner && child != owner) {
-            static juce::DynamicLibrary x11("libX11.so.6");
-            const auto open = reinterpret_cast<_XDisplay* (*)(const char*)>(x11.getFunction("XOpenDisplay"));
-            const auto setTransient = reinterpret_cast<int (*)(_XDisplay*, unsigned long, unsigned long)>(
-                x11.getFunction("XSetTransientForHint"));
-            const auto close = reinterpret_cast<int (*)(_XDisplay*)>(x11.getFunction("XCloseDisplay"));
-            if (open && setTransient && close) {
-                if (auto* display = open(nullptr)) {
-                    setTransient(display, child, owner);
-                    close(display);
-                }
-            }
-        }
-#endif
-        window.setVisible(true);
-        window.toFront(true);
-    }
-
     void openEditor()
     {
+        openEditorFor(selectedSlot());
+    }
+
+    void openEditorFor(int index)
+    {
         auto slot = insert.lock();
-        auto plugin = slot ? slot->getPlugin(selectedSlot()) : Insert::Plugin();
+        auto plugin = slot ? slot->getPlugin(index) : Insert::Plugin();
         if (!plugin)
             return;
-        if (editor && editor->plugin != plugin)
-            editor.reset();
-        if (!editor) {
-            if (auto* active = plugin->getActiveEditor()) {
-                showEditorWindow(*active->getTopLevelComponent());
-                return;
-            }
-            auto* content = plugin->hasEditor() ? plugin->createEditorIfNeeded() : nullptr;
-            if (!content)
-                content = new juce::GenericAudioProcessorEditor(*plugin);
-            editor = std::make_unique<EffectEditor>(std::move(plugin), content);
-        }
-        showEditorWindow(*editor);
+        editorManager->openOrFocus(std::move(plugin), insert, channelName, getTopLevelComponent());
     }
 
     void refresh()
@@ -489,44 +893,61 @@ private:
         presetBox.setEnabled(slot && !busy);
         loadPresetButton.setEnabled(slot && hasSelectedPreset && playback.rate > 0 && playback.blockSize > 0 && !busy);
         deletePresetButton.setEnabled(hasSelectedPreset && !busy);
+
         int count = 0;
         int totalLatency = 0;
-        bool editorStillLoaded = false;
         const auto latency = [playback](int samples) {
             return juce::String(playback.rate > 0 ? 1000.0 * samples / playback.rate : 0.0, 2) + " ms";
         };
-        for (int i = 0; i < Insert::capacity; ++i) {
-            const auto& item = chain[i];
-            auto label = juce::String(i + 1) + ".  ";
-            if (item.plugin) {
+        for (const auto& item : chain)
+            if (item.plugin)
                 ++count;
-                label += item.plugin->getName() + "  |  " + latency(item.latencySamples);
-                if (item.bypassed)
-                    label += juce::String::fromUTF8("  \xC2\xB7  ") + TRANS("Bypassed");
-                else if (item.channels != channels)
-                    label += juce::String::fromUTF8("  \xC2\xB7  ") + TRANS("Inactive");
-                else if (playback.rate > 0)
-                    totalLatency += item.latencySamples;
-                if (editor && editor->plugin == item.plugin)
-                    editorStillLoaded = true;
-            } else {
-                label += TRANS("Empty");
-            }
-            rows[i].setButtonText(label);
-            rows[i].setTooltip(label);
-            rows[i].setEnabled(slot && !loading && (item.plugin || i == count));
-        }
-        if (editor && !editorStillLoaded)
-            editor.reset();
+
         const auto index = juce::jmin(selectedSlot(), juce::jmin(count, Insert::capacity - 1));
         selectedIndex = index;
-        rows[index].setToggleState(true, juce::dontSendNotification);
+
+        for (int i = 0; i < Insert::capacity; ++i) {
+            const auto& item = chain[i];
+            const bool occupied = item.plugin != nullptr;
+            const bool inactive = occupied && !item.bypassed && item.channels != channels;
+            const bool isSelected = (i == index);
+            const bool isEditorOpen = occupied && editorManager->isOpen(item.plugin.get());
+            const bool rowEnabled = slot && !loading && (occupied || i == count);
+
+            juce::String nameText;
+            juce::String latencyStr;
+            juce::String suffixStr;
+            juce::String tooltipStr = juce::String(i + 1) + ". ";
+
+            if (occupied) {
+                nameText = item.plugin->getName();
+                latencyStr = latency(item.latencySamples);
+                tooltipStr += nameText + "  |  " + latencyStr;
+                if (item.bypassed) {
+                    suffixStr = juce::String::fromUTF8(" \xC2\xB7 ") + TRANS("Bypassed");
+                    tooltipStr += juce::String::fromUTF8("  \xC2\xB7  ") + TRANS("Bypassed");
+                } else if (inactive) {
+                    suffixStr = juce::String::fromUTF8(" \xC2\xB7 ") + TRANS("Inactive");
+                    tooltipStr += juce::String::fromUTF8("  \xC2\xB7  ") + TRANS("Inactive");
+                } else if (playback.rate > 0) {
+                    totalLatency += item.latencySamples;
+                }
+                tooltipStr += "\n" + TRANS(juce::String::fromUTF8("Click to open UI \xC2\xB7 Alt+Click to bypass"));
+            } else {
+                tooltipStr += TRANS("Empty") + "\n" + TRANS("Click to insert plugin");
+            }
+
+            rows[i].update(occupied, item.bypassed, inactive, isSelected, isEditorOpen,
+                           rowEnabled, nameText, latencyStr, suffixStr, tooltipStr);
+        }
+
         const auto& selected = chain[index];
         picker.setPickerEnabled(slot && playback.rate > 0 && playback.blockSize > 0 && !busy);
         if (selected.plugin)
             picker.setSelectedIdentifier(selected.plugin->getPluginDescription().createIdentifierString());
         else
             picker.setSelectedIdentifier({});
+
         savePresetButton.setEnabled(slot && count > 0 && !busy);
         bypass.setEnabled(selected.plugin != nullptr && !loading);
         edit.setEnabled(selected.plugin != nullptr && !loading);
@@ -537,41 +958,28 @@ private:
 
         juce::String message;
         if (!slot) {
-            editor.reset();
+            editorManager->closeForInsert(insert);
             message = TRANS("Participant disconnected.");
         } else if (channels == 0) {
             message = TRANS(juce::String::fromUTF8("Waiting for the participant\xE2\x80\x99s audio format."));
         } else if (!supported) {
             message = TRANS("Receive plugins require mono or stereo audio.");
-        } else if (playback.rate <= 0)
+        } else if (playback.rate <= 0) {
             message = TRANS("Audio device stopped.");
-        else
+        } else {
             message = TRANS("Total latency:") + " " + latency(totalLatency);
+        }
         status.setText(message, juce::dontSendNotification);
     }
 
-    struct EffectEditor final : juce::DocumentWindow
-    {
-        EffectEditor(Insert::Plugin instance, juce::AudioProcessorEditor* content)
-            : DocumentWindow(instance->getName(), roomstyle::inkBg, closeButton), plugin(std::move(instance))
-        {
-            setUsingNativeTitleBar(true);
-            setAlwaysOnTop(true);
-            setContentOwned(content, true);
-            centreWithSize(getWidth(), getHeight());
-        }
-        ~EffectEditor() override { clearContentComponent(); }
-        void closeButtonPressed() override { setVisible(false); }
-        Insert::Plugin plugin;
-    };
-
     roomstyle::RoomLookAndFeel lookAndFeel;
     std::weak_ptr<Insert> insert;
+    juce::String channelName;
     std::shared_ptr<juce::AudioPluginFormatManager> formats = std::make_shared<juce::AudioPluginFormatManager>();
     juce::KnownPluginList known;
     juce::Array<juce::PluginDescription> descriptions;
     std::unique_ptr<roomplugins::ScanProcess> scanProcess;
-    std::unique_ptr<EffectEditor> editor;
+    juce::SharedResourcePointer<roomplugins::EditorManager> editorManager;
     juce::Label scope, status, detail;
     juce::ComboBox presetBox;
     juce::TextButton loadPresetButton, savePresetButton, deletePresetButton;
@@ -579,8 +987,8 @@ private:
     juce::TextButton scan, edit, remove, up, down;
     juce::ToggleButton bypass;
     roomplugins::PluginPicker picker;
-    std::array<juce::TextButton, Insert::capacity> rows;
+    std::array<SlotRow, Insert::capacity> rows;
     int selectedIndex = 0;
     bool loading = false;
 };
-}
+} // namespace roompeerreceive

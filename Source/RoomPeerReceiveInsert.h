@@ -120,6 +120,8 @@ public:
 
     void remove(int index)
     {
+        if (index < 0 || index >= capacity)
+            return;
         Plugin previous;
         {
             const juce::SpinLock::ScopedLockType guard(lock);
@@ -133,14 +135,40 @@ public:
 
     void move(int index, int destination)
     {
+        if (index < 0 || index >= capacity || destination < 0 || destination >= capacity)
+            return;
         const juce::SpinLock::ScopedLockType guard(lock);
         const juce::SpinLock::ScopedLockType stateGuard(stateLock);
-        if (slots[index].plugin && slots[destination].plugin)
-            swapSlots(index, destination);
+        if (!slots[index].plugin)
+            return;
+        int lastOccupied = -1;
+        for (int i = 0; i < capacity; ++i)
+            if (slots[i].plugin)
+                lastOccupied = i;
+        if (lastOccupied < 0)
+            return;
+        destination = std::clamp(destination, 0, lastOccupied);
+        if (index == destination)
+            return;
+        reorderRange(lastOccupied + 1, index, destination, [&](int a, int b) {
+            swapSlots(a, b);
+        });
+    }
+
+    int occupiedCount() const
+    {
+        const juce::SpinLock::ScopedLockType guard(stateLock);
+        int count = 0;
+        for (const auto& slot : slots)
+            if (slot.plugin)
+                ++count;
+        return count;
     }
 
     Plugin getPlugin(int index) const
     {
+        if (index < 0 || index >= capacity)
+            return {};
         const juce::SpinLock::ScopedLockType guard(stateLock);
         return slots[index].plugin;
     }
@@ -198,6 +226,8 @@ public:
 
     void setBypassed(int index, bool shouldBypass)
     {
+        if (index < 0 || index >= capacity)
+            return;
         const juce::SpinLock::ScopedLockType guard(lock);
         const juce::SpinLock::ScopedLockType stateGuard(stateLock);
         slots[index].bypassed = shouldBypass;
