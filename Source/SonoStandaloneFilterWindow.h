@@ -1371,13 +1371,16 @@ private:
                         // and the feedback-loop mute.
                         return owner.getPluginHolder()->createSettingsComponent();
                     };
-                    sonoeditor->reloadStandaloneEditor = [this](auto after) {
-                        auto& window = owner;
-                        window.clearContentComponent();
-                        auto* replacement = new MainContentComponent(window);
-                        window.setContentOwned(replacement, true);
-                        if (auto* editor = dynamic_cast<SonobusAudioProcessorEditor*>(replacement->editor.get()))
-                            after(*editor);
+                    sonoeditor->reloadStandaloneEditor = [safeWindow = Component::SafePointer<StandaloneFilterWindow>(&owner)](auto after) {
+                        MessageManager::callAsync([safeWindow, after = std::move(after)]() mutable {
+                            if (auto* window = safeWindow.getComponent()) {
+                                window->clearContentComponent();
+                                auto* replacement = new MainContentComponent(*window);
+                                window->setContentOwned(replacement, true);
+                                if (auto* editor = dynamic_cast<SonobusAudioProcessorEditor*>(replacement->editor.get()))
+                                    after(*editor);
+                            }
+                        });
                     };
                     sonoeditor->getInputChannelGroupsView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
                     sonoeditor->getPeersContainerView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };

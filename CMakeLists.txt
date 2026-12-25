@@ -726,25 +726,31 @@ endif()
 option(SONOROOM_BUILD_TESTS "Build SonoRoom tests" OFF)
 if(SONOROOM_BUILD_TESTS)
     enable_testing()
-    add_executable(room_device_buffer_test scripts/test_room_device_buffer.cpp)
-    add_test(NAME room_device_buffer COMMAND room_device_buffer_test)
-
-    add_executable(room_obs_transport_test scripts/test_room_obs_transport.cpp)
-    target_compile_features(room_obs_transport_test PRIVATE cxx_std_17)
-    add_test(NAME room_obs_transport COMMAND room_obs_transport_test)
-
-    add_executable(room_obs_installer_test scripts/test_room_obs_installer.cpp)
-    target_compile_features(room_obs_installer_test PRIVATE cxx_std_17)
-    add_test(NAME room_obs_installer COMMAND room_obs_installer_test)
+    foreach(_room_test_name IN ITEMS
+        room_shared_reverb_send
+        room_device_buffer
+        room_jitter_tuning
+        room_safety_guard
+        room_audio_watchdog
+        room_codec_policy
+        room_net_qos
+        room_stream_bridge
+        room_obs_transport
+        room_obs_installer
+        room_peer_transfer_rate
+        room_peer_network_history
+        room_peer_receive_audio
+        room_mixer_pan
+    )
+        add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
+        target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
+        add_test(NAME ${_room_test_name} COMMAND ${_room_test_name}_test)
+    endforeach()
 
     add_executable(room_invite_test scripts/test_room_invite.cpp)
     target_compile_definitions(room_invite_test PRIVATE JUCE_USE_CURL=0)
     target_link_libraries(room_invite_test PRIVATE juce::juce_core)
     add_test(NAME room_invite COMMAND room_invite_test)
-
-    add_executable(room_jitter_tuning_test scripts/test_room_jitter_tuning.cpp)
-    target_compile_features(room_jitter_tuning_test PRIVATE cxx_std_17)
-    add_test(NAME room_jitter_tuning COMMAND room_jitter_tuning_test)
 
     find_package(Threads REQUIRED)
     add_executable(aoo_sink_detach_test

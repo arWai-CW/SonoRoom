@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -336,6 +337,87 @@ inline ActionResult makePermissionMessage (bool install, const std::string& erro
     return result;
 }
 
+inline bool isSameOrNestedPath (const fs::path& a, const fs::path& b)
+{
+    auto isPrefix = [] (const fs::path& parent, const fs::path& child) {
+        auto pit = parent.begin();
+        auto cit = child.begin();
+        for (; pit != parent.end(); ++pit, ++cit)
+        {
+            if (cit == child.end() || *pit != *cit)
+                return false;
+        }
+        return true;
+    };
+    return isPrefix (a, b) || isPrefix (b, a);
+}
+
+inline bool replaceDirectoryAtomically (const fs::path& sourceTree,
+                                        const fs::path& targetPath,
+                                        std::error_code& ec)
+{
+    const fs::path parent = targetPath.parent_path();
+    if (!parent.empty())
+    {
+        fs::create_directories (parent, ec);
+        if (ec)
+            return false;
+    }
+
+    const fs::path stagingPath = targetPath.string() + ".sonoroom-staging";
+    const fs::path backupPath = targetPath.string() + ".sonoroom-backup";
+
+    std::error_code cleanupEc;
+    if (pathExists (stagingPath))
+        removeAllQuietly (stagingPath, cleanupEc);
+    if (pathExists (backupPath))
+        removeAllQuietly (backupPath, cleanupEc);
+
+    ec = {};
+    if (!copyTree (sourceTree, stagingPath, ec))
+    {
+        removeAllQuietly (stagingPath, cleanupEc);
+        return false;
+    }
+
+    if (!treesMatch (sourceTree, stagingPath))
+    {
+        removeAllQuietly (stagingPath, cleanupEc);
+        ec = std::make_error_code (std::errc::io_error);
+        return false;
+    }
+
+    const bool hadExisting = pathExists (targetPath);
+    if (hadExisting)
+    {
+        ec = {};
+        fs::rename (targetPath, backupPath, ec);
+        if (ec)
+        {
+            removeAllQuietly (stagingPath, cleanupEc);
+            return false;
+        }
+    }
+
+    ec = {};
+    fs::rename (stagingPath, targetPath, ec);
+    if (ec)
+    {
+        if (hadExisting)
+        {
+            std::error_code rollbackEc;
+            fs::rename (backupPath, targetPath, rollbackEc);
+        }
+        removeAllQuietly (stagingPath, cleanupEc);
+        return false;
+    }
+
+    if (hadExisting)
+        removeAllQuietly (backupPath, cleanupEc);
+
+    return true;
+}
+
 inline ActionResult performDirectInstall (const PayloadLayout& layout,
                                           const fs::path& targetPath,
                                           std::error_code& ec)
@@ -345,21 +427,10 @@ inline ActionResult performDirectInstall (const PayloadLayout& layout,
 
     if (layout.bundle)
     {
-        if (pathExists (targetPath))
-            removeAllQuietly (targetPath, ec);
-        ec = {};
-        if (!copyTree (layout.payloadPath, targetPath, ec))
+        if (!replaceDirectoryAtomically (layout.payloadPath, targetPath, ec))
         {
             result.ok = false;
-            result.message = ec.message();
-            return result;
-        }
-        // Re-verify content as a sanity check.
-        if (!treesMatch (layout.payloadPath, targetPath))
-        {
-            ec = std::make_error_code (std::errc::io_error);
-            result.ok = false;
-            result.message = "Copied plugin files do not match the bundled payload";
+            result.message = ec ? ec.message() : "Copied plugin files do not match the bundled payload";
             return result;
         }
         result.ok = true;
@@ -378,13 +449,10 @@ inline ActionResult performDirectInstall (const PayloadLayout& layout,
     if (!layout.dataSource.empty())
     {
         const fs::path targetData = targetPath / "data";
-        if (pathExists (targetData))
-            removeAllQuietly (targetData, ec);
-        ec = {};
-        if (!copyTree (layout.dataSource, targetData, ec))
+        if (!replaceDirectoryAtomically (layout.dataSource, targetData, ec))
         {
             result.ok = false;
-            result.message = ec.message();
+            result.message = ec ? ec.message() : "Copied plugin data files do not match the bundled payload";
             return result;
         }
     }
@@ -757,7 +825,9 @@ inline ActionResult installPlugin (const std::filesystem::path& payloadPath,
 {
     namespace fs = std::filesystem;
 
+#ifndef _WIN32
     (void) allowElevation;
+#endif
     ActionResult result;
     const detail::PayloadLayout layout = detail::parsePayload (payloadPath);
     if (!layout.valid)
@@ -780,10 +850,10 @@ inline ActionResult installPlugin (const std::filesystem::path& payloadPath,
     if (ec)
         ec = {};
     const fs::path canonicalTarget = fs::weakly_canonical (targetPath, ec);
-    if (!ec && canonicalPayload == canonicalTarget)
+    if (!ec && detail::isSameOrNestedPath (canonicalPayload, canonicalTarget))
     {
         result.ok = false;
-        result.message = "OBS plugin payload and target are the same path";
+        result.message = "OBS plugin payload and target overlap";
         return result;
     }
 
@@ -824,7 +894,9 @@ inline ActionResult uninstallPlugin (const std::filesystem::path& targetPath,
 {
     namespace fs = std::filesystem;
 
+#ifndef _WIN32
     (void) allowElevation;
+#endif
     ActionResult result;
     if (targetPath.empty())
     {

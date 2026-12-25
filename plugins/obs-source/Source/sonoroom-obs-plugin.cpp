@@ -110,17 +110,9 @@ private:
 
 		auto shm = std::make_unique<SharedMemory>(std::move(opened));
 
-		bool needsInitialize = !shm->alreadyExisted();
-		if (!needsInitialize) {
-			RingBuffer probe(shm->data(), shm->size());
-			needsInitialize = !probe.isCompatible();
-		}
-
-		if (needsInitialize) {
-			if (!RingBuffer::initialize(shm->data(), shm->size(), kCapacityFrames, kChannels,
-						    kSampleRate))
-				return;
-		}
+		if (!RingBuffer::ensureInitialized(shm->data(), shm->size(), kCapacityFrames, kChannels,
+						   kSampleRate))
+			return;
 
 		auto ring = std::make_unique<RingBuffer>(shm->data(), shm->size());
 		if (!ring->isCompatible())

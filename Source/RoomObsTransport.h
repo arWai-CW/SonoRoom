@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <new>
+#include <thread>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -50,6 +51,10 @@ inline uint64_t steadyClockNs() noexcept
         std::chrono::duration_cast<std::chrono::nanoseconds> (now).count());
 }
 
+inline constexpr uint32_t kInitUninitialized = 0u;
+inline constexpr uint32_t kInitInProgress = 1u;
+inline constexpr uint32_t kInitReady = 2u;
+
 // Header is padded to cache-line boundaries so producer and consumer do not
 // share cache lines for their hot atomics.
 struct alignas(64) RingHeader
@@ -59,13 +64,19 @@ struct alignas(64) RingHeader
     uint32_t sampleRate;
     uint32_t channels;
     uint32_t capacityFrames;
-    uint32_t reserved;
+    std::atomic<uint32_t> initState;
 
     alignas(64) std::atomic<uint64_t> writePos;
     alignas(64) std::atomic<uint64_t> readPos;
     alignas(64) std::atomic<uint64_t> consumerHeartbeatNs;
     alignas(64) std::atomic<uint64_t> producerHeartbeatNs;
 };
+
+static_assert (std::atomic<uint64_t>::is_always_lock_free,
+               "RingHeader requires lock-free 64-bit atomics for cross-process shared memory");
+static_assert (std::atomic<uint32_t>::is_always_lock_free,
+               "RingHeader requires lock-free 32-bit atomics for cross-process shared memory");
+static_assert (alignof (RingHeader) == 64, "RingHeader must be cache-line aligned");
 
 inline constexpr size_t headerStorageBytes() noexcept
 {
@@ -310,12 +321,74 @@ public:
         header->sampleRate = sampleRate;
         header->channels = channels;
         header->capacityFrames = capacityFrames;
-        header->reserved = 0;
         header->writePos.store (0, std::memory_order_relaxed);
         header->readPos.store (0, std::memory_order_relaxed);
         header->consumerHeartbeatNs.store (0, std::memory_order_relaxed);
         header->producerHeartbeatNs.store (0, std::memory_order_relaxed);
+        header->initState.store (kInitReady, std::memory_order_release);
         return true;
+    }
+
+    // Race-free initialization across concurrent producer/consumer startups.
+    static bool ensureInitialized (uint8_t* memory, size_t bytes,
+                                   uint32_t capacityFrames = kCapacityFrames,
+                                   uint32_t channels = kChannels,
+                                   uint32_t sampleRate = kSampleRate) noexcept
+    {
+        if (memory == nullptr || bytes < sizeof (RingHeader))
+            return false;
+        if ((reinterpret_cast<uintptr_t> (memory) % alignof (RingHeader)) != 0)
+            return false;
+
+        RingBuffer probe (memory, bytes);
+        if (probe.isCompatible())
+            return true;
+
+        auto* header = reinterpret_cast<RingHeader*> (memory);
+        uint32_t expected = kInitUninitialized;
+        if (header->initState.compare_exchange_strong (expected, kInitInProgress,
+                                                       std::memory_order_acq_rel,
+                                                       std::memory_order_acquire))
+        {
+            const size_t required = requiredSharedMemoryBytes (capacityFrames, channels);
+            if (capacityFrames == 0 || (capacityFrames & (capacityFrames - 1u)) != 0
+                || channels == 0 || bytes < required)
+            {
+                header->initState.store (kInitUninitialized, std::memory_order_release);
+                return false;
+            }
+            std::memset (memory + headerStorageBytes(), 0,
+                         size_t (capacityFrames) * size_t (channels) * sizeof (float));
+            header->magic = kProtocolMagic;
+            header->version = kProtocolVersion;
+            header->sampleRate = sampleRate;
+            header->channels = channels;
+            header->capacityFrames = capacityFrames;
+            header->writePos.store (0, std::memory_order_relaxed);
+            header->readPos.store (0, std::memory_order_relaxed);
+            header->consumerHeartbeatNs.store (0, std::memory_order_relaxed);
+            header->producerHeartbeatNs.store (0, std::memory_order_relaxed);
+            header->initState.store (kInitReady, std::memory_order_release);
+            return true;
+        }
+
+        if (expected == kInitInProgress)
+        {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (50);
+            while (header->initState.load (std::memory_order_acquire) == kInitInProgress)
+            {
+                if (std::chrono::steady_clock::now() >= deadline)
+                    return false;
+                std::this_thread::yield();
+            }
+        }
+
+        RingBuffer verified (memory, bytes);
+        if (verified.isCompatible())
+            return true;
+
+        // Incompatible or corrupt existing header: reinitialize cleanly.
+        return initialize (memory, bytes, capacityFrames, channels, sampleRate);
     }
 
     bool isCompatible() const noexcept
@@ -323,6 +396,8 @@ public:
         if (header_ == nullptr)
             return false;
 
+        if (header_->initState.load (std::memory_order_acquire) != kInitReady)
+            return false;
         if (header_->magic != kProtocolMagic)
             return false;
         if (header_->version != kProtocolVersion)
@@ -334,6 +409,8 @@ public:
 
         const uint32_t capacity = header_->capacityFrames;
         if (capacity == 0 || (capacity & (capacity - 1u)) != 0)
+            return false;
+        if (capacityFrames_ != 0 && capacity != capacityFrames_)
             return false;
 
         if (bytes_ < requiredSharedMemoryBytes (capacity, header_->channels))
@@ -436,7 +513,7 @@ public:
     {
         if (header_ == nullptr)
             return false;
-        return isHeartbeatFresh (header_->consumerHeartbeatNs.load (std::memory_order_relaxed),
+        return isHeartbeatFresh (header_->consumerHeartbeatNs.load (std::memory_order_acquire),
                                  maxAgeMs, nowNs);
     }
 
@@ -445,37 +522,49 @@ public:
     {
         if (header_ == nullptr)
             return false;
-        return isHeartbeatFresh (header_->producerHeartbeatNs.load (std::memory_order_relaxed),
+        return isHeartbeatFresh (header_->producerHeartbeatNs.load (std::memory_order_acquire),
                                  maxAgeMs, nowNs);
     }
 
 private:
-    static void copyIntoRing (uint8_t* data, uint32_t channels, uint32_t capacity,
-                              uint64_t framePos, const float* source, uint32_t frames) noexcept
+    template <bool IntoRing>
+    static void transferRingFrames (uint8_t* ringData, uint32_t channels, uint32_t capacity,
+                                    uint64_t framePos, void* linearBuffer, uint32_t frames) noexcept
     {
         const uint32_t mask = capacity - 1u;
         const uint32_t start = static_cast<uint32_t> (framePos) & mask;
         const uint32_t first = frames < (capacity - start) ? frames : (capacity - start);
         const size_t stride = size_t (channels) * sizeof (float);
+        const size_t firstBytes = size_t (first) * stride;
+        const size_t restBytes = size_t (frames - first) * stride;
+        auto* linearBytes = static_cast<uint8_t*> (linearBuffer);
 
-        std::memcpy (data + size_t (start) * stride, source, size_t (first) * stride);
-        if (frames > first)
-            std::memcpy (data, source + size_t (first) * channels,
-                         size_t (frames - first) * stride);
+        if constexpr (IntoRing)
+        {
+            std::memcpy (ringData + size_t (start) * stride, linearBytes, firstBytes);
+            if (restBytes > 0)
+                std::memcpy (ringData, linearBytes + firstBytes, restBytes);
+        }
+        else
+        {
+            std::memcpy (linearBytes, ringData + size_t (start) * stride, firstBytes);
+            if (restBytes > 0)
+                std::memcpy (linearBytes + firstBytes, ringData, restBytes);
+        }
+    }
+
+    static void copyIntoRing (uint8_t* data, uint32_t channels, uint32_t capacity,
+                              uint64_t framePos, const float* source, uint32_t frames) noexcept
+    {
+        transferRingFrames<true> (data, channels, capacity, framePos,
+                                  const_cast<float*> (source), frames);
     }
 
     static void copyOutOfRing (const uint8_t* data, uint32_t channels, uint32_t capacity,
                                uint64_t framePos, float* destination, uint32_t frames) noexcept
     {
-        const uint32_t mask = capacity - 1u;
-        const uint32_t start = static_cast<uint32_t> (framePos) & mask;
-        const uint32_t first = frames < (capacity - start) ? frames : (capacity - start);
-        const size_t stride = size_t (channels) * sizeof (float);
-
-        std::memcpy (destination, data + size_t (start) * stride, size_t (first) * stride);
-        if (frames > first)
-            std::memcpy (destination + size_t (first) * channels, data,
-                         size_t (frames - first) * stride);
+        transferRingFrames<false> (const_cast<uint8_t*> (data), channels, capacity, framePos,
+                                   destination, frames);
     }
 
     static bool isHeartbeatFresh (uint64_t heartbeatNs, uint64_t maxAgeMs,

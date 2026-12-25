@@ -172,17 +172,10 @@ int32_t encoder_setformat(void *enc, aoo_format *f){
         mapping[i] = i;
     }
     memset(mapping + nchannels, 255, 256 - nchannels);
-    // SonoRoom: use Opus coupled stereo for 2 channels (better quality per
-    // bit at low latency); keep decoupled streams for mono and multichannel
-    // so wire compatibility with existing peers is preserved.
+    // Keep decoupled streams across all channel counts (including stereo) so
+    // wire compatibility with upstream SonoBus peers is preserved.
     int streams = nchannels;
     int coupled_streams = 0;
-    if (nchannels == 2){
-        streams = 1;
-        coupled_streams = 1;
-        mapping[0] = 0;
-        mapping[1] = 1;
-    }
     // create state
     c->state = opus_multistream_encoder_create(fmt->header.samplerate,
                                        nchannels, streams, coupled_streams, mapping,
@@ -355,16 +348,10 @@ bool decoder_dosetformat(decoder *c, aoo_format_opus& f){
         mapping[i] = i;
     }
     memset(mapping + nchannels, 255, 256 - nchannels);
-    // SonoRoom: match encoder-side coupled stereo layout for 2 channels;
-    // keep decoupled streams for mono and multichannel compatibility.
+    // Keep decoupled streams across all channel counts (including stereo) so
+    // wire compatibility with upstream SonoBus peers is preserved.
     int streams = nchannels;
     int coupled_streams = 0;
-    if (nchannels == 2){
-        streams = 1;
-        coupled_streams = 1;
-        mapping[0] = 0;
-        mapping[1] = 1;
-    }
     // create state
     c->state = opus_multistream_decoder_create(f.header.samplerate,
                                        nchannels, streams, coupled_streams, mapping,

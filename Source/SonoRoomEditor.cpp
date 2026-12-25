@@ -28,11 +28,11 @@ constexpr const char* languageCodes[] = {
 // Self-animating horizontal level bar with peak-hold. Used for peer input on
 // tiles and for the user's own input in the control bar.
 // ---------------------------------------------------------------------------
-class SmoothLevelBar : public Component, private Timer
+class SmoothLevelBar : public Component
 {
 public:
-    SmoothLevelBar() { startTimerHz(30); }
-    ~SmoothLevelBar() override { stopTimer(); }
+    SmoothLevelBar() = default;
+    ~SmoothLevelBar() override = default;
 
     void paint(Graphics& g) override
     {
@@ -77,7 +77,6 @@ public:
     float peak = 0.0f;
 
 private:
-    void timerCallback() override {}
     double lastMs = Time::getMillisecondCounterHiRes();
 };
 
@@ -2394,7 +2393,10 @@ void SonobusAudioProcessorEditor::showAdvancedView(std::function<void(SonobusAud
                                    after = std::move(after)] {
             if (auto* current = safe.getComponent()) {
                 if (current->roomJoinPending) {
-                    current->resumeAdvancedView = [current, after] { current->showAdvancedView(after); };
+                    current->resumeAdvancedView = [safe, after] {
+                        if (auto* editor = safe.getComponent())
+                            editor->showAdvancedView(after);
+                    };
                     return;
                 }
                 auto reload = current->reloadStandaloneEditor;

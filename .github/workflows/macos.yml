@@ -36,6 +36,8 @@ jobs:
       project_version: ${{ steps.build.outputs.project_version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Run SonoRoom unit tests
+        run: bash scripts/run_room_tests.sh
       - name: Build universal Release
         id: build
         run: |

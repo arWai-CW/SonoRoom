@@ -387,17 +387,13 @@ private:
 
         const auto bytes = obs::requiredSharedMemoryBytes (obs::kCapacityFrames, obs::kChannels);
         auto shm = obs::SharedMemory::openOrCreate (obs::kSharedMemoryName, bytes);
+        stopObsDirect();
+
         if (! shm.isOpen())
             return TRANS ("Could not open OBS Direct shared memory.");
 
-        bool needsInit = ! shm.alreadyExisted();
-        if (! needsInit)
-        {
-            obs::RingBuffer probe (shm.data(), shm.size());
-            needsInit = ! probe.isCompatible();
-        }
-        if (needsInit && ! obs::RingBuffer::initialize (shm.data(), shm.size(),
-                                                        obs::kCapacityFrames, obs::kChannels, obs::kSampleRate))
+        if (! obs::RingBuffer::ensureInitialized (shm.data(), shm.size(),
+                                                  obs::kCapacityFrames, obs::kChannels, obs::kSampleRate))
             return TRANS ("Could not initialize OBS Direct audio buffer.");
 
         auto ring = std::make_unique<obs::RingBuffer> (shm.data(), shm.size());
