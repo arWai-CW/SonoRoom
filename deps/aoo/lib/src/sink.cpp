@@ -57,12 +57,15 @@ int32_t aoo_sink_invite_source(aoo_sink *sink, void *endpoint,
 }
 
 int32_t aoo::sink::invite_source(void *endpoint, int32_t id, aoo_replyfn fn){
-    // try to find existing source
-    auto src = find_source(endpoint, id);
+    // try to find existing source (including detached nodes)
+    auto src = find_source_any(endpoint, id);
     if (!src){
-        // discard data message, add source and request format!
+        // add new source node and invite!
         sources_.emplace_front(endpoint, fn, id, 0);
         src = &sources_.front();
+        src->set_protocol_flags(protocol_flags_);
+    } else if (src->is_detached()){
+        src->reattach(false);
         src->set_protocol_flags(protocol_flags_);
     }
     src->request_invite();
@@ -93,7 +96,34 @@ int32_t aoo_sink_uninvite_all(aoo_sink *sink){
 
 int32_t aoo::sink::uninvite_all(){
     for (auto& src : sources_){
-        src.request_uninvite();
+        if (!src.is_detached()){
+            src.request_uninvite();
+        }
+    }
+    return 1;
+}
+
+int32_t aoo_sink_detach_source(aoo_sink *sink, void *endpoint, int32_t id){
+    return sink->detach_source(endpoint, id);
+}
+
+int32_t aoo::sink::detach_source(void *endpoint, int32_t id){
+    auto src = find_source(endpoint, id);
+    if (src && src->detach()){
+        return 1;
+    }
+    return 0;
+}
+
+int32_t aoo_sink_detach_all(aoo_sink *sink){
+    return sink->detach_all();
+}
+
+int32_t aoo::sink::detach_all(){
+    for (auto& src : sources_){
+        if (!src.is_detached()){
+            src.detach();
+        }
     }
     return 1;
 }
@@ -156,6 +186,9 @@ int32_t aoo::sink::set_option(int32_t opt, void *ptr, int32_t size)
         if (bufsize != buffersize_){
             buffersize_ = bufsize;
             for (auto& src : sources_){
+                if (src.is_detached()){
+                    continue;
+                }
                 if (opt == aoo_opt_buffersize_rebuffer){
                     src.update(*this);
                 } else {
@@ -453,7 +486,9 @@ int32_t aoo::sink::process(aoo_sample **data, int32_t nsampframes, uint64_t t){
     } else if (state == timer::state::error){
         // recover sources
         for (auto& s : sources_){
-            s.request_recover();
+            if (!s.is_detached()){
+                s.request_recover();
+            }
         }
         timer_.reset();
     } else {
@@ -546,6 +581,15 @@ namespace aoo {
 
 aoo::source_desc * sink::find_source(void *endpoint, int32_t id){
     for (auto& src : sources_){
+        if (!src.is_detached() && (src.endpoint() == endpoint) && (src.id() == id)){
+            return &src;
+        }
+    }
+    return nullptr;
+}
+
+aoo::source_desc * sink::find_source_any(void *endpoint, int32_t id){
+    for (auto& src : sources_){
         if ((src.endpoint() == endpoint) && (src.id() == id)){
             return &src;
         }
@@ -554,8 +598,11 @@ aoo::source_desc * sink::find_source(void *endpoint, int32_t id){
 }
 
 aoo::source_desc * sink::find_source_by_salt(void *endpoint, int32_t salt){
+    if (salt == 0){
+        return nullptr;
+    }
     for (auto& src : sources_){
-        if ((src.endpoint() == endpoint) && (src.get_current_salt() == salt)){
+        if (!src.is_detached() && (src.endpoint() == endpoint) && (src.get_current_salt() == salt)){
             return &src;
         }
     }
@@ -564,7 +611,9 @@ aoo::source_desc * sink::find_source_by_salt(void *endpoint, int32_t salt){
 
 void sink::update_sources(){
     for (auto& src : sources_){
-        src.update(*this);
+        if (!src.is_detached()){
+            src.update(*this);
+        }
     }
 }
 
@@ -604,8 +653,8 @@ int32_t sink::handle_format_message(void *endpoint, aoo_replyfn fn,
         LOG_WARNING("bad ID for " << AOO_MSG_FORMAT << " message");
         return 0;
     }
-    // try to find existing source
-    auto src = find_source(endpoint, id);
+    // try to find existing source (including detached nodes)
+    auto src = find_source_any(endpoint, id);
 
     if (!src){
         // not found - add new source
@@ -641,9 +690,12 @@ int32_t sink::handle_data_message(void *endpoint, aoo_replyfn fn,
         LOG_WARNING("bad ID for " << AOO_MSG_DATA << " message");
         return 0;
     }
-    // try to find existing source
-    auto src = find_source(endpoint, id);
+    // try to find existing source (including detached nodes)
+    auto src = find_source_any(endpoint, id);
     if (src){
+        if (src->is_detached()){
+            return 0;
+        }
         return src->handle_data(*this, salt, d);
     } else {
         // discard data message, add source and request format!
@@ -731,10 +783,82 @@ source_desc::source_desc(void *endpoint, aoo_replyfn fn, int32_t id, int32_t sal
     resendqueue_.resize(256, 1);
 }
 
+bool source_desc::detach(){
+    unique_lock lock(mutex_);
+    if (detached_.load(std::memory_order_relaxed)){
+        return false;
+    }
+    const int32_t old_salt = salt_.exchange(0, std::memory_order_acq_rel);
+    if (old_salt != 0){
+        detached_salt_ = old_salt;
+    }
+    detached_.store(true, std::memory_order_release);
+
+    decoder_.reset();
+#if USE_CODEC_OPUS
+    {
+        scoped_lock<spinlock> dl(decoder_lock_);
+        playout_decoder_.reset();
+        plc_active_ = false;
+    }
+    playout_resampler_.clear();
+    plc_block_.clear();
+    plc_output_.clear();
+#endif
+    userformat_.clear();
+    blockqueue_.clear();
+    ack_list_.clear();
+    audioqueue_.reset();
+    infoqueue_.reset();
+    target_buffer_blocks_ = 0;
+    arrival_jitter_ = {};
+    reserve_drain_ = {};
+    jitter_us_.store(-1, std::memory_order_relaxed);
+    last_contiguous_sequence_.store(-1, std::memory_order_relaxed);
+    newest_ = 0;
+    next_ = -1;
+    nextneedsfadein_ = -1;
+    channel_ = 0;
+    samplerate_ = 0;
+    splice_.clear();
+    resampler_.clear();
+    playout_.reset();
+    {
+        scoped_lock<spinlock> l(resendqueuelock_);
+        data_request req;
+        while (resendqueue_.read_available() > 0){
+            resendqueue_.read(req);
+        }
+    }
+    {
+        scoped_lock<spinlock> l(eventqueuelock_);
+        eventqueue_.reset();
+    }
+    streamstate_.reset_for_detach();
+    return true;
+}
+
+void source_desc::reattach(bool push_add_event){
+    unique_lock lock(mutex_);
+    reattach_locked(push_add_event);
+}
+
+void source_desc::reattach_locked(bool push_add_event){
+    detached_salt_ = 0;
+    detached_.store(false, std::memory_order_release);
+    if (push_add_event){
+        event e;
+        e.type = AOO_SOURCE_ADD_EVENT;
+        e.source.endpoint = endpoint_;
+        e.source.id = id_;
+        push_event(e);
+    }
+}
+
 int32_t source_desc::get_format(aoo_format_storage &format){
     // synchronize with handle_format() and update()!
     shared_lock lock(mutex_);
-    if (decoder_){
+    if (!is_detached() && decoder_){
         return decoder_->get_format(format);
     } else {
         return 0;
@@ -756,6 +880,10 @@ void source_desc::request_codec_change(aoo_format & f)
 
 int32_t source_desc::get_buffer_fill_ratio(float &ratio){
     shared_lock lock(mutex_);
+    if (is_detached()){
+        ratio = 0.0f;
+        return 0;
+    }
     ratio = target_buffer_blocks_ > 0
         ? audioqueue_.read_available() / static_cast<float>(target_buffer_blocks_) : 0.0f;
     return 1;
@@ -763,7 +891,7 @@ int32_t source_desc::get_buffer_fill_ratio(float &ratio){
 
 int32_t source_desc::get_userformat(char *buf, int32_t size){
     shared_lock lock(mutex_);
-    if (userformat_.empty()) return 0;
+    if (is_detached() || userformat_.empty()) return 0;
 
     if (size < userformat_.size()) {
         // return how much space is needed in buffer (negative)
@@ -777,6 +905,9 @@ int32_t source_desc::get_userformat(char *buf, int32_t size){
 void source_desc::update(const sink &s){
     // take writer lock!
     unique_lock lock(mutex_);
+    if (is_detached()){
+        return;
+    }
     do_update(s);
 }
 
@@ -788,6 +919,9 @@ int32_t source_desc::buffer_blocks(const sink& s) const {
 
 void source_desc::update_buffer_size(const sink& s){
     unique_lock lock(mutex_);
+    if (is_detached()){
+        return;
+    }
     if (target_buffer_blocks_ > 0 && decoder_ && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
         target_buffer_blocks_ = buffer_blocks(s);
         audioqueue_.resize_preserving(target_buffer_blocks_ * audioqueue_.blocksize());
@@ -889,7 +1023,14 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
     // take writer lock!
     unique_lock lock(mutex_);
 
-    salt_ = salt;
+    if (detached_.load(std::memory_order_relaxed)){
+        if (salt == 0 || salt == detached_salt_){
+            return 0;
+        }
+        reattach_locked(true);
+    }
+
+    salt_.store(salt, std::memory_order_release);
 
     const bool same_codec = decoder_ && !strcmp(decoder_->name(), f.codec);
     const auto previous_layout = same_codec
@@ -939,12 +1080,19 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
 // /aoo/sink/<id>/data <src> <salt> <seq> <sr> <channel_onset> <totalsize> <numpackets> <packetnum> <data>
 
 int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_packet& d){
+    if (is_detached()){
+        return 0;
+    }
     // synchronize with update()!
     shared_lock lock(mutex_);
 
+    if (is_detached()){
+        return 0;
+    }
+
     // the source format might have changed and we haven't noticed,
     // e.g. because of dropped UDP packets.
-    if (salt != salt_){
+    if (salt != salt_.load(std::memory_order_acquire)){
         streamstate_.request_format();
         return 0;
     }
@@ -1019,6 +1167,13 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
 // /aoo/sink/<id>/ping <src> <time>
 
 int32_t source_desc::handle_ping(const sink &s, time_tag tt){
+    if (is_detached()){
+        return 0;
+    }
+    shared_lock lock(mutex_);
+    if (is_detached()){
+        return 0;
+    }
 #if 1
     if (streamstate_.get_state() != AOO_SOURCE_STATE_PLAY){
         return 0;
@@ -1047,6 +1202,10 @@ int32_t source_desc::handle_ping(const sink &s, time_tag tt){
 }
 
 bool source_desc::send(const sink& s){
+    if (is_detached()){
+        return streamstate_.take_uninvite() ? send_uninvite(s) : false;
+    }
+
     bool didsomething = false;
 
     if (send_format_request(s)){
@@ -1065,12 +1224,15 @@ bool source_desc::send(const sink& s){
 }
 
 bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int32_t numsampleframes){
+    if (is_detached()){
+        return false;
+    }
     // synchronize with handle_format() and update()!
     // the mutex should be uncontended most of the time.
     // NOTE: We could use try_lock() and skip the block if we couldn't aquire the lock.
     shared_lock lock(mutex_);
 
-    if (!decoder_){
+    if (is_detached() || !decoder_){
         return false;
     }
 
@@ -1284,17 +1446,22 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
 }
 
 int32_t source_desc::handle_events(aoo_eventhandler fn, void *user){
-    // copy events - always lockfree! (the eventqueue is never resized)
-    auto n = eventqueue_.read_available();
-    if (n > 0){
-        auto events = (event *)alloca(sizeof(event) * n);
-        for (int i = 0; i < n; ++i){
-            eventqueue_.read(events[i]);
+    event events[AOO_EVENTQUEUESIZE];
+    const aoo_event *vec[AOO_EVENTQUEUESIZE];
+    int32_t n = 0;
+    {
+        scoped_lock<spinlock> l(eventqueuelock_);
+        if (is_detached()){
+            eventqueue_.reset();
+            return 0;
         }
-        auto vec = (const aoo_event **)alloca(sizeof(aoo_event *) * n);
-        for (int i = 0; i < n; ++i){
+        n = std::min<int32_t>(eventqueue_.read_available(), AOO_EVENTQUEUESIZE);
+        for (int32_t i = 0; i < n; ++i){
+            eventqueue_.read(events[i]);
             vec[i] = (aoo_event *)&events[i];
         }
+    }
+    if (n > 0){
         fn(user, vec, n);
     }
     return n;
@@ -1647,51 +1814,54 @@ void source_desc::check_missing_blocks(const sink& s){
 
     // resend incomplete blocks except for the last block
     LOG_DEBUG("resend incomplete blocks");
-    for (auto it = blockqueue_.begin(); it != (blockqueue_.end() - 1); ++it){
-        if (!it->complete() && resendqueue_.write_available()){
-            // insert ack (if needed)
-            auto& ack = ack_list_.get(it->sequence);
-            if (ack.update(s.elapsed_time(), s.resend_interval())){
-                for (int i = 0; i < it->num_frames(); ++i){
-                    if (!it->has_frame(i)){
-                        if (numframes < s.resend_maxnumframes()){
-                            resendqueue_.write(data_request { it->sequence, i });
-                            numframes++;
-                        } else {
-                            goto resend_incomplete_done;
+    {
+        scoped_lock<spinlock> ql(resendqueuelock_);
+        for (auto it = blockqueue_.begin(); it != (blockqueue_.end() - 1); ++it){
+            if (!it->complete() && resendqueue_.write_available()){
+                // insert ack (if needed)
+                auto& ack = ack_list_.get(it->sequence);
+                if (ack.update(s.elapsed_time(), s.resend_interval())){
+                    for (int i = 0; i < it->num_frames(); ++i){
+                        if (!it->has_frame(i)){
+                            if (numframes < s.resend_maxnumframes()){
+                                resendqueue_.write(data_request { it->sequence, i });
+                                numframes++;
+                            } else {
+                                goto resend_incomplete_done;
+                            }
                         }
                     }
                 }
             }
         }
-    }
 resend_incomplete_done:
 
-    // resend missing blocks before any (half)completed blocks
-    LOG_DEBUG("resend missing blocks");
-    int32_t next = next_;
-    for (auto it = blockqueue_.begin(); it != blockqueue_.end(); ++it){
-        auto missing = it->sequence - next;
-        if (missing > 0){
-            for (int i = 0; i < missing && resendqueue_.write_available(); ++i){
-                // insert ack (if necessary)
-                auto& ack = ack_list_.get(next + i);
-                if (ack.update(s.elapsed_time(), s.resend_interval())){
-                    if (numframes + it->num_frames() <= s.resend_maxnumframes()){
-                        resendqueue_.write(data_request { next + i, -1 }); // whole block
-                        numframes += it->num_frames();
-                    } else {
-                        goto resend_missing_done;
+        // resend missing blocks before any (half)completed blocks
+        LOG_DEBUG("resend missing blocks");
+        int32_t next = next_;
+        for (auto it = blockqueue_.begin(); it != blockqueue_.end(); ++it){
+            auto missing = it->sequence - next;
+            if (missing > 0){
+                for (int i = 0; i < missing && resendqueue_.write_available(); ++i){
+                    // insert ack (if necessary)
+                    auto& ack = ack_list_.get(next + i);
+                    if (ack.update(s.elapsed_time(), s.resend_interval())){
+                        if (numframes + it->num_frames() <= s.resend_maxnumframes()){
+                            resendqueue_.write(data_request { next + i, -1 }); // whole block
+                            numframes += it->num_frames();
+                        } else {
+                            goto resend_missing_done;
+                        }
                     }
                 }
+            } else if (missing < 0){
+                LOG_VERBOSE("bug: sequence = " << it->sequence << ", next = " << next);
+                assert(false);
             }
-        } else if (missing < 0){
-            LOG_VERBOSE("bug: sequence = " << it->sequence << ", next = " << next);
-            assert(false);
+            next = it->sequence + 1;
         }
-        next = it->sequence + 1;
+resend_missing_done:;
     }
-resend_missing_done:
 
     assert(numframes <= s.resend_maxnumframes());
     if (numframes > 0){
@@ -1714,7 +1884,7 @@ resend_missing_done:
 // /aoo/src/<id>/format <version> <sink>
 
 bool source_desc::send_format_request(const sink& s) {
-    if (streamstate_.need_format()){
+    if (!is_detached() && streamstate_.need_format()){
         LOG_VERBOSE("request format for source " << id_);
         char buf[AOO_MAXPACKETSIZE];
         osc::OutboundPacketStream msg(buf, sizeof(buf));
@@ -1741,7 +1911,7 @@ bool source_desc::send_format_request(const sink& s) {
 // /aoo/src/<id>/codecchange <sink> <numchannels> <samplerate> <blocksize> <codec> <options...>
 
 bool source_desc::send_codec_change_request(const sink& s) {
-    if (streamstate_.need_codec_change()){
+    if (!is_detached() && streamstate_.need_codec_change()){
         LOG_VERBOSE("request change of codec for source " << id_);
         char buf[AOO_MAXPACKETSIZE];
         osc::OutboundPacketStream msg(buf, sizeof(buf));
@@ -1772,49 +1942,74 @@ bool source_desc::send_codec_change_request(const sink& s) {
 int32_t source_desc::send_data_request(const sink &s){
     // called without lock!
     shared_lock lock(mutex_);
-    int32_t salt = salt_;
+    if (is_detached()){
+        return 0;
+    }
+    int32_t salt = salt_.load(std::memory_order_acquire);
     lock.unlock();
 
-    int32_t numrequests = 0;
-    while ((numrequests = resendqueue_.read_available()) > 0){
-        // send request messages
+    const int32_t maxaddrsize = AOO_MSG_DOMAIN_LEN +
+            AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_DATA_LEN;
+    const int32_t maxdatasize = s.packetsize() - maxaddrsize - 16; // id + salt + padding
+    const int32_t maxrequests = std::max<int32_t>(1, std::min<int32_t>(maxdatasize / 10, 64)); // 2 * (int32_t + typetag)
+
+    int32_t totalrequests = 0;
+    data_request batch[64];
+    while (!is_detached()){
+        int32_t count = 0;
+        {
+            scoped_lock<spinlock> ql(resendqueuelock_);
+            const int32_t avail = resendqueue_.read_available();
+            if (avail <= 0){
+                break;
+            }
+            count = std::min(avail, maxrequests);
+            for (int32_t i = 0; i < count; ++i){
+                resendqueue_.read(batch[i]);
+            }
+        }
+        if (count <= 0 || is_detached()){
+            break;
+        }
         char buf[AOO_MAXPACKETSIZE];
         osc::OutboundPacketStream msg(buf, sizeof(buf));
-
-        // make OSC address pattern
-        const int32_t maxaddrsize = AOO_MSG_DOMAIN_LEN +
-                AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_DATA_LEN;
         char address[maxaddrsize];
         snprintf(address, sizeof(address), "%s%s/%d%s",
                  AOO_MSG_DOMAIN, AOO_MSG_SOURCE, id_, AOO_MSG_DATA);
 
-        const int32_t maxdatasize = s.packetsize() - maxaddrsize - 16; // id + salt + padding
-        const int32_t maxrequests = maxdatasize / 10; // 2 * (int32_t + typetag)
-        auto d = div(numrequests, maxrequests);
-
-        auto dorequest = [&](int32_t n){
-            msg << osc::BeginMessage(address) << s.id() << salt;
-            while (n--){
-                data_request request;
-                resendqueue_.read(request);
-                msg << request.sequence << request.frame;
-            }
-            msg << osc::EndMessage;
-
-            dosend(msg.Data(), (int32_t)msg.Size());
-        };
-
-        for (int i = 0; i < d.quot; ++i){
-            dorequest(maxrequests);
+        msg << osc::BeginMessage(address) << s.id() << salt;
+        for (int32_t i = 0; i < count; ++i){
+            msg << batch[i].sequence << batch[i].frame;
         }
-        if (d.rem > 0){
-            dorequest(d.rem);
-        }
+        msg << osc::EndMessage;
+
+        dosend(msg.Data(), (int32_t)msg.Size());
+        totalrequests += count;
     }
-    return numrequests;
+    return totalrequests;
 }
 
 // AoO/<id>/ping <sink>
+
+bool source_desc::send_uninvite(const sink& s){
+    char buffer[AOO_MAXPACKETSIZE];
+    osc::OutboundPacketStream msg(buffer, sizeof(buffer));
+
+    // make OSC address pattern
+    const int32_t max_addr_size = AOO_MSG_DOMAIN_LEN
+            + AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_UNINVITE_LEN;
+    char address[max_addr_size];
+    snprintf(address, sizeof(address), "%s%s/%d%s",
+             AOO_MSG_DOMAIN, AOO_MSG_SOURCE, id_, AOO_MSG_UNINVITE);
+
+    msg << osc::BeginMessage(address) << s.id() << osc::EndMessage;
+
+    dosend(msg.Data(), (int32_t)msg.Size());
+
+    LOG_DEBUG("send /uninvite source " << id_);
+
+    return true;
+}
 
 bool source_desc::send_notifications(const sink& s){
     // called without lock!
@@ -1822,10 +2017,10 @@ bool source_desc::send_notifications(const sink& s){
 
     time_tag pingtime1;
     time_tag pingtime2;
-    if (streamstate_.need_ping(pingtime1, pingtime2)){
+    if (!is_detached() && streamstate_.need_ping(pingtime1, pingtime2)){
     #if 1
         // only send ping if source is active
-        if (streamstate_.get_state() == AOO_SOURCE_STATE_PLAY){
+        if (!is_detached() && streamstate_.get_state() == AOO_SOURCE_STATE_PLAY){
     #else
         {
     #endif
@@ -1856,41 +2051,29 @@ bool source_desc::send_notifications(const sink& s){
 
     auto invitation = streamstate_.get_invitation_state();
     if (invitation == stream_state::INVITE){
-        char buffer[AOO_MAXPACKETSIZE];
-        osc::OutboundPacketStream msg(buffer, sizeof(buffer));
+        if (!is_detached()){
+            char buffer[AOO_MAXPACKETSIZE];
+            osc::OutboundPacketStream msg(buffer, sizeof(buffer));
 
-        // make OSC address pattern
-        const int32_t max_addr_size = AOO_MSG_DOMAIN_LEN
-                + AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_INVITE_LEN;
-        char address[max_addr_size];
-        snprintf(address, sizeof(address), "%s%s/%d%s",
-                 AOO_MSG_DOMAIN, AOO_MSG_SOURCE, id_, AOO_MSG_INVITE);
+            // make OSC address pattern
+            const int32_t max_addr_size = AOO_MSG_DOMAIN_LEN
+                    + AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_INVITE_LEN;
+            char address[max_addr_size];
+            snprintf(address, sizeof(address), "%s%s/%d%s",
+                     AOO_MSG_DOMAIN, AOO_MSG_SOURCE, id_, AOO_MSG_INVITE);
 
-        msg << osc::BeginMessage(address) << s.id() << (int32_t) protocol_flags_ << osc::EndMessage;
+            msg << osc::BeginMessage(address) << s.id() << (int32_t) protocol_flags_ << osc::EndMessage;
 
-        dosend(msg.Data(), (int32_t)msg.Size());
+            dosend(msg.Data(), (int32_t)msg.Size());
 
-        LOG_DEBUG("send /invite to source " << id_ << " flags: " << protocol_flags_);
+            LOG_DEBUG("send /invite to source " << id_ << " flags: " << protocol_flags_);
 
-        didsomething = true;
+            didsomething = true;
+        }
     } else if (invitation == stream_state::UNINVITE){
-        char buffer[AOO_MAXPACKETSIZE];
-        osc::OutboundPacketStream msg(buffer, sizeof(buffer));
-
-        // make OSC address pattern
-        const int32_t max_addr_size = AOO_MSG_DOMAIN_LEN
-                + AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_UNINVITE_LEN;
-        char address[max_addr_size];
-        snprintf(address, sizeof(address), "%s%s/%d%s",
-                 AOO_MSG_DOMAIN, AOO_MSG_SOURCE, id_, AOO_MSG_UNINVITE);
-
-        msg << osc::BeginMessage(address) << s.id() << osc::EndMessage;
-
-        dosend(msg.Data(), (int32_t)msg.Size());
-
-        LOG_DEBUG("send /uninvite source " << id_);
-
-        didsomething = true;
+        if (send_uninvite(s)){
+            didsomething = true;
+        }
     }
 
     return didsomething;

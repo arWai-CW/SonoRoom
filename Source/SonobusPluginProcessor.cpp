@@ -3710,6 +3710,14 @@ void SonobusAudioProcessor::setRemoteSendSink(RemotePeer& peer, EndpointState* e
     peer.sharedReverbSinkReady = id >= 0 && id < sharedWetSinkOffset;
 }
 
+void SonobusAudioProcessor::detachRemoteReceiveSource(RemotePeer& peer, EndpointState* endpoint, int32_t id)
+{
+    if (peer.oursink && id != AOO_ID_NONE) {
+        peer.oursink->uninvite_source(endpoint, id, endpoint_send);
+        peer.oursink->detach_source(endpoint, id);
+    }
+}
+
 bool SonobusAudioProcessor::isSharedReverbAvailable() const
 {
     return sharedReverbAvailable.load(std::memory_order_acquire);
@@ -4072,7 +4080,7 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int
 
                     DBG("Inviting them back to our sink");
                     if (peer->remoteSourceId != AOO_ID_NONE && peer->remoteSourceId != e->id)
-                        peer->oursink->uninvite_source(es, peer->remoteSourceId, endpoint_send);
+                        detachRemoteReceiveSource(*peer, es, peer->remoteSourceId);
                     peer->remoteSourceId = peer->remoteSinkId;
                     peer->oursink->invite_source(es, peer->remoteSourceId, endpoint_send);
 
@@ -4391,10 +4399,10 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                 else {
                     DBG("Added source " << es->ipaddr << ":" << es->port << "  " <<  e->id  << " to our " << sinkId);
                     if (peer->remoteSourceId != AOO_ID_NONE && peer->remoteSourceId != e->id)
-                        peer->oursink->uninvite_source(es, peer->remoteSourceId, endpoint_send);
+                        detachRemoteReceiveSource(*peer, es, peer->remoteSourceId);
                     peer->remoteSourceId = e->id;
                     
-                    peer->oursink->uninvite_source(es, 0, endpoint_send); // get rid of existing bogus one
+                    detachRemoteReceiveSource(*peer, es, 0); // get rid of existing bogus one
 
                     if (peer->recvAllow) {
                         peer->oursink->invite_source(es, peer->remoteSourceId, endpoint_send);
@@ -5155,6 +5163,7 @@ bool SonobusAudioProcessor::disconnectRemotePeer(const String & host, int port, 
             if (remote->oursink) {
                 DBG("uninviting all remote source " << remote->remoteSourceId);
                 ret = remote->oursink->uninvite_all();
+                remote->oursink->detach_all();
                 //ret = remote->oursink->uninvite_source(endpoint, remote->remoteSourceId, endpoint_send) == 1;
             }
          
@@ -5196,6 +5205,7 @@ bool SonobusAudioProcessor::disconnectRemotePeer(int index)
             if (remote->oursink) {
                 DBG("uninviting all remote source " << remote->remoteSourceId);
                 ret = remote->oursink->uninvite_all();
+                remote->oursink->detach_all();
             }
 
             // if we auto-invited the other end's remote source, remove that as a dest sink

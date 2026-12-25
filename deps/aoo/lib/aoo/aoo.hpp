@@ -233,6 +233,12 @@ public:
     // uninvite all sources (always thread safe)
     virtual int32_t uninvite_all() = 0;
 
+    // detach a source without freeing its lock-free node (always thread safe)
+    virtual int32_t detach_source(void *endpoint, int32_t id) = 0;
+
+    // detach all sources without freeing their lock-free nodes (always thread safe)
+    virtual int32_t detach_all() = 0;
+
     // handle messages from sources (threadsafe, but not reentrant)
     virtual int32_t handle_message(const char *data, int32_t n,
                                    void *endpoint, aoo_replyfn fn) = 0;

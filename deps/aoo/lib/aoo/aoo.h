@@ -556,6 +556,12 @@ AOO_API int32_t aoo_sink_uninvite_source(aoo_sink *sink, void *endpoint, int32_t
 // uninvite all sources (always threadsafe)
 AOO_API int32_t aoo_sink_uninvite_all(aoo_sink *sink);
 
+// detach a source without freeing its lock-free node (always threadsafe)
+AOO_API int32_t aoo_sink_detach_source(aoo_sink *sink, void *endpoint, int32_t id);
+
+// detach all sources without freeing its lock-free nodes (always threadsafe)
+AOO_API int32_t aoo_sink_detach_all(aoo_sink *sink);
+
 // handle messages from sources (threadsafe, but not reentrant)
 AOO_API int32_t aoo_sink_handle_message(aoo_sink *sink, const char *data, int32_t n,
                                         void *src, aoo_replyfn fn);

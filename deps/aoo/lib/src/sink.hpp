@@ -39,6 +39,23 @@ struct stream_state {
         codecchange_ = false;
     }
 
+    void reset_for_detach(){
+        lost_since_ping_ = 0;
+        lost_ = 0;
+        reordered_ = 0;
+        resent_ = 0;
+        gap_ = 0;
+        state_ = AOO_SOURCE_STATE_STOP;
+        underrun_ = false;
+        recover_ = false;
+        format_ = false;
+        auto expected = INVITE;
+        invite_.compare_exchange_strong(expected, NONE);
+        pingtime1_ = 0;
+        pingtime2_ = 0;
+        codecchange_ = false;
+    }
+
     void add_lost(int32_t n) { lost_ += n; lost_since_ping_ += n; }
     int32_t get_lost() { return lost_.exchange(0); }
     int32_t get_lost_since_ping() { return lost_since_ping_.exchange(0); }
@@ -104,6 +121,10 @@ struct stream_state {
 
     void request_invitation(invitation_state state) { invite_ = state; }
     invitation_state get_invitation_state() { return invite_.exchange(NONE); }
+    bool take_uninvite() {
+        auto expected = UNINVITE;
+        return invite_.compare_exchange_strong(expected, NONE);
+    }
 private:
     std::atomic<int32_t> lost_since_ping_{0};
     std::atomic<int32_t> lost_{0};
@@ -154,7 +175,13 @@ public:
 
     void *endpoint() const { return endpoint_; }
 
-    bool has_events() const { return  eventqueue_.read_available() > 0; }
+    bool has_events() const { return !is_detached() && eventqueue_.read_available() > 0; }
+
+    bool is_detached() const { return detached_.load(std::memory_order_acquire); }
+
+    bool detach();
+
+    void reattach(bool push_add_event = false);
 
     int32_t get_format(aoo_format_storage& format);
     
@@ -162,7 +189,7 @@ public:
 
     int32_t get_userformat(char * buf, int32_t size);
 
-    int32_t get_current_salt() const { return salt_; }
+    int32_t get_current_salt() const { return salt_.load(std::memory_order_acquire); }
     
     void set_protocol_flags(int32_t flags) { protocol_flags_ = flags; }
     
@@ -201,6 +228,7 @@ private:
     };
     int32_t buffer_blocks(const sink& s) const;
     void do_update(const sink& s, bool format_change = false);
+    void reattach_locked(bool push_add_event);
     // handle messages
     bool check_packet(const data_packet& d);
     int32_t decode_block(const char* data, int32_t size, aoo_sample* output, int32_t samples);
@@ -222,6 +250,7 @@ private:
     int32_t send_data_request(const sink& s);
 
     bool send_notifications(const sink& s);
+    bool send_uninvite(const sink& s);
 
     void dosend(const char *data, int32_t n){
         fn_(endpoint_, data, n);
@@ -230,7 +259,9 @@ private:
     void * const endpoint_;
     const aoo_replyfn fn_;
     const int32_t id_;
-    int32_t salt_;
+    std::atomic<int32_t> salt_;
+    std::atomic<bool> detached_{false};
+    int32_t detached_salt_ = 0;
     // audio decoder
     std::unique_ptr<aoo::decoder> decoder_;
 #if USE_CODEC_OPUS
@@ -261,6 +292,7 @@ private:
     std::atomic<int32_t> last_contiguous_sequence_{-1};
     std::vector<aoo_sample> splice_;
     lockfree::queue<data_request> resendqueue_;
+    spinlock resendqueuelock_;
     lockfree::queue<event> eventqueue_;
     spinlock eventqueuelock_;
     void push_event(const event& e){
@@ -289,6 +321,10 @@ public:
     int32_t uninvite_source(void *endpoint, int32_t id, aoo_replyfn fn) override;
                              
     int32_t uninvite_all() override;
+
+    int32_t detach_source(void *endpoint, int32_t id) override;
+
+    int32_t detach_all() override;
 
     int32_t handle_message(const char *data, int32_t n,
                            void *endpoint, aoo_replyfn fn) override;
@@ -370,6 +406,7 @@ private:
     timer timer_;
     // helper methods
     source_desc *find_source(void *endpoint, int32_t id);
+    source_desc *find_source_any(void *endpoint, int32_t id);
     source_desc *find_source_by_salt(void *endpoint, int32_t salt);
 
     void update_sources();

@@ -1030,6 +1030,7 @@ private:
     RemotePeer *  doAddRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId=AOO_ID_NONE, const String & username={}, const String & groupname={});
     bool doRemoveRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId);
     void setRemoteSendSink(RemotePeer& peer, EndpointState* endpoint, int32_t id, int32_t flags);
+    void detachRemoteReceiveSource(RemotePeer& peer, EndpointState* endpoint, int32_t id);
     bool hasActiveSolo() const;
     
 
