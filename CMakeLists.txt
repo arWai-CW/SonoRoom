@@ -36,7 +36,7 @@ endif()
 # `project()` command. `project()` sets up some helpful variables that describe source/binary
 # directories, and the current project version. This is a standard CMake command.
 
-project(SonoBus VERSION 1.15.0)
+project(SonoBus VERSION 1.16.0)
 
 set(BUILDVERSION 80)
 
