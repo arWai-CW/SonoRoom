@@ -276,6 +276,89 @@ namespace ReleaseUpdate
         return WindowsUpdateMode::none;
     }
 
+    inline juce::String quoteWindowsArg (const juce::String& arg)
+    {
+        juce::String out;
+        out << '"';
+        int backslashes = 0;
+        for (auto ptr = arg.getCharPointer(); ! ptr.isEmpty(); ++ptr)
+        {
+            const auto ch = *ptr;
+            if (ch == '\\')
+            {
+                ++backslashes;
+            }
+            else if (ch == '"')
+            {
+                for (int i = 0; i < backslashes * 2 + 1; ++i)
+                    out << '\\';
+                out << '"';
+                backslashes = 0;
+            }
+            else
+            {
+                for (int i = 0; i < backslashes; ++i)
+                    out << '\\';
+                out << ch;
+                backslashes = 0;
+            }
+        }
+        for (int i = 0; i < backslashes * 2; ++i)
+            out << '\\';
+        out << '"';
+        return out;
+    }
+
+    inline constexpr auto windowsHelperModeInstaller = "installer";
+    inline constexpr auto windowsHelperModePortable = "portable";
+
+    inline juce::String windowsUpdateHelperCommandLine (const juce::String& powershellExe,
+                                                        const juce::String& scriptPath,
+                                                        const juce::String& mode,
+                                                        juce::uint64 oldPid,
+                                                        const juce::String& targetExe,
+                                                        const juce::String& stageDir,
+                                                        const juce::String& extractDir,
+                                                        const juce::String& setupExe,
+                                                        const juce::String& logPath)
+    {
+        juce::String cmd;
+        cmd << quoteWindowsArg (powershellExe)
+            << " -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass"
+            << " -File " << quoteWindowsArg (scriptPath)
+            << " -Mode " << quoteWindowsArg (mode)
+            << " -OldPid " << juce::String (oldPid)
+            << " -TargetExe " << quoteWindowsArg (targetExe)
+            << " -StageDir " << quoteWindowsArg (stageDir);
+        if (mode == windowsHelperModePortable)
+            cmd << " -ExtractDir " << quoteWindowsArg (extractDir);
+        else
+            cmd << " -SetupExe " << quoteWindowsArg (setupExe);
+        cmd << " -LogPath " << quoteWindowsArg (logPath);
+        return cmd;
+    }
+
+    inline bool isNewerVersionThan (const juce::String& candidate, const juce::String& current)
+    {
+        const auto candidateTokens = juce::StringArray::fromTokens (candidate, ".", {});
+        const auto currentTokens = juce::StringArray::fromTokens (current, ".", {});
+        if (candidateTokens.isEmpty() || currentTokens.isEmpty())
+            return false;
+
+        const auto count = juce::jmax (candidateTokens.size(), currentTokens.size());
+        if (count == 0)
+            return false;
+
+        for (int i = 0; i < count; ++i)
+        {
+            const auto candidateValue = i < candidateTokens.size() ? candidateTokens[i].getIntValue() : 0;
+            const auto currentValue = i < currentTokens.size() ? currentTokens[i].getIntValue() : 0;
+            if (candidateValue != currentValue)
+                return candidateValue > currentValue;
+        }
+        return false;
+    }
+
     inline bool isSafeRelativeZipEntryPath (const juce::String& entryPath)
     {
         if (entryPath.isEmpty())
@@ -285,66 +368,252 @@ namespace ReleaseUpdate
         if (normalized.startsWithChar ('/') || normalized.containsChar (':'))
             return false;
 
-        const auto segments = juce::StringArray::fromTokens (normalized, "/", {});
+        auto trimmed = normalized;
+        while (trimmed.endsWithChar ('/'))
+            trimmed = trimmed.dropLastCharacters (1);
+        if (trimmed.isEmpty())
+            return false;
+
+        const auto segments = juce::StringArray::fromTokens (trimmed, "/", {});
+        if (segments.isEmpty())
+            return false;
+
         for (const auto& segment : segments)
-            if (segment == "..")
+        {
+            if (segment.isEmpty())
+                continue;
+
+            // Windows strips trailing dots and spaces from path components,
+            // so reject any component ending in them to block "..", "...",
+            // ".. " and canonicalization bypasses.
+            if (segment.endsWithChar ('.') || segment.endsWithChar (' '))
                 return false;
+        }
 
         return true;
     }
 
-    // The Windows portable ZIP in-place update PowerShell helper script.
-    // All paths are passed via CreateProcessW named parameters so arbitrary
-    // Unicode paths (including spaces, brackets, and non-ASCII characters)
-    // are never interpolated into script text. Pure ASCII, LF line endings.
-    inline const char* windowsPortableUpdateHelperScript()
+    // The Windows in-place update PowerShell helper script. It handles both
+    // the installed (Inno Setup) path and the portable ZIP path. All paths are
+    // passed via CreateProcessW named parameters so arbitrary Unicode paths
+    // (including spaces, brackets, and non-ASCII characters) are never
+    // interpolated into script text. Pure ASCII, LF line endings.
+    inline const char* windowsUpdateHelperScript()
     {
         return "param(\n"
+               "    [Parameter(Mandatory = $true)][ValidateSet('installer', 'portable')][string]$Mode,\n"
                "    [Parameter(Mandatory = $true)][int]$OldPid,\n"
                "    [Parameter(Mandatory = $true)][string]$TargetExe,\n"
-               "    [Parameter(Mandatory = $true)][string]$ExtractDir,\n"
-               "    [Parameter(Mandatory = $true)][string]$StageDir\n"
+               "    [Parameter(Mandatory = $true)][string]$StageDir,\n"
+               "    [string]$ExtractDir = '',\n"
+               "    [string]$SetupExe = '',\n"
+               "    [string]$LogPath = ''\n"
                ")\n"
                "\n"
                "$ErrorActionPreference = 'Stop'\n"
                "\n"
-               "function Cleanup {\n"
+               "if ([string]::IsNullOrEmpty($LogPath)) {\n"
+               "    if ($env:LOCALAPPDATA) {\n"
+               "        $LogPath = Join-Path $env:LOCALAPPDATA 'SonoRoom\\update.log'\n"
+               "    } else {\n"
+               "        $LogPath = Join-Path $env:TEMP 'SonoRoom-update.log'\n"
+               "    }\n"
+               "}\n"
+               "\n"
+               "function Write-Log {\n"
+               "    param([string]$Message)\n"
+               "    try {\n"
+               "        $logDir = Split-Path -LiteralPath $LogPath -Parent\n"
+               "        if ($logDir -and -not (Test-Path -LiteralPath $logDir -PathType Container)) {\n"
+               "            [System.IO.Directory]::CreateDirectory($logDir) | Out-Null\n"
+               "        }\n"
+               "        $stamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')\n"
+               "        $line = $stamp + ' [' + $PID + '] ' + $Message\n"
+               "        Add-Content -LiteralPath $LogPath -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue\n"
+               "    } catch {}\n"
+               "}\n"
+               "\n"
+               "function Remove-StageDir {\n"
                "    try {\n"
                "        if (Test-Path -LiteralPath $StageDir) {\n"
-               "            Remove-Item -LiteralPath $StageDir -Recurse -Force -ErrorAction SilentlyContinue\n"
+               "            for ($i = 0; $i -lt 10; $i++) {\n"
+               "                try {\n"
+               "                    Remove-Item -LiteralPath $StageDir -Recurse -Force -ErrorAction Stop\n"
+               "                    break\n"
+               "                } catch {\n"
+               "                    Start-Sleep -Milliseconds 250\n"
+               "                }\n"
+               "            }\n"
                "        }\n"
-               "    } catch {}\n"
-               "}\n"
-               "\n"
-               "function Reopen-Old {\n"
-               "    try {\n"
-               "        if (Test-Path -LiteralPath $TargetExe) {\n"
-               "            $dir = Split-Path -LiteralPath $TargetExe -Parent\n"
-               "            Start-Process -FilePath $TargetExe -WorkingDirectory $dir | Out-Null\n"
+               "        if (Test-Path -LiteralPath $StageDir) {\n"
+               "            Write-Log ('Could not remove staging folder: ' + $StageDir)\n"
+               "        } else {\n"
+               "            Write-Log ('Removed staging folder: ' + $StageDir)\n"
                "        }\n"
-               "    } catch {}\n"
-               "}\n"
-               "\n"
-               "$deadline = (Get-Date).AddSeconds(30)\n"
-               "while ((Get-Date) -lt $deadline) {\n"
-               "    if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) {\n"
-               "        break\n"
+               "    } catch {\n"
+               "        Write-Log ('Cleanup failed: ' + $_.Exception.Message)\n"
                "    }\n"
-               "    Start-Sleep -Milliseconds 150\n"
                "}\n"
                "\n"
-               "if (Get-Process -Id $OldPid -ErrorAction SilentlyContinue) {\n"
-               "    Cleanup\n"
-               "    Reopen-Old\n"
+               "function Launch-Target {\n"
+               "    try {\n"
+               "        if (Test-Path -LiteralPath $TargetExe -PathType Leaf) {\n"
+               "            $dir = Split-Path -LiteralPath $TargetExe -Parent\n"
+               "            $reopenInfo = New-Object System.Diagnostics.ProcessStartInfo\n"
+               "            $reopenInfo.FileName = $TargetExe\n"
+               "            $reopenInfo.WorkingDirectory = $dir\n"
+               "            $reopenInfo.UseShellExecute = $false\n"
+               "            [System.Diagnostics.Process]::Start($reopenInfo) | Out-Null\n"
+               "            Write-Log ('Relaunched: ' + $TargetExe)\n"
+               "        } else {\n"
+               "            Write-Log ('Cannot relaunch; missing executable: ' + $TargetExe)\n"
+               "        }\n"
+               "    } catch {\n"
+               "        Write-Log ('Relaunch failed: ' + $_.Exception.Message)\n"
+               "    }\n"
+               "}\n"
+               "\n"
+               "function Wait-ForOldProcess {\n"
+               "    $deadline = (Get-Date).AddSeconds(30)\n"
+               "    while ((Get-Date) -lt $deadline) {\n"
+               "        if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) {\n"
+               "            return $true\n"
+               "        }\n"
+               "        Start-Sleep -Milliseconds 150\n"
+               "    }\n"
+               "    return -not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)\n"
+               "}\n"
+               "\n"
+               "function Copy-WithRetry {\n"
+               "    param([string]$Source, [string]$Destination)\n"
+               "    for ($i = 0; $i -lt 10; $i++) {\n"
+               "        try {\n"
+               "            Copy-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop\n"
+               "            return\n"
+               "        } catch {\n"
+               "            if ($i -eq 9) {\n"
+               "                throw\n"
+               "            }\n"
+               "            Start-Sleep -Milliseconds 250\n"
+               "        }\n"
+               "    }\n"
+               "}\n"
+               "\n"
+               "function Move-WithRetry {\n"
+               "    param([string]$Source, [string]$Destination)\n"
+               "    for ($i = 0; $i -lt 20; $i++) {\n"
+               "        try {\n"
+               "            Move-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop\n"
+               "            return\n"
+               "        } catch {\n"
+               "            if ($i -eq 19) {\n"
+               "                throw\n"
+               "            }\n"
+               "            Start-Sleep -Milliseconds 250\n"
+               "        }\n"
+               "    }\n"
+               "}\n"
+               "\n"
+               "function Copy-TreeMerge {\n"
+               "    param([string]$SourceDir, [string]$DestinationDir)\n"
+               "    if (-not (Test-Path -LiteralPath $DestinationDir -PathType Container)) {\n"
+               "        [System.IO.Directory]::CreateDirectory($DestinationDir) | Out-Null\n"
+               "    }\n"
+               "    foreach ($child in @(Get-ChildItem -LiteralPath $SourceDir -Force)) {\n"
+               "        $dest = Join-Path $DestinationDir $child.Name\n"
+               "        if ($child.PSIsContainer) {\n"
+               "            Copy-TreeMerge -SourceDir $child.FullName -DestinationDir $dest\n"
+               "        } else {\n"
+               "            try {\n"
+               "                Copy-WithRetry -Source $child.FullName -Destination $dest\n"
+               "            } catch {\n"
+               "                Write-Log ('Could not copy ' + $child.FullName + ': ' + $_.Exception.Message)\n"
+               "            }\n"
+               "        }\n"
+               "    }\n"
+               "}\n"
+               "\n"
+               "Write-Log ('Starting update helper. Mode=' + $Mode + ' OldPid=' + $OldPid + ' TargetExe=' + $TargetExe)\n"
+               "\n"
+               "$oldExited = Wait-ForOldProcess\n"
+               "if (-not $oldExited) {\n"
+               "    Write-Log 'Timed out waiting for old SonoRoom process to exit'\n"
+               "    Remove-StageDir\n"
                "    exit 1\n"
                "}\n"
                "\n"
-               "Start-Sleep -Milliseconds 250\n"
+               "# Allow file handles and the single-instance mutex to be released.\n"
+               "Start-Sleep -Milliseconds 750\n"
+               "\n"
+               "if ($Mode -eq 'installer') {\n"
+               "    try {\n"
+               "        if (-not (Test-Path -LiteralPath $SetupExe -PathType Leaf)) {\n"
+               "            Write-Log ('Missing installer: ' + $SetupExe)\n"
+               "            Remove-StageDir\n"
+               "            Launch-Target\n"
+               "            exit 1\n"
+               "        }\n"
+               "        $logDir = Split-Path -LiteralPath $LogPath -Parent\n"
+               "        if ([string]::IsNullOrEmpty($logDir)) {\n"
+               "            $logDir = $env:TEMP\n"
+               "        }\n"
+               "        if (-not (Test-Path -LiteralPath $logDir -PathType Container)) {\n"
+               "            [System.IO.Directory]::CreateDirectory($logDir) | Out-Null\n"
+               "        }\n"
+               "        $setupLog = Join-Path $logDir ('installer-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.log')\n"
+               "        $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=\"' + $setupLog + '\"'\n"
+               "        Write-Log ('Running installer: ' + $SetupExe)\n"
+               "        Write-Log ('Installer arguments: ' + $arguments)\n"
+               "        $psi = New-Object System.Diagnostics.ProcessStartInfo\n"
+               "        $psi.FileName = $SetupExe\n"
+               "        $psi.Arguments = $arguments\n"
+               "        $psi.UseShellExecute = $false\n"
+               "        $psi.CreateNoWindow = $true\n"
+               "        $workingDir = $env:TEMP\n"
+               "        if ([string]::IsNullOrEmpty($workingDir) -or -not (Test-Path -LiteralPath $workingDir -PathType Container)) {\n"
+               "            $workingDir = Split-Path -LiteralPath $TargetExe -Parent\n"
+               "        }\n"
+               "        $psi.WorkingDirectory = $workingDir\n"
+               "        $setupProcess = [System.Diagnostics.Process]::Start($psi)\n"
+               "        if ($null -eq $setupProcess) {\n"
+               "            Write-Log 'Installer process did not start'\n"
+               "            Remove-StageDir\n"
+               "            Launch-Target\n"
+               "            exit 1\n"
+               "        }\n"
+               "        if (-not $setupProcess.WaitForExit(300000)) {\n"
+               "            Write-Log 'Installer timed out; terminating it'\n"
+               "            try {\n"
+               "                $setupProcess.Kill()\n"
+               "            } catch {}\n"
+               "            Start-Sleep -Milliseconds 1000\n"
+               "            Remove-StageDir\n"
+               "            Launch-Target\n"
+               "            exit 1\n"
+               "        }\n"
+               "        $setupExit = $setupProcess.ExitCode\n"
+               "        Write-Log ('Installer exited with code ' + $setupExit)\n"
+               "        if ($setupExit -eq 0) {\n"
+               "            if (Test-Path -LiteralPath $TargetExe -PathType Leaf) {\n"
+               "                Remove-StageDir\n"
+               "                Launch-Target\n"
+               "                exit 0\n"
+               "            }\n"
+               "            Write-Log ('Installer reported success but executable is missing: ' + $TargetExe)\n"
+               "        }\n"
+               "    } catch {\n"
+               "        Write-Log ('Installer failed: ' + $_.Exception.Message)\n"
+               "    }\n"
+               "    Remove-StageDir\n"
+               "    Launch-Target\n"
+               "    exit 1\n"
+               "}\n"
                "\n"
                "$newExe = Join-Path $ExtractDir 'SonoRoom.exe'\n"
                "if (-not (Test-Path -LiteralPath $newExe -PathType Leaf)) {\n"
-               "    Cleanup\n"
-               "    Reopen-Old\n"
+               "    Write-Log ('Missing extracted executable: ' + $newExe)\n"
+               "    Remove-StageDir\n"
+               "    Launch-Target\n"
                "    exit 1\n"
                "}\n"
                "\n"
@@ -353,69 +622,73 @@ namespace ReleaseUpdate
                "$stagedExe = \"$TargetExe.new.$PID\"\n"
                "\n"
                "try {\n"
-               "    Copy-Item -LiteralPath $newExe -Destination $stagedExe -Force\n"
+               "    Copy-WithRetry -Source $newExe -Destination $stagedExe\n"
                "} catch {\n"
+               "    Write-Log ('Could not stage new executable: ' + $_.Exception.Message)\n"
                "    Remove-Item -LiteralPath $stagedExe -Force -ErrorAction SilentlyContinue\n"
-               "    Cleanup\n"
-               "    Reopen-Old\n"
+               "    Remove-StageDir\n"
+               "    Launch-Target\n"
                "    exit 1\n"
                "}\n"
                "\n"
-               "$movedOld = $false\n"
-               "for ($i = 0; $i -lt 20; $i++) {\n"
-               "    try {\n"
-               "        Move-Item -LiteralPath $TargetExe -Destination $backupExe -Force\n"
-               "        $movedOld = $true\n"
-               "        break\n"
-               "    } catch {\n"
-               "        Start-Sleep -Milliseconds 250\n"
-               "    }\n"
-               "}\n"
-               "\n"
-               "if (-not $movedOld) {\n"
+               "try {\n"
+               "    Move-WithRetry -Source $TargetExe -Destination $backupExe\n"
+               "} catch {\n"
+               "    Write-Log ('Could not move old executable aside: ' + $_.Exception.Message)\n"
                "    Remove-Item -LiteralPath $stagedExe -Force -ErrorAction SilentlyContinue\n"
-               "    Cleanup\n"
-               "    Reopen-Old\n"
+               "    Remove-StageDir\n"
+               "    Launch-Target\n"
                "    exit 1\n"
                "}\n"
                "\n"
                "$installed = $false\n"
                "try {\n"
-               "    Move-Item -LiteralPath $stagedExe -Destination $TargetExe -Force\n"
+               "    Move-WithRetry -Source $stagedExe -Destination $TargetExe\n"
                "    $installed = $true\n"
                "} catch {\n"
-               "    $installed = $false\n"
+               "    Write-Log ('Could not install new executable: ' + $_.Exception.Message)\n"
                "}\n"
                "\n"
                "if ($installed) {\n"
                "    try {\n"
-               "        Get-ChildItem -LiteralPath $ExtractDir -Force | Where-Object {\n"
-               "            $_.Name -ine 'SonoRoom.exe'\n"
-               "        } | ForEach-Object {\n"
-               "            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $targetDir $_.Name) -Recurse -Force -ErrorAction SilentlyContinue\n"
+               "        foreach ($item in @(Get-ChildItem -LiteralPath $ExtractDir -Force)) {\n"
+               "            if ($item.Name -ieq 'SonoRoom.exe') {\n"
+               "                continue\n"
+               "            }\n"
+               "            $dest = Join-Path $targetDir $item.Name\n"
+               "            if ($item.PSIsContainer) {\n"
+               "                Copy-TreeMerge -SourceDir $item.FullName -DestinationDir $dest\n"
+               "            } else {\n"
+               "                try {\n"
+               "                    Copy-WithRetry -Source $item.FullName -Destination $dest\n"
+               "                } catch {\n"
+               "                    Write-Log ('Could not copy ' + $item.FullName + ': ' + $_.Exception.Message)\n"
+               "                }\n"
+               "            }\n"
                "        }\n"
-               "    } catch {}\n"
-               "\n"
+               "    } catch {\n"
+               "        Write-Log ('Payload copy failed: ' + $_.Exception.Message)\n"
+               "    }\n"
                "    Remove-Item -LiteralPath $backupExe -Force -ErrorAction SilentlyContinue\n"
-               "    Cleanup\n"
-               "    try {\n"
-               "        Start-Process -FilePath $TargetExe -WorkingDirectory $targetDir | Out-Null\n"
-               "    } catch {}\n"
+               "    Remove-StageDir\n"
+               "    Start-Sleep -Milliseconds 250\n"
+               "    Launch-Target\n"
                "    exit 0\n"
                "}\n"
                "\n"
+               "Write-Log 'Rolling back'\n"
                "Remove-Item -LiteralPath $stagedExe -Force -ErrorAction SilentlyContinue\n"
                "Remove-Item -LiteralPath $TargetExe -Force -ErrorAction SilentlyContinue\n"
                "if ((-not (Test-Path -LiteralPath $TargetExe)) -and (Test-Path -LiteralPath $backupExe)) {\n"
                "    try {\n"
-               "        Move-Item -LiteralPath $backupExe -Destination $TargetExe -Force\n"
-               "        Cleanup\n"
-               "        Reopen-Old\n"
-               "        exit 1\n"
-               "    } catch {}\n"
+               "        Move-WithRetry -Source $backupExe -Destination $TargetExe\n"
+               "        Write-Log 'Restored original executable'\n"
+               "    } catch {\n"
+               "        Write-Log ('Rollback failed; backup kept at ' + $backupExe + ': ' + $_.Exception.Message)\n"
+               "    }\n"
                "}\n"
-               "\n"
-               "Cleanup\n"
+               "Remove-StageDir\n"
+               "Launch-Target\n"
                "exit 1\n";
     }
 }

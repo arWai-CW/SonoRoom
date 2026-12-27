@@ -22,7 +22,7 @@ namespace
         return true;
     }
 
-    ReleaseUpdate::WindowsUpdateMode currentWindowsUpdateMode()
+    ReleaseUpdate::WindowsUpdateMode detectWindowsUpdateMode()
     {
         const auto isStandalone = JUCEApplicationBase::isStandaloneApp();
         const auto currentExe = File::getSpecialLocation (File::currentExecutableFile);
@@ -45,7 +45,7 @@ namespace
 
     PlatformUpdateTarget currentPlatformUpdateTarget()
     {
-        const auto mode = currentWindowsUpdateMode();
+        const auto mode = detectWindowsUpdateMode();
         if (mode == ReleaseUpdate::WindowsUpdateMode::installer)
             return { ReleaseUpdate::windowsInstallerName, true };
         if (mode == ReleaseUpdate::WindowsUpdateMode::portableZip)
@@ -131,37 +131,19 @@ URL VersionInfo::getReleasePage (const String& version)
                 + (version.isEmpty() ? String() : "/tag/v" + version));
 }
 
+ReleaseUpdate::WindowsUpdateMode VersionInfo::currentWindowsUpdateMode()
+{
+   #if JUCE_WINDOWS
+    return detectWindowsUpdateMode();
+   #else
+    return ReleaseUpdate::WindowsUpdateMode::none;
+   #endif
+}
+
 bool VersionInfo::isNewerVersionThanCurrent()
 {
     jassert (versionString.isNotEmpty());
-
-    auto currentTokens = StringArray::fromTokens (ProjectInfo::versionString, ".", {});
-    auto thisTokens    = StringArray::fromTokens (versionString, ".", {});
-
-    jassert (thisTokens.size() >= 2 && thisTokens.size() >= 2);
-
-    if (currentTokens[0].getIntValue() == thisTokens[0].getIntValue())
-    {
-        // check for 'b' in second token
-        if (thisTokens[1].contains("b")) {            
-            return currentTokens[1].compareIgnoreCase(thisTokens[1]); 
-        }
-        else {
-            if (currentTokens[1].getIntValue() == thisTokens[1].getIntValue()) {
-                if (currentTokens.size() > 2 && thisTokens.size() > 2) {
-                    return currentTokens[2].getIntValue() < thisTokens[2].getIntValue();
-                } else if (thisTokens.size() > 2) {
-                    return true;
-                } else {
-                    return false;
-                }
-            }
-            
-            return currentTokens[1].getIntValue() < thisTokens[1].getIntValue();
-        }
-    }
-
-    return currentTokens[0].getIntValue() < thisTokens[0].getIntValue();
+    return ReleaseUpdate::isNewerVersionThan (versionString, ProjectInfo::versionString);
 }
 
 std::unique_ptr<VersionInfo> VersionInfo::fromRelease (const String& version, const String& notes,

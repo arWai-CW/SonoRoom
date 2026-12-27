@@ -264,10 +264,18 @@ int main()
                      && ! isSafeRelativeZipEntryPath ("sub/../../evil.exe")
                      && ! isSafeRelativeZipEntryPath ("/abs/path.exe")
                      && ! isSafeRelativeZipEntryPath ("\\abs\\path.exe")
-                     && ! isSafeRelativeZipEntryPath ("C:\\Windows\\evil.exe"),
+                     && ! isSafeRelativeZipEntryPath ("C:\\Windows\\evil.exe")
+                     && ! isSafeRelativeZipEntryPath (".")
+                     && ! isSafeRelativeZipEntryPath ("..")
+                     && ! isSafeRelativeZipEntryPath ("obs-plugin/..")
+                     && ! isSafeRelativeZipEntryPath ("obs-plugin/. ")
+                     && ! isSafeRelativeZipEntryPath ("foo./bar"),
                      "unsafe zip entry paths rejected");
+        ok &= check (isSafeRelativeZipEntryPath ("obs-plugin/")
+                     && isSafeRelativeZipEntryPath ("obs-plugin\\data\\locale\\zh_TW.ini"),
+                     "directories and slash variants are accepted");
 
-        const char* psScript = windowsPortableUpdateHelperScript();
+        const char* psScript = windowsUpdateHelperScript();
         const size_t psLen = strlen (psScript);
         const String psText = String::fromUTF8 (psScript, (int) psLen);
 
@@ -284,9 +292,123 @@ int main()
 
         ok &= check (psText.contains ("-LiteralPath"), "windows helper uses -LiteralPath for bracket/unicode safety");
         ok &= check (psText.contains ("SonoRoom.exe"), "windows helper validates SonoRoom.exe");
-        ok &= check (psText.contains ("Reopen-Old"), "windows helper reopens old app after failure");
-        ok &= check (psText.contains ("Move-Item -LiteralPath $backupExe -Destination $TargetExe"),
+        ok &= check (psText.contains ("function Launch-Target")
+                     && ! psText.contains ("Reopen-Old"),
+                     "windows helper uses Launch-Target to relaunch the target app");
+        const int launchPos = psText.indexOf ("function Launch-Target");
+        const int waitPos = psText.indexOf ("function Wait-ForOldProcess");
+        ok &= check (launchPos >= 0 && waitPos > launchPos
+                     && ! psText.substring (launchPos, waitPos).contains ("Get-Process"),
+                     "relaunch does not re-check a potentially recycled old PID");
+        ok &= check (psText.contains ("Move-WithRetry -Source $backupExe -Destination $TargetExe")
+                     && psText.contains ("Move-Item -LiteralPath $Source -Destination $Destination -Force"),
                      "windows helper restores backup on rollback");
+
+        // Unified helper: installer mode waits for the old process, runs Inno
+        // Setup with a log file, checks the exit code, and relaunches safely.
+        ok &= check (psText.contains ("ValidateSet('installer', 'portable')"),
+                     "windows helper supports installer and portable modes");
+        ok &= check (psText.contains ("Wait-ForOldProcess") && psText.contains ("Start-Sleep -Milliseconds 750"),
+                     "windows helper waits for old process exit plus settle window");
+        const int timeoutPos = psText.indexOf ("if (-not $oldExited)");
+        const int settlePos = psText.indexOf ("Start-Sleep -Milliseconds 750");
+        ok &= check (timeoutPos >= 0 && settlePos > timeoutPos
+                     && ! psText.substring (timeoutPos, settlePos).contains ("Launch-Target")
+                     && psText.substring (timeoutPos, settlePos).contains ("Remove-StageDir"),
+                     "old process timeout exits without attempting relaunch");
+        ok &= check (psText.contains ("Remove-StageDir") && psText.contains ("Write-Log")
+                     && psText.contains ("update.log"),
+                     "windows helper cleans staging and writes persistent logs");
+        ok &= check (psText.contains ("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG="),
+                     "installer mode passes the required Inno Setup silent flags and log path");
+        ok &= check (psText.contains ("WaitForExit(300000)") && psText.contains ("ExitCode")
+                     && psText.contains ("installer-"),
+                     "installer mode waits with timeout and checks installer exit code");
+        ok &= check (psText.contains ("if ([string]::IsNullOrEmpty($logDir))")
+                     && psText.contains ("$logDir = $env:TEMP")
+                     && psText.contains ("(Get-Date).ToString('yyyyMMdd-HHmmss')"),
+                     "installer helper guards empty log directory and uses compact timestamp");
+        ok &= check (psText.contains ("$workingDir = $env:TEMP")
+                     && psText.contains ("$psi.WorkingDirectory = $workingDir")
+                     && ! psText.contains ("Split-Path -LiteralPath $SetupExe -Parent"),
+                     "installer working directory does not live inside staging folder");
+        ok &= check (psText.contains ("Copy-TreeMerge") && psText.contains ("Copy-WithRetry")
+                     && psText.contains ("Move-WithRetry"),
+                     "windows helper retries file operations and merges directories");
+        ok &= check (psText.contains ("if ($item.Name -ieq 'SonoRoom.exe')"),
+                     "portable helper skips the main executable during payload merge");
+        ok &= check (! psText.contains ("-Destination (Join-Path $targetDir $_.Name) -Recurse"),
+                     "portable helper no longer nests existing directories");
+        ok &= check (psText.contains ("Copy-Item -LiteralPath $Source -Destination $Destination -Force")
+                     && psText.contains ("Get-ChildItem -LiteralPath") ,
+                     "directory merge uses literal paths and file-level copy");
+        ok &= check (psText.contains ("if ($setupExit -eq 0)")
+                     && psText.contains ("Launch-Target\n                exit 0"),
+                     "installer success relaunches the app exactly once");
+        ok &= check (psText.contains ("Installer timed out; terminating it") && psText.contains ("Kill()"),
+                     "installer timeout is killed and diagnosed");
+        ok &= check (psText.contains ("Rolling back") && psText.contains ("Restored original executable")
+                     && psText.contains ("Rollback failed"),
+                     "portable helper rolls back and diagnoses restore failures");
+        ok &= check (psText.contains ("'SonoRoom\\update.log'") && psText.contains ("'SonoRoom-update.log'")
+                     && psText.contains ("$env:LOCALAPPDATA"),
+                     "windows helper defaults logs to LOCALAPPDATA or TEMP");
+        ok &= check (psText.contains ("$reopenInfo.UseShellExecute = $false"),
+                     "windows helper relaunches target executable by literal path");
+    }
+
+    //==============================================================================
+    // Windows helper command line quoting (pure logic)
+    {
+        ok &= check (quoteWindowsArg ("C:\\Program Files\\SonoRoom\\")
+                         == "\"C:\\Program Files\\SonoRoom\\\\\"",
+                     "windows arg quoting doubles trailing backslashes");
+        ok &= check (quoteWindowsArg ("a\"b") == "\"a\\\"b\"",
+                     "windows arg quoting escapes embedded quotes");
+        const auto unicodePath = String::fromUTF8 ("C:\\Users\\\xE6\xB8\xAC\xE8\xA9\xA6 [x]\\SonoRoom\\");
+        const auto quotedUnicode = quoteWindowsArg (unicodePath);
+        ok &= check (quotedUnicode.startsWithChar ('"') && quotedUnicode.endsWithChar ('"')
+                     && quotedUnicode.contains ("[x]") && quotedUnicode.endsWith ("\\\\\""),
+                     "windows arg quoting preserves brackets, unicode and trailing backslashes");
+
+        const auto installerCmd = windowsUpdateHelperCommandLine (
+            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "C:\\Temp\\Stage [1]\\helper.ps1", windowsHelperModeInstaller, 4321,
+            "C:\\Users\\A B\\AppData\\Local\\Programs\\SonoRoom\\SonoRoom.exe",
+            "C:\\Temp\\Stage [1]", {}, "C:\\Temp\\Stage [1]\\SonoRoom-windows-x64-setup.exe",
+            "C:\\Users\\A B\\AppData\\Local\\SonoRoom\\update.log");
+        ok &= check (installerCmd.contains ("-Mode \"installer\"") && installerCmd.contains ("-OldPid 4321")
+                     && installerCmd.contains ("-SetupExe \"C:\\Temp\\Stage [1]\\SonoRoom-windows-x64-setup.exe\"")
+                     && ! installerCmd.contains ("-ExtractDir")
+                     && installerCmd.contains ("-LogPath \"C:\\Users\\A B\\AppData\\Local\\SonoRoom\\update.log\""),
+                     "installer helper command line passes setup exe and log path");
+
+        const auto portableCmd = windowsUpdateHelperCommandLine (
+            "powershell.exe", "C:\\Temp\\helper.ps1", windowsHelperModePortable, 99,
+            "D:\\Apps [v2]\\SonoRoom\\SonoRoom.exe", "C:\\Temp\\stage",
+            "C:\\Temp\\stage\\extracted", {}, "C:\\Temp\\update.log");
+        ok &= check (portableCmd.contains ("-Mode \"portable\"")
+                     && portableCmd.contains ("-ExtractDir \"C:\\Temp\\stage\\extracted\"")
+                     && ! portableCmd.contains ("-SetupExe"),
+                     "portable helper command line passes extract dir only");
+        ok &= check (installerCmd.contains ("-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "),
+                     "helper command line uses non-interactive hidden PowerShell");
+    }
+
+    //==============================================================================
+    // Version comparison (regression guard for stale re-prompt bugs)
+    {
+        ok &= check (! isNewerVersionThan ("1.17.0", "1.17.0"), "equal versions are not newer");
+        ok &= check (! isNewerVersionThan ("1.16.1", "1.17.0"), "older patch is not newer");
+        ok &= check (! isNewerVersionThan ("1.17", "1.17.0"), "missing trailing component equals zero");
+        ok &= check (isNewerVersionThan ("1.17.1", "1.17.0"), "newer patch is newer");
+        ok &= check (isNewerVersionThan ("1.18.0", "1.17.9"), "newer minor is newer");
+        ok &= check (isNewerVersionThan ("2.0.0", "1.99.99"), "newer major is newer");
+        ok &= check (isNewerVersionThan ("1.17.0.1", "1.17.0"), "extra non-zero component is newer");
+        ok &= check (! isNewerVersionThan ("1.17.0.0", "1.17.0"), "extra zero component is not newer");
+        ok &= check (! isNewerVersionThan ("", "1.17.0"), "empty candidate version is not newer");
+        ok &= check (! isNewerVersionThan ("1.0.0", ""), "empty current version is not newer");
+        ok &= check (! isNewerVersionThan ("", ""), "two empty versions are not newer");
     }
 
     return ok ? 0 : 1;
