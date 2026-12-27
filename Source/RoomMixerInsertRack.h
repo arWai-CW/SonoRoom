@@ -24,16 +24,19 @@ public:
         addAndMakeVisible(panPlate);
         addAndMakeVisible(fader);
         addAndMakeVisible(meter);
+        addAndMakeVisible(lufsPlate);
         addAndMakeVisible(routingLabel);
         addChildComponent(channelBadge);
-        routingLabel.setFont(console::stripFont(10.0f));
+        routingLabel.setFont(console::stripFont(9.0f));
         routingLabel.setColour(juce::Label::textColourId, console::textDim);
         routingLabel.setJustificationType(juce::Justification::centred);
-        insertHeaderLabel.setFont(console::stripFont(10.5f, juce::Font::bold));
+        insertHeaderLabel.setFont(console::stripFont(9.5f, juce::Font::bold));
+        insertHeaderLabel.setMinimumHorizontalScale(0.7f);
         insertHeaderLabel.setColour(juce::Label::textColourId, console::textDim);
         insertHeaderLabel.setJustificationType(juce::Justification::centredLeft);
         addAndMakeVisible(insertHeaderLabel);
-        sendsHeaderLabel.setFont(console::stripFont(10.5f, juce::Font::bold));
+        sendsHeaderLabel.setFont(console::stripFont(9.5f, juce::Font::bold));
+        sendsHeaderLabel.setMinimumHorizontalScale(0.7f);
         sendsHeaderLabel.setColour(juce::Label::textColourId, console::textDim);
         sendsHeaderLabel.setJustificationType(juce::Justification::centred);
         addAndMakeVisible(sendsHeaderLabel);
@@ -136,20 +139,45 @@ public:
         // 3px channel colour accent bar
         g.setColour(accent);
         g.fillRect(colorBarRect);
-        // footer: tag strip + full width coloured name plate
+        // footer: tag strip + high-contrast coloured name plate
         const auto footer = footerRect;
-        const auto tagRect = footer.withTrimmedBottom(18);
-        const auto plateRect = footer.withTrimmedTop(bands::footer - 18);
-        g.setColour(console::sectionHeader);
+        const auto tagRect = footer.withTrimmedBottom(27);
+        const auto plateRect = footer.withTrimmedTop(bands::footer - 27);
+        g.setColour(console::sectionHeader.darker(0.08f));
         g.fillRect(tagRect);
-        g.setColour(accent);
+        g.setColour(console::textBright.withAlpha(0.90f));
+        g.setFont(console::stripFont(9.5f, juce::Font::bold));
+        g.drawFittedText(footerTag, tagRect.reduced(2, 0), juce::Justification::centred, 1);
+
+        // coloured name plate: subtle vertical studio gradient
+        g.setGradientFill(juce::ColourGradient(accent.brighter(0.08f), (float) plateRect.getX(), (float) plateRect.getY(),
+                                               accent.darker(0.08f), (float) plateRect.getX(), (float) plateRect.getBottom(), false));
         g.fillRect(plateRect);
-        g.setColour(console::plateText);
-        g.setFont(console::stripFont(11.5f, juce::Font::bold));
-        g.drawFittedText(footerName, plateRect.reduced(3, 0), juce::Justification::centred, 1);
-        g.setColour(console::textDim);
-        g.setFont(console::stripFont(10.0f, juce::Font::bold));
-        g.drawFittedText(footerTag, tagRect.reduced(3, 0), juce::Justification::centred, 1);
+
+        const auto linearize = [](float c) {
+            return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+        };
+        const float lum = 0.2126f * linearize(accent.getFloatRed())
+                        + 0.7152f * linearize(accent.getFloatGreen())
+                        + 0.0722f * linearize(accent.getFloatBlue());
+        const bool useLightText = lum < 0.24f;
+        g.setFont(console::stripFont(12.0f, juce::Font::bold));
+        if (useLightText) {
+            g.setColour(juce::Colour(0x66000000));
+            g.drawFittedText(footerName, plateRect.reduced(3, 1).translated(0, 1),
+                             juce::Justification::centred, 1, 0.78f);
+            g.setColour(juce::Colours::white);
+            g.drawFittedText(footerName, plateRect.reduced(3, 1), juce::Justification::centred, 1, 0.78f);
+        } else {
+            g.setColour(juce::Colour(0xff0e1014));
+            g.drawFittedText(footerName, plateRect.reduced(3, 1), juce::Justification::centred, 1, 0.78f);
+        }
+        // crisp 1px footer borders and plate top highlight, drawn after fills
+        g.setColour(console::border);
+        g.fillRect(footer.getX(), footer.getY(), footer.getWidth(), 1);
+        g.fillRect(footer.getX(), plateRect.getY(), footer.getWidth(), 1);
+        g.setColour(juce::Colour(0x28ffffff));
+        g.fillRect(plateRect.getX(), plateRect.getY() + 1, plateRect.getWidth(), 1);
         // crisp 1px borders and right edge divider
         g.setColour(console::border);
         g.drawRect(getLocalBounds());
@@ -178,7 +206,7 @@ public:
         faderRect = area;
 
         // shared chrome children
-        auto panArea = panRect.reduced(8, 0);
+        auto panArea = panRect.reduced(4, 0);
         layoutPanHeader();
         panArea.removeFromTop(15);
         panArea.removeFromTop(2);
@@ -188,10 +216,20 @@ public:
         dbPlate.setBounds(plates.removeFromLeft(plates.getWidth() / 2).reduced(1, 0));
         panPlate.setBounds(plates.reduced(1, 0));
 
-        auto faderArea = faderRect.reduced(8, 4);
-        auto meterArea = faderArea.removeFromRight(20);
-        meter.setBounds(meterArea.reduced(1, 2));
-        faderArea.removeFromRight(4);
+        auto faderArea = faderRect.reduced(4, 4);
+        const int lufsH = meter.isVisible()
+            ? (faderArea.getHeight() >= 120 ? 34 : (faderArea.getHeight() >= 80 ? 24 : 0))
+            : 0;
+        if (lufsH > 0) {
+            lufsPlate.setVisible(true);
+            lufsPlate.setBounds(faderArea.removeFromBottom(lufsH));
+            faderArea.removeFromBottom(4);
+        } else {
+            lufsPlate.setVisible(false);
+        }
+        auto meterArea = faderArea.removeFromRight(56);
+        meter.setBounds(meterArea.reduced(0, 2));
+        faderArea.removeFromRight(2);
         fader.setBounds(faderArea);
 
         layoutContent();
@@ -199,7 +237,7 @@ public:
 
     void layoutPanHeader()
     {
-        auto topRow = panRect.reduced(8, 0).removeFromTop(15);
+        auto topRow = panRect.reduced(4, 0).removeFromTop(15);
         if (channelBadge.isVisible()) {
             const int badgeW = juce::jmin(channelBadge.getPreferredWidth(), topRow.getWidth() / 2);
             channelBadge.setBounds(topRow.removeFromRight(badgeW).reduced(0, 1));
@@ -219,6 +257,8 @@ public:
     {
         panBar.setTitle(TRANS("Pan"));
         panBar.setTooltip(TRANS("Panorama"));
+        meter.refreshLocalizedText();
+        lufsPlate.refreshLocalizedText();
         channelBadge.refreshTooltip();
     }
 
@@ -234,6 +274,7 @@ public:
     PanBar panBar;
     StudioFader fader;
     PeakMeter meter;
+    LufsReadoutPlate lufsPlate;
     ValuePlate dbPlate, panPlate;
     juce::TextEditor dbEditor;
     juce::Label routingLabel, insertHeaderLabel, sendsHeaderLabel;
@@ -337,9 +378,9 @@ public:
             g.drawRoundedRectangle(card, corner, editorOpen ? 1.2f : 1.0f);
         }
 
-        // Left power pill hitbox (x: 2..20)
+        // Left power pill hitbox (x: 2..16)
         const auto powerPill = juce::Rectangle<float>(2.0f, card.getY() + 1.5f,
-                                                      18.0f, juce::jmax(4.0f, card.getHeight() - 3.0f));
+                                                      14.0f, juce::jmax(4.0f, card.getHeight() - 3.0f));
         const float pillCorner = 2.5f;
         if (bypassed) {
             g.setColour(console::well.darker(0.30f));
@@ -372,10 +413,10 @@ public:
         g.drawLine(cx, cy - radius - 1.2f, cx, cy + 0.5f, stroke);
 
         // Right menu chevron (shown on hover)
-        const int rightTrim = hovered ? 16 : 4;
+        const int rightTrim = hovered ? 14 : 4;
         if (hovered) {
-            const auto menuArea = juce::Rectangle<float>((float)(getWidth() - 16), card.getY() + 1.5f,
-                                                         14.0f, juce::jmax(4.0f, card.getHeight() - 3.0f));
+            const auto menuArea = juce::Rectangle<float>((float)(getWidth() - 14), card.getY() + 1.5f,
+                                                         12.0f, juce::jmax(4.0f, card.getHeight() - 3.0f));
             if (hoverZone == HoverZone::menu) {
                 g.setColour(juce::Colour(0x22ffffff));
                 g.fillRoundedRectangle(menuArea, 2.0f);
@@ -389,9 +430,9 @@ public:
         }
 
         // Plugin name
-        const auto nameRect = getLocalBounds().withLeft(23).withTrimmedRight(rightTrim);
+        const auto nameRect = getLocalBounds().withLeft(18).withTrimmedRight(rightTrim);
         if (nameRect.getWidth() > 2) {
-            const auto font = console::stripFont(10.0f);
+            const auto font = console::stripFont(9.5f);
             g.setFont(font);
             g.setColour(bypassed ? console::textFaint : console::textBright);
             g.drawText(pluginName, nameRect, juce::Justification::centredLeft, true);
@@ -496,9 +537,9 @@ private:
     {
         if (!occupied)
             return HoverZone::body;
-        if (x <= 20)
+        if (x <= 16)
             return HoverZone::power;
-        if (x >= getWidth() - 16)
+        if (x >= getWidth() - 13)
             return HoverZone::menu;
         return HoverZone::body;
     }

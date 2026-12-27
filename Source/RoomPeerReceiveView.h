@@ -48,15 +48,27 @@ public:
         + LayoutMetrics::buttonsH + LayoutMetrics::gapAfterButtons
         + LayoutMetrics::detailH;
 
-    explicit View(std::weak_ptr<Insert> target, juce::String channelNameIn = {})
+    static juce::String defaultReceiveScopeKey()
+    {
+        return juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only");
+    }
+    static juce::String masterScopeKey()
+    {
+        return juce::String::fromUTF8("Master inserts \xC2\xB7 Main output only (pre-fader)");
+    }
+
+    explicit View(std::weak_ptr<Insert> target, juce::String channelNameIn = {}, juce::String scopeKeyIn = {})
         : insert(std::move(target)),
-          channelName(std::move(channelNameIn))
+          channelName(std::move(channelNameIn)),
+          scopeKey(std::move(scopeKeyIn))
     {
         formats->addDefaultFormats();
         if (auto xml = juce::parseXML(roomplugins::cacheFile()))
             known.recreateFromXml(*xml);
 
-        scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")),
+        if (scopeKey.isEmpty())
+            scopeKey = defaultReceiveScopeKey();
+        scope.setText(TRANS(scopeKey),
                       juce::dontSendNotification);
         scope.setFont(roomstyle::roomFont(12.5f, juce::Font::bold));
         scope.setColour(juce::Label::textColourId, roomstyle::textSecondary);
@@ -162,7 +174,7 @@ public:
     // refreshed continuously by refresh().
     void refreshLocalizedText()
     {
-        scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")),
+        scope.setText(TRANS(scopeKey),
                       juce::dontSendNotification);
         presetBox.setTextWhenNothingSelected(TRANS("Channel effect presets..."));
         presetBox.setTextWhenNoChoicesAvailable(TRANS("No saved presets"));
@@ -969,6 +981,7 @@ private:
     roomstyle::RoomLookAndFeel lookAndFeel;
     std::weak_ptr<Insert> insert;
     juce::String channelName;
+    juce::String scopeKey;
     std::shared_ptr<juce::AudioPluginFormatManager> formats = std::make_shared<juce::AudioPluginFormatManager>();
     juce::KnownPluginList known;
     juce::Array<juce::PluginDescription> descriptions;

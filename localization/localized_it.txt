@@ -699,6 +699,7 @@ countries: it
 "Receive Plugin" = "Plugin di ricezione"
 "Receive Plugin…" = "Plugin di ricezione…"
 "Receive inserts · Local mix and stream only" = "Insert di ricezione · Solo per il mix locale e lo streaming"
+"Master inserts · Main output only (pre-fader)" = "Insert master · Solo uscita principale (pre-fader)"
 "Scan installed plugins" = "Cerca plugin installati"
 "Edit" = "Modifica"
 "Move up" = "Su"

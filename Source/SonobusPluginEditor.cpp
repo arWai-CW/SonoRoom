@@ -2961,11 +2961,29 @@ void SonobusAudioProcessorEditor::showMixer()
 {
     if (!mMixerWindow) {
         mMixerWindow = std::make_unique<roompeerreceive::Window>(TRANS("Mixer"));
-        mMixerWindow->setContentOwned(new roommixer::View(processor, [this] { showSharedReverb(); }), true);
+        mMixerWindow->setContentOwned(new roommixer::View(processor,
+            [this] { showSharedReverb(); },
+            {},
+            [this]() -> StringArray {
+                if (JUCEApplicationBase::isStandaloneApp() && getAudioDeviceManager) {
+                    if (auto* adm = getAudioDeviceManager()) {
+                        if (auto* cad = adm->getCurrentAudioDevice()) {
+                            StringArray names;
+                            auto activeIns = cad->getActiveInputChannels();
+                            auto allNames = cad->getInputChannelNames();
+                            for (int ni = 0; ni < allNames.size(); ++ni)
+                                if (activeIns[ni])
+                                    names.add(allNames[ni]);
+                            return names;
+                        }
+                    }
+                }
+                return {};
+            }), true);
         mMixerWindow->setResizable(true, false);
-        // The bus bay alone needs ~440 px wide, and strips are 583 px tall
+        // The bus bay alone needs ~278 px wide, and strips are 583 px tall
         // plus the native title bar and padding; vertical scrolling is off.
-        mMixerWindow->setResizeLimits(700, 640, 2400, 1000);
+        mMixerWindow->setResizeLimits(520, 580, 2400, 1000);
         const auto display = Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
         const auto available = display ? display->userArea : Rectangle<int>(0, 0, 690, 670);
         mMixerWindow->centreAroundComponent(this, jmin(available.getWidth(), mMixerWindow->getWidth()),

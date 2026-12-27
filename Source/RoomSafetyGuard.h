@@ -54,6 +54,24 @@ namespace RoomSafetyGuard
         return stats;
     }
 
+    // Lightweight pre-FX guard: replaces only NaN/Inf samples with zero,
+    // leaving all finite values (including headroom above 1.0) untouched.
+    inline void sanitizeNonFiniteBlock(float* const* channels, int numChannels, int numSamples) noexcept
+    {
+        if (channels == nullptr || numChannels <= 0 || numSamples <= 0)
+            return;
+
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            float* data = channels[ch];
+            if (data == nullptr)
+                continue;
+            for (int i = 0; i < numSamples; ++i)
+                if (!std::isfinite(data[i]))
+                    data[i] = 0.0f;
+        }
+    }
+
     // Smoothly fades a block in or out (linear ramp) to avoid click discontinuities.
     inline void applyLinearRamp(float* const* channels, int numChannels, int numSamples,
                                 float startGain, float endGain) noexcept

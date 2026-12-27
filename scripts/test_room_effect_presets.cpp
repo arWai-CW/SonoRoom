@@ -1,5 +1,51 @@
 #include "../Source/RoomEffectPresets.h"
+#include "../Source/RoomPeerReceiveInsert.h"
 #include <iostream>
+
+namespace
+{
+class GainPlugin final : public juce::AudioPluginInstance
+{
+public:
+    explicit GainPlugin(float gainIn)
+        : juce::AudioPluginInstance(juce::AudioProcessor::BusesProperties()
+                                        .withInput("Input", juce::AudioChannelSet::stereo(), true)
+                                        .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+          gain(gainIn)
+    {
+    }
+
+    const juce::String getName() const override { return "TestGain"; }
+    void prepareToPlay(double, int) override { preparedCount++; }
+    void releaseResources() override {}
+
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
+    {
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+            buffer.applyGain(ch, 0, buffer.getNumSamples(), gain);
+    }
+
+    double getTailLengthSeconds() const override { return 0.0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock&) override {}
+    void setStateInformation(const void*, int) override {}
+    void fillInPluginDescription(juce::PluginDescription& description) const override
+    {
+        description.name = getName();
+    }
+
+    float gain;
+    int preparedCount = 0;
+};
+}
 
 int main()
 {
@@ -102,6 +148,55 @@ int main()
         ok &= check(roomeffectpresets::deletePreset(listed[0].file), "deletePreset succeeds");
         listed = roomeffectpresets::listPresets(tempDir);
         ok &= check(listed.size() == 1, "listPresets reflects deletion");
+    }
+
+    // 3. Insert chain stereo processing and bypass (Master insert path)
+    {
+        roompeerreceive::Insert insert;
+        insert.prepare(48000.0, 64);
+        insert.setReceiveChannels(2);
+        ok &= check(insert.isDeviceActive(), "insert device active after prepare");
+        ok &= check(insert.getPlayback().rate == 48000.0 && insert.getPlayback().blockSize == 64,
+                    "insert playback details stored");
+
+        auto plugin = std::make_unique<GainPlugin>(0.5f);
+        auto* pluginRaw = plugin.get();
+        ok &= check(insert.install(0, std::move(plugin)), "install stereo gain plugin");
+        ok &= check(pluginRaw->preparedCount == 1, "installed plugin prepared");
+        const auto slots = insert.getSlots();
+        ok &= check(slots[0].plugin != nullptr && slots[0].channels == 2, "slot 0 holds stereo plugin");
+
+        juce::AudioBuffer<float> audio(2, 16);
+        const auto fillInput = [&audio] {
+            for (int i = 0; i < audio.getNumSamples(); ++i) {
+                audio.setSample(0, i, 1.0f);
+                audio.setSample(1, i, -2.0f);
+            }
+        };
+        fillInput();
+        insert.withLocalAudio(audio, 2, 16, [&](auto& block) {
+            if (&block != &audio)
+                for (int ch = 0; ch < 2; ++ch)
+                    audio.copyFrom(ch, 0, block, ch, 0, 16);
+        });
+        ok &= check(std::abs(audio.getSample(0, 0) - 0.5f) < 1e-6f, "left channel processed by insert chain");
+        ok &= check(std::abs(audio.getSample(1, 0) + 1.0f) < 1e-6f, "right channel processed by insert chain");
+
+        insert.setBypassed(0, true);
+        fillInput();
+        bool callbackReceivedOriginal = false;
+        insert.withLocalAudio(audio, 2, 16, [&](auto& block) {
+            callbackReceivedOriginal = (&block == &audio);
+        });
+        ok &= check(callbackReceivedOriginal, "bypassed insert chain falls back to original buffer");
+        ok &= check(audio.getSample(0, 0) == 1.0f && audio.getSample(1, 0) == -2.0f,
+                    "bypassed insert chain leaves audio untouched");
+
+        insert.setBypassed(0, false);
+        insert.remove(0);
+        ok &= check(insert.getPlugin(0) == nullptr, "remove clears insert slot");
+        insert.release();
+        ok &= check(!insert.isDeviceActive(), "insert device inactive after release");
     }
 
     tempDir.deleteRecursively();

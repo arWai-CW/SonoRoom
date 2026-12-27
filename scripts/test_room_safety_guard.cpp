@@ -55,5 +55,24 @@ int main()
     check(ch1[0] == -0.5f && ch1[1] == 0.0f && ch1[2] == 0.5f,
           "Block ch1 values sanitized properly");
 
+    // 6. Non-finite-only sanitizer zeroes NaN/Inf but keeps finite headroom intact
+    std::array<float, 4> nf0 { 0.25f, std::numeric_limits<float>::quiet_NaN(), 2.5f, -3.0f };
+    std::array<float, 4> nf1 { -std::numeric_limits<float>::infinity(), 1.5f, 0.0f, 4.0f };
+    float* nfPtrs[2] { nf0.data(), nf1.data() };
+    sanitizeNonFiniteBlock(nfPtrs, 2, 4);
+    check(nf0[0] == 0.25f, "Non-finite sanitizer keeps finite sample ch0");
+    check(nf0[1] == 0.0f, "Non-finite sanitizer zeroes NaN ch0");
+    check(nf0[2] == 2.5f, "Non-finite sanitizer preserves headroom ch0");
+    check(nf0[3] == -3.0f, "Non-finite sanitizer preserves negative headroom ch0");
+    check(nf1[0] == 0.0f, "Non-finite sanitizer zeroes -Inf ch1");
+    check(nf1[1] == 1.5f && nf1[2] == 0.0f && nf1[3] == 4.0f,
+          "Non-finite sanitizer leaves finite ch1 untouched");
+
+    // Null/empty arguments are safe no-ops
+    sanitizeNonFiniteBlock(nullptr, 2, 4);
+    sanitizeNonFiniteBlock(nfPtrs, 0, 4);
+    sanitizeNonFiniteBlock(nfPtrs, 2, 0);
+    check(nf0[0] == 0.25f && nf1[3] == 4.0f, "Non-finite sanitizer no-op edge cases");
+
     return ok ? 0 : 1;
 }

@@ -687,6 +687,7 @@ countries: ru
 "Receive Plugin" = "Плагин приёма"
 "Receive Plugin…" = "Плагин приёма…"
 "Receive inserts · Local mix and stream only" = "Вставки приёма · Только для локального микса и трансляции"
+"Master inserts · Main output only (pre-fader)" = "Мастер-вставки · Только для основного выхода (до фейдера)"
 "Scan installed plugins" = "Найти установленные плагины"
 "Edit" = "Правка"
 "Move up" = "Вверх"

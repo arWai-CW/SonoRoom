@@ -680,6 +680,7 @@ countries: ko
 "Receive Plugin" = "수신 플러그인"
 "Receive Plugin…" = "수신 플러그인…"
 "Receive inserts · Local mix and stream only" = "수신 인서트 · 로컬 믹스 및 스트리밍에만 적용"
+"Master inserts · Main output only (pre-fader)" = "마스터 인서트 · 메인 출력 전용 (페이더 전)"
 "Scan installed plugins" = "설치된 플러그인 검색"
 "Edit" = "편집"
 "Move up" = "위로"

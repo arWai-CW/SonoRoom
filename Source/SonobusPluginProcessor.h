@@ -27,7 +27,9 @@
 #include "RoomPeerReceiveInsert.h"
 #include "RoomSharedReverbHost.h"
 #include "RoomEffectPresets.h"
+#include "RoomInputMute.h"
 #include "RoomStreamMix.h"
+#include "RoomLoudnessMeter.h"
 
 typedef MVerb<float> MVerbFloat;
 
@@ -444,16 +446,20 @@ public:
         bool reverbPreFaderOverridden = false;
         float peakR = 0.0f;
         int numChannels = 0;
+        float integratedLufs = -std::numeric_limits<float>::infinity();
     };
     enum class MixerControl { gain, pan, mute, solo, reverbPreFader };
     std::vector<MixerPeer> getMixerPeers() const;
     void setMixerPeerControl(const std::weak_ptr<roompeerreceive::Insert>& target, MixerControl control, double value);
+    void resetMixerPeerLoudness(const std::weak_ptr<roompeerreceive::Insert>& target);
 
     // SonoRoom: dedicated self stream-output insert chain & mixer controls.
     // This chain processes our own send (mic/file/met) signal so the stream
     // output (OBS virtual device) can carry an effected voice that is
     // independent from what remote peers hear.
     std::weak_ptr<roompeerreceive::Insert> getSelfStreamInsert() { return selfStreamInsert; }
+    // SonoRoom: Master track insert chain (stereo Main Out, pre-fader).
+    std::weak_ptr<roompeerreceive::Insert> getMasterInsert() { return masterInsert; }
     float getSelfStreamGain() const { return selfStreamGain.load(std::memory_order_acquire); }
     void setSelfStreamGain(float v) { selfStreamGain.store(juce::jlimit(0.0f, 2.0f, v), std::memory_order_release); }
     float getSelfStreamPan() const { return selfStreamPan.load(std::memory_order_acquire); }
@@ -467,6 +473,8 @@ public:
         left  = selfStreamPeakL.exchange(0.0f, std::memory_order_relaxed);
         right = selfStreamPeakR.exchange(0.0f, std::memory_order_relaxed);
     }
+    float getSelfStreamIntegratedLufs() const { return selfStreamLoudnessMeter.getIntegratedLufs(); }
+    void resetSelfStreamLoudness() { selfStreamLoudnessMeter.requestReset(); }
     void beginStreamOutputBlock() noexcept { streamMixReady.reset(); }
 
     template <typename Consume>
@@ -765,6 +773,26 @@ public:
 
     int getActiveSendChannelCount() const { return mActiveSendChannels.get(); }
 
+    // Per-input channel output mute (console mixer). Audio-thread safe.
+    int getMixerInputChannelCount() const { return juce::jlimit(0, roominput::maxChannels, getTotalNumInputChannels()); }
+    bool isInputChannelMuted(int ch) const { return inputChannelMute.isMuted(ch); }
+    void setInputChannelMuted(int ch, bool muted) { inputChannelMute.setMuted(ch, muted); }
+    void toggleInputChannelMuted(int ch) { inputChannelMute.toggleMuted(ch); }
+    bool isInputChannelOnlyUnmuted(int ch) const { return inputChannelMute.isOnlyUnmuted(ch, getMixerInputChannelCount()); }
+    void toggleInputChannelOnly(int ch) { inputChannelMute.toggleOnlyChannel(ch, getMixerInputChannelCount()); }
+    void unmuteAllInputChannels() { inputChannelMute.unmuteAll(); }
+    bool hasAnyInputChannelMuted() const { return inputChannelMute.anyMuted(getMixerInputChannelCount()); }
+    int getActiveUnmutedInputChannelCount() const { return inputChannelMute.countActive(getMixerInputChannelCount()); }
+    juce::String getInputChannelCustomName(int ch) const
+    {
+        for (int i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
+            const auto& params = mInputChannelGroups[i].params;
+            if (params.numChannels == 1 && params.chanStartIndex == ch && params.name.isNotEmpty())
+                return params.name;
+        }
+        return {};
+    }
+
     foleys::LevelMeterSource & getInputMeterSource() { return inputMeterSource; }
     void setMicTestLoopback(bool enabled) { mMicTestLoopback = enabled; }
     foleys::LevelMeterSource & getPostInputMeterSource() { return postinputMeterSource; }
@@ -773,6 +801,22 @@ public:
 
     foleys::LevelMeterSource & getFilePlaybackMeterSource() { return filePlaybackMeterSource; }
     foleys::LevelMeterSource & getMetronomeMeterSource() { return metMeterSource; }
+    float getMetronomeIntegratedLufs() const { return metLoudnessMeter.getIntegratedLufs(); }
+    void resetMetronomeLoudness() { metLoudnessMeter.requestReset(); }
+    float getOutputIntegratedLufs() const { return outputLoudnessMeter.getIntegratedLufs(); }
+    void resetOutputLoudness() { outputLoudnessMeter.requestReset(); }
+    float getSharedReverbIntegratedLufs(bool hosting) const
+    {
+        return hosting ? sharedReverbHostLoudnessMeter.getIntegratedLufs()
+                       : sharedReverbReturnLoudnessMeter.getIntegratedLufs();
+    }
+    void resetSharedReverbLoudness(bool hosting)
+    {
+        if (hosting)
+            sharedReverbHostLoudnessMeter.requestReset();
+        else
+            sharedReverbReturnLoudnessMeter.requestReset();
+    }
 
     bool isAnythingRoutedToPeer(int index) const;
     
@@ -1109,13 +1153,16 @@ private:
     // SonoRoom: self stream-output chain state. Buffers are pre-allocated in
     // ensureBuffers(); processBlock() never resizes them.
     std::shared_ptr<roompeerreceive::Insert> selfStreamInsert = std::make_shared<roompeerreceive::Insert>();
+    std::shared_ptr<roompeerreceive::Insert> masterInsert = std::make_shared<roompeerreceive::Insert>();
     std::atomic<float> selfStreamGain { 1.0f };
     std::atomic<float> selfStreamPan { 0.0f };
     std::atomic<bool> selfStreamMuted { false };
     std::atomic<bool> selfStreamAudition { false };
     mutable std::atomic<float> selfStreamPeakL { 0.0f };
     mutable std::atomic<float> selfStreamPeakR { 0.0f };
+    mutable roomloudness::IntegratedLoudnessMeter selfStreamLoudnessMeter;
     juce::AudioBuffer<float> selfStreamWorkBuffer;
+    juce::AudioBuffer<float> masterWorkBuffer;
     juce::AudioBuffer<float> streamMixBuffer;
     roomstream::FreshMix streamMixReady;
     roomsharedreverb::PluginHost sharedReverbHostPlugin;
@@ -1137,6 +1184,8 @@ private:
     std::atomic<bool> sharedReverbRestoring { false };
     std::atomic<uint64_t> sharedReverbGeneration { 0 };
     foleys::LevelMeterSource sharedReverbHostMeter, sharedReverbSendMeter;
+    roomloudness::IntegratedLoudnessMeter sharedReverbHostLoudnessMeter;
+    roomloudness::IntegratedLoudnessMeter sharedReverbReturnLoudnessMeter;
     void setSharedReverbStatus(const String& room, const String& host);
     bool canSendSharedReverbTo(const RemotePeer& peer) const;
     void updateSharedReverbDestinations();
@@ -1275,6 +1324,11 @@ private:
     foleys::LevelMeterSource outputMeterSource;
     foleys::LevelMeterSource filePlaybackMeterSource;
     foleys::LevelMeterSource metMeterSource;
+    roomloudness::IntegratedLoudnessMeter metLoudnessMeter;
+    roomloudness::IntegratedLoudnessMeter outputLoudnessMeter;
+
+    // Per-input channel output mute state (control + audio thread).
+    roominput::ChannelMuteController inputChannelMute;
 
     // AOO stuff
     aoo::isource::pointer mAooDummySource;

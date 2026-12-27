@@ -531,8 +531,11 @@ private:
 class SonobusAudioProcessorEditor::RoomSurface : public Component, private Timer
 {
 public:
-    explicit RoomSurface(SonobusAudioProcessor& processorIn)
-        : processor(processorIn), meter(processorIn.getSendMeterSource())
+    explicit RoomSurface(SonobusAudioProcessor& processorIn,
+                         std::function<AudioDeviceManager*()> getAudioDeviceManagerFnIn = {})
+        : processor(processorIn),
+          getAudioDeviceManagerFn(std::move(getAudioDeviceManagerFnIn)),
+          meter(processorIn.getSendMeterSource())
     {
         setLookAndFeel(&look);
         setOpaque(true);
@@ -619,6 +622,22 @@ public:
             [this] { openSharedReverbDrawer(); },
             [this](std::weak_ptr<roompeerreceive::Insert> target, const String& peerName) {
                 openPeerInsertsDrawer(std::move(target), peerName);
+            },
+            [this]() -> StringArray {
+                if (JUCEApplicationBase::isStandaloneApp() && getAudioDeviceManagerFn) {
+                    if (auto* adm = getAudioDeviceManagerFn()) {
+                        if (auto* cad = adm->getCurrentAudioDevice()) {
+                            StringArray names;
+                            auto activeIns = cad->getActiveInputChannels();
+                            auto allNames = cad->getInputChannelNames();
+                            for (int ni = 0; ni < allNames.size(); ++ni)
+                                if (activeIns[ni])
+                                    names.add(allNames[ni]);
+                            return names;
+                        }
+                    }
+                }
+                return {};
             });
         mixer.setVisible(false);
         mixerViewport.setViewedComponent(embeddedMixer.get(), false);
@@ -839,7 +858,13 @@ public:
             }
         }
         drawerPeerName = peerName;
-        drawer.setContent(std::make_unique<roompeerreceive::View>(std::move(target), peerName), roompeerreceive::View::preferredHeight);
+        const auto master = processor.getMasterInsert();
+        const bool isMaster = !target.owner_before(master) && !master.owner_before(target);
+        drawer.setContent(std::make_unique<roompeerreceive::View>(
+                              std::move(target), peerName,
+                              isMaster ? roompeerreceive::View::masterScopeKey()
+                                       : roompeerreceive::View::defaultReceiveScopeKey()),
+                          roompeerreceive::View::preferredHeight);
         drawerKind = DrawerKind::peerInserts;
         drawer.setDrawerTitle(TRANS("Inserts") + " " + String::fromUTF8("\xC2\xB7") + " " + peerName);
         resized();
@@ -1973,7 +1998,16 @@ public:
             case DrawerKind::micTest:       drawer.setDrawerTitle(TRANS("Mic Test")); break;
             case DrawerKind::audioSettings: drawer.setDrawerTitle(TRANS("Audio Settings")); break;
             case DrawerKind::sharedReverb:  drawer.setDrawerTitle(TRANS("Shared reverb")); break;
-            case DrawerKind::peerInserts:   drawer.setDrawerTitle(TRANS("Inserts") + " " + String::fromUTF8("\xC2\xB7") + " " + drawerPeerName); break;
+            case DrawerKind::peerInserts: {
+                if (auto* insertsView = dynamic_cast<roompeerreceive::View*>(drawer.contentComponent())) {
+                    if (insertsView->matches(processor.getMasterInsert()))
+                        drawerPeerName = TRANS("Master");
+                    else if (insertsView->matches(processor.getSelfStreamInsert()))
+                        drawerPeerName = TRANS("You (Stream)");
+                }
+                drawer.setDrawerTitle(TRANS("Inserts") + " " + String::fromUTF8("\xC2\xB7") + " " + drawerPeerName);
+                break;
+            }
             default: break;
         }
         if (auto* reverbView = dynamic_cast<SharedReverbView*>(drawer.contentComponent()))
@@ -1988,6 +2022,7 @@ public:
 
     // ---- child components -------------------------------------------------
     SonobusAudioProcessor& processor;
+    std::function<AudioDeviceManager*()> getAudioDeviceManagerFn;
     RoomLookAndFeel look;
     SideDrawer drawer;
     DrawerKind drawerKind = DrawerKind::none;
@@ -2108,7 +2143,9 @@ void SonobusAudioProcessorEditor::applyUiScaleLive(float scale)
 
 void SonobusAudioProcessorEditor::setupSimpleRoom()
 {
-    roomHome.reset(new RoomSurface(processor));
+    roomHome.reset(new RoomSurface(processor, [this]() -> AudioDeviceManager* {
+        return getAudioDeviceManager ? getAudioDeviceManager() : nullptr;
+    }));
     roomHome->advanced.setButtonText(TRANS("Advanced"));
     roomHome->audioSettings.setButtonText(TRANS("Audio settings"));
     roomHome->micTest.setButtonText(TRANS("Mic test"));

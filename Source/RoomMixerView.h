@@ -5,6 +5,7 @@
 // vertical strip chrome so every horizontal band lines up across the console.
 
 #include "RoomMixerInsertRack.h"
+#include "RoomMixerInputsStrip.h"
 
 namespace roommixer
 {
@@ -16,7 +17,7 @@ class PeerStrip final : public StripBase
 public:
     using Peer = SonobusAudioProcessor::MixerPeer;
     using Control = SonobusAudioProcessor::MixerControl;
-    static constexpr int width = 124;
+    static constexpr int width = 100;
 
     PeerStrip(SonobusAudioProcessor& p, const Peer& peer,
               std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {})
@@ -78,7 +79,7 @@ public:
         sendPower.setInterceptsMouseClicks(false, false);
         sendPower.setTooltip(TRANS("Shared reverb active in the room"));
         addAndMakeVisible(sendPower);
-        sendStatus.setFont(console::stripFont(10.0f));
+        sendStatus.setFont(console::stripFont(9.0f));
         sendStatus.setColour(juce::Label::textColourId, console::textDim);
         sendStatus.setJustificationType(juce::Justification::centredLeft);
         addChildComponent(sendStatus);
@@ -108,6 +109,7 @@ public:
         fader.onValueChange = [this] { change(Control::gain, fader.getValue()); };
         panBar.onValueChange = [this] { change(Control::pan, panBar.getValue()); };
         meter.setRawPeakMode();
+        lufsPlate.onResetLufs = [this] { processor.resetMixerPeerLoudness(target); };
         refresh(peer, 0);
     }
 
@@ -140,6 +142,7 @@ public:
             meter.setRawPeakMode(1);
             meter.pushRawPeak(peer.peak);
         }
+        lufsPlate.setIntegratedLufs(peer.integratedLufs);
         dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(peer.gain), 1));
         panPlate.setText(panText(panBar.getValue()));
         // shared reverb send status row + per-peer pre-fader override (host only)
@@ -167,21 +170,22 @@ public:
 
     void layoutContent() override
     {
-        bypassAll.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 3, 16, bands::insertHeader - 6);
-        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 20, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 58, bands::insertHeader);
-        presetButton.setBounds(insertHeaderRect.getRight() - 37, insertHeaderRect.getY() + 2, 16, bands::insertHeader - 4);
-        addButton.setBounds(insertHeaderRect.getRight() - 19, insertHeaderRect.getY() + 2, 16, bands::insertHeader - 4);
+        insertHeaderLabel.setFont(console::stripFont(10.0f, juce::Font::bold));
+        bypassAll.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 3, 15, bands::insertHeader - 6);
+        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 21, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 57, bands::insertHeader);
+        presetButton.setBounds(insertHeaderRect.getRight() - 34, insertHeaderRect.getY() + 3, 15, bands::insertHeader - 6);
+        addButton.setBounds(insertHeaderRect.getRight() - 17, insertHeaderRect.getY() + 3, 15, bands::insertHeader - 6);
         insertRack.setBounds(insertWellRect.reduced(4, 2));
         // sends header: power icon + label, matching the bus strips
-        sendPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getY() + 2, 16, bands::sendsHeader - 4);
-        sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 21, sendsHeaderRect.getY(), sendsHeaderRect.getWidth() - 24, bands::sendsHeader);
+        sendPower.setBounds(sendsHeaderRect.getX() + 2, sendsHeaderRect.getY() + 3, 13, bands::sendsHeader - 6);
+        sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 17, sendsHeaderRect.getY(), sendsHeaderRect.getWidth() - 20, bands::sendsHeader);
         // sends well content
         if (sendStatus.isVisible())
-            sendStatus.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(6).withHeight(18));
+            sendStatus.setBounds(sendsWellRect.reduced(4, 0).withTrimmedTop(6).withHeight(18));
         if (preFaderButton.isVisible())
-            preFaderButton.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(28).withHeight(20));
+            preFaderButton.setBounds(sendsWellRect.reduced(4, 0).withTrimmedTop(28).withHeight(20));
         // buttons: 2 rows
-        auto buttonsArea = buttonsRect.reduced(7, 4);
+        auto buttonsArea = buttonsRect.reduced(4, 4);
         auto row1 = buttonsArea.removeFromTop(19);
         mute.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
         solo.setBounds(row1.reduced(1, 0));
@@ -263,7 +267,7 @@ private:
 class SelfStreamStrip final : public StripBase, private juce::Timer
 {
 public:
-    static constexpr int width = 124;
+    static constexpr int width = 100;
 
     explicit SelfStreamStrip(SonobusAudioProcessor& p,
                              std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {})
@@ -320,7 +324,7 @@ public:
 
         // emerald-tinted purpose badge in the sends well
         streamBadge.setText(TRANS("Stream Output"), juce::dontSendNotification);
-        streamBadge.setFont(console::stripFont(10.0f, juce::Font::bold));
+        streamBadge.setFont(console::stripFont(9.0f, juce::Font::bold));
         streamBadge.setColour(juce::Label::textColourId, accent);
         streamBadge.setJustificationType(juce::Justification::centred);
         addAndMakeVisible(streamBadge);
@@ -357,6 +361,7 @@ public:
             panPlate.setText(panText(panBar.getValue()));
         };
         meter.setRawPeakMode(2);
+        lufsPlate.onResetLufs = [this] { processor.resetSelfStreamLoudness(); };
         setChannelMode(2);
         startTimerHz(20);
         timerCallback();
@@ -370,15 +375,16 @@ public:
 
     void layoutContent() override
     {
-        bypassAll.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 3, 16, bands::insertHeader - 6);
-        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 20, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 58, bands::insertHeader);
-        presetButton.setBounds(insertHeaderRect.getRight() - 37, insertHeaderRect.getY() + 2, 16, bands::insertHeader - 4);
-        addButton.setBounds(insertHeaderRect.getRight() - 19, insertHeaderRect.getY() + 2, 16, bands::insertHeader - 4);
+        insertHeaderLabel.setFont(console::stripFont(10.0f, juce::Font::bold));
+        bypassAll.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 3, 15, bands::insertHeader - 6);
+        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 21, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 57, bands::insertHeader);
+        presetButton.setBounds(insertHeaderRect.getRight() - 34, insertHeaderRect.getY() + 3, 15, bands::insertHeader - 6);
+        addButton.setBounds(insertHeaderRect.getRight() - 17, insertHeaderRect.getY() + 3, 15, bands::insertHeader - 6);
         insertRack.setBounds(insertWellRect.reduced(4, 2));
-        sendPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getY() + 2, 16, bands::sendsHeader - 4);
-        sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 21, sendsHeaderRect.getY(), sendsHeaderRect.getWidth() - 24, bands::sendsHeader);
+        sendPower.setBounds(sendsHeaderRect.getX() + 2, sendsHeaderRect.getY() + 3, 13, bands::sendsHeader - 6);
+        sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 17, sendsHeaderRect.getY(), sendsHeaderRect.getWidth() - 20, bands::sendsHeader);
         streamBadge.setBounds(sendsWellRect.reduced(4, 0).withTrimmedTop(8).withHeight(20));
-        auto buttonsArea = buttonsRect.reduced(7, 4);
+        auto buttonsArea = buttonsRect.reduced(4, 4);
         auto row1 = buttonsArea.removeFromTop(19);
         mute.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
         audition.setBounds(row1.reduced(1, 0));
@@ -436,6 +442,7 @@ private:
         float left = 0.0f, right = 0.0f;
         processor.getSelfStreamPeaks(left, right);
         meter.pushRawPeak(left, right);
+        lufsPlate.setIntegratedLufs(processor.getSelfStreamIntegratedLufs());
         if (!fader.isMouseButtonDown(true)) {
             const float gain = processor.getSelfStreamGain();
             if (std::abs((float)fader.getValue() - gain) > 0.001f)
@@ -469,7 +476,7 @@ private:
 class MetronomeStrip final : public StripBase, private juce::Timer
 {
 public:
-    static constexpr int width = 124;
+    static constexpr int width = 100;
 
     explicit MetronomeStrip(SonobusAudioProcessor& p)
         : StripBase(juce::Colour(0xffe08b3e), width), processor(p)
@@ -577,15 +584,16 @@ public:
             panPlate.setText(panText(panBar.getValue()));
         };
         meter.setMeterSource(&processor.getMetronomeMeterSource(), 1);
+        lufsPlate.onResetLufs = [this] { processor.resetMetronomeLoudness(); };
         setChannelMode(1);
         startTimerHz(10);
     }
 
     void layoutContent() override
     {
-        power.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 3, 16, bands::insertHeader - 6);
-        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 21, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 24, bands::insertHeader);
-        auto well = insertWellRect.reduced(8, 6);
+        power.setBounds(insertHeaderRect.getX() + 2, insertHeaderRect.getY() + 4, 13, bands::insertHeader - 8);
+        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 18, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 21, bands::insertHeader);
+        auto well = insertWellRect.reduced(4, 4);
         bpm.setBounds(0, 0, 0, 0);
         const int bpmH = juce::jmin(52, juce::jmax(34, well.getHeight() - 50));
         bpmEntry.setBounds(well.removeFromTop(bpmH));
@@ -603,13 +611,13 @@ public:
             syncHost.setBounds(0, 0, 0, 0);
         }
         record.setBounds(well.removeFromTop(juce::jmin(20, well.getHeight())).reduced(0, 1));
-        sendsPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getY() + 2, 16, bands::sendsHeader - 4);
-        sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 21, sendsHeaderRect.getY(), sendsHeaderRect.getWidth() - 24, bands::sendsHeader);
-        auto sendsWell = sendsWellRect.reduced(8, 0).withTrimmedTop(6);
+        sendsPower.setBounds(sendsHeaderRect.getX() + 2, sendsHeaderRect.getY() + 3, 13, bands::sendsHeader - 6);
+        sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 17, sendsHeaderRect.getY(), sendsHeaderRect.getWidth() - 20, bands::sendsHeader);
+        auto sendsWell = sendsWellRect.reduced(4, 0).withTrimmedTop(6);
         sendRow.setBounds(sendsWell.removeFromTop(20));
         sendsWell.removeFromTop(4);
         streamRow.setBounds(sendsWell.removeFromTop(juce::jmin(20, sendsWell.getHeight())));
-        auto buttonsArea = buttonsRect.reduced(7, 4);
+        auto buttonsArea = buttonsRect.reduced(4, 4);
         auto row1 = buttonsArea.removeFromTop(19);
         muteButton.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
         streamButton.setBounds(row1.reduced(1, 0));
@@ -656,6 +664,7 @@ private:
         panPlate.setText(panText(panBar.getValue()));
         dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels((float)fader.getValue()), 1));
         bpmEntry.refreshDisplay();
+        lufsPlate.setIntegratedLufs(processor.getMetronomeIntegratedLufs());
     }
 
     // ---------------------------------------------------------------------
@@ -675,7 +684,7 @@ private:
         BpmEntry()
         {
             value.setJustificationType(juce::Justification::centred);
-            value.setFont(console::stripFont(19.0f, juce::Font::bold));
+            value.setFont(console::stripFont(15.5f, juce::Font::bold));
             value.setColour(juce::Label::textColourId, console::textBright);
             value.setColour(juce::Label::textWhenEditingColourId, console::textBright);
             value.setColour(juce::Label::backgroundWhenEditingColourId, console::well.brighter(0.06f));
@@ -705,12 +714,10 @@ private:
             const bool editing = value.isBeingEdited();
             const bool hovered = isMouseOver(true);
             auto box = value.getBounds().toFloat().reduced(0.5f);
-            g.setColour(console::border);
-            g.fillRoundedRectangle(box, 6.0f);
-            g.setColour(console::well.brighter(hovered || editing ? 0.07f : 0.02f));
-            g.fillRoundedRectangle(box.reduced(1.0f), 5.0f);
+            g.setColour(console::well);
+            g.fillRoundedRectangle(box, 4.0f);
             g.setColour(editing ? console::blue : hovered ? console::blue.withAlpha(0.5f) : console::border);
-            g.drawRoundedRectangle(box.reduced(1.0f), 5.0f, 1.0f);
+            g.drawRoundedRectangle(box, 4.0f, 1.0f);
             // subtle caption below the value
             g.setColour(console::textFaint);
             g.setFont(console::stripFont(8.5f, juce::Font::bold));
@@ -720,7 +727,7 @@ private:
         void resized() override
         {
             auto area = getLocalBounds();
-            const int nudgeW = juce::jmin(22, area.getWidth() / 5);
+            const int nudgeW = juce::jmin(16, area.getWidth() / 4);
             // 'BPM' caption sits in a fixed strip at the bottom; the '-' / value
             // / '+' row above it shares identical top Y, height and bottom Y.
             captionRect = area.removeFromBottom(11);
@@ -769,7 +776,7 @@ private:
                 g.setColour(hovered ? console::blue : console::border);
                 g.drawRoundedRectangle(b, 4.0f, 1.0f);
                 g.setColour(hovered || pressed ? console::textBright : console::textDim);
-                g.setFont(console::stripFont(13.0f, juce::Font::bold));
+                g.setFont(console::stripFont(11.5f, juce::Font::bold));
                 g.drawText(getName(), b.toNearestInt(), juce::Justification::centred, false);
             }
         };
@@ -802,7 +809,7 @@ private:
 class SharedReverbStrip final : public StripBase, private juce::Timer
 {
 public:
-    static constexpr int width = 124;
+    static constexpr int width = 100;
 
     SharedReverbStrip(SonobusAudioProcessor& p, std::function<void()> openSharedReverbIn)
         : StripBase(juce::Colour(0xff39b5b0), width), processor(p), openSharedReverb(std::move(openSharedReverbIn))
@@ -890,27 +897,29 @@ public:
             processor.sharedReverbLevel = (float)fader.getValue();
             dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels((float)fader.getValue()), 1));
         };
+        lufsPlate.onResetLufs = [this] { processor.resetSharedReverbLoudness(processor.isSharedReverbHosting()); };
         startTimerHz(10);
         timerCallback();
     }
 
     void layoutContent() override
     {
+        insertHeaderLabel.setFont(console::stripFont(9.0f, juce::Font::bold));
         insertHeaderLabel.setBounds(insertHeaderRect.getX() + 6, insertHeaderRect.getY(),
-                                    insertHeaderRect.getWidth() - 27, bands::insertHeader);
-        addButton.setBounds(insertHeaderRect.getRight() - 19, insertHeaderRect.getY() + 2,
-                            16, bands::insertHeader - 4);
+                                    insertHeaderRect.getWidth() - 26, bands::insertHeader);
+        addButton.setBounds(insertHeaderRect.getRight() - 16, insertHeaderRect.getY() + 4,
+                            13, bands::insertHeader - 8);
 
         auto well = insertWellRect;
         if (well.getHeight() < 90) {
-            well = well.reduced(4, 3);
+            well = well.reduced(3, 3);
             reverbSlot.setBounds(well.removeFromTop(juce::jmin(20, well.getHeight())));
             well.removeFromTop(2);
             status.setBounds(well.removeFromTop(juce::jmin(16, well.getHeight())));
             well.removeFromTop(2);
             hostButton.setBounds(well.removeFromTop(juce::jmin(20, well.getHeight())).reduced(2, 0));
         } else {
-            well = well.reduced(4, 6);
+            well = well.reduced(3, 5);
             reverbSlot.setBounds(well.removeFromTop(juce::jmin(22, well.getHeight())));
             well.removeFromTop(5);
             status.setBounds(well.removeFromTop(juce::jmin(24, well.getHeight())));
@@ -919,11 +928,11 @@ public:
         }
 
         sendsHeaderLabel.setBounds(sendsHeaderRect);
-        sendMuteButton.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(6).withHeight(20));
-        preFaderButton.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(30).withHeight(20));
-        listenerStatus.setBounds(sendsWellRect.reduced(6, 4));
+        sendMuteButton.setBounds(sendsWellRect.reduced(4, 0).withTrimmedTop(6).withHeight(20));
+        preFaderButton.setBounds(sendsWellRect.reduced(4, 0).withTrimmedTop(30).withHeight(20));
+        listenerStatus.setBounds(sendsWellRect.reduced(4, 4));
 
-        auto buttonsArea = buttonsRect.reduced(7, 4);
+        auto buttonsArea = buttonsRect.reduced(4, 4);
         auto row1 = buttonsArea.removeFromTop(19);
         mute.setBounds(row1.reduced(1, 0));
         buttonsArea.removeFromTop(2);
@@ -1193,6 +1202,7 @@ private:
             dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(level), 1));
         }
         panPlate.setText("ST");
+        lufsPlate.setIntegratedLufs(processor.getSharedReverbIntegratedLufs(hosting));
 
         const int meterKey = hosting ? 1 : 0;
         if (meterKey != lastMeterHosting) {
@@ -1222,23 +1232,67 @@ private:
 // ---------------------------------------------------------------------------
 // MasterStrip
 // ---------------------------------------------------------------------------
-class MasterStrip final : public StripBase
+class MasterStrip final : public StripBase, private juce::Timer
 {
 public:
-    static constexpr int width = 132;
+    static constexpr int width = 100;
 
-    explicit MasterStrip(SonobusAudioProcessor& p)
-        : StripBase(juce::Colour(0xffc9535b), width), processor(p)
+    explicit MasterStrip(SonobusAudioProcessor& p,
+                         std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {})
+        : StripBase(juce::Colour(0xffc9535b), width),
+          processor(p),
+          openInsertsFn(std::move(openInsertsFnIn)),
+          insertRack(p.getMasterInsert(), TRANS("Master"))
     {
-        insertHeaderLabel.setText(TRANS("Main Out"), juce::dontSendNotification);
+        insertHeaderLabel.setText(TRANS("Inserts"), juce::dontSendNotification);
         sendsHeaderLabel.setText(TRANS("Bus"), juce::dontSendNotification);
         routingLabel.setText(TRANS("Main Out"), juce::dontSendNotification);
         footerTag = "M";
         footerName = TRANS("Master");
 
+        bypassAll.setTooltip(TRANS("Bypass all insert plugins"));
+        bypassAll.setClickingTogglesState(false);
+        bypassAll.onClick = [this] {
+            const bool makeBypassed = bypassAll.getToggleState();
+            if (auto insert = processor.getMasterInsert().lock())
+                for (int i = 0; i < roompeerreceive::Insert::capacity; ++i)
+                    if (insert->getPlugin(i))
+                        insert->setBypassed(i, makeBypassed);
+            insertRack.refresh();
+        };
+        addAndMakeVisible(bypassAll);
+        presetButton.setTooltip(TRANS("Channel effect presets..."));
+        presetButton.onClick = [this] {
+            juce::PopupMenu menu;
+            juce::Component::SafePointer<MasterStrip> safe(this);
+            roomplugins::populatePresetMenu(
+                menu, processor.getMasterInsert(), footerName, this,
+                [safe] {
+                    if (safe)
+                        safe->insertRack.refresh();
+                },
+                [safe] {
+                    if (safe)
+                        safe->openInsertWindow();
+                });
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetButton));
+        };
+        addAndMakeVisible(presetButton);
+        addButton.setButtonText("+");
+        addButton.setTooltip(TRANS("Add insert plugin"));
+        addButton.onClick = [this] { insertRack.openAddPicker(addButton); };
+        addAndMakeVisible(addButton);
+        insertRack.onOpenPanel = [this] { openInsertWindow(); };
+        insertRack.onStateChanged = [this](int occupied, bool anyActive) {
+            bypassAll.setEnabled(occupied > 0);
+            bypassAll.setToggleState(anyActive, juce::dontSendNotification);
+            addButton.setEnabled(occupied < roompeerreceive::Insert::capacity);
+        };
+        addAndMakeVisible(insertRack);
+
         busLabel.setText(TRANS("Stereo Bus"), juce::dontSendNotification);
-        busLabel.setFont(console::stripFont(10.5f));
-        busLabel.setColour(juce::Label::textColourId, console::textDim);
+        busLabel.setFont(console::stripFont(10.0f, juce::Font::bold));
+        busLabel.setColour(juce::Label::textColourId, accent);
         busLabel.setJustificationType(juce::Justification::centred);
         addAndMakeVisible(busLabel);
 
@@ -1247,6 +1301,12 @@ public:
         muteAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             p.getValueTreeState(), SonobusAudioProcessor::paramMainRecvMute, mute);
         addAndMakeVisible(mute);
+
+        fx.setButtonText("FX");
+        fx.setClickingTogglesState(false);
+        fx.setTooltip(TRANS("Channel presets & insert chain"));
+        fx.onClick = [this] { openInsertWindow(); };
+        addAndMakeVisible(fx);
 
         panBar.setEnabled(false);
         fader.setRange(0.0, 2.0);
@@ -1260,36 +1320,93 @@ public:
             p.getValueTreeState(), SonobusAudioProcessor::paramWet, fader);
         panPlate.setText("ST");
         meter.setMeterSource(&processor.getOutputMeterSource(), 2);
+        lufsPlate.onResetLufs = [this] { processor.resetOutputLoudness(); };
         setChannelMode(2);
+        startTimerHz(20);
+        timerCallback();
+    }
+
+    ~MasterStrip() override
+    {
+        stopTimer();
+        insertWindow.reset();
     }
 
     void layoutContent() override
     {
-        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 6, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 12, bands::insertHeader);
-        busLabel.setBounds(insertWellRect.reduced(6, 0).withTrimmedTop(8).withHeight(18));
+        insertHeaderLabel.setFont(console::stripFont(9.0f, juce::Font::bold));
+        bypassAll.setBounds(insertHeaderRect.getX() + 2, insertHeaderRect.getY() + 4, 13, bands::insertHeader - 8);
+        insertHeaderLabel.setBounds(insertHeaderRect.getX() + 18, insertHeaderRect.getY(), insertHeaderRect.getWidth() - 49, bands::insertHeader);
+        presetButton.setBounds(insertHeaderRect.getRight() - 30, insertHeaderRect.getY() + 4, 13, bands::insertHeader - 8);
+        addButton.setBounds(insertHeaderRect.getRight() - 15, insertHeaderRect.getY() + 4, 13, bands::insertHeader - 8);
+        insertRack.setBounds(insertWellRect.reduced(4, 2));
+        busLabel.setBounds(sendsWellRect.reduced(4, 0).withTrimmedTop(8).withHeight(20));
         sendsHeaderLabel.setBounds(sendsHeaderRect);
-        auto buttonsArea = buttonsRect.reduced(7, 4);
+        auto buttonsArea = buttonsRect.reduced(4, 4);
         mute.setBounds(buttonsArea.removeFromTop(19).reduced(1, 0));
+        buttonsArea.removeFromTop(2);
+        fx.setBounds(buttonsArea.removeFromTop(17).reduced(1, 0));
     }
 
 public:
     void refreshLocalizedText() override
     {
         StripBase::refreshLocalizedText();
-        insertHeaderLabel.setText(TRANS("Main Out"), juce::dontSendNotification);
+        insertHeaderLabel.setText(TRANS("Inserts"), juce::dontSendNotification);
         sendsHeaderLabel.setText(TRANS("Bus"), juce::dontSendNotification);
         routingLabel.setText(TRANS("Main Out"), juce::dontSendNotification);
         footerName = TRANS("Master");
+        bypassAll.setTooltip(TRANS("Bypass all insert plugins"));
+        presetButton.setTooltip(TRANS("Channel effect presets..."));
+        addButton.setTooltip(TRANS("Add insert plugin"));
         busLabel.setText(TRANS("Stereo Bus"), juce::dontSendNotification);
         mute.setTooltip(TRANS("Main Receive Mute"));
+        fx.setTooltip(TRANS("Channel presets & insert chain"));
         fader.setTitle(TRANS("Output Level"));
+        insertRack.setChannelName(TRANS("Master"));
+        insertRack.refreshLocalizedText();
+        if (insertWindow) {
+            insertWindow->setName(TRANS("Master") + " - " + TRANS("Inserts"));
+            if (auto* view = dynamic_cast<roompeerreceive::View*>(insertWindow->getContentComponent()))
+                view->refreshLocalizedText();
+        }
         repaint();
     }
 
 private:
+    void openInsertWindow()
+    {
+        if (openInsertsFn) {
+            openInsertsFn(processor.getMasterInsert(), TRANS("Master"));
+            return;
+        }
+        if (!insertWindow) {
+            insertWindow = std::make_unique<roompeerreceive::Window>(TRANS("Master") + " - " + TRANS("Inserts"));
+            insertWindow->setContentOwned(new roompeerreceive::View(processor.getMasterInsert(), TRANS("Master"),
+                                                                   roompeerreceive::View::masterScopeKey()), true);
+            insertWindow->centreWithSize(insertWindow->getWidth(), insertWindow->getHeight());
+        }
+        insertWindow->setVisible(true);
+        insertWindow->toFront(true);
+    }
+
+    void timerCallback() override
+    {
+        lufsPlate.setIntegratedLufs(processor.getOutputIntegratedLufs());
+        if (isShowing())
+            insertRack.refresh();
+    }
+
     SonobusAudioProcessor& processor;
+    std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
+    std::unique_ptr<roompeerreceive::Window> insertWindow;
+    PowerIcon bypassAll;
+    PresetIcon presetButton;
+    juce::TextButton addButton;
+    InsertRack insertRack;
     juce::Label busLabel;
     StudioButton mute { "M", console::redMute };
+    StudioButton fx { "FX", console::blue };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> wetAttach;
 };
@@ -1302,12 +1419,14 @@ class View final : public juce::Component,
                    private juce::Timer
 {
 public:
-    static constexpr int busWidth = 20 + MetronomeStrip::width + 8 + SharedReverbStrip::width + 8 + MasterStrip::width;
-    static constexpr int embeddedMinWidth = busWidth + 4 + 8 + SelfStreamStrip::width + 8;
+    static constexpr int busWidth = 12 + MetronomeStrip::width + 5 + SharedReverbStrip::width + 5 + MasterStrip::width;
+    static constexpr int embeddedMinWidth = busWidth + 4 + 5 + SelfStreamStrip::width + 5;
 
     explicit View(SonobusAudioProcessor& p, std::function<void()> openSharedReverbFn = {},
-                  std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {})
-        : processor(p), openInsertsFn(std::move(openInsertsFnIn))
+                  std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {},
+                  std::function<juce::StringArray()> getInputChannelNamesFnIn = {})
+        : processor(p), openInsertsFn(std::move(openInsertsFnIn)),
+          getInputChannelNamesFn(std::move(getInputChannelNamesFnIn))
     {
         setLookAndFeel(&lookAndFeel);
         empty.setText(TRANS("Join a room to see participant strips."), juce::dontSendNotification);
@@ -1324,9 +1443,12 @@ public:
         addAndMakeVisible(viewport);
         selfStrip = std::make_unique<SelfStreamStrip>(processor, openInsertsFn);
         desk.addAndMakeVisible(*selfStrip);
+        inputsStrip = std::make_unique<LocalInputsStrip>(processor, getInputChannelNamesFn);
+        desk.addChildComponent(*inputsStrip);
+        inputsStrip->setVisible(false);
         metStrip = std::make_unique<MetronomeStrip>(processor);
         reverbStrip = std::make_unique<SharedReverbStrip>(processor, std::move(openSharedReverbFn));
-        masterStrip = std::make_unique<MasterStrip>(processor);
+        masterStrip = std::make_unique<MasterStrip>(processor, openInsertsFn);
         for (auto* strip : { (StripBase*)metStrip.get(), (StripBase*)reverbStrip.get(), (StripBase*)masterStrip.get() })
             busBay.addAndMakeVisible(*strip);
         addAndMakeVisible(busBay);
@@ -1334,7 +1456,7 @@ public:
         // No fixed size is forced here: when embedded in a parent Component the
         // parent assigns the bounds and resized() lays everything out inside them.
         if (getWidth() == 0 || getHeight() == 0)
-            setSize(940, 630);
+            setSize(820, 610);
         startTimerHz(20);
     }
 
@@ -1350,6 +1472,8 @@ public:
     void refreshLocalizedText()
     {
         empty.setText(TRANS("Join a room to see participant strips."), juce::dontSendNotification);
+        if (inputsStrip)
+            inputsStrip->refreshLocalizedText();
         selfStrip->refreshLocalizedText();
         for (const auto& strip : strips)
             strip->refreshLocalizedText();
@@ -1391,6 +1515,15 @@ private:
 
     void refresh()
     {
+        const int inputCount = processor.getMixerInputChannelCount();
+        if (inputCount != lastInputCount) {
+            lastInputCount = inputCount;
+            const bool showInputs = inputCount > 1;
+            inputsStrip->syncChannelCount(inputCount);
+            inputsStrip->setVisible(showInputs);
+            layoutDesk();
+            layoutBusBay();
+        }
         const auto peers = processor.getMixerPeers();
         if (peers.size() == strips.size() &&
             std::equal(peers.begin(), peers.end(), strips.begin(), [](const auto& peer, const auto& strip) {
@@ -1439,12 +1572,19 @@ private:
 
     void layoutDesk()
     {
-        constexpr int gap = 8;
+        constexpr int gap = 5;
+        constexpr int bayGap = 8;
         // the 'You (Stream)' strip is always pinned at the far left of the
         // console, ahead of every peer strip, even with zero remote peers
-        const int contentWidth = gap + (1 + (int)strips.size()) * (PeerStrip::width + gap);
+        const int inputsWidth = inputsStrip->isVisible() ? inputsStrip->getPreferredWidth() + bayGap : 0;
+        const int contentWidth = gap + inputsWidth + SelfStreamStrip::width + gap
+                               + (int)strips.size() * (PeerStrip::width + gap);
         const int stripHeight = stripHeightForWidth(contentWidth);
         int x = gap;
+        if (inputsStrip->isVisible()) {
+            inputsStrip->setBounds(x, 0, inputsStrip->getPreferredWidth(), stripHeight);
+            x += inputsStrip->getPreferredWidth() + bayGap;
+        }
         selfStrip->setBounds(x, 0, SelfStreamStrip::width, stripHeight);
         x += SelfStreamStrip::width + gap;
         for (const auto& strip : strips) {
@@ -1461,9 +1601,12 @@ private:
         // top of each bus strip aligns exactly with the peer strips (desk
         // children also start at y = 0 and both containers share the same
         // View-space top edge).
-        constexpr int padding = 10;
-        constexpr int gap = 8;
-        const int deskContentWidth = gap + (1 + (int)strips.size()) * (PeerStrip::width + gap);
+        constexpr int padding = 6;
+        constexpr int gap = 5;
+        constexpr int bayGap = 8;
+        const int inputsWidth = inputsStrip->isVisible() ? inputsStrip->getPreferredWidth() + bayGap : 0;
+        const int deskContentWidth = gap + inputsWidth + SelfStreamStrip::width + gap
+                                   + (int)strips.size() * (PeerStrip::width + gap);
         const int stripHeight = stripHeightForWidth(deskContentWidth);
         int x = padding;
         metStrip->setBounds(x, 0, MetronomeStrip::width, stripHeight);
@@ -1479,11 +1622,14 @@ private:
     juce::Viewport viewport;
     juce::Label empty;
     std::unique_ptr<SelfStreamStrip> selfStrip;
+    std::unique_ptr<LocalInputsStrip> inputsStrip;
     std::unique_ptr<MetronomeStrip> metStrip;
     std::unique_ptr<SharedReverbStrip> reverbStrip;
     std::unique_ptr<MasterStrip> masterStrip;
     std::vector<std::unique_ptr<PeerStrip>> strips;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
+    std::function<juce::StringArray()> getInputChannelNamesFn;
     int dividerX = 0;
+    int lastInputCount = -1;
 };
 } // namespace roommixer
