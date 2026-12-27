@@ -28,6 +28,7 @@
 #include "RoomSharedReverbHost.h"
 #include "RoomEffectPresets.h"
 #include "RoomStreamMix.h"
+#include "RoomReconnectState.h"
 
 typedef MVerb<float> MVerbFloat;
 
@@ -321,6 +322,9 @@ public:
     bool isConnectedToServer() const;
     bool isRetryingServerConnection() const { return mRecoveringFromServerLoss.get(); }
     bool disconnectFromServer();
+    bool getActiveRoomConnectionInfo(AooServerConnectionInfo& out) const;
+    bool beginInPlaceRoomRebuild(const AooServerConnectionInfo& info);
+    void cancelInPlaceRoomRebuild();
     double getElapsedConnectedTime() const { return mSessionConnectionStamp > 0 ? (Time::getMillisecondCounterHiRes() - mSessionConnectionStamp) * 1e-3 : 0.0; }
 
     void setAutoconnectToGroupPeers(bool flag);
@@ -400,7 +404,8 @@ public:
     bool disconnectRemotePeer(const String & host, int port, int32_t sourceId);
     bool disconnectRemotePeer(int index);
     bool removeRemotePeer(int index, bool sendblock=false);
-
+    bool reconnectRemotePeer(int index);
+    
     bool removeAllRemotePeers();
     
     int getNumberRemotePeers() const;
@@ -997,6 +1002,8 @@ private:
     
     void initializeAoo(int udpPort=0);
     void cleanupAoo();
+    void resetAooClientEngine(bool preserveMetronome);
+    void configurePeerAooStreams(RemotePeer& peer);
     
     void doReceiveData();
     void doSendData();
@@ -1267,6 +1274,9 @@ private:
     using RoomPeerKey = std::tuple<String, int, String, String>;
     std::set<RoomPeerKey> mSendDisabledRoomPeers;
     RoomPeerKey getRoomPeerKey(const RemotePeer& peer) const;
+    int32_t mNextPeerId = 1;
+    RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>> mPreservedPeerRebuildStates;
+    String mRebuildSharedReverbRoom;
     
     // top level meter sources
     foleys::LevelMeterSource inputMeterSource;
@@ -1311,7 +1321,7 @@ private:
     
     CriticalSection  mEndpointsLock;
     ReadWriteLock    mCoreLock;
-    CriticalSection  mClientLock;
+    mutable CriticalSection  mClientLock;
     CriticalSection  mSourceFormatLock;
 
     OwnedArray<EndpointState> mEndpoints;

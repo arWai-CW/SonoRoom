@@ -742,6 +742,7 @@ if(SONOROOM_BUILD_TESTS)
         room_peer_network_history
         room_peer_receive_audio
         room_mixer_pan
+        room_reconnect_state
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
