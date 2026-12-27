@@ -291,7 +291,7 @@ public:
         if (iconOnly) {
             const float iconSize = 22.0f;
             Graphics::ScopedSaveState rotateState(g);
-            if (icon == Icon::gear)
+            if (icon == Icon::gear || icon == Icon::refresh)
                 g.addTransform(AffineTransform::rotation(hoverSpin * 0.5f, bounds.getCentreX(), bounds.getCentreY()));
             const auto iconColour = textSecondary.interpolatedWith(textPrimary, hover);
             drawIcon(g, icon, juce::Rectangle<float>(bounds.getCentreX() - iconSize * 0.5f,
@@ -316,7 +316,7 @@ public:
         g.drawFittedText(getButtonText(), textArea.toNearestInt(), Justification::centred, 1);
     }
 
-    enum class Icon { none, mic, micMuted, gear };
+    enum class Icon { none, mic, micMuted, gear, refresh };
     void setIcon(Icon i) { icon = i; repaint(); }
     void setIconOnly(bool only) { iconOnly = only; repaint(); }
 
@@ -363,6 +363,31 @@ public:
             gear.addEllipse(cx - rHole, cy - rHole, rHole * 2.0f, rHole * 2.0f);
             gear.setUsingNonZeroWinding(false);
             g.fillPath(gear);
+        } else if (icon == Icon::refresh) {
+            const float cx = area.getCentreX(), cy = area.getCentreY();
+            const float R = area.getWidth() * 0.36f;
+            const float fromRadians = 0.55f;
+            const float toRadians = fromRadians + MathConstants<float>::twoPi * (280.0f / 360.0f);
+            Path arc;
+            arc.addCentredArc(cx, cy, R, R, 0.0f, fromRadians, toRadians, true);
+            g.strokePath(arc, PathStrokeType(1.6f, PathStrokeType::curved, PathStrokeType::rounded));
+            const float ex = cx + R * std::sin(toRadians);
+            const float ey = cy - R * std::cos(toRadians);
+            const float txDir = std::cos(toRadians);
+            const float tyDir = std::sin(toRadians);
+            const float nxDir = std::sin(toRadians);
+            const float nyDir = -std::cos(toRadians);
+            const float tipX = ex + txDir * R * 0.36f;
+            const float tipY = ey + tyDir * R * 0.36f;
+            const float baseX = ex - txDir * R * 0.14f;
+            const float baseY = ey - tyDir * R * 0.14f;
+            const float halfW = R * 0.32f;
+            Path head;
+            head.startNewSubPath(tipX, tipY);
+            head.lineTo(baseX + nxDir * halfW, baseY + nyDir * halfW);
+            head.lineTo(baseX - nxDir * halfW, baseY - nyDir * halfW);
+            head.closeSubPath();
+            g.fillPath(head);
         }
     }
 

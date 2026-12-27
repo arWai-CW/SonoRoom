@@ -366,6 +366,10 @@ private:
     std::unique_ptr<RoomSurface, RoomSurfaceDeleter> roomHome;
     TextButton simpleViewButton;
     bool roomJoinPending = false;
+    RoomReconnectState::RoomRebuildRetryState roomRebuildState;
+    AooServerConnectionInfo rebuildingConnectionInfo {};
+    void rebuildCurrentRoomInPlace();
+    void cancelPendingRoomRebuild();
     std::function<void()> resumeAdvancedView;
     String roomCodeToCopy;
     void showSimpleRoom(bool show);

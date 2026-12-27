@@ -2884,6 +2884,7 @@ void SonobusAudioProcessorEditor::connectWithInfo(const AooServerConnectionInfo 
     currConnectionInfo = info;
 
     if (!copyInfoOnly) {
+        cancelPendingRoomRebuild();
         if (currConnectionInfo.serverHost.isEmpty() && !readSimpleRoomServer(currConnectionInfo))
             return;
         mConnectView->connectWithInfo(currConnectionInfo, allowEmptyGroup);
@@ -3902,6 +3903,28 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     ? TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername()
                     : TRANS("Connected to server");
             } else {
+                if (roomRebuildState.active) {
+                    if (String(ev.message).containsIgnoreCase("access denied")
+                        && roomRebuildState.canRetryAccessDenied(roomRebuildState.generation)) {
+                        const auto gen = roomRebuildState.generation;
+                        const int delayMs = roomRebuildState.consumeAccessDeniedRetryDelayMs();
+                        const auto info = rebuildingConnectionInfo;
+                        Timer::callAfterDelay(delayMs, [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this), gen, info] {
+                            if (!safe || !safe->roomRebuildState.isCurrent(gen))
+                                return;
+                            safe->processor.connectAndJoinRoom(info);
+                        });
+                        continue;
+                    }
+                    cancelPendingRoomRebuild();
+                    statstr = TRANS("Failed to rebuild room: ") + ev.message;
+                    mConnectView->lobbyDisconnected();
+                    updateState();
+                    updateServerStatusLabel(statstr, false);
+                    updateSimpleRoom();
+                    setSimpleRoomStatus(statstr);
+                    continue;
+                }
                 if (!ev.reconnecting && String(ev.message).contains("access denied")) {
                     currConnectionInfo.userName = generateNewUsername(currConnectionInfo);
                     retryingNickname = true;
@@ -3963,6 +3986,12 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             updateState();
         }
         else if (ev.type == ClientEvent::DisconnectEvent) {
+            if (roomRebuildState.active) {
+                mPeerContainer->resetPendingUsers();
+                updatePeerState(true);
+                updateState();
+                continue;
+            }
             String statstr;
             if (ev.success) {
                 statstr = TRANS("Disconnected from server");
@@ -3987,10 +4016,13 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
         }
         else if (ev.type == ClientEvent::GroupJoinEvent) {
             String statstr;
+            const bool completedRoomRebuild = ev.success && roomRebuildState.active;
             if (ev.success) {
                 statstr = TRANS("Joined Room: ") + ev.group;
                 setSimpleRoomStatus({});
                 finishInviteJoin({});
+                if (completedRoomRebuild)
+                    roomRebuildState.complete();
                 if (currConnectionInfo.groupName == ev.group) {
                     currConnectionInfo.timestamp = Time::getCurrentTime().toMilliseconds();
                     processor.addRecentServerConnectionInfo(currConnectionInfo);
@@ -4027,6 +4059,17 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 }
             } else {
 
+                if (roomRebuildState.active) {
+                    cancelPendingRoomRebuild();
+                    statstr = TRANS("Failed to rebuild room: ") + ev.message;
+                    processor.disconnectFromServer();
+                    updateState();
+                    updateServerStatusLabel(statstr, false);
+                    updateSimpleRoom();
+                    setSimpleRoomStatus(statstr);
+                    continue;
+                }
+
                 if (processor.getCurrentJoinedGroup().isEmpty() || processor.getCurrentJoinedGroup() == ev.group) {
                     if (ev.message == "permission denied")
                         statstr = TRANS("Room name is already in use. Try a different name.");
@@ -4051,6 +4094,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             }
             updateServerStatusLabel(statstr, false);
             updateState();
+            if (completedRoomRebuild)
+                setSimpleRoomStatus(TRANS("Room connection rebuilt."));
         }
         else if (ev.type == ClientEvent::GroupLeaveEvent) {
             String statstr;

@@ -190,8 +190,16 @@ public:
                     processor.setRemotePeerRecvActive(index, true);
             }
         };
+        peerReconnect.setWantsKeyboardFocus(true);
+        peerReconnect.onClick = [this, &processor, index] {
+            if (representsPeer(processor, index) && processor.reconnectRemotePeer(index)) {
+                networkStats.reset();
+                if (onReconnect)
+                    onReconnect();
+            }
+        };
         meter.setInterceptsMouseClicks(false, false);
-        for (auto* child : std::initializer_list<Component*> { &name, &connectionBadge, &networkStats, &meter, &volume, &peerMute })
+        for (auto* child : std::initializer_list<Component*> { &name, &connectionBadge, &networkStats, &meter, &volume, &peerReconnect, &peerMute })
             addAndMakeVisible(child);
 
         revealMs = Time::getMillisecondCounterHiRes();
@@ -209,6 +217,18 @@ public:
     }
 
     void staggerReveal(double offsetMs) { revealMs += offsetMs; }
+
+    std::function<void()> onReconnect;
+
+    void refreshLocalizedText()
+    {
+        const bool muted = peerMute.getToggleState();
+        const auto action = muted ? TRANS("Unmute participant") : TRANS("Mute participant");
+        peerMute.setTitle(action);
+        peerMute.setTooltip(action);
+        peerReconnect.setTitle(TRANS("Reconnect peer"));
+        peerReconnect.setTooltip(TRANS("Reconnect peer"));
+    }
 
     void update(SonobusAudioProcessor& processor, int index)
     {
@@ -256,6 +276,8 @@ public:
         const auto action = muted ? TRANS("Unmute participant") : TRANS("Mute participant");
         peerMute.setTitle(action);
         peerMute.setTooltip(action);
+        peerReconnect.setTitle(TRANS("Reconnect peer"));
+        peerReconnect.setTooltip(TRANS("Reconnect peer"));
         if (!volume.isMouseButtonDown())
             volume.setValue(processor.getRemotePeerLevelGain(index), dontSendNotification);
     }
@@ -267,6 +289,8 @@ public:
         dotBounds = Rectangle<float>((float)top.getX() + 1.0f, (float)top.getCentreY() - 3.5f, 7.0f, 7.0f);
         top.removeFromLeft(15);
         peerMute.setBounds(top.removeFromRight(28).translated(0, -2));
+        top.removeFromRight(4);
+        peerReconnect.setBounds(top.removeFromRight(28).translated(0, -2));
         top.removeFromRight(4);
         if (connectionBadge.isVisible()) {
             const int badgeWidth = connectionBadge.preferredWidth();
@@ -452,6 +476,23 @@ private:
         }
     };
 
+    // Icon-only reconnect trigger drawn on the tile.
+    class PeerReconnectButton : public TextButton
+    {
+        void paintButton(Graphics& g, bool hovered, bool pressed) override
+        {
+            ignoreUnused(pressed);
+            auto bounds = getLocalBounds().toFloat();
+            if (hovered) {
+                g.setColour(Colour(0x1affffff));
+                g.fillRoundedRectangle(bounds.reduced(1.0f), 7.0f);
+            }
+            const auto colour = textSecondary.interpolatedWith(textPrimary, hovered ? 1.0f : 0.0f);
+            auto icon = bounds.reduced((bounds.getWidth() - 14.0f) * 0.5f, (bounds.getHeight() - 14.0f) * 0.5f);
+            RoomButton::drawIcon(g, RoomButton::Icon::refresh, icon, colour);
+        }
+    };
+
     String userName;
     String initial;
     float avatarHue = 0.7f;
@@ -461,6 +502,7 @@ private:
     SimplePeerMeter meter;
     Slider volume;
     PeerMuteButton peerMute;
+    PeerReconnectButton peerReconnect;
     Rectangle<float> dotBounds;
     Rectangle<float> avatarBounds;
     Rectangle<float> volGlyphBounds;
@@ -581,6 +623,7 @@ public:
         mute.setIcon(RoomButton::Icon::mic);
         audioSettings.setIcon(RoomButton::Icon::gear);
         audioSettings.setIconOnly(true);
+        rebuildRoom.setIcon(RoomButton::Icon::refresh);
         muteAttachment = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment>(
             processor.getValueTreeState(), SonobusAudioProcessor::paramMainSendMute, mute);
 
@@ -599,7 +642,7 @@ public:
         // shared-reverb strip tier. The Mixer toggle is intentionally NOT
         // inside the dock: it is an independent circular button anchored
         // bottom-left so it can never overlap the controls.
-        for (auto* item : std::initializer_list<Component*> { &inputLabel, &meter, &mute, &leave, &audioSettings })
+        for (auto* item : std::initializer_list<Component*> { &inputLabel, &meter, &mute, &leave, &audioSettings, &rebuildRoom })
             controls.addAndMakeVisible(item);
         controls.attachControls(meter, inputLabel);
 
@@ -1044,6 +1087,7 @@ public:
         while (participantTiles.size() < count) {
             auto* tile = participantTiles.add(new ParticipantTile(processor, participantTiles.size()));
             tile->staggerReveal(participantTiles.size() * 70.0);
+            tile->onReconnect = [this] { showChip(TRANS("Reconnecting peer...")); };
             participantList.addAndMakeVisible(tile);
         }
         for (int i = 0; i < count; ++i)
@@ -1183,7 +1227,7 @@ public:
             // two can never overlap at any window width.
             const int mixerRight = bottomBand.getX() + 16 + mixerBtnSize;
             const int mixerGapX = mixerRight + 12;
-            int dockW = jmax(180, jmin(bottomBand.getRight() - 16 - mixerGapX, 500));
+            int dockW = jmax(180, jmin(bottomBand.getRight() - 16 - mixerGapX, 580));
             const int centeredX = bottomBand.getX() + (bottomBand.getWidth() - dockW) / 2;
             int dockX = jmax(mixerGapX, centeredX);
             if (dockX + dockW > bottomBand.getRight() - 16) {
@@ -1828,13 +1872,24 @@ public:
             // ---- lower tier: main controls --------------------------------
             auto bounds = Rectangle<int>(0, lowerY, getWidth(), lowerTierH).reduced(12, 0);
 
-            // right zone first: [gear] [Leave]
-            const int rightW = jmin(150, jmax(120, bounds.getWidth() * 2 / 5));
+            // right zone first: [rebuildRoom] [gear] [Leave]
+            const bool compact = bounds.getWidth() < 460;
+            owner.rebuildRoom.setIconOnly(compact);
+            const int rebuildW = compact ? 40 : jlimit(96, 132, roomFont(14.0f, Font::bold).getStringWidth(owner.rebuildRoom.getButtonText()) + 38);
+            constexpr int gearW = 42;
+            constexpr int gap = 6;
+            const int desiredRightW = 92 + gap + gearW + gap + rebuildW;
+            const int rightW = jmin(desiredRightW, jmin(bounds.getWidth(), jmax(120, bounds.getWidth() * 2 / 3)));
             auto rightZone = bounds.removeFromRight(rightW);
             divider2X = 0;
-            owner.leave.setBounds(rightZone.removeFromRight(jmin(92, jmax(56, rightZone.getWidth() - 48))).reduced(0, 13));
-            rightZone.removeFromRight(6);
-            owner.audioSettings.setBounds(rightZone.removeFromRight(42).reduced(0, 11));
+            const int leaveW = jmax(0, rightZone.getWidth() - rebuildW - gearW - gap * 2);
+            owner.leave.setBounds(rightZone.removeFromRight(leaveW).reduced(0, 13));
+            if (!rightZone.isEmpty())
+                rightZone.removeFromRight(gap);
+            owner.audioSettings.setBounds(rightZone.removeFromRight(jmin(gearW, rightZone.getWidth())).reduced(0, 11));
+            if (!rightZone.isEmpty())
+                rightZone.removeFromRight(gap);
+            owner.rebuildRoom.setBounds(rightZone.removeFromRight(jmin(rebuildW, rightZone.getWidth())).reduced(0, compact ? 11 : 13));
 
             bounds.removeFromRight(14); // divider gap
             divider1X = bounds.getRight() + 1;
@@ -1976,6 +2031,11 @@ public:
         copyCode.setButtonText(TRANS("Copy code"));
         leave.setButtonText(TRANS("Leave"));
         mute.setButtonText(TRANS("Mute"));
+        rebuildRoom.setButtonText(TRANS("Rebuild room"));
+        rebuildRoom.setTooltip(TRANS("Rebuild room connection in place"));
+        for (auto* tile : participantTiles)
+            if (tile)
+                tile->refreshLocalizedText();
         mixer.setButtonText(TRANS("Mixer"));
         mixer.setTooltip(TRANS("Mixer"));
         meter.setTooltip(TRANS("Your input"));
@@ -2050,6 +2110,7 @@ public:
     RoomButton copyCode { RoomButton::Style::pill };
     RoomButton leave { RoomButton::Style::danger };
     RoomButton mute { RoomButton::Style::pill };
+    RoomButton rebuildRoom { RoomButton::Style::pill };
     MixerToggleButton mixer { *this };
 
     ComboBox language;
@@ -2156,6 +2217,8 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->copyCode.setButtonText(TRANS("Copy code"));
     roomHome->leave.setButtonText(TRANS("Leave"));
     roomHome->mute.setButtonText(TRANS("Mute"));
+    roomHome->rebuildRoom.setButtonText(TRANS("Rebuild room"));
+    roomHome->rebuildRoom.setTooltip(TRANS("Rebuild room connection in place"));
     roomHome->mixer.setButtonText(TRANS("Mixer"));
 
     // Compact top-right language selector: switches the whole UI immediately.
@@ -2239,11 +2302,13 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         roomHome->showChip(TRANS("Code copied."));
     };
     roomHome->leave.onClick = [this] {
+        cancelPendingRoomRebuild();
         processor.disconnectFromServer();
         roomHome->showChip({});
         updatePeerState(true);
     };
     roomHome->mixer.onClick = [this] { showMixer(); };
+    roomHome->rebuildRoom.onClick = [this] { rebuildCurrentRoomInPlace(); };
     roomHome->advanced.onClick = [this] { showAdvancedView(); };
     roomHome->audioSettings.onClick = [this] {
         if (createStandaloneAudioSettingsComponent) {
@@ -2477,28 +2542,89 @@ void SonobusAudioProcessorEditor::showSimpleRoom(bool show)
     resized();
 }
 
+void SonobusAudioProcessorEditor::rebuildCurrentRoomInPlace()
+{
+    if (!roomHome || roomRebuildState.active || roomJoinPending)
+        return;
+
+    AooServerConnectionInfo info;
+    if (!processor.getActiveRoomConnectionInfo(info)) {
+        info = currConnectionInfo;
+        if (info.userName.trim().isEmpty())
+            info.userName = processor.getCurrentUsername();
+        if (info.groupName.isEmpty())
+            info.groupName = currGroup;
+        if (info.serverHost.isEmpty()) {
+            AooServerConnectionInfo parsed = info;
+            if (readSimpleRoomServer(parsed)) {
+                info.serverHost = parsed.serverHost;
+                info.serverPort = parsed.serverPort;
+            }
+        }
+    }
+
+    if (info.serverHost.isEmpty() || info.serverPort <= 0
+        || info.userName.trim().isEmpty() || info.groupName.isEmpty()) {
+        updateSimpleRoom();
+        setSimpleRoomStatus(TRANS("Failed to rebuild room: ") + TRANS("Not connected to a room"));
+        return;
+    }
+
+    const auto gen = roomRebuildState.begin();
+    rebuildingConnectionInfo = info;
+    currConnectionInfo = info;
+    updateSimpleRoom();
+    setSimpleRoomStatus(TRANS("Rebuilding room connection..."));
+
+    if (!processor.beginInPlaceRoomRebuild(info)) {
+        cancelPendingRoomRebuild();
+        updateSimpleRoom();
+        setSimpleRoomStatus(TRANS("Failed to rebuild room: ") + TRANS("Could not reset the local connection"));
+        return;
+    }
+
+    Timer::callAfterDelay(150, [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this), gen, info] {
+        if (!safe || !safe->roomRebuildState.isCurrent(gen))
+            return;
+        safe->processor.connectAndJoinRoom(info);
+    });
+}
+
+void SonobusAudioProcessorEditor::cancelPendingRoomRebuild()
+{
+    roomRebuildState.cancel();
+    processor.cancelInPlaceRoomRebuild();
+}
+
 void SonobusAudioProcessorEditor::updateSimpleRoom()
 {
     if (!roomHome)
         return;
 
-    const bool joined = currConnected && currGroup.isNotEmpty();
+    const bool joined = (currConnected && currGroup.isNotEmpty()) || roomRebuildState.active;
     const bool reconnecting = processor.isRetryingServerConnection();
+    const auto activeGroup = currGroup.isNotEmpty() ? currGroup : rebuildingConnectionInfo.groupName;
+    const auto& activeInfo = currGroup.isNotEmpty() ? currConnectionInfo : rebuildingConnectionInfo;
     roomHome->setRoom(joined);
     roomHome->create.setButtonText(reconnecting ? TRANS("Cancel reconnect") : TRANS("Create room"));
     roomHome->join.setEnabled(!roomJoinPending && !reconnecting);
     roomHome->lobby.setEnabled(!roomJoinPending && !reconnecting);
-    if (joined && isSimpleRoomVisible())
-        refreshSimpleRoomParticipants();
-    else
+    roomHome->rebuildRoom.setEnabled(!roomRebuildState.active && !roomJoinPending);
+    if (joined && isSimpleRoomVisible()) {
+        if (currConnected && currGroup.isNotEmpty())
+            refreshSimpleRoomParticipants();
+        else
+            roomHome->updateParticipants(processor, 0, {});
+    } else {
         roomHome->updateParticipants(processor, 0, {});
-    roomHome->title.setText(joined ? TRANS("Room") + " " + currGroup : TRANS("SonoRoom"), dontSendNotification);
-    const auto code = RoomInvite::parseCode(currGroup);
-    const bool shortInvite = code.isNotEmpty() && code == currGroup && !currConnectionInfo.groupIsPublic
-        && currConnectionInfo.groupPassword.isEmpty();
+    }
+    roomHome->title.setText(joined ? TRANS("Room") + " " + activeGroup : TRANS("SonoRoom"), dontSendNotification);
+    const auto code = RoomInvite::parseCode(activeGroup);
+    const bool shortInvite = code.isNotEmpty() && code == activeGroup && !activeInfo.groupIsPublic
+        && activeInfo.groupPassword.isEmpty();
     roomHome->copy.setVisible(joined && shortInvite);
     roomHome->copyCode.setVisible(joined && shortInvite);
-    const auto server = RoomServerAddress::Address { currConnectionInfo.serverHost, currConnectionInfo.serverPort };
+    const auto server = RoomServerAddress::Address { activeInfo.serverHost, activeInfo.serverPort };
     roomHome->shareableRoomCode = shortInvite ? RoomInvite::shareableCode(code, server) : String();
     roomHome->shareableRoomLink = shortInvite ? RoomInvite::link(code, server) : String();
     roomHome->roomLink.setText(shortInvite ? roomHome->shareableRoomCode : TRANS("Use Advanced to share this room."), dontSendNotification);

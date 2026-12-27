@@ -15,6 +15,7 @@
 #include "RoomSafetyGuard.h"
 #include "RoomSharedReverbSend.h"
 #include "RoomPeerReceiveInsert.h"
+#include "RoomReconnectState.h"
 
 #if defined(SONOROOM_RTSAN)
 #include <sanitizer/rtsan_interface.h>
@@ -1004,6 +1005,9 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
 
     const ScopedWriteLock sl (mCoreLock);        
 
+    sharedReverbDestinations.clear();
+    sharedReverbSourceRunning = false;
+
     //mAooSink.reset(aoo::isink::create(1));
 
     mAooDummySource.reset(aoo::isource::create(0));
@@ -1145,38 +1149,84 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
     
 }
 
-void SonobusAudioProcessor::cleanupAoo()
+void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
 {
-    disconnectFromServer();
-    
-    DBG("waiting on recv thread to die");
-    mRecvThread->stopThread(400);
-    DBG("waiting on send thread to die");
-    mSendThread->stopThread(400);
-    DBG("waiting on event thread to die");
-    mEventThread->stopThread(400);
+    mReconnectTimer.stopTimer();
+    mRecoveringFromServerLoss = false;
+    mPendingReconnect = false;
+    mCancellingReconnect = false;
+
+    if (mRecvThread) {
+        DBG("waiting on recv thread to die");
+        mRecvThread->stopThread(400);
+    }
+    if (mSendThread) {
+        DBG("waiting on send thread to die");
+        mSendThread->stopThread(400);
+    }
+    if (mEventThread) {
+        DBG("waiting on event thread to die");
+        mEventThread->stopThread(400);
+    }
 
     if (mAooClient) {
         mAooClient->disconnect();
         mAooClient->quit();
-        mClientThread->stopThread(400);        
+        if (mClientThread) {
+            mClientThread->stopThread(400);
+        }
     }
 
-    
+    if (!preserveMetronome && mMetEnabled.get()) {
+        mMetEnabled = false;
+        if (auto* param = mState.getParameter(paramMetEnabled))
+            param->setValueNotifyingHost(0.0f);
+    }
+
     {
-        const ScopedWriteLock sl (mCoreLock);        
+        const ScopedWriteLock sl (mCoreLock);
 
         mAooClient.reset();
-
         mUdpSocket.reset();
-        
+        mServerEndpoint.reset();
         mAooDummySource.reset();
-        
         mRemotePeers.clear();
-        
         mEndpoints.clear();
+        for (int i = 0; i < MAX_PEERS; ++i)
+            for (int j = 0; j < MAX_PEERS; ++j)
+                mRemoteSendMatrix[i][j] = false;
+
+        sharedReverbDestinations.clear();
+        sharedReverbSourceRunning = false;
+        sharedReverbRoom.clear();
+        sharedReverbHost.clear();
+        sharedReverbAvailable.store(false, std::memory_order_release);
+        sharedReverbHosting.store(false, std::memory_order_release);
+
+        mAnythingSoloed = mMainMonitorSolo.get();
     }
 
+    {
+        const ScopedLock sl (mClientLock);
+        mIsConnectedToServer = false;
+        mSessionConnectionStamp = 0.0;
+        mCurrentJoinedGroup.clear();
+    }
+
+    {
+        const ScopedLock sl (mPublicGroupsLock);
+        mPublicGroupInfos.clear();
+        mWatchPublicGroups = false;
+        mPublicGroupSnapshotReady = false;
+    }
+
+    notifySendThread();
+}
+
+void SonobusAudioProcessor::cleanupAoo()
+{
+    disconnectFromServer();
+    resetAooClientEngine(false);
     stopAooServer();    
 }
 
@@ -1277,6 +1327,8 @@ bool SonobusAudioProcessor::isConnectedToServer() const
 
 bool SonobusAudioProcessor::disconnectFromServer()
 {
+    cancelInPlaceRoomRebuild();
+
     if (!mAooClient) return false;
  
     mRecoveringFromServerLoss = false;
@@ -1316,6 +1368,101 @@ bool SonobusAudioProcessor::disconnectFromServer()
 
 
     return true;
+}
+
+bool SonobusAudioProcessor::getActiveRoomConnectionInfo(AooServerConnectionInfo& out) const
+{
+    const ScopedLock lock(mClientLock);
+
+    const auto isValidRoomInfo = [](const AooServerConnectionInfo& info) {
+        return info.serverHost.isNotEmpty() && info.serverPort > 0
+            && info.userName.isNotEmpty() && info.groupName.isNotEmpty();
+    };
+
+    if (isValidRoomInfo(mJoinedConnectionInfo)) {
+        out = mJoinedConnectionInfo;
+        return true;
+    }
+    if (isValidRoomInfo(mActiveConnectionInfo)) {
+        out = mActiveConnectionInfo;
+        return true;
+    }
+    return false;
+}
+
+bool SonobusAudioProcessor::beginInPlaceRoomRebuild(const AooServerConnectionInfo& info)
+{
+    if (info.serverHost.isEmpty() || info.serverPort <= 0
+        || info.userName.trim().isEmpty() || info.groupName.isEmpty()) {
+        return false;
+    }
+
+    const bool wasHostingSharedReverb = isSharedReverbHosting();
+
+    RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>>::SnapshotMap discarded;
+    {
+        const ScopedWriteLock sl(mCoreLock);
+
+        discarded = mPreservedPeerRebuildStates.extractAll();
+        mPreservedPeerRebuildStates.begin(info.groupName.toStdString());
+
+        for (auto* peer : mRemotePeers) {
+            if (!peer)
+                continue;
+
+            commitCacheForPeer(peer);
+
+            if (peer->userName.isNotEmpty() && peer->groupName == info.groupName) {
+                RoomReconnectState::PeerRebuildSnapshot<std::shared_ptr<roompeerreceive::Insert>> snapshot;
+                snapshot.receiveInsert = peer->receiveInsert;
+                snapshot.recvAllow = peer->recvAllow;
+                snapshot.soloed = peer->soloed;
+                snapshot.sharedReverbTapMode = peer->sharedReverbTapMode.load(std::memory_order_relaxed);
+                snapshot.autosizeBufferMode = static_cast<int>(peer->autosizeBufferMode);
+                snapshot.fixedBufferTimeMs = peer->buffertimeMs;
+                mPreservedPeerRebuildStates.save(peer->userName.toStdString(), std::move(snapshot));
+            }
+
+            if (peer->oursink) {
+                peer->oursink->uninvite_all();
+                peer->oursink->send();
+                peer->oursink->detach_all();
+            }
+            if (peer->oursource) {
+                peer->oursource->stop();
+                peer->oursource->send();
+                peer->oursource->remove_all();
+            }
+        }
+    }
+
+    {
+        const ScopedLock lock(mClientLock);
+        mRebuildSharedReverbRoom = wasHostingSharedReverb ? info.groupName : String();
+    }
+
+    resetAooClientEngine(true);
+    initializeAoo(mUseSpecificUdpPort);
+
+    {
+        const ScopedLock lock(mCurrentUsernameLock);
+        mCurrentUsername = info.userName;
+    }
+
+    return true;
+}
+
+void SonobusAudioProcessor::cancelInPlaceRoomRebuild()
+{
+    RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>>::SnapshotMap discarded;
+    {
+        const ScopedWriteLock sl(mCoreLock);
+        discarded = mPreservedPeerRebuildStates.extractAll();
+    }
+    {
+        const ScopedLock lock(mClientLock);
+        mRebuildSharedReverbRoom.clear();
+    }
 }
 
 void SonobusAudioProcessor::addRecentServerConnectionInfo(const AooServerConnectionInfo & cinfo)
@@ -1426,6 +1573,8 @@ bool SonobusAudioProcessor::sendServerGroupJoin(const String & group, const Stri
 
 bool SonobusAudioProcessor::leaveServerGroup(const String & group)
 {
+    cancelInPlaceRoomRebuild();
+
     if (!mAooClient) return false;
 
     int32_t retval = mAooClient->group_leave(group.toRawUTF8());
@@ -3524,8 +3673,12 @@ void SonobusAudioProcessor::doSendData()
                 }
             }
             const auto lastAck = remote->lastPingAckMs.load();
+            const bool staleAck = lastAck > 0 && nowtimems - lastAck > 10000.0;
+            const bool droppedInitialInvite = !remote->connected && remote->remoteSourceId == AOO_ID_NONE
+                && remote->groupName.isNotEmpty() && !remote->awaitingRoomRoster
+                && remote->resetDroptime > 0.0 && nowtimems - remote->resetDroptime > 3000.0;
             if (remote->groupName.isNotEmpty() && !remote->awaitingRoomRoster
-                && lastAck > 0 && nowtimems - lastAck > 10000.0) {
+                && (staleAck || droppedInitialInvite)) {
                 if (nowtimems >= remote->nextPeerRetryMs) {
                     if (remote->recvAllow)
                         remote->oursink->invite_source(remote->endpoint, 0, endpoint_send);
@@ -4832,15 +4985,28 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                             removeRemotePeer(index, false);
                     }
                 }
-                const ScopedLock sl (mClientLock);        
-                mCurrentJoinedGroup = CharPointer_UTF8 (e->name);
-                if (mActiveConnectionInfo.groupName == mCurrentJoinedGroup)
-                    mJoinedConnectionInfo = mActiveConnectionInfo;
-                mAooClient->group_reverb(e->name, 0);
+                std::string joinedGroupName;
+                {
+                    const ScopedLock sl (mClientLock);
+                    mCurrentJoinedGroup = CharPointer_UTF8 (e->name);
+                    if (mActiveConnectionInfo.groupName == mCurrentJoinedGroup)
+                        mJoinedConnectionInfo = mActiveConnectionInfo;
 
-                mSessionConnectionStamp = Time::getMillisecondCounterHiRes();
+                    const bool restoreSharedReverbHosting = mRebuildSharedReverbRoom.isNotEmpty()
+                        && mRebuildSharedReverbRoom == mCurrentJoinedGroup;
+                    if (restoreSharedReverbHosting)
+                        mRebuildSharedReverbRoom.clear();
+                    mAooClient->group_reverb(e->name, restoreSharedReverbHosting ? 1 : 0);
 
+                    mSessionConnectionStamp = Time::getMillisecondCounterHiRes();
+                    joinedGroupName = mCurrentJoinedGroup.toStdString();
+                }
 
+                RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>>::SnapshotMap discardedPreserved;
+                {
+                    const ScopedWriteLock stateLock (mCoreLock);
+                    discardedPreserved = mPreservedPeerRebuildStates.clearIfDifferentRoomAndExtract(joinedGroupName);
+                }
             } else {
                 DBG("Couldn't join group " << e->name << " - " << String::fromUTF8(e->errormsg));
             }
@@ -5350,6 +5516,154 @@ bool SonobusAudioProcessor::removeRemotePeer(int index, bool sendblock)
     return ret;
 }
 
+
+bool SonobusAudioProcessor::reconnectRemotePeer(int index)
+{
+    aoo::isink::pointer oldSink;
+    aoo::isource::pointer oldSource;
+    aoo::isink::pointer oldLatSink;
+    aoo::isource::pointer oldLatSource;
+    aoo::isink::pointer oldEchoSink;
+    aoo::isource::pointer oldEchoSource;
+    aoo::isink::pointer oldSharedWetSink;
+
+    {
+        const ScopedWriteLock sl(mCoreLock);
+
+        if (!isPositiveAndBelow(index, mRemotePeers.size()))
+            return false;
+
+        RemotePeer* peer = mRemotePeers.getUnchecked(index);
+        if (!peer || !peer->endpoint)
+            return false;
+
+        const int32_t newId = RoomReconnectState::allocateFreshPeerId(mNextPeerId, peer->ourId,
+            [this](int32_t candidate) {
+                for (auto* s : mRemotePeers) {
+                    if (s && s->ourId == candidate)
+                        return true;
+                }
+                return false;
+            });
+        if (newId == RoomReconnectState::kInvalidPeerId)
+            return false;
+
+        // graceful teardown of the old streams before replacing them
+        if (peer->oursink) {
+            peer->oursink->uninvite_all();
+            peer->oursink->send();
+            peer->oursink->detach_all();
+        }
+        if (peer->oursource) {
+            peer->oursource->stop();
+            peer->oursource->send();
+            peer->oursource->remove_all();
+        }
+        if (peer->echosink) {
+            peer->echosink->uninvite_all();
+            peer->echosink->send();
+            peer->echosink->detach_all();
+        }
+        if (peer->echosource) {
+            peer->echosource->stop();
+            peer->echosource->remove_all();
+        }
+        if (peer->latencysink) {
+            peer->latencysink->uninvite_all();
+            peer->latencysink->send();
+            peer->latencysink->detach_all();
+        }
+        if (peer->latencysource) {
+            peer->latencysource->stop();
+            peer->latencysource->remove_all();
+        }
+        if (peer->sharedWetSink) {
+            peer->sharedWetSink->uninvite_all();
+            peer->sharedWetSink->send();
+            peer->sharedWetSink->detach_all();
+            peer->sharedWetSink->reset();
+        }
+
+        oldSink = std::move(peer->oursink);
+        oldSource = std::move(peer->oursource);
+        oldLatSink = std::move(peer->latencysink);
+        oldLatSource = std::move(peer->latencysource);
+        oldEchoSink = std::move(peer->echosink);
+        oldEchoSource = std::move(peer->echosource);
+        oldSharedWetSink = std::move(peer->sharedWetSink);
+
+        peer->ourId = newId;
+        peer->oursink.reset(aoo::isink::create(newId));
+        peer->oursource.reset(aoo::isource::create(newId));
+        peer->latencysink.reset(aoo::isink::create(newId + LATENCY_ID_OFFSET));
+        peer->latencysource.reset(aoo::isource::create(newId + LATENCY_ID_OFFSET));
+        peer->echosink.reset(aoo::isink::create(newId + ECHO_ID_OFFSET));
+        peer->echosource.reset(aoo::isource::create(newId + ECHO_ID_OFFSET));
+        peer->sharedWetSink.reset(aoo::isink::create(newId + sharedWetSinkOffset));
+
+        const double nowMs = Time::getMillisecondCounterHiRes();
+
+        peer->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
+        peer->buffertimeMs = RoomReconnectState::bufferTimeAfterRebuild(peer->netBufAutoBaseline,
+            peer->autosizeBufferMode == AutoNetBufferModeOff, peer->buffertimeMs);
+        peer->netBufProbeCooldown = 10.0;
+        peer->autoNetbufInitCompleted = false;
+        peer->latencyMatched = false;
+        peer->resetSafetyMuted = peer->buffertimeMs < 3.0f;
+        peer->smoothPingTime.reset();
+        peer->fillRatio.reset();
+        peer->fillRatioSlow.reset();
+        peer->fastDropRate.resetInitVal(0.0f);
+        peer->pingTime = 0.0f;
+        peer->gotNewStylePing = false;
+        peer->totalEstLatency = 0.0f;
+        peer->totalLatency = 0.0f;
+        peer->bufferTimeAtRealLatency = 0.0f;
+        peer->hasRealLatency = false;
+        peer->latencyDirty = true;
+        peer->dataPacketsDropped = 0;
+        peer->dataPacketsResent = 0;
+        peer->lastDropCount = 0;
+        peer->lastDroptime = 0.0;
+        peer->lastDropRateSampleTime = 0.0;
+        peer->resetDroptime = nowMs;
+        peer->lastNetBufDecrTime = 0.0;
+        peer->lastCodecChangeTime = 0.0;
+        peer->remoteSourceId = AOO_ID_NONE;
+        peer->remoteSinkId = AOO_ID_NONE;
+        peer->sharedReverbSinkReady = false;
+        peer->haveSentFirstPeerInfo = false;
+        peer->lastFormatRetryMs = -3000.0;
+        peer->recvChannels = 0;
+        peer->connected = false;
+        peer->recvActive = false;
+        peer->sendActive = false;
+        peer->lastPingAckMs.store(0.0);
+        peer->lastSendPingTimeMs = -1.0;
+        peer->nextPeerRetryMs = 0.0;
+        peer->peerRetryDelayMs = 1000.0;
+
+        configurePeerAooStreams(*peer);
+        updateSharedReverbDestinations();
+
+        peer->oursink->invite_source(peer->endpoint, 0, endpoint_send);
+        if (peer->sendAllow && !mMainSendMute.get())
+            peer->oursource->start();
+        sendBlockedInfoMessage(peer->endpoint, false);
+    }
+
+    oldSink.reset();
+    oldSource.reset();
+    oldLatSink.reset();
+    oldLatSource.reset();
+    oldEchoSink.reset();
+    oldEchoSource.reset();
+    oldSharedWetSink.reset();
+
+    notifySendThread();
+    clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerChangedState, this, "reconnect");
+    return true;
+}
 
 int SonobusAudioProcessor::getNumberRemotePeers() const
 {
@@ -6783,6 +7097,63 @@ SonobusAudioProcessor::RemotePeer *  SonobusAudioProcessor::findRemotePeerByLate
 
 
 
+void SonobusAudioProcessor::configurePeerAooStreams(RemotePeer& peer)
+{
+    int32_t playoutConcealment = 1;
+    peer.oursink->set_option(aoo_opt_playout_concealment, AOO_ARG(playoutConcealment));
+    peer.updatePlayoutDrain();
+    peer.sharedWetSinkBlockSize = currSamplesPerBlock;
+    peer.oursink->setup(getSampleRate(), peer.sharedWetSinkBlockSize, getMainBusNumOutputChannels());
+    peer.sharedWetSink->setup(getSampleRate(), peer.sharedWetSinkBlockSize, 2);
+    peer.sharedWetSink->set_buffersize(jmax(20, (int)peer.buffertimeMs));
+    peer.oursink->set_buffersize(peer.buffertimeMs);
+
+    int32_t flags = AOO_PROTOCOL_FLAG_COMPACT_DATA;
+    peer.oursink->set_option(aoo_opt_protocol_flags, &flags, sizeof(int32_t));
+
+    peer.sendChannels = jmax(1, peer.sendChannels);
+
+    setupSourceFormat(&peer, peer.oursource.get());
+    float sendbufsize = jmax(10.0, SENDBUFSIZE_SCALAR * 1000.0f * currSamplesPerBlock / getSampleRate());
+    peer.oursource->setup(getSampleRate(), currSamplesPerBlock, peer.sendChannels);
+    peer.oursource->set_buffersize(sendbufsize);
+    peer.oursource->set_packetsize(peer.packetsize);
+
+    setupSourceFormat(&peer, peer.latencysource.get(), true);
+    peer.latencysource->setup(getSampleRate(), currSamplesPerBlock, 1);
+    peer.latencysource->set_packetsize(peer.packetsize);
+    setupSourceFormat(&peer, peer.echosource.get(), true);
+    peer.echosource->setup(getSampleRate(), currSamplesPerBlock, 1);
+    peer.echosource->set_buffersize(1000.0f * currSamplesPerBlock / getSampleRate());
+    peer.echosource->set_packetsize(peer.packetsize);
+
+    peer.latencysink->setup(getSampleRate(), currSamplesPerBlock, 1);
+    peer.echosink->setup(getSampleRate(), currSamplesPerBlock, 1);
+
+    peer.latencysink->set_option(aoo_opt_protocol_flags, &flags, sizeof(int32_t));
+    peer.echosink->set_option(aoo_opt_protocol_flags, &flags, sizeof(int32_t));
+
+    peer.latencysink->set_buffersize(peer.buffertimeMs);
+    peer.echosink->set_buffersize(peer.buffertimeMs);
+
+    // never dynamic resampling the latency and echo ones
+    peer.latencysink->set_dynamic_resampling(0);
+    peer.echosink->set_dynamic_resampling(0);
+    peer.latencysource->set_dynamic_resampling(0);
+    peer.echosource->set_dynamic_resampling(0);
+
+    peer.oursource->set_ping_interval(2000);
+    peer.latencysource->set_ping_interval(2000);
+    peer.echosource->set_ping_interval(2000);
+
+    peer.oursource->set_respect_codec_change_requests(!automaticSafeCodec.get());
+    peer.latencysource->set_respect_codec_change_requests(!automaticSafeCodec.get());
+    peer.echosource->set_respect_codec_change_requests(!automaticSafeCodec.get());
+
+    peer.oursink->set_dynamic_resampling(mDynamicResampling.get() ? 1 : 0);
+    peer.oursource->set_dynamic_resampling(mDynamicResampling.get() ? 1 : 0);
+}
+
 SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId, const String & username, const String & groupname)
 {
     const ScopedWriteLock sl (mCoreLock);
@@ -6801,20 +7172,15 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
 
     
     if (doadd) {
-        // find free id
-        int32_t newid = 1;
-        bool hasit = false;
-        while (!hasit) {
-            bool safe = true;
-            for (auto s : mRemotePeers) {
-                if (s->ourId == newid) {
-                    safe = false;
-                    ++newid;
-                    break;
+        // find fresh id
+        const int32_t newid = RoomReconnectState::allocateFreshPeerId(mNextPeerId, AOO_ID_NONE,
+            [this](int32_t candidate) {
+                for (auto* s : mRemotePeers) {
+                    if (s && s->ourId == candidate)
+                        return true;
                 }
-            }
-            if (safe) hasit = true;
-        }
+                return false;
+            });
         
         adjustRemoteSendMatrix(mRemotePeers.size(), false);
 
@@ -6841,74 +7207,36 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         retpeer->sendAllow = !mMainSendMute.get();
         findAndLoadCacheForPeer(retpeer);
 
+        auto preserved = mPreservedPeerRebuildStates.take(groupname.toStdString(), username.toStdString());
+        if (preserved) {
+            if (preserved->receiveInsert)
+                retpeer->receiveInsert = std::move(preserved->receiveInsert);
+            retpeer->soloed = preserved->soloed;
+            retpeer->sharedReverbTapMode.store(preserved->sharedReverbTapMode, std::memory_order_relaxed);
+            retpeer->autosizeBufferMode = static_cast<AutoNetBufferMode>(preserved->autosizeBufferMode);
+        }
+
         retpeer->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
-        retpeer->buffertimeMs = (retpeer->autosizeBufferMode == AutoNetBufferModeInitAuto
-                             || retpeer->autosizeBufferMode == AutoNetBufferModeAutoFull)
-            ? retpeer->netBufAutoBaseline
-            : jmax(retpeer->buffertimeMs, retpeer->netBufAutoBaseline);
+        if (preserved) {
+            retpeer->buffertimeMs = RoomReconnectState::bufferTimeAfterRebuild(retpeer->netBufAutoBaseline,
+                retpeer->autosizeBufferMode == AutoNetBufferModeOff, preserved->fixedBufferTimeMs);
+        } else {
+            retpeer->buffertimeMs = (retpeer->autosizeBufferMode == AutoNetBufferModeInitAuto
+                                 || retpeer->autosizeBufferMode == AutoNetBufferModeAutoFull)
+                ? retpeer->netBufAutoBaseline
+                : jmax(retpeer->buffertimeMs, retpeer->netBufAutoBaseline);
+        }
 
         retpeer->resetSafetyMuted = retpeer->buffertimeMs < 3.0f;
         retpeer->blockedUs = false;
-        
-        int32_t playoutConcealment = 1;
-        retpeer->oursink->set_option(aoo_opt_playout_concealment, AOO_ARG(playoutConcealment));
-        retpeer->updatePlayoutDrain();
-        retpeer->sharedWetSinkBlockSize = currSamplesPerBlock;
-        retpeer->oursink->setup(getSampleRate(), retpeer->sharedWetSinkBlockSize, getMainBusNumOutputChannels());
-        retpeer->sharedWetSink->setup(getSampleRate(), retpeer->sharedWetSinkBlockSize, 2);
-        retpeer->sharedWetSink->set_buffersize(jmax(20, (int)retpeer->buffertimeMs));
-        retpeer->oursink->set_buffersize(retpeer->buffertimeMs);
-
-        int32_t flags = AOO_PROTOCOL_FLAG_COMPACT_DATA;
-        retpeer->oursink->set_option(aoo_opt_protocol_flags, &flags, sizeof(int32_t));
 
         retpeer->nominalSendChannels = mSendChannels.get();
         retpeer->sendChannels = mSendChannels.get() <= 0 ? getActiveSendChannelCount() : mSendChannels.get() + (mSendMet.get() ? 1 : 0);
 
-        setupSourceFormat(retpeer, retpeer->oursource.get());
-        float sendbufsize = jmax(10.0, SENDBUFSIZE_SCALAR * 1000.0f * currSamplesPerBlock / getSampleRate());
-        retpeer->oursource->setup(getSampleRate(), currSamplesPerBlock, retpeer->sendChannels);
-        retpeer->oursource->set_buffersize(sendbufsize);
-        retpeer->oursource->set_packetsize(retpeer->packetsize);        
-        //setupSourceUserFormat(retpeer, retpeer->oursource.get());
+        configurePeerAooStreams(*retpeer);
 
-        setupSourceFormat(retpeer, retpeer->latencysource.get(), true);
-        retpeer->latencysource->setup(getSampleRate(), currSamplesPerBlock, 1);
-        retpeer->latencysource->set_packetsize(retpeer->packetsize);
-        setupSourceFormat(retpeer, retpeer->echosource.get(), true);
-        retpeer->echosource->setup(getSampleRate(), currSamplesPerBlock, 1);
-        retpeer->echosource->set_buffersize(1000.0f * currSamplesPerBlock / getSampleRate());
-        retpeer->echosource->set_packetsize(retpeer->packetsize);
-
-        retpeer->latencysink->setup(getSampleRate(), currSamplesPerBlock, 1);
-        retpeer->echosink->setup(getSampleRate(), currSamplesPerBlock, 1);
-
-        retpeer->latencysink->set_option(aoo_opt_protocol_flags, &flags, sizeof(int32_t));
-        retpeer->echosink->set_option(aoo_opt_protocol_flags, &flags, sizeof(int32_t));
-
-        retpeer->latencysink->set_buffersize(retpeer->buffertimeMs);
-        retpeer->echosink->set_buffersize(retpeer->buffertimeMs);
-
-        // never dynamic resampling the latency and echo ones
-        retpeer->latencysink->set_dynamic_resampling(0);
-        retpeer->echosink->set_dynamic_resampling(0);
-        retpeer->latencysource->set_dynamic_resampling(0);
-        retpeer->echosource->set_dynamic_resampling(0);
-
-        
-        retpeer->oursource->set_ping_interval(2000);
-        retpeer->latencysource->set_ping_interval(2000);
-        retpeer->echosource->set_ping_interval(2000);
-
-        retpeer->oursource->set_respect_codec_change_requests(!automaticSafeCodec.get());
-        retpeer->latencysource->set_respect_codec_change_requests(!automaticSafeCodec.get());
-        retpeer->echosource->set_respect_codec_change_requests(!automaticSafeCodec.get());
-        
         //retpeer->latencyProcessor.reset(new MTDM(getSampleRate()));
         retpeer->latencyMeasurer.reset(new LatencyMeasurer());
-        
-        retpeer->oursink->set_dynamic_resampling(mDynamicResampling.get() ? 1 : 0);
-        retpeer->oursource->set_dynamic_resampling(mDynamicResampling.get() ? 1 : 0);
 
         
         retpeer->prepareWorkBuffer(getMainBusNumOutputChannels(), currSamplesPerBlock);
@@ -6920,7 +7248,7 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         retpeer->sendMeterSource.resize (retpeer->sendChannels, meterRmsWindow);
         retpeer->mixerLoudnessMeter.prepare(getSampleRate() > 0.0 ? getSampleRate() : 48000.0);
 
-        retpeer->recvAllow = !mMainRecvMute.get();
+        retpeer->recvAllow = preserved ? preserved->recvAllow : !mMainRecvMute.get();
         retpeer->recvAllowCache = true;
         
         retpeer->lastSendPingTimeMs = Time::getMillisecondCounterHiRes() - PEER_PING_INTERVAL_MS/2; // so that first ping doesn't happen immediately
@@ -6934,6 +7262,10 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
 
         // now add it, once initialized
         mRemotePeers.add(retpeer);
+
+        if (preserved) {
+            mAnythingSoloed = hasActiveSolo();
+        }
 
         //updateRemotePeerUserFormat(mRemotePeers.size()-1);
 
