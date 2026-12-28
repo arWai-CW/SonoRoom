@@ -41,11 +41,17 @@ jobs:
       - name: Build universal Release
         id: build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUniversalBinary=ON
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUniversalBinary=ON -DSONOROOM_BUILD_TESTS=ON
           version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt)
           test -n "$version"
           printf 'project_version=%s\n' "$version" >> "$GITHUB_OUTPUT"
           cmake --build build --target SonoBus_Standalone sonoroom_obs_source --parallel 3
+      - name: Build and run CTest suite
+        run: |
+          cmake --build build --parallel 3
+          ctest --test-dir build --output-on-failure
+      - name: Run plugin scan worker test
+        run: python3 scripts/test_room_plugin_scan.py build/SonoBus_artefacts/Release/Standalone/SonoRoom.app/Contents/MacOS/SonoRoom
       - name: Sign and package
         run: |
           app=build/SonoBus_artefacts/Release/Standalone/SonoRoom.app
@@ -115,13 +121,19 @@ jobs:
         id: build
         run: |
           $sdk = Join-Path $env:RUNNER_TEMP "ASIOSDK"
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DASIO_SDK_DIR=$sdk"
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DASIO_SDK_DIR=$sdk" -DSONOROOM_BUILD_TESTS=ON
           if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed" }
           cmake --build build --config Release --target SonoBus_Standalone sonoroom_obs_source --parallel 3
           if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
           $version = (Select-String -Path build/CMakeCache.txt -Pattern "^CMAKE_PROJECT_VERSION:STATIC=(.+)$").Matches[0].Groups[1].Value
           if (-not $version) { throw "Missing built app version" }
           "project_version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build and run CTest suite
+        run: |
+          cmake --build build --config Release --parallel 3
+          if ($LASTEXITCODE -ne 0) { throw "Windows CTest build failed" }
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw "Windows CTest suite failed" }
       - name: Upload unsigned SonoRoom.exe for SignPath
         id: upload-unsigned-app
         if: steps.signing.outputs.enabled == 'true'
