@@ -109,7 +109,9 @@ public:
             }
         }
 
-        auto* content = plugin->hasEditor() ? plugin->createEditorIfNeeded() : nullptr;
+        auto* content = plugin->getActiveEditor();
+        if (content == nullptr && plugin->hasEditor())
+            content = plugin->createEditorAndMakeActive();
         if (content == nullptr)
             content = new juce::GenericAudioProcessorEditor(*plugin);
 
@@ -244,7 +246,7 @@ private:
         const int offset = cascadeIndex * 28;
         auto bounds = window.getBounds().translated(offset, offset);
         if (const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect(window.getBounds()))
-            bounds = bounds.constrainedWithin(display->userArea);
+            bounds = bounds.constrainedWithin(display->userBounds.toNearestInt());
         window.setBounds(bounds);
     }
 
@@ -329,7 +331,7 @@ public:
           onPick(std::move(onPickIn))
     {
         setLookAndFeel(&lookAndFeel);
-        formats->addDefaultFormats();
+        juce::addDefaultFormatsToManager(*formats);
 
         titleLabel.setText(title, juce::dontSendNotification);
         titleLabel.setFont(roomstyle::roomFont(13.5f, juce::Font::bold));
@@ -542,7 +544,7 @@ inline void loadIntoInsert(const juce::PluginDescription& description,
 
     if (!formats) {
         formats = std::make_shared<juce::AudioPluginFormatManager>();
-        formats->addDefaultFormats();
+        juce::addDefaultFormatsToManager(*formats);
     }
 
     const auto expected = slot->getPlugin(slotIndex);
@@ -670,7 +672,7 @@ inline void loadPresetIntoInsert(const roomeffectpresets::PresetEntry& entry,
     loader->target = std::move(target);
     loader->playback = playback;
     loader->formats = std::make_shared<juce::AudioPluginFormatManager>();
-    loader->formats->addDefaultFormats();
+    juce::addDefaultFormatsToManager(*loader->formats);
     loader->onChanged = std::move(onChanged);
     loader->loadNext(0);
 }

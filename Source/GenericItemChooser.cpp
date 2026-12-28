@@ -31,7 +31,7 @@ CallOutBox& GenericItemChooser::launchPopupChooser(const Array<GenericItemChoose
     }
     
     
-    CallOutBox & box = CallOutBox::launchAsynchronously (std::move(chooser), targetBounds, targetComponent, false);
+    CallOutBox & box = CallOutBox::launchAsynchronously (std::move(chooser), targetBounds, targetComponent);
     box.setDismissalMouseClicksAreAlwaysConsumed(true);
     // box.setArrowSize(0);
     box.grabKeyboardFocus();
@@ -63,7 +63,7 @@ CallOutBox& GenericItemChooser::launchPopupChooser(const Array<GenericItemChoose
 }
 
 
-GenericItemChooser::GenericItemChooser(const Array<GenericItemChooserItem> & items_, int tag_)   : font (16.0 * SonoLookAndFeel::getFontScale(), Font::plain), catFont(15.0 * SonoLookAndFeel::getFontScale(), Font::plain), items(items_), tag(tag_)
+GenericItemChooser::GenericItemChooser(const Array<GenericItemChooserItem> & items_, int tag_)   : font (Font(FontOptions(16.0 * SonoLookAndFeel::getFontScale(), Font::plain))), catFont(Font(FontOptions(15.0 * SonoLookAndFeel::getFontScale(), Font::plain))), items(items_), tag(tag_)
 
 {
     currentIndex = -1;
@@ -99,7 +99,7 @@ GenericItemChooser::GenericItemChooser(const Array<GenericItemChooserItem> & ite
     table.getViewport()->setScrollBarsShown(true, false);
     table.getViewport()->setScrollOnDragMode(Viewport::ScrollOnDragMode::nonHover);
     table.setRowSelectedOnMouseDown(true);
-    table.setRowClickedOnMouseDown(false);
+    table.setRowSelectedOnMouseDown(false);
     table.setMultipleSelectionEnabled (false);
     table.setRowHeight(rowHeight);
    
@@ -139,7 +139,7 @@ int GenericItemChooser::getAutoWidth()
     int targw = 60;
     
     for (int i=0; i < items.size(); ++i) {
-        int tsize = font.getStringWidth(items[i].name);
+        int tsize = GlyphArrangement::getStringWidthInt(font, items[i].name);
         if (items[i].image.isValid()) {
             tsize += rowHeight - 8;
         }

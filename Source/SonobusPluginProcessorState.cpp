@@ -156,7 +156,7 @@ std::shared_ptr<AudioPluginFormatManager> SonobusAudioProcessor::getPluginRestor
 {
     if (!sharedReverbFormats) {
         sharedReverbFormats = std::make_shared<AudioPluginFormatManager>();
-        sharedReverbFormats->addDefaultFormats();
+        juce::addDefaultFormatsToManager(*sharedReverbFormats);
     }
    #if JUCE_PLUGINHOST_LV2
     for (auto* format : sharedReverbFormats->getFormats()) {

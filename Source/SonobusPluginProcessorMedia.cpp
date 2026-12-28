@@ -378,13 +378,11 @@ bool SonobusAudioProcessor::startRecordingToFile(const URL & recordLocationUrl, 
         
         if (auto fileStream = makeStream(recordLocationUrl, filename, returl))
         {
-            if (auto writer = audioFormat->createWriterFor (fileStream.get(), getSampleRate(), totalRecordingChannels, bitsPerSample, {}, qualindex))
+            if (auto writer = audioFormat->createWriterFor (fileStream, AudioFormatWriter::Options{}.withSampleRate (getSampleRate()).withNumChannels ((int) totalRecordingChannels).withBitsPerSample (bitsPerSample).withQualityOptionIndex (qualindex)))
             {
-                fileStream.release(); // (passes responsibility for deleting the stream to the writer object that is now using it)
-                
                 // Now we'll create one of these helper objects which will act as a FIFO buffer, and will
                 // write the data to disk on our background thread.
-                threadedMixWriter.reset (new AudioFormatWriter::ThreadedWriter (writer, *recordingThread, 32768));
+                threadedMixWriter.reset (new AudioFormatWriter::ThreadedWriter (writer.release(), *recordingThread, 32768));
                 
                 DBG("Started recording only mix file " << returl.toString(false));
 
@@ -424,13 +422,11 @@ bool SonobusAudioProcessor::startRecordingToFile(const URL & recordLocationUrl, 
             
             if (auto fileStream = makeStream(recdir, filename, returl))
             {
-                if (auto writer = audioFormat->createWriterFor (fileStream.get(), getSampleRate(), totalRecordingChannels, bitsPerSample, {}, qualindex))
+                if (auto writer = audioFormat->createWriterFor (fileStream, AudioFormatWriter::Options{}.withSampleRate (getSampleRate()).withNumChannels ((int) totalRecordingChannels).withBitsPerSample (bitsPerSample).withQualityOptionIndex (qualindex)))
                 {
-                    fileStream.release(); // (passes responsibility for deleting the stream to the writer object that is now using it)
-                    
                     // Now we'll create one of these helper objects which will act as a FIFO buffer, and will
                     // write the data to disk on our background thread.
-                    threadedMixMinusWriter.reset (new AudioFormatWriter::ThreadedWriter (writer, *recordingThread, 32768));
+                    threadedMixMinusWriter.reset (new AudioFormatWriter::ThreadedWriter (writer.release(), *recordingThread, 32768));
 
                     DBG("Created mix minus output file: " << returl.toString(false));
              
@@ -458,13 +454,11 @@ bool SonobusAudioProcessor::startRecordingToFile(const URL & recordLocationUrl, 
 
                 if (auto fileStream = makeStream(recdir, filename, returl))
                 {
-                    if (auto writer = audioFormat->createWriterFor (fileStream.get(), getSampleRate(), chans, bitsPerSample, {}, qualindex))
+                    if (auto writer = audioFormat->createWriterFor (fileStream, AudioFormatWriter::Options{}.withSampleRate (getSampleRate()).withNumChannels ((int) chans).withBitsPerSample (bitsPerSample).withQualityOptionIndex (qualindex)))
                     {
-                        fileStream.release(); // (passes responsibility for deleting the stream to the writer object that is now using it)
-
                         // Now we'll create one of these helper objects which will act as a FIFO buffer, and will
                         // write the data to disk on our background thread.
-                        threadedSelfWriters.add (new AudioFormatWriter::ThreadedWriter (writer, *recordingThread, 32768));
+                        threadedSelfWriters.add (new AudioFormatWriter::ThreadedWriter (writer.release(), *recordingThread, 32768));
 
                         DBG("Created self output file: " << returl.toString(false));
 
@@ -489,13 +483,11 @@ bool SonobusAudioProcessor::startRecordingToFile(const URL & recordLocationUrl, 
             if (auto fileStream = makeStream(recdir, filename, returl))
             {
 
-                if (auto writer = audioFormat->createWriterFor (fileStream.get(), getSampleRate(), totalRecordingChannels, bitsPerSample, {}, qualindex))
+                if (auto writer = audioFormat->createWriterFor (fileStream, AudioFormatWriter::Options{}.withSampleRate (getSampleRate()).withNumChannels ((int) totalRecordingChannels).withBitsPerSample (bitsPerSample).withQualityOptionIndex (qualindex)))
                 {
-                    fileStream.release(); // (passes responsibility for deleting the stream to the writer object that is now using it)
-                    
                     // Now we'll create one of these helper objects which will act as a FIFO buffer, and will
                     // write the data to disk on our background thread.
-                    threadedMixWriter.reset (new AudioFormatWriter::ThreadedWriter (writer, *recordingThread, 32768));
+                    threadedMixWriter.reset (new AudioFormatWriter::ThreadedWriter (writer.release(), *recordingThread, 32768));
 
                     DBG("Created mix output file: " << returl.toString(false));
 
@@ -541,13 +533,12 @@ bool SonobusAudioProcessor::startRecordingToFile(const URL & recordLocationUrl, 
 
                 if (auto fileStream = makeStream(recdir, userfilename, returl))
                 {
-                    if (auto writer = useformat->createWriterFor (fileStream.get(), getSampleRate(), numchan, bitsPerSample, {}, qualindex))
+                    if (auto writer = useformat->createWriterFor (fileStream, AudioFormatWriter::Options{}.withSampleRate (getSampleRate()).withNumChannels ((int) numchan).withBitsPerSample (bitsPerSample).withQualityOptionIndex (qualindex)))
                     {
-                        fileStream.release(); // (passes responsibility for deleting the stream to the writer object that is now using it)
-                        
                         // Now we'll create one of these helper objects which will act as a FIFO buffer, and will
                         // write the data to disk on our background thread.
-                        remote->fileWriter = std::make_unique<AudioFormatWriter::ThreadedWriter>(writer, *recordingThread, 32768);
+                        remote->fileWriter = std::make_unique<AudioFormatWriter::ThreadedWriter>(writer.release(), *recordingThread, 32768);
+                        remote->fileWriterChannels = numchan;
 
                         DBG("Created user output file: " << returl.toString(false));
                         ret = true;

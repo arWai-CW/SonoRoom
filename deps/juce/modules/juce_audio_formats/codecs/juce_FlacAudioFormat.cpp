@@ -1,24 +1,33 @@
 /*
   ==============================================================================
 
-   This file is part of the JUCE library.
-   Copyright (c) 2022 - Raw Material Software Limited
+   This file is part of the JUCE framework.
+   Copyright (c) Raw Material Software Limited
 
-   JUCE is an open source library subject to commercial or open-source
+   JUCE is an open source framework subject to commercial or open source
    licensing.
 
-   By using JUCE, you agree to the terms of both the JUCE 7 End-User License
-   Agreement and JUCE Privacy Policy.
+   By downloading, installing, or using the JUCE framework, or combining the
+   JUCE framework with any other source code, object code, content or any other
+   copyrightable work, you agree to the terms of the JUCE End User Licence
+   Agreement, and all incorporated terms including the JUCE Privacy Policy and
+   the JUCE Website Terms of Service, as applicable, which will bind you. If you
+   do not agree to the terms of these agreements, we will not license the JUCE
+   framework to you, and you must discontinue the installation or download
+   process and cease use of the JUCE framework.
 
-   End User License Agreement: www.juce.com/juce-7-licence
-   Privacy Policy: www.juce.com/juce-privacy-policy
+   JUCE End User Licence Agreement: https://juce.com/legal/juce-8-licence/
+   JUCE Privacy Policy: https://juce.com/juce-privacy-policy
+   JUCE Website Terms of Service: https://juce.com/juce-website-terms-of-service/
 
-   Or: You may also use this code under the terms of the GPL v3 (see
-   www.gnu.org/licenses).
+   Or:
 
-   JUCE IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
-   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
-   DISCLAIMED.
+   You may also use this code under the terms of the AGPLv3:
+   https://www.gnu.org/licenses/agpl-3.0.en.html
+
+   THE JUCE FRAMEWORK IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL
+   WARRANTIES, WHETHER EXPRESSED OR IMPLIED, INCLUDING WARRANTY OF
+   MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE, ARE DISCLAIMED.
 
   ==============================================================================
 */
@@ -93,7 +102,7 @@ namespace FlacNamespace
 #if JUCE_INCLUDE_FLAC_CODE || ! defined (JUCE_INCLUDE_FLAC_CODE)
 
  #undef PACKAGE_VERSION
- #define PACKAGE_VERSION "1.3.4"
+ #define PACKAGE_VERSION "1.4.3"
 
  #define FLAC__NO_DLL 1
 
@@ -132,6 +141,15 @@ namespace FlacNamespace
   #define FLAC__HAS_X86INTRIN 1
  #endif
 
+ #if JUCE_ARM && JUCE_64BIT
+  #define FLAC__CPU_ARM64 1
+
+  #if JUCE_USE_ARM_NEON
+    #define FLAC__HAS_NEONINTRIN 1
+    #define FLAC__HAS_A64NEONINTRIN 1
+  #endif
+ #endif
+
  #define flac_max jmax
  #define flac_min jmin
 
@@ -153,6 +171,7 @@ namespace FlacNamespace
  #include "flac/libFLAC/float.c"
  #include "flac/libFLAC/format.c"
  #include "flac/libFLAC/lpc_flac.c"
+ #include "flac/libFLAC/lpc_intrin_neon.c"
  #include "flac/libFLAC/md5.c"
  #include "flac/libFLAC/memory.c"
  #include "flac/libFLAC/stream_decoder.c"
@@ -203,7 +222,7 @@ public:
             if (lengthInSamples == 0 && sampleRate > 0)
             {
                 // the length hasn't been stored in the metadata, so we'll need to
-                // work it out the length the hard way, by scanning the whole file..
+                // work it out the length the hard way, by scanning the whole file
                 scanningForLength = true;
                 FLAC__stream_decoder_process_until_end_of_stream (decoder);
                 scanningForLength = false;
@@ -291,7 +310,7 @@ public:
         return true;
     }
 
-    void useSamples (const FlacNamespace::FLAC__int32* const buffer[], int numSamples)
+    void useSamples (const FlacNamespace::FLAC__int32* const buffer[], int numChannelsInFrame, int numSamples)
     {
         if (scanningForLength)
         {
@@ -306,18 +325,17 @@ public:
 
             for (int i = 0; i < (int) numChannels; ++i)
             {
-                auto* src = buffer[i];
-                int n = i;
-
-                while (src == nullptr && n > 0)
-                    src = buffer [--n];
-
-                if (src != nullptr)
+                // A frame may hold fewer channels than the stream header declares
+                if (auto* src = i < numChannelsInFrame ? buffer[i] : nullptr)
                 {
                     auto* dest = reinterpret_cast<int*> (reservoir.getWritePointer (i));
 
                     for (int j = 0; j < numSamples; ++j)
                         dest[j] = src[j] << bitsToShift;
+                }
+                else
+                {
+                    reservoir.clear (i, 0, numSamples);
                 }
             }
 
@@ -360,7 +378,7 @@ public:
                                                                          const FlacNamespace::FLAC__int32* const buffer[],
                                                                          void* client_data)
     {
-        static_cast<FlacReader*> (client_data)->useSamples (buffer, (int) frame->header.blocksize);
+        static_cast<FlacReader*> (client_data)->useSamples (buffer, (int) frame->header.channels, (int) frame->header.blocksize);
         return FlacNamespace::FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE;
     }
 
@@ -581,28 +599,121 @@ AudioFormatReader* FlacAudioFormat::createReaderFor (InputStream* in, const bool
     return nullptr;
 }
 
-AudioFormatWriter* FlacAudioFormat::createWriterFor (OutputStream* out,
-                                                     double sampleRate,
-                                                     unsigned int numberOfChannels,
-                                                     int bitsPerSample,
-                                                     const StringPairArray& /*metadataValues*/,
-                                                     int qualityOptionIndex)
+std::unique_ptr<AudioFormatWriter> FlacAudioFormat::createWriterFor (std::unique_ptr<OutputStream>& streamToWriteTo,
+                                                                     const AudioFormatWriterOptions& options)
 {
-    if (out != nullptr && getPossibleBitDepths().contains (bitsPerSample))
-    {
-        std::unique_ptr<FlacWriter> w (new FlacWriter (out, sampleRate, numberOfChannels,
-                                                     (uint32) bitsPerSample, qualityOptionIndex));
-        if (w->ok)
-            return w.release();
-    }
+    if (streamToWriteTo == nullptr || ! getPossibleBitDepths().contains (options.getBitsPerSample()))
+        return nullptr;
 
-    return nullptr;
+    auto writer = std::make_unique<FlacWriter> (std::exchange (streamToWriteTo, {}).release(),
+                                                options.getSampleRate(),
+                                                (uint32) options.getNumChannels(),
+                                                (uint32) options.getBitsPerSample(),
+                                                options.getQualityOptionIndex());
+
+    if (! writer->ok)
+        return nullptr;
+
+    return writer;
 }
 
 StringArray FlacAudioFormat::getQualityOptions()
 {
     return { "0 (Fastest)", "1", "2", "3", "4", "5 (Default)","6", "7", "8 (Highest quality)" };
 }
+
+//==============================================================================
+#if JUCE_UNIT_TESTS
+
+struct FlacAudioFormatTests final : public UnitTest
+{
+    FlacAudioFormatTests()  : UnitTest ("FLAC audio format tests", UnitTestCategories::audio) {}
+
+    void runTest() override
+    {
+        testCase ("Channels that the stream header declares but the frames lack are silent", [&]
+        {
+            expectChannelsMissingFromFramesAreSilent (0);
+        });
+
+        testCase ("Channels that the frames lack are silent after a seek", [&]
+        {
+            // A read that starts inside a frame makes the decoder seek
+            expectChannelsMissingFromFramesAreSilent (1000);
+        });
+    }
+
+    void expectChannelsMissingFromFramesAreSilent (int64 readStart)
+    {
+        constexpr auto numSamplesInFile = 16384;
+        constexpr auto numSamplesToRead = 512;
+        constexpr auto amplitude = 0.5f;
+
+        FlacAudioFormat format;
+        MemoryBlock mono;
+
+        {
+            std::unique_ptr<OutputStream> out = std::make_unique<MemoryOutputStream> (mono, false);
+            auto writer = format.createWriterFor (out, AudioFormatWriterOptions{}.withSampleRate (44100)
+                                                                                 .withNumChannels (1)
+                                                                                 .withBitsPerSample (16));
+            AudioBuffer<float> source (1, numSamplesInFile);
+
+            for (int i = 0; i < numSamplesInFile; ++i)
+                source.setSample (0, i, amplitude * std::sin ((float) i * 0.1f));
+
+            expect (writer != nullptr && writer->writeFromAudioSampleBuffer (source, 0, numSamplesInFile));
+        }
+
+        const auto read = [&] (const MemoryBlock& data, int expectedNumChannels) -> AudioBuffer<float>
+        {
+            const auto reader = rawToUniquePtr (format.createReaderFor (new MemoryInputStream (data, false), true));
+            expect (reader != nullptr);
+
+            if (reader == nullptr)
+                return {};
+
+            expectEquals ((int) reader->numChannels, expectedNumChannels);
+
+            AudioBuffer<float> buffer ((int) reader->numChannels, numSamplesToRead);
+            expect (reader->read (&buffer, 0, numSamplesToRead, readStart, true, true));
+            return buffer;
+        };
+
+        const auto expected = read (mono, 1);
+        expectEquals (expected.getNumSamples(), numSamplesToRead);
+
+        if (expected.getNumSamples() != numSamplesToRead)
+            return;
+
+        expect (amplitude * 0.5f < expected.getMagnitude (0, numSamplesToRead));
+
+        for (const auto numDeclaredChannels : { 2, 8 })
+        {
+            // The stream header holds one less than the channel count in bits 1 to 3 of this byte
+            auto data = mono;
+            auto& channelByte = static_cast<uint8*> (data.getData())[20];
+            channelByte = (uint8) ((channelByte & ~0x0e) | ((numDeclaredChannels - 1) << 1));
+
+            const auto buffer = read (data, numDeclaredChannels);
+            expectEquals (buffer.getNumSamples(), numSamplesToRead);
+
+            if (buffer.getNumSamples() != numSamplesToRead)
+                continue;
+
+            expect (std::equal (buffer.getReadPointer (0),
+                                buffer.getReadPointer (0) + numSamplesToRead,
+                                expected.getReadPointer (0)));
+
+            for (int channel = 1; channel < buffer.getNumChannels(); ++channel)
+                expectEquals (buffer.getMagnitude (channel, 0, numSamplesToRead), 0.0f);
+        }
+    }
+};
+
+static const FlacAudioFormatTests flacAudioFormatTests;
+
+#endif
 
 #endif
 

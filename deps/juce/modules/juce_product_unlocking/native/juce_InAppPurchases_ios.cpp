@@ -1,24 +1,33 @@
 /*
   ==============================================================================
 
-   This file is part of the JUCE library.
-   Copyright (c) 2022 - Raw Material Software Limited
+   This file is part of the JUCE framework.
+   Copyright (c) Raw Material Software Limited
 
-   JUCE is an open source library subject to commercial or open-source
+   JUCE is an open source framework subject to commercial or open source
    licensing.
 
-   By using JUCE, you agree to the terms of both the JUCE 7 End-User License
-   Agreement and JUCE Privacy Policy.
+   By downloading, installing, or using the JUCE framework, or combining the
+   JUCE framework with any other source code, object code, content or any other
+   copyrightable work, you agree to the terms of the JUCE End User Licence
+   Agreement, and all incorporated terms including the JUCE Privacy Policy and
+   the JUCE Website Terms of Service, as applicable, which will bind you. If you
+   do not agree to the terms of these agreements, we will not license the JUCE
+   framework to you, and you must discontinue the installation or download
+   process and cease use of the JUCE framework.
 
-   End User License Agreement: www.juce.com/juce-7-licence
-   Privacy Policy: www.juce.com/juce-privacy-policy
+   JUCE End User Licence Agreement: https://juce.com/legal/juce-8-licence/
+   JUCE Privacy Policy: https://juce.com/juce-privacy-policy
+   JUCE Website Terms of Service: https://juce.com/juce-website-terms-of-service/
 
-   Or: You may also use this code under the terms of the GPL v3 (see
-   www.gnu.org/licenses).
+   Or:
 
-   JUCE IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
-   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
-   DISCLAIMED.
+   You may also use this code under the terms of the AGPLv3:
+   https://www.gnu.org/licenses/agpl-3.0.en.html
+
+   THE JUCE FRAMEWORK IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL
+   WARRANTIES, WHETHER EXPRESSED OR IMPLIED, INCLUDING WARRANTY OF
+   MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE, ARE DISCLAIMED.
 
   ==============================================================================
 */
@@ -45,19 +54,20 @@ struct InAppPurchases::Pimpl
 
         String getProductId()      const override  { return nsStringToJuce (download.contentIdentifier); }
         String getContentVersion() const override  { return nsStringToJuce (download.contentVersion); }
+        Status getStatus()         const override  { return SKDownloadStateToDownloadStatus (download.state); }
 
       #if JUCE_IOS
         int64 getContentLength()   const override  { return download.contentLength; }
-        Status getStatus()         const override  { return SKDownloadStateToDownloadStatus (download.downloadState); }
       #else
-        int64 getContentLength()   const override
+        int64 getContentLength() const override
         {
             if (@available (macOS 10.15, *))
                 return download.expectedContentLength;
 
+            JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
             return download.contentLength.longLongValue;
+            JUCE_END_IGNORE_DEPRECATION_WARNINGS
         }
-        Status getStatus()         const override  { return SKDownloadStateToDownloadStatus (download.state); }
       #endif
 
         SKDownload* download;
@@ -102,11 +112,8 @@ struct InAppPurchases::Pimpl
         {
             for (SKDownload* d in transaction.downloads)
             {
-              #if JUCE_IOS
-                SKDownloadState state = d.downloadState;
-              #else
                 SKDownloadState state = d.state;
-              #endif
+
                 if (state != SKDownloadStateFinished
                      && state != SKDownloadStateFailed
                      && state != SKDownloadStateCancelled)
@@ -270,8 +277,7 @@ struct InAppPurchases::Pimpl
         auto orderId      = nsStringToJuce (transaction.transactionIdentifier);
         auto packageName  = nsStringToJuce ([[NSBundle mainBundle] bundleIdentifier]);
         auto productId    = nsStringToJuce (transaction.payment.productIdentifier);
-        auto purchaseTime = Time (1000 * (int64) transaction.transactionDate.timeIntervalSince1970)
-                              .toString (true, true, true, true);
+        Time purchaseTime { 1000 * (int64) transaction.transactionDate.timeIntervalSince1970 };
 
         Purchase purchase { orderId, productId, packageName, purchaseTime, {} };
 
@@ -349,11 +355,7 @@ struct InAppPurchases::Pimpl
     {
         if (auto* pdt = getPendingDownloadsTransactionSKDownloadFor (download))
         {
-          #if JUCE_IOS
-            SKDownloadState state = download.downloadState;
-          #else
             SKDownloadState state = download.state;
-          #endif
 
             auto contentURL = state == SKDownloadStateFinished
                                 ? URL (nsStringToJuce (download.contentURL.absoluteString))
@@ -499,7 +501,7 @@ struct InAppPurchases::Pimpl
                                 purchases.add ({ { nsStringToJuce (transactionId),
                                                    nsStringToJuce (productId),
                                                    nsStringToJuce (bundleId),
-                                                   Time (purchaseTime).toString (true, true, true, true),
+                                                   Time (purchaseTime),
                                                    {} }, {} });
                             }
                         }
@@ -770,11 +772,7 @@ private:
                 {
                     if (auto* pendingDownload = t.getPendingDownloadFor (download))
                     {
-                       #if JUCE_IOS
-                        switch (download.downloadState)
-                       #else
                         switch (download.state)
-                       #endif
                         {
                             case SKDownloadStateWaiting:
                                 break;

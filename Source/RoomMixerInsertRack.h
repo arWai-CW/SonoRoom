@@ -521,7 +521,7 @@ public:
                                            : juce::String::fromUTF8("\xCE\x94");
             const juce::String badgeText = glyph + juce::String(ms, 1) + "ms";
             const auto badgeFont = console::stripFont(8.0f, juce::Font::bold);
-            const float textW = badgeFont.getStringWidthFloat(badgeText);
+            const float textW = juce::GlyphArrangement::getStringWidth(badgeFont, badgeText);
             const float pillW = juce::jmin(44.0f, juce::jmax(18.0f, textW + 6.0f));
             auto pill = juce::Rectangle<float>(menuLeft - 2.0f - pillW, 3.0f,
                                                pillW, juce::jmax(4.0f, row.getHeight() - 6.0f));

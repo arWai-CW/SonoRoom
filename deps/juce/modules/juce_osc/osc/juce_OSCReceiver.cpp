@@ -1,24 +1,33 @@
 /*
   ==============================================================================
 
-   This file is part of the JUCE library.
-   Copyright (c) 2022 - Raw Material Software Limited
+   This file is part of the JUCE framework.
+   Copyright (c) Raw Material Software Limited
 
-   JUCE is an open source library subject to commercial or open-source
+   JUCE is an open source framework subject to commercial or open source
    licensing.
 
-   By using JUCE, you agree to the terms of both the JUCE 7 End-User License
-   Agreement and JUCE Privacy Policy.
+   By downloading, installing, or using the JUCE framework, or combining the
+   JUCE framework with any other source code, object code, content or any other
+   copyrightable work, you agree to the terms of the JUCE End User Licence
+   Agreement, and all incorporated terms including the JUCE Privacy Policy and
+   the JUCE Website Terms of Service, as applicable, which will bind you. If you
+   do not agree to the terms of these agreements, we will not license the JUCE
+   framework to you, and you must discontinue the installation or download
+   process and cease use of the JUCE framework.
 
-   End User License Agreement: www.juce.com/juce-7-licence
-   Privacy Policy: www.juce.com/juce-privacy-policy
+   JUCE End User Licence Agreement: https://juce.com/legal/juce-8-licence/
+   JUCE Privacy Policy: https://juce.com/juce-privacy-policy
+   JUCE Website Terms of Service: https://juce.com/juce-website-terms-of-service/
 
-   Or: You may also use this code under the terms of the GPL v3 (see
-   www.gnu.org/licenses).
+   Or:
 
-   JUCE IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
-   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
-   DISCLAIMED.
+   You may also use this code under the terms of the AGPLv3:
+   https://www.gnu.org/licenses/agpl-3.0.en.html
+
+   THE JUCE FRAMEWORK IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL
+   WARRANTIES, WHETHER EXPRESSED OR IMPLIED, INCLUDING WARRANTY OF
+   MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE, ARE DISCLAIMED.
 
   ==============================================================================
 */
@@ -160,7 +169,7 @@ namespace
                 const OSCType type = input.readByte();
 
                 if (type == 0)
-                    break;  // encountered null terminator. list is complete.
+                    break;  // encountered null terminator. list is complete
 
                 if (! OSCTypes::isSupportedType (type))
                     throw OSCFormatError ("OSC input stream format error: encountered unsupported type tag");
@@ -207,11 +216,20 @@ namespace
         }
 
         //==============================================================================
+        static constexpr int maximumBundleNestingDepth = 64;
+
         OSCBundle readBundle (size_t maxBytesToRead = std::numeric_limits<size_t>::max())
         {
             // maxBytesToRead is only passed in here in case this bundle is a nested
             // bundle, so we know when to consider the next element *not* part of this
             // bundle anymore (but part of the outer bundle) and return.
+
+            // Nested bundles are parsed recursively and could exhaust the stack.
+            if (maximumBundleNestingDepth <= bundleNestingDepth)
+                throw OSCFormatError ("OSC input stream format error: bundles are nested too deeply");
+
+            ++bundleNestingDepth;
+            const ScopeGuard restoreNestingDepth { [this] { --bundleNestingDepth; } };
 
             checkBytesAvailable (16, "OSC input stream exhausted while reading bundle");
 
@@ -263,6 +281,7 @@ namespace
 
     private:
         MemoryInputStream input;
+        int bundleNestingDepth = 0;
 
         //==============================================================================
         void readPaddingZeros (size_t bytesRead)
@@ -413,7 +432,7 @@ struct OSCReceiver::Pimpl   : private Thread,
     {
         CallbackMessage (OSCBundle::Element oscElement)  : content (oscElement) {}
 
-        // the payload of the message. Can be either an OSCMessage or an OSCBundle.
+        // The payload of the message. Can be either an OSCMessage or an OSCBundle.
         OSCBundle::Element content;
     };
 
@@ -573,7 +592,7 @@ private:
 
     //==============================================================================
     ListenerList<OSCReceiver::Listener<OSCReceiver::MessageLoopCallback>> listeners;
-    ListenerList<OSCReceiver::Listener<OSCReceiver::RealtimeCallback>>    realtimeListeners;
+    LightweightListenerList<OSCReceiver::Listener<OSCReceiver::RealtimeCallback>> realtimeListeners;
 
     Array<std::pair<OSCAddress, OSCReceiver::ListenerWithOSCAddress<OSCReceiver::MessageLoopCallback>*>> listenersWithAddress;
     Array<std::pair<OSCAddress, OSCReceiver::ListenerWithOSCAddress<OSCReceiver::RealtimeCallback>*>>    realtimeListenersWithAddress;
@@ -670,7 +689,7 @@ public:
         : UnitTest ("OSCInputStream class", UnitTestCategories::osc)
     {}
 
-    void runTest()
+    void runTest() override
     {
         beginTest ("reading OSC addresses");
         {
@@ -938,7 +957,7 @@ public:
 
         beginTest ("reading OSC messages (contents)");
         {
-            // valid non-empty message.
+            // valid non-empty message
 
             {
                 int32 testInt = -2015;
@@ -1119,7 +1138,7 @@ public:
                 expect (! elements[2].getBundle().getTimeTag().isImmediately());
             }
 
-            // invalid bundles.
+            // invalid bundles
 
             {
                 uint8 data[] = {
@@ -1183,6 +1202,83 @@ public:
                 expectThrowsType (inStream.readBundle(), OSCFormatError);
             }
         }
+
+        testCase ("reading OSC bundles (nesting depth)", [&]
+        {
+            const auto maxDepth = OSCInputStream::maximumBundleNestingDepth;
+
+            // bundles nested up to the maximum depth are accepted
+            {
+                const auto data = createNestedBundles (maxDepth);
+                OSCInputStream inStream (data.getData(), data.getSize());
+                const auto bundle = inStream.readBundle();
+
+                expect (inStream.isExhausted());
+                expectEquals (countNestedBundles (bundle), maxDepth);
+            }
+
+            // bundles nested beyond the maximum depth are rejected
+            {
+                const auto data = createNestedBundles (maxDepth + 1);
+                OSCInputStream inStream (data.getData(), data.getSize());
+                expectThrowsType (inStream.readBundle(), OSCFormatError);
+            }
+
+            // the most deeply nested packet that fits in a single UDP datagram is rejected
+            // when read the way that OSCReceiver reads incoming packets
+            {
+                const auto maxDatagramSize = 65507;
+                const auto numLevels = 1 + (maxDatagramSize - (int) sizeof (emptyBundle)) / (int) nestedBundleSize;
+                const auto data = createNestedBundles (numLevels);
+                expect (data.getSize() <= (size_t) maxDatagramSize);
+
+                OSCInputStream inStream (data.getData(), data.getSize());
+                expectThrowsType (inStream.readElementWithKnownSize (data.getSize()), OSCFormatError);
+            }
+
+            // a failed read resets the depth, so the stream can still read the inner bundle,
+            // which is nested to exactly the maximum depth
+            {
+                const auto data = createNestedBundles (maxDepth + 1);
+                OSCInputStream inStream (data.getData(), data.getSize());
+                expectThrowsType (inStream.readBundle(), OSCFormatError);
+
+                expect (inStream.setPosition ((int64) nestedBundleSize));
+                expectEquals (countNestedBundles (inStream.readBundle()), maxDepth);
+            }
+        });
+    }
+
+private:
+    static constexpr uint8 emptyBundle[] = { '#', 'b', 'u', 'n', 'd', 'l', 'e', '\0',
+                                             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01 };
+
+    static constexpr auto nestedBundleSize = sizeof (int32) + sizeof (emptyBundle);
+
+    static MemoryBlock createNestedBundles (int numLevels)
+    {
+        MemoryBlock bundle (emptyBundle, sizeof (emptyBundle));
+
+        for (auto i = 1; i < numLevels; ++i)
+        {
+            MemoryOutputStream outer;
+            outer.write (emptyBundle, sizeof (emptyBundle));
+            outer.writeIntBigEndian ((int) bundle.getSize());
+            outer.write (bundle.getData(), bundle.getSize());
+            bundle = outer.getMemoryBlock();
+        }
+
+        return bundle;
+    }
+
+    static int countNestedBundles (const OSCBundle& bundle)
+    {
+        auto depth = 1;
+
+        for (auto* b = &bundle; b->size() == 1 && b->begin()->isBundle(); b = &b->begin()->getBundle())
+            ++depth;
+
+        return depth;
     }
 };
 

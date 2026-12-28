@@ -39,7 +39,7 @@ public:
         wetOnly.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
         bypassButton.setColour(juce::ToggleButton::textColourId, roomstyle::textSecondary);
 
-        formats.addDefaultFormats();
+        juce::addDefaultFormatsToManager(formats);
         loadCachedPluginList();
 
         scan.setButtonText(TRANS("Scan installed plugins"));
@@ -472,7 +472,9 @@ private:
     void openEditor()
     {
         processor.showSharedReverbPluginEditor([](auto& plugin) {
-            auto* content = plugin.hasEditor() ? plugin.createEditorIfNeeded() : nullptr;
+            auto* content = plugin.getActiveEditor();
+            if (content == nullptr && plugin.hasEditor())
+                content = plugin.createEditorAndMakeActive();
             if (!content)
                 content = new juce::GenericAudioProcessorEditor(plugin);
             auto editor = std::make_unique<SharedReverbWindow>(plugin.getName());

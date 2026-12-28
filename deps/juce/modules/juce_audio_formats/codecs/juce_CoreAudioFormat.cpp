@@ -1,24 +1,33 @@
 /*
   ==============================================================================
 
-   This file is part of the JUCE library.
-   Copyright (c) 2022 - Raw Material Software Limited
+   This file is part of the JUCE framework.
+   Copyright (c) Raw Material Software Limited
 
-   JUCE is an open source library subject to commercial or open-source
+   JUCE is an open source framework subject to commercial or open source
    licensing.
 
-   By using JUCE, you agree to the terms of both the JUCE 7 End-User License
-   Agreement and JUCE Privacy Policy.
+   By downloading, installing, or using the JUCE framework, or combining the
+   JUCE framework with any other source code, object code, content or any other
+   copyrightable work, you agree to the terms of the JUCE End User Licence
+   Agreement, and all incorporated terms including the JUCE Privacy Policy and
+   the JUCE Website Terms of Service, as applicable, which will bind you. If you
+   do not agree to the terms of these agreements, we will not license the JUCE
+   framework to you, and you must discontinue the installation or download
+   process and cease use of the JUCE framework.
 
-   End User License Agreement: www.juce.com/juce-7-licence
-   Privacy Policy: www.juce.com/juce-privacy-policy
+   JUCE End User Licence Agreement: https://juce.com/legal/juce-8-licence/
+   JUCE Privacy Policy: https://juce.com/juce-privacy-policy
+   JUCE Website Terms of Service: https://juce.com/juce-website-terms-of-service/
 
-   Or: You may also use this code under the terms of the GPL v3 (see
-   www.gnu.org/licenses).
+   Or:
 
-   JUCE IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
-   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
-   DISCLAIMED.
+   You may also use this code under the terms of the AGPLv3:
+   https://www.gnu.org/licenses/agpl-3.0.en.html
+
+   THE JUCE FRAMEWORK IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL
+   WARRANTIES, WHETHER EXPRESSED OR IMPLIED, INCLUDING WARRANTY OF
+   MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE, ARE DISCLAIMED.
 
   ==============================================================================
 */
@@ -141,57 +150,36 @@ struct CoreAudioFormatMetatdata
     };
 
     //==============================================================================
-    struct AudioDescriptionChunk
+    static StringPairArray readStringPairs (InputStream& input, int64 endPosition)
     {
-        AudioDescriptionChunk (InputStream& input)
+        StringPairArray pairs;
+        auto numEntries = (uint32) input.readIntBigEndian();
+
+        for (uint32 i = 0; i < numEntries && input.getPosition() < endPosition; ++i)
         {
-            sampleRate          = input.readDoubleBigEndian();
-            formatID            = (uint32) input.readIntBigEndian();
-            formatFlags         = (uint32) input.readIntBigEndian();
-            bytesPerPacket      = (uint32) input.readIntBigEndian();
-            framesPerPacket     = (uint32) input.readIntBigEndian();
-            channelsPerFrame    = (uint32) input.readIntBigEndian();
-            bitsPerChannel      = (uint32) input.readIntBigEndian();
+            String keyName = input.readString();
+            pairs.set (keyName, input.readString());
         }
 
-        double sampleRate;
-        uint32 formatID;
-        uint32 formatFlags;
-        uint32 bytesPerPacket;
-        uint32 framesPerPacket;
-        uint32 channelsPerFrame;
-        uint32 bitsPerChannel;
-    };
+        return pairs;
+    }
 
-    //==============================================================================
     static StringPairArray parseUserDefinedChunk (InputStream& input, int64 size)
     {
-        StringPairArray infoStrings;
         auto originalPosition = input.getPosition();
 
         uint8 uuid[16];
         input.read (uuid, sizeof (uuid));
 
         if (memcmp (uuid, "\x29\x81\x92\x73\xB5\xBF\x4A\xEF\xB7\x8D\x62\xD1\xEF\x90\xBB\x2C", 16) == 0)
-        {
-            auto numEntries = (uint32) input.readIntBigEndian();
+            return readStringPairs (input, originalPosition + size);
 
-            for (uint32 i = 0; i < numEntries && input.getPosition() < originalPosition + size; ++i)
-            {
-                String keyName = input.readString();
-                infoStrings.set (keyName, input.readString());
-            }
-        }
-
-        input.setPosition (originalPosition + size);
-        return infoStrings;
+        return {};
     }
 
     //==============================================================================
     static StringPairArray parseMidiChunk (InputStream& input, int64 size)
     {
-        auto originalPosition = input.getPosition();
-
         MemoryBlock midiBlock;
         input.readIntoMemoryBlock (midiBlock, (ssize_t) size);
         MemoryInputStream midiInputStream (midiBlock, false);
@@ -208,7 +196,6 @@ struct CoreAudioFormatMetatdata
             findKeySigEvents (midiFile, midiMetadata);
         }
 
-        input.setPosition (originalPosition + size);
         return midiMetadata;
     }
 
@@ -318,18 +305,6 @@ struct CoreAudioFormatMetatdata
     }
 
     //==============================================================================
-    static StringPairArray parseInformationChunk (InputStream& input)
-    {
-        StringPairArray infoStrings;
-        auto numEntries = (uint32) input.readIntBigEndian();
-
-        for (uint32 i = 0; i < numEntries; ++i)
-            infoStrings.set (input.readString(), input.readString());
-
-        return infoStrings;
-    }
-
-    //==============================================================================
     static bool read (InputStream& input, StringPairArray& metadataValues)
     {
         auto originalPos = input.getPosition();
@@ -343,37 +318,27 @@ struct CoreAudioFormatMetatdata
             {
                 const ChunkHeader chunkHeader (input);
 
-                if (chunkHeader.chunkType == chunkName ("desc"))
-                {
-                    AudioDescriptionChunk audioDescriptionChunk (input);
-                }
-                else if (chunkHeader.chunkType == chunkName ("uuid"))
-                {
-                    metadataValues.addArray (parseUserDefinedChunk (input, chunkHeader.chunkSize));
-                }
-                else if (chunkHeader.chunkType == chunkName ("data"))
-                {
-                    // -1 signifies an unknown data size so the data has to be at the
-                    // end of the file so we must have finished the header
+                // A size of -1 signifies a data chunk of unknown size, which has to be at the end
+                // of the file, so we must have finished the header. No other negative size is valid.
+                if (chunkHeader.chunkSize < 0)
+                    break;
 
-                    if (chunkHeader.chunkSize == -1)
-                        break;
+                const auto chunkStart = input.getPosition();
+                const auto totalLength = input.getTotalLength();
 
-                    input.setPosition (input.getPosition() + chunkHeader.chunkSize);
-                }
+                // A stream that doesn't know its length reports a negative one
+                const auto maxChunkSize = totalLength < 0 ? std::numeric_limits<int64>::max() - chunkStart
+                                                          : jmax ((int64) 0, totalLength - chunkStart);
+                const auto chunkSize = jmin (chunkHeader.chunkSize, maxChunkSize);
+
+                if (chunkHeader.chunkType == chunkName ("uuid"))
+                    metadataValues.addArray (parseUserDefinedChunk (input, chunkSize));
                 else if (chunkHeader.chunkType == chunkName ("midi"))
-                {
-                    metadataValues.addArray (parseMidiChunk (input, chunkHeader.chunkSize));
-                }
+                    metadataValues.addArray (parseMidiChunk (input, chunkSize));
                 else if (chunkHeader.chunkType == chunkName ("info"))
-                {
-                    metadataValues.addArray (parseInformationChunk (input));
-                }
-                else
-                {
-                    // we aren't decoding this chunk yet so just skip over it
-                    input.setPosition (input.getPosition() + chunkHeader.chunkSize);
-                }
+                    metadataValues.addArray (readStringPairs (input, chunkStart + chunkSize));
+
+                input.setPosition (chunkStart + chunkSize);
             }
         }
 
@@ -645,12 +610,8 @@ AudioFormatReader* CoreAudioFormat::createReaderFor (InputStream* sourceStream,
     return nullptr;
 }
 
-AudioFormatWriter* CoreAudioFormat::createWriterFor (OutputStream*,
-                                                     double /*sampleRateToUse*/,
-                                                     unsigned int /*numberOfChannels*/,
-                                                     int /*bitsPerSample*/,
-                                                     const StringPairArray& /*metadataValues*/,
-                                                     int /*qualityOptionIndex*/)
+std::unique_ptr<AudioFormatWriter> CoreAudioFormat::createWriterFor (std::unique_ptr<OutputStream>&,
+                                                                     const AudioFormatWriterOptions&)
 {
     jassertfalse; // not yet implemented!
     return nullptr;
@@ -911,6 +872,110 @@ private:
 };
 
 static CoreAudioLayoutsUnitTest coreAudioLayoutsUnitTest;
+
+//==============================================================================
+struct CoreAudioFormatMetadataTests final : public UnitTest
+{
+    CoreAudioFormatMetadataTests()  : UnitTest ("Core Audio Format metadata", UnitTestCategories::audio) {}
+
+    struct Chunk
+    {
+        const char* type;
+        int64 declaredSize;
+        MemoryBlock data;
+    };
+
+    static MemoryBlock createCaf (const std::vector<Chunk>& chunks)
+    {
+        MemoryOutputStream out;
+        out.write ("caff", 4);
+        out.writeShortBigEndian (1);
+        out.writeShortBigEndian (0);
+
+        for (const auto& chunk : chunks)
+        {
+            out.write (chunk.type, 4);
+            out.writeInt64BigEndian (chunk.declaredSize);
+            out.write (chunk.data.getData(), chunk.data.getSize());
+        }
+
+        return out.getMemoryBlock();
+    }
+
+    static MemoryBlock createInfoData (uint32 declaredNumEntries, const StringPairArray& entries)
+    {
+        MemoryOutputStream out;
+        out.writeIntBigEndian ((int) declaredNumEntries);
+
+        for (const auto& key : entries.getAllKeys())
+        {
+            out.writeString (key);
+            out.writeString (entries[key]);
+        }
+
+        return out.getMemoryBlock();
+    }
+
+    static Chunk createInfoChunk (const StringPairArray& entries)
+    {
+        const auto data = createInfoData ((uint32) entries.size(), entries);
+        return { "info", (int64) data.getSize(), data };
+    }
+
+    static StringPairArray readMetadata (const MemoryBlock& caf)
+    {
+        MemoryInputStream input (caf, false);
+        StringPairArray metadata;
+        CoreAudioFormatMetatdata::read (input, metadata);
+        return metadata;
+    }
+
+    void runTest() override
+    {
+        StringPairArray first, second;
+        first.set ("artist", "JUCE");
+        first.set ("title", "Sines");
+        second.set ("album", "Tests");
+
+        beginTest ("The entries of an information chunk are read");
+        {
+            expect (readMetadata (createCaf ({ createInfoChunk (first) })) == first);
+        }
+
+        beginTest ("A chunk is skipped using its declared size");
+        {
+            constexpr size_t numPaddingBytes = 8;
+
+            auto padded = createInfoChunk (first);
+            padded.data.setSize (padded.data.getSize() + numPaddingBytes, true);
+            padded.declaredSize = (int64) padded.data.getSize();
+
+            auto expected = first;
+            expected.addArray (second);
+
+            expect (readMetadata (createCaf ({ padded, createInfoChunk (second) })) == expected);
+        }
+
+        beginTest ("An information chunk holds no more entries than fit in it");
+        {
+            const auto data = createInfoData (std::numeric_limits<uint32>::max(), first);
+
+            expect (readMetadata (createCaf ({ { "info", (int64) data.getSize(), data } })) == first);
+        }
+
+        beginTest ("A chunk with a negative size ends the metadata");
+        {
+            // This size would move the read position back to the start of the chunk's own header
+            constexpr auto chunkHeaderSize = 12;
+
+            expect (readMetadata (createCaf ({ createInfoChunk (first),
+                                               { "free", -chunkHeaderSize, {} },
+                                               createInfoChunk (second) })) == first);
+        }
+    }
+};
+
+static const CoreAudioFormatMetadataTests coreAudioFormatMetadataTests;
 
 #endif
 

@@ -1548,7 +1548,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 if (sl.isLocked() && remote->fileWriter)
                 {
                     float *tmpbuf[MAX_PANNERS];
-                    int numchan = remote->fileWriter->getWriter()->getNumChannels();
+                    int numchan = remote->fileWriterChannels;
                     for (int i = 0; i < numchan && i < MAX_PANNERS; ++i) {
                         if (i < remote->recvChannels) {
                             tmpbuf[i] = remote->workBuffer.getWritePointer(i);

@@ -488,7 +488,7 @@ void SonobusAudioProcessorEditor::showMixer()
         // floating window from squeezing the console narrower than that.
         mMixerWindow->setResizeLimits(juce::jmax(760, roommixer::View::embeddedMinWidth), 640, 2400, 1000);
         const auto display = Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
-        const auto available = display ? display->userArea : Rectangle<int>(0, 0, 690, 670);
+        const auto available = display ? display->userBounds.toNearestInt() : Rectangle<int>(0, 0, 690, 670);
         mMixerWindow->centreAroundComponent(this, jmin(available.getWidth(), mMixerWindow->getWidth()),
                                           jmin(available.getHeight(), mMixerWindow->getHeight()));
         if (!processor.getDisableKeyboardShortcuts())
@@ -1001,7 +1001,7 @@ bool SonobusAudioProcessorEditor::loadSettingsFromFile(const File & file)
 
     if (propfile.containsKey("filterStateXML")) {
         String filtxml = propfile.getValue ("filterStateXML");
-        data.replaceWith(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
+        data.replaceAll(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
         if (data.getSize() > 0) {
             processor.setStateInformationWithOptions (data.getData(), (int) data.getSize(), false, true, true);
         }
