@@ -16,7 +16,7 @@ UninstallDisplayIcon={app}\SonoRoom.exe
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
-CloseApplications=yes
+CloseApplications=force
 RestartApplications=no
 OutputDir=..\dist
 OutputBaseFilename=SonoRoom-windows-x64-setup
@@ -37,4 +37,4 @@ Root: HKCU; Subkey: "Software\Classes\sonoroom"; ValueType: string; ValueName: "
 Root: HKCU; Subkey: "Software\Classes\sonoroom\shell\open\command"; ValueType: string; ValueData: """{app}\SonoRoom.exe"" ""%1"""
 
 [Run]
-Filename: "{app}\SonoRoom.exe"; Description: "Open SonoRoom"; Flags: nowait postinstall
+Filename: "{app}\SonoRoom.exe"; Description: "Open SonoRoom"; Flags: nowait postinstall skipifsilent

@@ -99,12 +99,14 @@ public:
 
 
     void init(double sampleRate);
+    void reset();
 
     struct ProcessState
     {
         float lastlevel = 0.0f;
         float lastpan[MAX_CHANNELS] = { 0.0f };
         float laststereopan[2] = { 0.0f };
+        float lastPanGainFactor = 1.0f;
     };
 
 

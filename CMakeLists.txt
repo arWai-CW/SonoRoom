@@ -742,6 +742,9 @@ if(SONOROOM_BUILD_TESTS)
         room_peer_network_history
         room_peer_receive_audio
         room_mixer_pan
+        room_input_mute
+        room_loudness_meter
+        room_reconnect_state
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
@@ -798,4 +801,12 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_effect_presets_test PRIVATE juce::juce_core juce::juce_audio_basics juce::juce_audio_processors)
     juce_generate_juce_header(room_effect_presets_test)
     add_test(NAME room_effect_presets COMMAND room_effect_presets_test)
+
+    juce_add_console_app(room_undo_and_ghost_test PRODUCT_NAME "room_undo_and_ghost_test")
+    target_sources(room_undo_and_ghost_test PRIVATE scripts/test_room_undo_and_ghost.cpp)
+    target_compile_features(room_undo_and_ghost_test PRIVATE cxx_std_17)
+    target_compile_definitions(room_undo_and_ghost_test PRIVATE JUCE_USE_CURL=0)
+    target_link_libraries(room_undo_and_ghost_test PRIVATE juce::juce_core juce::juce_data_structures juce::juce_audio_basics juce::juce_audio_processors)
+    juce_generate_juce_header(room_undo_and_ghost_test)
+    add_test(NAME room_undo_and_ghost COMMAND room_undo_and_ghost_test)
 endif()

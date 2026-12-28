@@ -28,8 +28,8 @@ SoundboardEditView::SoundboardEditView(std::function<void (String)> callback, co
     mInputField->setTitle(TRANS("Name"));
     mInputField->setColour(TextEditor::backgroundColourId, fieldBg);
     mInputField->setColour(TextEditor::textColourId, textPrimary);
-    mInputField->setColour(TextEditor::outlineColourId, edge);
-    mInputField->setColour(TextEditor::focusedOutlineColourId, violetAccent);
+    mInputField->setColour(TextEditor::outlineColourId, edgeControl);
+    mInputField->setColour(TextEditor::focusedOutlineColourId, focusRing);
     mInputField->setColour(TextEditor::highlightColourId, Colour(0x669d86e0));
     mInputField->setColour(TextEditor::highlightedTextColourId, textPrimary);
     mInputField->setColour(CaretComponent::caretColourId, violetAccent);
@@ -41,6 +41,13 @@ SoundboardEditView::SoundboardEditView(std::function<void (String)> callback, co
     };
     mInputField->onEscapeKey = [this]() {
         dismissDialog();
+    };
+    mInputField->onTextChange = [this]() {
+        if (mInputField->getText().trim().isNotEmpty()) {
+            mMessageLabel->setText(TRANS("Name of the soundboard:"), dontSendNotification);
+            mMessageLabel->setColour(Label::textColourId, textSecondary);
+            mInputField->setColour(TextEditor::backgroundColourId, fieldBg);
+        }
     };
     addAndMakeVisible(mInputField.get());
 
@@ -56,7 +63,7 @@ SoundboardEditView::SoundboardEditView(std::function<void (String)> callback, co
 
     mCancelButton = std::make_unique<SonoTextButton>(TRANS("Cancel"));
     mCancelButton->setColour(SonoTextButton::buttonColourId, surfaceHigh);
-    mCancelButton->setColour(SonoTextButton::outlineColourId, edge);
+    mCancelButton->setColour(SonoTextButton::outlineColourId, edgeControl);
     mCancelButton->setColour(TextButton::textColourOffId, textPrimary);
     mCancelButton->setColour(TextButton::textColourOnId, textPrimary);
     mCancelButton->onClick = [this]() {
@@ -106,11 +113,19 @@ void SoundboardEditView::submitDialog()
     auto inputtedName = mInputField->getText().trim();
     if (inputtedName.isEmpty()) {
         mInputField->setColour(TextEditor::backgroundColourId, redDestruct.withAlpha(0.35f));
+        mMessageLabel->setText(TRANS("Please enter a name."), dontSendNotification);
+        mMessageLabel->setColour(Label::textColourId, redMutedText);
+        juce::AccessibilityHandler::postAnnouncement(
+            TRANS("Please enter a name."),
+            juce::AccessibilityHandler::AnnouncementPriority::medium);
+        mInputField->grabKeyboardFocus();
         return;
     }
 
     this->initialName = inputtedName;
     mInputField->setColour(TextEditor::backgroundColourId, fieldBg);
+    mMessageLabel->setText(TRANS("Name of the soundboard:"), dontSendNotification);
+    mMessageLabel->setColour(Label::textColourId, textSecondary);
 
     submitCallback(inputtedName);
     dismissDialog();

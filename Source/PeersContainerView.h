@@ -52,6 +52,7 @@ public:
     std::unique_ptr<SonoChoiceButton> formatChoiceButton;
     std::unique_ptr<ToggleButton> changeAllFormatButton;
     std::unique_ptr<TextButton> optionsResetDropButton;
+    std::unique_ptr<TextButton> optionsReconnectButton;
     std::unique_ptr<TextButton> receivePluginButton;
     std::unique_ptr<TextButton> optionsRemoveButton;
     std::unique_ptr<TextButton> optionsBlockButton;

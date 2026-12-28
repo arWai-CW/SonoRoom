@@ -40,6 +40,7 @@
 
 #include <limits>
 #include <algorithm>
+#include <atomic>
 
 #include "RoomAudioFormat.h"
 #include "RoomAudioWatchdog.h"
@@ -183,6 +184,15 @@ public:
 #endif
         const ScopedLock lock (deviceManager.getAudioCallbackLock());
         processor.swap (newProcessor);
+
+        if (auto* sonobusprocessor = dynamic_cast<SonobusAudioProcessor*> (processor.get()))
+        {
+            sonobusprocessor->onPersistentStateChanged = [this]
+            {
+                persistentSaveDirty.store (true, std::memory_order_release);
+                persistentSaveDirtyAtMs.store (Time::currentTimeMillis(), std::memory_order_release);
+            };
+        }
     }
 
     virtual void deletePlugin()
@@ -562,6 +572,9 @@ public:
                 processor->getStateInformation (data);
                 settings->setValue ("filterState", data.toBase64Encoding());
             }
+
+            if (auto* propertiesFile = dynamic_cast<PropertiesFile*> (settings.get()))
+                propertiesFile->saveIfNeeded();
         }
     }
 
@@ -634,6 +647,8 @@ public:
 
     // don't avoid feedback loop by default
     bool processorHasPotentialFeedbackLoop = false;
+    std::atomic<bool> persistentSaveDirty { false };
+    std::atomic<int64> persistentSaveDirtyAtMs { 0 };
     Value shouldMuteInput;
     AudioBuffer<float> emptyBuffer;
     bool autoOpenMidiDevices;
@@ -1095,6 +1110,14 @@ private:
        #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
         streamOutput.service (deviceManager);
        #endif
+
+        if (persistentSaveDirty.load (std::memory_order_acquire)
+            && Time::currentTimeMillis() - persistentSaveDirtyAtMs.load (std::memory_order_acquire) >= 1200)
+        {
+            persistentSaveDirty.store (false, std::memory_order_release);
+            savePluginState();
+        }
+
         if (!autoOpenMidiDevices)
             return;
         auto newMidiDevices = MidiInput::getDevices();

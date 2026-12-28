@@ -28,6 +28,16 @@
 class RandomSentenceGenerator;
 class WaveformTransportComponent;
 
+// Room-level undo/redo commands (SonobusTypes.h is shared with upstream code).
+namespace SonoRoomCommandIDs
+{
+enum : juce::CommandID
+{
+    Undo = 0x2001,
+    Redo = 0x2002
+};
+}
+
 class SonobusAudioProcessorEditor;
 class ChannelGroupsView;
 class MonitorDelayView;
@@ -366,6 +376,10 @@ private:
     std::unique_ptr<RoomSurface, RoomSurfaceDeleter> roomHome;
     TextButton simpleViewButton;
     bool roomJoinPending = false;
+    RoomReconnectState::RoomRebuildRetryState roomRebuildState;
+    AooServerConnectionInfo rebuildingConnectionInfo {};
+    void rebuildCurrentRoomInPlace();
+    void cancelPendingRoomRebuild();
     std::function<void()> resumeAdvancedView;
     String roomCodeToCopy;
     void showSimpleRoom(bool show);

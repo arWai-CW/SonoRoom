@@ -41,11 +41,22 @@ int main(int argc, char** argv)
                             "Time Signature", "Metronome Time Signature", "No Accent",
                             "Save", "Channel effect presets...", "No saved presets",
                             "Save Channel Effect Preset", "Saved preset:", "Loaded preset:", "Deleted preset:",
-                            "After installing, reopen Audio Settings or restart SonoRoom. Select CABLE Input here and CABLE Output as Audio Input Capture in OBS." })
+                            "After installing, reopen Audio Settings or restart SonoRoom. Select CABLE Input here and CABLE Output as Audio Input Capture in OBS.",
+                            "Inputs", "In", "Active", "Multi", "All On", "Solo this input (mute others)",
+                            "Mute this input", "Unmute all inputs",
+                            "Peak level (click to reset)",
+                            "Integrated Loudness (INT LUFS) - click to reset",
+                            "Reconnect", "Reconnect peer", "Reconnecting peer...", "Rebuild room",
+                            "Rebuild room connection in place", "Rebuilding room connection...",
+                            "Room connection rebuilt.", "Failed to rebuild room: ",
+                            "Not connected to a room", "Could not reset the local connection" })
         ok &= check(strings.translate(key) != key, key);
 
     const auto receivePlugin = juce::String::fromUTF8("Receive Plugin\xE2\x80\xA6");
     ok &= check(strings.translate(receivePlugin) == juce::String::fromUTF8("接收插件…"), "UTF-8 receive plugin label");
+    const auto masterScope = juce::String::fromUTF8("Master inserts \xC2\xB7 Main output only (pre-fader)");
+    ok &= check(strings.translate(masterScope) == juce::String::fromUTF8("主控插入效果 · 僅套用於主輸出（推子前）"),
+                "Master insert scope translated");
     ok &= check(strings.translate("Up") != strings.translate("Move up"), "receive reordering differs from upload");
 
     return ok ? 0 : 1;

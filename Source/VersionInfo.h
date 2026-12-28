@@ -5,7 +5,7 @@
 
 #pragma once
 
-namespace ReleaseUpdate { enum class Failure; }
+namespace ReleaseUpdate { enum class Failure; enum class WindowsUpdateMode; }
 
 //==============================================================================
 class VersionInfo
@@ -22,6 +22,7 @@ public:
     static std::unique_ptr<VersionInfo> fetchLatestFromUpdateServer (ReleaseUpdate::Failure&);
     static std::unique_ptr<InputStream> createInputStreamForAsset (const Asset& asset, int& statusCode);
     static URL getReleasePage (const String& version = {});
+    static ReleaseUpdate::WindowsUpdateMode currentWindowsUpdateMode();
 
     bool isNewerVersionThanCurrent();
 

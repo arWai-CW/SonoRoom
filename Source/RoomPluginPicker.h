@@ -7,6 +7,21 @@
 
 namespace roomplugins
 {
+inline juce::String shortFormatTag(const juce::String& formatName)
+{
+    if (formatName.equalsIgnoreCase("AudioUnit"))
+        return "AU";
+    if (formatName.equalsIgnoreCase("VST3"))
+        return "VST3";
+    if (formatName.equalsIgnoreCase("VST"))
+        return "VST";
+    if (formatName.equalsIgnoreCase("LV2"))
+        return "LV2";
+    if (formatName.equalsIgnoreCase("CLAP"))
+        return "CLAP";
+    return formatName;
+}
+
 // Whitespace-tokenised, case-insensitive matcher. Every token must appear in
 // the combined searchable text (name, manufacturer, format, category).
 inline bool matchesPluginQuery(const juce::PluginDescription& desc, const juce::String& query)
@@ -16,7 +31,8 @@ inline bool matchesPluginQuery(const juce::PluginDescription& desc, const juce::
         return true;
 
     const auto haystack = (desc.name + " " + desc.manufacturerName + " "
-                           + desc.pluginFormatName + " " + desc.category).toLowerCase();
+                           + desc.pluginFormatName + " " + shortFormatTag(desc.pluginFormatName)
+                           + " " + desc.category).toLowerCase();
     const auto tokens = juce::StringArray::fromTokens(trimmed.toLowerCase(), " \t", "");
     for (const auto& token : tokens)
         if (!haystack.contains(token))
@@ -38,6 +54,7 @@ public:
 
         clearButton.setButtonText(juce::String::fromUTF8("\xC3\x97")); // multiplication x
         clearButton.setTooltip(TRANS("Clear filter"));
+        clearButton.setTitle(TRANS("Clear filter"));
         clearButton.onClick = [this] {
             searchBox.clear();
             applyFilter(true);
@@ -53,7 +70,7 @@ public:
         list.setModel(this);
         list.setRowHeight(24);
         list.setColour(juce::ListBox::backgroundColourId, roomstyle::surface);
-        list.setColour(juce::ListBox::outlineColourId, roomstyle::edge);
+        list.setColour(juce::ListBox::outlineColourId, roomstyle::edgeControl);
 
         list.messageForEmptyArea = [this] {
             return all.isEmpty() ? emptyText
@@ -121,7 +138,7 @@ public:
         auto bar = area.removeFromTop(26);
         actionButton.setBounds(bar.removeFromRight(64).reduced(2, 1));
         countLabel.setBounds(bar.removeFromRight(46).reduced(2, 1));
-        clearButton.setBounds(bar.removeFromRight(22).reduced(0, 1));
+        clearButton.setBounds(bar.removeFromRight(24).reduced(0, 1));
         searchBox.setBounds(bar.reduced(0, 1));
         area.removeFromTop(4);
         list.setBounds(area);
@@ -243,25 +260,52 @@ private:
         const float alpha = enabled ? 1.0f : 0.45f;
 
         auto area = juce::Rectangle<int>(8, 0, width - 16, height);
-        g.setFont(roomstyle::roomFont(13.0f, highlighted ? juce::Font::bold : juce::Font::plain));
-        g.setColour((highlighted ? roomstyle::violetAccent
-                    : selected ? roomstyle::textPrimary : roomstyle::textPrimary).withMultipliedAlpha(alpha));
+        const auto shortTag = shortFormatTag(desc.pluginFormatName);
+        if (shortTag.isNotEmpty()) {
+            auto pillArea = area.removeFromLeft(42);
+            const auto pill = pillArea.toFloat().withTrimmedTop(4.0f).withTrimmedBottom(4.0f);
+            juce::Colour fillCol, borderCol, textCol;
+            float fillAlpha = 0.14f, borderAlpha = 0.40f;
+            if (shortTag == "AU") {
+                fillCol = borderCol = juce::Colour(0xff38bdf8);
+                fillAlpha = 0.16f;
+                borderAlpha = 0.50f;
+                textCol = juce::Colour(0xff7dd3fc);
+            } else if (shortTag == "VST3") {
+                fillCol = borderCol = roomstyle::violetAccent;
+                fillAlpha = 0.18f;
+                borderAlpha = 0.55f;
+                textCol = roomstyle::violetAccent.brighter(0.35f);
+            } else {
+                fillCol = borderCol = roomstyle::textMuted;
+                textCol = roomstyle::textPrimary;
+            }
+            g.setColour(fillCol.withAlpha(fillAlpha).withMultipliedAlpha(alpha));
+            g.fillRoundedRectangle(pill, 4.0f);
+            g.setColour(borderCol.withAlpha(borderAlpha).withMultipliedAlpha(alpha));
+            g.drawRoundedRectangle(pill, 4.0f, 1.0f);
+            g.setFont(roomstyle::roomFont(10.5f, juce::Font::bold));
+            g.setColour(textCol.withMultipliedAlpha(alpha));
+            g.drawText(shortTag, pillArea, juce::Justification::centred, false);
+            area.removeFromLeft(8);
+        }
 
-        juce::String badge = desc.manufacturerName;
-        if (badge.isNotEmpty() && desc.pluginFormatName.isNotEmpty())
-            badge += juce::String::fromUTF8(" \xC2\xB7 ");
-        badge += desc.pluginFormatName;
-
-        const int badgeWidth = juce::jmin(roomstyle::roomFont(11.0f).getStringWidth(badge) + 12,
-                                          area.getWidth() / 2);
-        const int nameWidth = juce::jmax(0, area.getWidth() - badgeWidth);
+        const int mfrWidth = desc.manufacturerName.isEmpty()
+            ? 0
+            : juce::jmin((int) std::ceil(roomstyle::roomFont(11.0f).getStringWidth(desc.manufacturerName)) + 4,
+                         (area.getWidth() * 40) / 100);
+        const int nameWidth = juce::jmax(0, area.getWidth() - mfrWidth);
         g.setFont(roomstyle::roomFont(13.0f, highlighted ? juce::Font::bold : juce::Font::plain));
+        g.setColour((highlighted ? roomstyle::violetAccent : roomstyle::textPrimary).withMultipliedAlpha(alpha));
         g.drawText(desc.name, area.withWidth(nameWidth),
                    juce::Justification::centredLeft, true);
 
-        g.setFont(roomstyle::roomFont(11.0f));
-        g.setColour((highlighted ? roomstyle::violetAccent : roomstyle::textMuted).withMultipliedAlpha(alpha));
-        g.drawText(badge, area.withTrimmedLeft(nameWidth), juce::Justification::centredRight, true);
+        if (mfrWidth > 0) {
+            g.setFont(roomstyle::roomFont(11.0f));
+            g.setColour((highlighted ? roomstyle::violetAccent : roomstyle::textMuted).withMultipliedAlpha(alpha));
+            g.drawText(desc.manufacturerName, area.withTrimmedLeft(nameWidth),
+                       juce::Justification::centredRight, true);
+        }
 
         if (highlighted) {
             g.setColour(roomstyle::violetAccent.withMultipliedAlpha(alpha));

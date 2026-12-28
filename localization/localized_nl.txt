@@ -674,6 +674,7 @@ countries: nl
 "Receive Plugin" = "Ontvangstplug-in"
 "Receive Plugin…" = "Ontvangstplug-in…"
 "Receive inserts · Local mix and stream only" = "Ontvangst-inserts · Alleen voor de lokale mix en stream"
+"Master inserts · Main output only (pre-fader)" = "Master-inserts · Alleen voor de hoofduitgang (pre-fader)"
 "Scan installed plugins" = "Geïnstalleerde plug-ins zoeken"
 "Edit" = "Bewerken"
 "Move up" = "Omhoog"

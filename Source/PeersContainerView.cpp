@@ -663,6 +663,10 @@ PeerViewInfo * PeersContainerView::createPeerViewInfo()
     pvf->optionsResetDropButton = std::make_unique<TextButton>(TRANS("Reset Dropped"));
     pvf->optionsResetDropButton->addListener(this);
     pvf->optionsResetDropButton->setLookAndFeel(&pvf->medLnf);
+    pvf->optionsReconnectButton = std::make_unique<TextButton>(TRANS("Reconnect"));
+    pvf->optionsReconnectButton->setTooltip(TRANS("Reconnect peer"));
+    pvf->optionsReconnectButton->addListener(this);
+    pvf->optionsReconnectButton->setLookAndFeel(&pvf->medLnf);
    #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
     if (JUCEApplicationBase::isStandaloneApp()) {
         pvf->receivePluginButton = std::make_unique<TextButton>(TRANS(String::fromUTF8("Receive Plugin\xE2\x80\xA6")));
@@ -915,6 +919,7 @@ void PeersContainerView::rebuildPeerViews()
         pvf->recvOptionsContainer->addAndMakeVisible(pvf->bufferTimeSlider.get());
         pvf->recvOptionsContainer->addAndMakeVisible(pvf->bufferMinButton.get());
         pvf->recvOptionsContainer->addAndMakeVisible(pvf->optionsResetDropButton.get());
+        pvf->recvOptionsContainer->addAndMakeVisible(pvf->optionsReconnectButton.get());
         if (pvf->receivePluginButton)
             pvf->recvOptionsContainer->addAndMakeVisible(*pvf->receivePluginButton);
         pvf->recvOptionsContainer->addAndMakeVisible(pvf->remoteSendFormatChoiceButton.get());
@@ -1236,6 +1241,7 @@ void PeersContainerView::updateLayout()
         pvf->optionsbuttbox.flexDirection = FlexBox::Direction::row;
         pvf->optionsbuttbox.items.add(FlexItem(12, 12).withFlex(1));
         pvf->optionsbuttbox.items.add(FlexItem(100, minitemheight, *pvf->optionsResetDropButton).withMargin(0).withFlex(0));
+        pvf->optionsbuttbox.items.add(FlexItem(100, minitemheight, *pvf->optionsReconnectButton).withMargin(FlexItem::Margin(0, 0, 0, 6)).withFlex(0));
         if (pvf->receivePluginButton)
             pvf->optionsbuttbox.items.add(FlexItem(128, minitemheight, *pvf->receivePluginButton).withMargin(FlexItem::Margin(0, 0, 0, 6)).withFlex(0));
         pvf->optionsbuttbox.items.add(FlexItem(12, 12).withFlex(1));
@@ -2165,6 +2171,10 @@ void PeersContainerView::buttonClicked (Button* buttonThatWasClicked)
         }
         else if (pvf->optionsResetDropButton.get() == buttonThatWasClicked) {
             processor.resetRemotePeerPacketStats(i);
+            return;
+        }
+        else if (pvf->optionsReconnectButton.get() == buttonThatWasClicked) {
+            processor.reconnectRemotePeer(i);
             return;
         }
         else if (pvf->changeAllFormatButton.get() == buttonThatWasClicked) {

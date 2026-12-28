@@ -26,7 +26,7 @@ public:
         static constexpr int pad = 12;
         static constexpr int scopeH = 22, gapAfterScope = 4;
         static constexpr int presetH = 28, gapAfterPreset = 6;
-        static constexpr int slotH = 27, slotGap = 2;
+        static constexpr int slotH = 32, slotGap = 3;
         static constexpr int gapAfterSlots = 6;
         static constexpr int statusH = 20, gapAfterStatus = 4;
         static constexpr int pickerH = 136, gapAfterPicker = 4;
@@ -48,15 +48,27 @@ public:
         + LayoutMetrics::buttonsH + LayoutMetrics::gapAfterButtons
         + LayoutMetrics::detailH;
 
-    explicit View(std::weak_ptr<Insert> target, juce::String channelNameIn = {})
+    static juce::String defaultReceiveScopeKey()
+    {
+        return juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only");
+    }
+    static juce::String masterScopeKey()
+    {
+        return juce::String::fromUTF8("Master inserts \xC2\xB7 Main output only (pre-fader)");
+    }
+
+    explicit View(std::weak_ptr<Insert> target, juce::String channelNameIn = {}, juce::String scopeKeyIn = {})
         : insert(std::move(target)),
-          channelName(std::move(channelNameIn))
+          channelName(std::move(channelNameIn)),
+          scopeKey(std::move(scopeKeyIn))
     {
         formats->addDefaultFormats();
         if (auto xml = juce::parseXML(roomplugins::cacheFile()))
             known.recreateFromXml(*xml);
 
-        scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")),
+        if (scopeKey.isEmpty())
+            scopeKey = defaultReceiveScopeKey();
+        scope.setText(TRANS(scopeKey),
                       juce::dontSendNotification);
         scope.setFont(roomstyle::roomFont(12.5f, juce::Font::bold));
         scope.setColour(juce::Label::textColourId, roomstyle::textSecondary);
@@ -125,6 +137,10 @@ public:
                 refresh();
             };
             rows[i].onRemove = [this, i] { removePluginAt(i); };
+            rows[i].onReorder = [this, i](int direction) {
+                selectedIndex = i;
+                moveSlot(direction);
+            };
             rows[i].onContextMenu = [this, i](juce::Point<int> screenPos) {
                 selectedIndex = i;
                 refresh();
@@ -162,7 +178,7 @@ public:
     // refreshed continuously by refresh().
     void refreshLocalizedText()
     {
-        scope.setText(TRANS(juce::String::fromUTF8("Receive inserts \xC2\xB7 Local mix and stream only")),
+        scope.setText(TRANS(scopeKey),
                       juce::dontSendNotification);
         presetBox.setTextWhenNothingSelected(TRANS("Channel effect presets..."));
         presetBox.setTextWhenNoChoicesAvailable(TRANS("No saved presets"));
@@ -245,7 +261,11 @@ private:
     class PowerButton final : public juce::Button
     {
     public:
-        PowerButton() : juce::Button("power") {}
+        PowerButton() : juce::Button("power")
+        {
+            setWantsKeyboardFocus(true);
+            setMouseClickGrabsKeyboardFocus(false);
+        }
 
         void setBypassedState(bool isBypassed)
         {
@@ -277,6 +297,10 @@ private:
             arc.addCentredArc(cx, cy + 0.5f, r, r, 0.0f, 0.55f, juce::MathConstants<float>::twoPi - 0.55f, true);
             g.strokePath(arc, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             g.drawLine(cx, cy - r - 1.0f, cx, cy - 0.3f, 1.6f);
+            if (roomstyle::shouldDrawFocusRing(*this)) {
+                g.setColour(roomstyle::focusRing.withMultipliedAlpha(alpha));
+                g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 4.0f, 2.0f);
+            }
         }
 
     private:
@@ -286,7 +310,11 @@ private:
     class RemoveButton final : public juce::Button
     {
     public:
-        RemoveButton() : juce::Button("remove") {}
+        RemoveButton() : juce::Button("remove")
+        {
+            setWantsKeyboardFocus(true);
+            setMouseClickGrabsKeyboardFocus(false);
+        }
 
         void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override
         {
@@ -303,6 +331,10 @@ private:
             const float d = 3.5f;
             g.drawLine(c.x - d, c.y - d, c.x + d, c.y + d, 1.5f);
             g.drawLine(c.x + d, c.y - d, c.x - d, c.y + d, 1.5f);
+            if (roomstyle::shouldDrawFocusRing(*this)) {
+                g.setColour(roomstyle::focusRing.withMultipliedAlpha(alpha));
+                g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 4.0f, 2.0f);
+            }
         }
     };
 
@@ -314,10 +346,13 @@ private:
         std::function<void()> onSelectEmpty;
         std::function<void()> onToggleBypass;
         std::function<void()> onRemove;
+        std::function<void(int)> onReorder;
         std::function<void(juce::Point<int>)> onContextMenu;
 
         SlotRow()
         {
+            setWantsKeyboardFocus(true);
+            setMouseClickGrabsKeyboardFocus(false);
             powerButton.onClick = [this] {
                 if (onToggleBypass)
                     onToggleBypass();
@@ -339,6 +374,7 @@ private:
                     bool isEnabledState,
                     const juce::String& nameText,
                     const juce::String& latencyStr,
+                    int latencyTierIn,
                     const juce::String& suffixStr,
                     const juce::String& tooltipStr)
         {
@@ -349,6 +385,7 @@ private:
                 || editorOpen != isEditorOpen
                 || pluginName != nameText
                 || latencyText != latencyStr
+                || latencyTier != latencyTierIn
                 || statusSuffix != suffixStr;
 
             occupied = isOccupied;
@@ -358,14 +395,22 @@ private:
             editorOpen = isEditorOpen;
             pluginName = nameText;
             latencyText = latencyStr;
+            latencyTier = latencyTierIn;
             statusSuffix = suffixStr;
 
             setEnabled(isEnabledState);
+            const auto slotLabel = juce::String(slotIndex + 1) + ". " + (isOccupied ? nameText : TRANS("Empty"));
+            setTitle(slotLabel);
+            setDescription(tooltipStr);
             powerButton.setVisible(occupied);
             powerButton.setBypassedState(bypassed);
             powerButton.setTooltip(bypassed ? TRANS("Enable plugin") : TRANS("Bypass plugin"));
+            powerButton.setTitle(bypassed ? TRANS("Enable plugin") : TRANS("Bypass plugin"));
+            powerButton.setDescription(slotLabel);
             removeButton.setVisible(occupied);
             removeButton.setTooltip(TRANS("Remove Plugin"));
+            removeButton.setTitle(TRANS("Remove Plugin"));
+            removeButton.setDescription(slotLabel);
 
             setMouseCursor(isEnabledState ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 
@@ -384,12 +429,48 @@ private:
         {
             auto bounds = getLocalBounds();
             if (occupied) {
-                powerButton.setBounds(bounds.removeFromLeft(22).withSizeKeepingCentre(20, 20));
-                removeButton.setBounds(bounds.removeFromRight(22).withSizeKeepingCentre(20, 20));
+                powerButton.setBounds(bounds.removeFromLeft(30).withSizeKeepingCentre(24, 24));
+                removeButton.setBounds(bounds.removeFromRight(30).withSizeKeepingCentre(24, 24));
             } else {
                 powerButton.setBounds({});
                 removeButton.setBounds({});
             }
+        }
+
+        bool keyPressed(const juce::KeyPress& key) override
+        {
+            if (!isEnabled())
+                return false;
+            const int code = key.getKeyCode();
+            const bool alt = key.getModifiers().isAltDown();
+            if (code == juce::KeyPress::returnKey || code == juce::KeyPress::spaceKey) {
+                if (occupied) {
+                    if (onOpen)
+                        onOpen();
+                } else if (onSelectEmpty) {
+                    onSelectEmpty();
+                }
+                return true;
+            }
+            if (code == 'B' || code == 'b') {
+                if (occupied && onToggleBypass) {
+                    onToggleBypass();
+                    return true;
+                }
+            }
+            if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) {
+                if (occupied && onRemove) {
+                    onRemove();
+                    return true;
+                }
+            }
+            if (alt && (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)) {
+                if (occupied && onReorder) {
+                    onReorder(code == juce::KeyPress::upKey ? -1 : 1);
+                    return true;
+                }
+            }
+            return false;
         }
 
         void mouseEnter(const juce::MouseEvent&) override
@@ -438,13 +519,24 @@ private:
                 g.setColour(occupied ? roomstyle::surface : roomstyle::surface.withAlpha(0.55f));
             g.fillRoundedRectangle(bounds, 4.0f);
 
-            g.setColour(selected ? roomstyle::violetAccent : roomstyle::edge);
+            g.setColour(selected ? roomstyle::violetAccent : roomstyle::edgeControl);
             g.drawRoundedRectangle(bounds, 4.0f, selected ? 1.25f : 1.0f);
+
+            const bool latencyActive = latencyTier > 0 && !bypassed;
+            const auto latencyAccent = latencyTier >= 2 ? roomstyle::latencyHigh : roomstyle::latencyWarn;
+            if (latencyActive) {
+                g.setColour(latencyAccent.withMultipliedAlpha(alpha));
+                g.fillRoundedRectangle(bounds.getX() + 1.0f, bounds.getY() + 3.0f, 3.0f, bounds.getHeight() - 6.0f, 1.5f);
+            }
+            if (roomstyle::shouldDrawFocusRing(*this)) {
+                g.setColour(roomstyle::focusRing.withMultipliedAlpha(alpha));
+                g.drawRoundedRectangle(bounds.reduced(1.0f), 4.0f, 2.0f);
+            }
 
             auto textArea = getLocalBounds().reduced(0, 1);
             if (occupied) {
-                textArea.removeFromLeft(24);
-                textArea.removeFromRight(24);
+                textArea.removeFromLeft(30);
+                textArea.removeFromRight(30);
             } else {
                 textArea.removeFromLeft(8);
                 textArea.removeFromRight(8);
@@ -467,9 +559,9 @@ private:
             juce::String rightText = latencyText;
             if (statusSuffix.isNotEmpty())
                 rightText += statusSuffix;
-            const auto rightFont = roomstyle::roomFont(10.5f);
+            const auto rightFont = roomstyle::roomFont(10.5f, latencyActive ? juce::Font::bold : juce::Font::plain);
             const int rightW = rightText.isNotEmpty()
-                ? juce::jmin(rightFont.getStringWidth(rightText) + 6, textArea.getWidth() / 2)
+                ? juce::jmin(rightFont.getStringWidth(rightText) + (latencyActive ? 26 : 6), textArea.getWidth() / 2)
                 : 0;
             auto rightArea = textArea.removeFromRight(rightW);
 
@@ -497,10 +589,35 @@ private:
             }
 
             if (rightW > 0) {
-                g.setFont(rightFont);
-                g.setColour((inactive && !bypassed ? roomstyle::redMutedText.withAlpha(0.8f)
-                                                   : roomstyle::textMuted).withMultipliedAlpha(alpha));
-                g.drawText(rightText, rightArea, juce::Justification::centredRight, true);
+                if (latencyActive) {
+                    const float pillH = 18.0f;
+                    auto pill = rightArea.toFloat().withSizeKeepingCentre((float)rightW, pillH);
+                    g.setColour(latencyAccent.withMultipliedAlpha(alpha));
+                    g.fillRoundedRectangle(pill, pillH * 0.5f);
+                    // Non-colour tier cue: clock for tier 1, warning triangle for tier 2.
+                    const float ix = pill.getX() + 9.0f;
+                    const float iy = pill.getCentreY();
+                    g.setColour(roomstyle::latencyBadgeText.withMultipliedAlpha(alpha));
+                    if (latencyTier >= 2) {
+                        juce::Path tri;
+                        tri.addTriangle(ix, iy - 4.5f, ix - 4.5f, iy + 3.5f, ix + 4.5f, iy + 3.5f);
+                        g.strokePath(tri, juce::PathStrokeType(1.2f));
+                        g.drawLine(ix, iy - 2.0f, ix, iy + 0.8f, 1.2f);
+                        g.fillEllipse(ix - 0.7f, iy + 1.6f, 1.4f, 1.4f);
+                    } else {
+                        g.drawEllipse(ix - 4.0f, iy - 4.0f, 8.0f, 8.0f, 1.2f);
+                        g.drawLine(ix, iy, ix, iy - 2.4f, 1.2f);
+                        g.drawLine(ix, iy, ix + 2.0f, iy + 0.6f, 1.2f);
+                    }
+                    g.setFont(rightFont);
+                    auto pillText = pill.withTrimmedLeft(17.0f).withTrimmedRight(4.0f);
+                    g.drawText(latencyText, pillText.toNearestInt(), juce::Justification::centredLeft, false);
+                } else {
+                    g.setFont(rightFont);
+                    g.setColour((inactive && !bypassed ? roomstyle::redMutedText.withAlpha(0.8f)
+                                                       : roomstyle::textMuted).withMultipliedAlpha(alpha));
+                    g.drawText(rightText, rightArea, juce::Justification::centredRight, true);
+                }
             }
         }
 
@@ -515,6 +632,7 @@ private:
         bool hovered = false;
         juce::String pluginName;
         juce::String latencyText;
+        int latencyTier = 0;
         juce::String statusSuffix;
         juce::String lastTooltip;
     };
@@ -910,13 +1028,19 @@ private:
 
             juce::String nameText;
             juce::String latencyStr;
+            int latencyTier = 0;
             juce::String suffixStr;
             juce::String tooltipStr = juce::String(i + 1) + ". ";
 
             if (occupied) {
                 nameText = item.plugin->getName();
                 latencyStr = latency(item.latencySamples);
-                tooltipStr += nameText + "  |  " + latencyStr;
+                const double latencyMs = playback.rate > 0 ? 1000.0 * item.latencySamples / playback.rate : 0.0;
+                if (!item.bypassed && !inactive && item.latencySamples > 0 && playback.rate > 0)
+                    latencyTier = latencyMs >= 10.0 ? 2 : 1;
+                const auto latencyDetail = TRANS("Plugin latency:") + " " + latencyStr
+                    + " (" + juce::String(item.latencySamples) + " " + TRANS("samples") + ")";
+                tooltipStr += nameText + "  |  " + latencyDetail;
                 if (item.bypassed) {
                     suffixStr = juce::String::fromUTF8(" \xC2\xB7 ") + TRANS("Bypassed");
                     tooltipStr += juce::String::fromUTF8("  \xC2\xB7  ") + TRANS("Bypassed");
@@ -932,7 +1056,7 @@ private:
             }
 
             rows[i].update(occupied, item.bypassed, inactive, isSelected, isEditorOpen,
-                           rowEnabled, nameText, latencyStr, suffixStr, tooltipStr);
+                           rowEnabled, nameText, latencyStr, latencyTier, suffixStr, tooltipStr);
         }
 
         const auto& selected = chain[index];
@@ -969,6 +1093,7 @@ private:
     roomstyle::RoomLookAndFeel lookAndFeel;
     std::weak_ptr<Insert> insert;
     juce::String channelName;
+    juce::String scopeKey;
     std::shared_ptr<juce::AudioPluginFormatManager> formats = std::make_shared<juce::AudioPluginFormatManager>();
     juce::KnownPluginList known;
     juce::Array<juce::PluginDescription> descriptions;

@@ -1494,6 +1494,12 @@ void SonobusAudioProcessorEditor::updateUseKeybindings()
         addKeyListener (commandManager.getKeyMappings());
     }
 
+    if (mMixerWindow) {
+        mMixerWindow->removeKeyListener(commandManager.getKeyMappings());
+        if (!processor.getDisableKeyboardShortcuts())
+            mMixerWindow->addKeyListener(commandManager.getKeyMappings());
+    }
+
 }
 
 void SonobusAudioProcessorEditor::connectionsChanged(ConnectView *comp)
@@ -2884,6 +2890,7 @@ void SonobusAudioProcessorEditor::connectWithInfo(const AooServerConnectionInfo 
     currConnectionInfo = info;
 
     if (!copyInfoOnly) {
+        cancelPendingRoomRebuild();
         if (currConnectionInfo.serverHost.isEmpty() && !readSimpleRoomServer(currConnectionInfo))
             return;
         mConnectView->connectWithInfo(currConnectionInfo, allowEmptyGroup);
@@ -2961,15 +2968,35 @@ void SonobusAudioProcessorEditor::showMixer()
 {
     if (!mMixerWindow) {
         mMixerWindow = std::make_unique<roompeerreceive::Window>(TRANS("Mixer"));
-        mMixerWindow->setContentOwned(new roommixer::View(processor, [this] { showSharedReverb(); }), true);
+        mMixerWindow->setContentOwned(new roommixer::View(processor,
+            [this] { showSharedReverb(); },
+            {},
+            [this]() -> StringArray {
+                if (JUCEApplicationBase::isStandaloneApp() && getAudioDeviceManager) {
+                    if (auto* adm = getAudioDeviceManager()) {
+                        if (auto* cad = adm->getCurrentAudioDevice()) {
+                            StringArray names;
+                            auto activeIns = cad->getActiveInputChannels();
+                            auto allNames = cad->getInputChannelNames();
+                            for (int ni = 0; ni < allNames.size(); ++ni)
+                                if (activeIns[ni])
+                                    names.add(allNames[ni]);
+                            return names;
+                        }
+                    }
+                }
+                return {};
+            }), true);
         mMixerWindow->setResizable(true, false);
-        // The bus bay alone needs ~440 px wide, and strips are 583 px tall
-        // plus the native title bar and padding; vertical scrolling is off.
-        mMixerWindow->setResizeLimits(700, 640, 2400, 1000);
+        // The bus bay + self strip need at least embeddedMinWidth; keep the
+        // floating window from squeezing the console narrower than that.
+        mMixerWindow->setResizeLimits(juce::jmax(760, roommixer::View::embeddedMinWidth), 640, 2400, 1000);
         const auto display = Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
         const auto available = display ? display->userArea : Rectangle<int>(0, 0, 690, 670);
         mMixerWindow->centreAroundComponent(this, jmin(available.getWidth(), mMixerWindow->getWidth()),
                                           jmin(available.getHeight(), mMixerWindow->getHeight()));
+        if (!processor.getDisableKeyboardShortcuts())
+            mMixerWindow->addKeyListener(commandManager.getKeyMappings());
     }
     mMixerWindow->setVisible(true);
     mMixerWindow->toFront(true);
@@ -3884,6 +3911,28 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     ? TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername()
                     : TRANS("Connected to server");
             } else {
+                if (roomRebuildState.active) {
+                    if (String(ev.message).containsIgnoreCase("access denied")
+                        && roomRebuildState.canRetryAccessDenied(roomRebuildState.generation)) {
+                        const auto gen = roomRebuildState.generation;
+                        const int delayMs = roomRebuildState.consumeAccessDeniedRetryDelayMs();
+                        const auto info = rebuildingConnectionInfo;
+                        Timer::callAfterDelay(delayMs, [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this), gen, info] {
+                            if (!safe || !safe->roomRebuildState.isCurrent(gen))
+                                return;
+                            safe->processor.connectAndJoinRoom(info);
+                        });
+                        continue;
+                    }
+                    cancelPendingRoomRebuild();
+                    statstr = TRANS("Failed to rebuild room: ") + ev.message;
+                    mConnectView->lobbyDisconnected();
+                    updateState();
+                    updateServerStatusLabel(statstr, false);
+                    updateSimpleRoom();
+                    setSimpleRoomStatus(statstr);
+                    continue;
+                }
                 if (!ev.reconnecting && String(ev.message).contains("access denied")) {
                     currConnectionInfo.userName = generateNewUsername(currConnectionInfo);
                     retryingNickname = true;
@@ -3945,6 +3994,12 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             updateState();
         }
         else if (ev.type == ClientEvent::DisconnectEvent) {
+            if (roomRebuildState.active) {
+                mPeerContainer->resetPendingUsers();
+                updatePeerState(true);
+                updateState();
+                continue;
+            }
             String statstr;
             if (ev.success) {
                 statstr = TRANS("Disconnected from server");
@@ -3969,10 +4024,13 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
         }
         else if (ev.type == ClientEvent::GroupJoinEvent) {
             String statstr;
+            const bool completedRoomRebuild = ev.success && roomRebuildState.active;
             if (ev.success) {
                 statstr = TRANS("Joined Room: ") + ev.group;
                 setSimpleRoomStatus({});
                 finishInviteJoin({});
+                if (completedRoomRebuild)
+                    roomRebuildState.complete();
                 if (currConnectionInfo.groupName == ev.group) {
                     currConnectionInfo.timestamp = Time::getCurrentTime().toMilliseconds();
                     processor.addRecentServerConnectionInfo(currConnectionInfo);
@@ -4009,6 +4067,17 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 }
             } else {
 
+                if (roomRebuildState.active) {
+                    cancelPendingRoomRebuild();
+                    statstr = TRANS("Failed to rebuild room: ") + ev.message;
+                    processor.disconnectFromServer();
+                    updateState();
+                    updateServerStatusLabel(statstr, false);
+                    updateSimpleRoom();
+                    setSimpleRoomStatus(statstr);
+                    continue;
+                }
+
                 if (processor.getCurrentJoinedGroup().isEmpty() || processor.getCurrentJoinedGroup() == ev.group) {
                     if (ev.message == "permission denied")
                         statstr = TRANS("Room name is already in use. Try a different name.");
@@ -4033,6 +4102,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             }
             updateServerStatusLabel(statstr, false);
             updateState();
+            if (completedRoomRebuild)
+                setSimpleRoomStatus(TRANS("Room connection rebuilt."));
         }
         else if (ev.type == ClientEvent::GroupLeaveEvent) {
             String statstr;
@@ -5446,6 +5517,7 @@ bool SonobusAudioProcessorEditor::setupLocalisation(const String & overrideLang)
 enum
 {
     MenuFileIndex = 0,
+    MenuEditIndex,
     MenuConnectIndex,
     MenuGroupIndex,
     MenuTransportIndex,
@@ -5459,6 +5531,44 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
     String name;
 
     switch (cmdID) {
+        case SonoRoomCommandIDs::Undo:
+        {
+            auto& um = processor.getUndoManager();
+            const auto actionName = um.getUndoDescription();
+            const auto label = actionName.isNotEmpty()
+                                   ? TRANS("Undo") + " " + actionName
+                                   : TRANS("Undo");
+            info.setInfo(label,
+                         actionName.isNotEmpty()
+                             ? TRANS("Undo") + ": " + actionName
+                             : TRANS("Undo last action"),
+                         TRANS("Edit"), 0);
+            info.setActive(um.canUndo());
+            if (useKeybindings)
+                info.addDefaultKeypress('z', ModifierKeys::commandModifier);
+            break;
+        }
+        case SonoRoomCommandIDs::Redo:
+        {
+            auto& um = processor.getUndoManager();
+            const auto actionName = um.getRedoDescription();
+            const auto label = actionName.isNotEmpty()
+                                   ? TRANS("Redo") + " " + actionName
+                                   : TRANS("Redo");
+            info.setInfo(label,
+                         actionName.isNotEmpty()
+                             ? TRANS("Redo") + ": " + actionName
+                             : TRANS("Redo last action"),
+                         TRANS("Edit"), 0);
+            info.setActive(um.canRedo());
+            if (useKeybindings) {
+                info.addDefaultKeypress('z', ModifierKeys::commandModifier | ModifierKeys::shiftModifier);
+#if !JUCE_MAC
+                info.addDefaultKeypress('y', ModifierKeys::commandModifier);
+#endif
+            }
+            break;
+        }
         case SonobusCommands::MuteAllInput:
             info.setInfo (TRANS("Mute All Input"),
                           TRANS("Toggle Mute all input"),
@@ -5754,6 +5864,8 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
 }
 
 void SonobusAudioProcessorEditor::getAllCommands (Array<CommandID>& cmds) {
+    cmds.add(SonoRoomCommandIDs::Undo);
+    cmds.add(SonoRoomCommandIDs::Redo);
     cmds.add(SonobusCommands::MuteAllInput);
     cmds.add(SonobusCommands::MuteAllPeers);
     cmds.add(SonobusCommands::TogglePlayPause);
@@ -5793,6 +5905,42 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
     bool ret = true;
     
     switch (info.commandID) {
+        case SonoRoomCommandIDs::Undo:
+        {
+            auto& um = processor.getUndoManager();
+            const auto actionName = um.getUndoDescription();
+            if (um.canUndo() && um.undo()) {
+                updateState(false);
+                if (menuBarModel)
+                    menuBarModel->menuItemsChanged();
+                commandManager.commandStatusChanged();
+                AccessibilityHandler::postAnnouncement(
+                    actionName.isNotEmpty() ? TRANS("Undid: ") + actionName
+                                            : TRANS("Undid last action"),
+                    AccessibilityHandler::AnnouncementPriority::medium);
+            } else {
+                ret = false;
+            }
+            break;
+        }
+        case SonoRoomCommandIDs::Redo:
+        {
+            auto& um = processor.getUndoManager();
+            const auto actionName = um.getRedoDescription();
+            if (um.canRedo() && um.redo()) {
+                updateState(false);
+                if (menuBarModel)
+                    menuBarModel->menuItemsChanged();
+                commandManager.commandStatusChanged();
+                AccessibilityHandler::postAnnouncement(
+                    actionName.isNotEmpty() ? TRANS("Redid: ") + actionName
+                                            : TRANS("Redid last action"),
+                    AccessibilityHandler::AnnouncementPriority::medium);
+            } else {
+                ret = false;
+            }
+            break;
+        }
         case SonobusCommands::MuteAllInput:
             DBG("got mute toggle!");
             mMainMuteButton->setToggleState(!mMainMuteButton->getToggleState(), sendNotification);
@@ -6010,6 +6158,7 @@ void SonobusAudioProcessorEditor::populateRecentSetupsMenu(PopupMenu & popup)
 StringArray SonobusAudioProcessorEditor::SonobusMenuBarModel::getMenuBarNames()
 {
     return StringArray(TRANS("File"),
+                       TRANS("Edit"),
                        TRANS("Connect"),
                        TRANS("Group"),
                        TRANS("Transport"),
@@ -6050,6 +6199,10 @@ PopupMenu SonobusAudioProcessorEditor::SonobusMenuBarModel::getMenuForIndex (int
             retval.addSeparator();
             retval.addCommandItem (&parent.commandManager, StandardApplicationCommandIDs::quit);
 #endif
+            break;
+        case MenuEditIndex:
+            retval.addCommandItem (&parent.commandManager, SonoRoomCommandIDs::Undo);
+            retval.addCommandItem (&parent.commandManager, SonoRoomCommandIDs::Redo);
             break;
         case MenuConnectIndex:
             retval.addCommandItem (&parent.commandManager, SonobusCommands::Connect);
