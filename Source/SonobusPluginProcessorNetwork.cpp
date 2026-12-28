@@ -5989,6 +5989,19 @@ bool SonobusAudioProcessor::formatInfoToAooFormat(const AudioCodecFormatInfo & i
             fmt->signal_type = selected->signal_type;
             fmt->application_type = (chatMode && sessionProfile.opusApplicationType == 1)
                 ? OPUS_APPLICATION_AUDIO : OPUS_APPLICATION_RESTRICTED_LOWDELAY;
+            // Chat mode: enable Opus 1.5+ DRED/Deep PLC speech recovery. Music/
+            // low-latency mode keeps the original codec path with all fields off.
+            if (chatMode && sessionProfile.opusDredEnabled) {
+                fmt->dred_duration = sessionProfile.opusDredDuration;
+                fmt->packet_loss_perc = sessionProfile.opusPacketLossPerc;
+                fmt->inband_fec = sessionProfile.opusInbandFec;
+                fmt->decoder_complexity = sessionProfile.opusDecoderComplexity;
+            } else {
+                fmt->dred_duration = 0;
+                fmt->packet_loss_perc = 0;
+                fmt->inband_fec = 0;
+                fmt->decoder_complexity = 0;
+            }
             //fmt->application_type = OPUS_APPLICATION_AUDIO;
             
             return true;
