@@ -2250,7 +2250,10 @@ void SonobusAudioProcessor::setInputGroupCount(int count)
 {
     int newcnt = std::max(0, std::min(count, MAX_CHANGROUPS-1));
 
-    mInputChannelGroupCount = newcnt;
+    if (mInputChannelGroupCount != newcnt) {
+        mInputChannelGroupCount = newcnt;
+        ensureBuffersAfterLayoutChange();
+    }
 }
 
 void SonobusAudioProcessor::setInputGroupChannelStartAndCount(int changroup, int start, int count)
@@ -2259,6 +2262,7 @@ void SonobusAudioProcessor::setInputGroupChannelStartAndCount(int changroup, int
         mInputChannelGroups[changroup].params.chanStartIndex = start;
         mInputChannelGroups[changroup].params.numChannels = std::max(1, std::min(count, MAX_CHANNELS));
         mInputChannelGroups[changroup].commitMonitorDelayParams();
+        ensureBuffersAfterLayoutChange();
     }
 }
 
@@ -2308,7 +2312,7 @@ bool SonobusAudioProcessor::insertInputChannelGroup(int atgroup, int chstart, in
 
         // todo some defaults
         mInputChannelGroups[atgroup].commitMonitorDelayParams(); // need to do this too
-
+        ensureBuffersAfterLayoutChange();
         return true;
     }
     return false;
@@ -2324,6 +2328,7 @@ bool SonobusAudioProcessor::removeInputChannelGroup(int atgroup)
             //mInputChannelGroups[i].chanStartIndex += chcount;
             //mInputChannelGroups[i-1].numChannels = std::max(1, std::min(count, MAX_CHANNELS));
         }
+        ensureBuffersAfterLayoutChange();
         return true;
     }
     return false;
@@ -9332,6 +9337,27 @@ void SonobusAudioProcessor::timerCallback()
     const SpinLock::ScopedLockType bufferLock(mAudioBufferLock);
     if (getSampleRate() > 0)
         ensureBuffers(mRequestedBufferSamples.load(std::memory_order_relaxed));
+}
+
+void SonobusAudioProcessor::ensureBuffersAfterLayoutChange()
+{
+    if (getSampleRate() <= 0.0)
+        return;
+
+    if (auto* mm = MessageManager::getInstanceWithoutCreating();
+        mm != nullptr && mm->isThisTheMessageThread())
+    {
+        // Layout edits happen on the message thread. Grow scratch buffers before the
+        // next audio callback so channel count and mono-send gain never depend on the
+        // asynchronously resized scratch capacity.
+        const ScopedReadLock peersLock(mCoreLock);
+        const SpinLock::ScopedLockType bufferLock(mAudioBufferLock);
+        ensureBuffers(mRequestedBufferSamples.load(std::memory_order_relaxed));
+    }
+    else
+    {
+        mBuffersResizeNeeded.store(true, std::memory_order_release);
+    }
 }
 
 void SonobusAudioProcessor::ensureBuffers(int numSamples)

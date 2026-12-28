@@ -1273,6 +1273,7 @@ private:
     int findFormatIndex(AudioCodecFormatCodec codec, int bitrate, int bitdepth) const;
 
     void ensureBuffers(int samples);
+    void ensureBuffersAfterLayoutChange();
     void timerCallback() override;
 
     void commitCacheForPeer(RemotePeer * peer);
