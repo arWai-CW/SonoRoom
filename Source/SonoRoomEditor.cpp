@@ -12,6 +12,7 @@
 #include "RoomPendingPeers.h"
 #include "RoomLocalization.h"
 #include "RoomPeerNetworkStats.h"
+#include "RoomRenderCache.h"
 #include "RoomStyle.h"
 #include "RoomTitle.h"
 
@@ -171,9 +172,11 @@ class ParticipantTile : public Component, public SettableTooltipClient
 public:
     static constexpr int minimumHeight = 260;
 
-    ParticipantTile(SonobusAudioProcessor& processor, int index)
+    ParticipantTile(SonobusAudioProcessor& processor, int index,
+                    roomrendercache::TileShadowCache* shadowCacheIn = nullptr)
         : meter(processor, index),
-          volume(Slider::LinearHorizontal, Slider::NoTextBox)
+          volume(Slider::LinearHorizontal, Slider::NoTextBox),
+          shadowCache(shadowCacheIn)
     {
         name.setFont(roomFont(16.5f, Font::bold));
         name.setColour(Label::textColourId, textPrimary);
@@ -247,8 +250,7 @@ public:
     {
         meter.tick(nowMs);
         const bool entranceRunning = nowMs - revealMs < 380.0;
-        const float act = jlimit(0.0f, 1.0f, (meter.smoothedLevel() - 0.03f) / 0.16f);
-        if (entranceRunning || std::abs(act - activity) > 0.002f || (act == 0.0f && activity != 0.0f))
+        if (activityTracker.tick(meter.smoothedLevel(), nowMs, peerMute.getToggleState(), entranceRunning))
             repaint();
     }
 
@@ -406,24 +408,7 @@ public:
 
         auto bounds = getLocalBounds().toFloat().reduced(1.5f).translated(0.0f, rise);
 
-        // Ambient noise floor: slow minimum tracking, so a constant room hiss
-        // or fan never counts as 'speaking'.
-        const float rawLevel = meter.smoothedLevel();
-        const double dt = nowMs - floorMs;
-        if (dt > 40.0) {
-            floorMs = nowMs;
-            if (rawLevel < noiseFloor)
-                noiseFloor += (rawLevel - noiseFloor) * 0.5f;          // drop fast to follow quieter input
-            else
-                noiseFloor += (rawLevel - noiseFloor) * 0.008f;        // rise very slowly
-            noiseFloor = jlimit(0.0f, 0.5f, noiseFloor);
-        }
-        const float act = jlimit(0.0f, 1.0f, (rawLevel - noiseFloor - 0.05f) / 0.15f);
-        activity = activity + (act - activity) * 0.22f;
-        const bool mutedNow = peerMute.getToggleState();
-        if (mutedNow)
-            activity *= 0.85f;
-        const float glow = jlimit(0.0f, 1.0f, activity);
+        const float glow = activityTracker.currentGlow();
         const float pulse = 0.72f + 0.28f * (float)std::sin(nowMs / 300.0);
 
         Graphics::ScopedSaveState save(g);
@@ -432,7 +417,11 @@ public:
         // Floating shadow deepens slightly while the speaker is active.
         Path tilePath;
         tilePath.addRoundedRectangle(bounds, 14.0f);
-        DropShadow(Colour(0x59000000), 12 + (int)(glow * 6.0f), { 0, 4 }).drawForPath(g, tilePath);
+        const int shadowRadius = roomrendercache::TileShadowCache::radiusForGlow(glow);
+        if (shadowCache != nullptr)
+            shadowCache->drawShadow(g, getWidth(), getHeight(), shadowRadius, rise, Colour(0x59000000));
+        else
+            DropShadow(Colour(0x59000000), shadowRadius, { 0, 4 }).drawForPath(g, tilePath);
 
         g.setColour(surface.interpolatedWith(Colour(0xff223327), glow * 0.22f));
         g.fillPath(tilePath);
@@ -584,9 +573,8 @@ private:
     Rectangle<float> dotBounds;
     Rectangle<float> avatarBounds;
     Rectangle<float> volGlyphBounds;
-    float activity = 0.0f;
-    float noiseFloor = 0.02f;
-    double floorMs = 0.0;
+    roomrendercache::TileShadowCache* shadowCache = nullptr;
+    roomrendercache::SpeakingActivityTracker activityTracker;
     int quality = 0;
     double revealMs = 0.0;
 };
@@ -962,8 +950,11 @@ public:
             if (!isShowing() || !inRoom)
                 return;
             const double nowMs = Time::getMillisecondCounterHiRes();
-            if (waiting.isVisible())
-                repaint();
+            if (waiting.isVisible()) {
+                const auto dirty = waitingFigureBounds();
+                if (!dirty.isEmpty())
+                    repaint(dirty);
+            }
             meter.tick(nowMs);
             for (auto* tile : participantTiles)
                 tile->tick(nowMs);
@@ -1274,12 +1265,7 @@ public:
 
     void paint(Graphics& g) override
     {
-        g.fillAll(inkBg);
-        // faint violet ambience rising from the lower half of the window
-        ColourGradient glow(inkGlow.withAlpha(0.55f), (float)getWidth() * 0.5f, (float)getHeight() * 0.92f,
-                            inkBg.withAlpha(0.0f), (float)getWidth() * 0.5f, (float)getHeight() * 0.1f, true);
-        g.setGradientFill(glow);
-        g.fillRect(getLocalBounds());
+        backgroundCache.paint(g, getWidth(), getHeight(), inkBg, inkGlow);
 
         if (!pipMode && !inRoom && formWidth > 0) {
             // hairline separators in the home form
@@ -1558,7 +1544,7 @@ public:
             participantTiles.removeLast();
         const bool added = participantTiles.size() < count;
         while (participantTiles.size() < count) {
-            auto* tile = participantTiles.add(new ParticipantTile(processor, participantTiles.size()));
+            auto* tile = participantTiles.add(new ParticipantTile(processor, participantTiles.size(), &tileShadowCache));
             tile->staggerReveal(participantTiles.size() * 70.0);
             tile->onReconnect = [this] { showChip(TRANS("Reconnecting peer...")); };
             participantList.addAndMakeVisible(tile);
@@ -1631,6 +1617,7 @@ public:
 
     void resized() override
     {
+        backgroundCache.invalidateIfSizeChanged(getWidth(), getHeight());
         if (pipMode)
             return;
 
@@ -1879,6 +1866,11 @@ public:
     int mixerHeightWithoutScrollBar(int contentWidth, int bar) const
     {
         return mixerViewport.getHeight() - (contentWidth > mixerViewport.getWidth() ? bar : 0);
+    }
+
+    Rectangle<int> waitingFigureBounds() const noexcept
+    {
+        return roomrendercache::waitingFigureBounds(peers.getBounds(), getLocalBounds());
     }
 
     void paintWaitingFigure(Graphics& g)
@@ -3691,6 +3683,8 @@ public:
     double chipSinceMs = 0.0;
     Array<int> separators;
     String separatorLabel;
+    roomrendercache::TileShadowCache tileShadowCache;
+    roomrendercache::RoomBackgroundCache backgroundCache;
     roommixer::MeterFrameTimer meterTimer;
 
     friend class ParticipantTile;
