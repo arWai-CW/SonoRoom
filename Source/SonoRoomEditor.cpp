@@ -211,10 +211,11 @@ public:
             menu.addItem(2, TRANS("Direct"), true, current == aoo::net::PEER_TRANSPORT_DIRECT);
             menu.addItem(3, TRANS("Relay") + (relayAvailable ? String() : " " + TRANS("(unavailable)")),
                          relayAvailable, current == aoo::net::PEER_TRANSPORT_RELAY);
+            Component::SafePointer<ParticipantTile> safe(this);
             menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&connectionBadge)
                                    .withMinimumWidth(jmax(150, connectionBadge.getWidth())),
-                [this, &processor, index](int result) {
-                    if (result <= 0 || !representsPeer(processor, index))
+                [safe, &processor, index](int result) {
+                    if (!safe || result <= 0 || !safe->representsPeer(processor, index))
                         return;
                     const int32_t mode = result == 2 ? aoo::net::PEER_TRANSPORT_DIRECT
                         : result == 3 ? aoo::net::PEER_TRANSPORT_RELAY
@@ -1258,7 +1259,8 @@ public:
         for (auto* item : std::initializer_list<Component*> { &intro, &subtitle, &nameLabel, &serverLabel, &codeLabel,
                             &name, &server, &code, &join, &create, &lobby, &micTest })
             item->setVisible(!joined);
-        for (auto* item : std::initializer_list<Component*> { &roomLink, &copy, &copyCode, &controls })
+        for (auto* item : std::initializer_list<Component*> { &roomLink, &copy, &copyCode, &controls,
+                                                             &sessionModeToggle, &rebuildRoom })
             item->setVisible(joined);
         // Mute and Mixer are 100% independent: entering or updating a room
         // must never force the mixer open. Leaving resets it to closed.
@@ -1457,11 +1459,20 @@ public:
             rebuildRoom.setBounds(leftZone.removeFromRight(rebuildW).reduced(0, 6));
             leftZone.removeFromRight(6);
             sessionModeToggle.setBounds(leftZone.removeFromRight(toggleW).reduced(0, 6));
-            leftZone.removeFromRight(8);
-            copyCode.setBounds(leftZone.removeFromRight(84).reduced(0, 8));
-            leftZone.removeFromRight(6);
-            copy.setBounds(leftZone.removeFromRight(84).reduced(0, 8));
-            leftZone.removeFromRight(8);
+            if (copyCode.isVisible()) {
+                leftZone.removeFromRight(8);
+                copyCode.setBounds(leftZone.removeFromRight(84).reduced(0, 8));
+            } else {
+                copyCode.setBounds({});
+            }
+            if (copy.isVisible()) {
+                leftZone.removeFromRight(6);
+                copy.setBounds(leftZone.removeFromRight(84).reduced(0, 8));
+            } else {
+                copy.setBounds({});
+            }
+            if (copy.isVisible() || copyCode.isVisible())
+                leftZone.removeFromRight(8);
             title.setBounds(leftZone);
             // roomLink sits neatly directly below the title, left-aligned.
             auto linkRow = area.removeFromTop(20).reduced(24, 0);
@@ -1547,6 +1558,8 @@ public:
             roomLink.setBounds({});
             copy.setBounds({});
             copyCode.setBounds({});
+            sessionModeToggle.setBounds({});
+            rebuildRoom.setBounds({});
 
             const int w = jmin(area.getWidth() - 48, 460);
             formWidth = w;
@@ -2982,8 +2995,13 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
     const auto code = RoomInvite::parseCode(activeGroup);
     const bool shortInvite = code.isNotEmpty() && code == activeGroup && !activeInfo.groupIsPublic
         && activeInfo.groupPassword.isEmpty();
-    roomHome->copy.setVisible(joined && shortInvite);
-    roomHome->copyCode.setVisible(joined && shortInvite);
+    const bool showInviteActions = joined && shortInvite;
+    const bool inviteVisibilityChanged = roomHome->copy.isVisible() != showInviteActions
+        || roomHome->copyCode.isVisible() != showInviteActions;
+    roomHome->copy.setVisible(showInviteActions);
+    roomHome->copyCode.setVisible(showInviteActions);
+    if (inviteVisibilityChanged)
+        roomHome->resized();
     const auto server = RoomServerAddress::Address { activeInfo.serverHost, activeInfo.serverPort };
     roomHome->shareableRoomCode = shortInvite ? RoomInvite::shareableCode(code, server) : String();
     roomHome->shareableRoomLink = shortInvite ? RoomInvite::link(code, server) : String();
