@@ -1439,11 +1439,10 @@ public:
         rebuildRoom.setVisible(inRoom);
         sessionModeToggle.setVisible(inRoom);
         if (inRoom) {
-            // Left side of the header row, ordered so the title absorbs all
-            // spare width: [title] [Copy link] [Copy code] [Session mode] [Rebuild]
-            // Narrow windows use a compact single-pill mode button and an
-            // icon-only rebuild button so the left zone never collides with
-            // the right-side controls.
+            // Header row in-room: left group [title] [Copy link] [Copy code]
+            // stays snug against the left edge; right group [Session mode]
+            // [Rebuild] sits beside the existing [uiScale] [language]
+            // [Advanced] controls, leaving flexible space in the middle.
             title.setFont(roomFont(22.0f, Font::bold));
             title.setJustificationType(Justification::centredLeft);
             title.setMinimumHorizontalScale(0.55f);
@@ -1455,25 +1454,30 @@ public:
             const int rebuildW = compactHeader
                 ? 34
                 : jlimit(104, 146, roomFont(14.0f, Font::bold).getStringWidth(rebuildRoom.getButtonText()) + 48);
+            topBar.removeFromRight(6);
+            rebuildRoom.setBounds(topBar.removeFromRight(rebuildW).reduced(0, 6));
+            topBar.removeFromRight(6);
+            sessionModeToggle.setBounds(topBar.removeFromRight(toggleW).reduced(0, 6));
+            topBar.removeFromRight(8);
             auto leftZone = topBar;
-            rebuildRoom.setBounds(leftZone.removeFromRight(rebuildW).reduced(0, 6));
-            leftZone.removeFromRight(6);
-            sessionModeToggle.setBounds(leftZone.removeFromRight(toggleW).reduced(0, 6));
-            if (copyCode.isVisible()) {
-                leftZone.removeFromRight(8);
-                copyCode.setBounds(leftZone.removeFromRight(84).reduced(0, 8));
-            } else {
-                copyCode.setBounds({});
-            }
-            if (copy.isVisible()) {
-                leftZone.removeFromRight(6);
-                copy.setBounds(leftZone.removeFromRight(84).reduced(0, 8));
+            const bool showCopy = copy.isVisible();
+            const bool showCopyCode = copyCode.isVisible();
+            const int copyTotalW = (showCopy ? 84 : 0) + (showCopyCode ? 84 : 0)
+                + ((showCopy && showCopyCode) ? 6 : 0) + ((showCopy || showCopyCode) ? 8 : 0);
+            const int desiredTitleW = title.getFont().getStringWidth(title.getText()) + 6;
+            title.setBounds(leftZone.removeFromLeft(jmin(desiredTitleW, jmax(0, leftZone.getWidth() - copyTotalW))));
+            if (showCopy) {
+                leftZone.removeFromLeft(8);
+                copy.setBounds(leftZone.removeFromLeft(jmin(84, leftZone.getWidth())).reduced(0, 8));
             } else {
                 copy.setBounds({});
             }
-            if (copy.isVisible() || copyCode.isVisible())
-                leftZone.removeFromRight(8);
-            title.setBounds(leftZone);
+            if (showCopyCode) {
+                leftZone.removeFromLeft(showCopy ? 6 : 8);
+                copyCode.setBounds(leftZone.removeFromLeft(jmin(84, leftZone.getWidth())).reduced(0, 8));
+            } else {
+                copyCode.setBounds({});
+            }
             // roomLink sits neatly directly below the title, left-aligned.
             auto linkRow = area.removeFromTop(20).reduced(24, 0);
             roomLink.setBounds(linkRow.removeFromTop(18));
