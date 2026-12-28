@@ -3,8 +3,14 @@ name: Audio realtime sanitizer
 on:
   pull_request:
   push:
-    branches: [main]
+    branches:
+      - main
+      - arWai-CW/sonobus-overhaul-assessment
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -21,16 +27,30 @@ jobs:
           echo 'deb [signed-by=/etc/apt/trusted.gpg.d/apt.llvm.org.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-20 main' |
             sudo tee /etc/apt/sources.list.d/llvm-20.list >/dev/null
           sudo apt-get update
-          sudo apt-get install -y clang-20 libclang-rt-20-dev llvm-20 ninja-build xvfb xauth \
+          sudo apt-get install -y ccache clang-20 libclang-rt-20-dev llvm-20 ninja-build xvfb xauth \
             libasound2-dev libjack-jackd2-dev libopus-dev libfreetype6-dev libfontconfig1-dev \
             libgl1-mesa-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxcomposite-dev
+      - name: Restore ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: rtsan-ccache-${{ runner.os }}-clang-20-${{ hashFiles('CMakePresets.json', 'CMakeLists.txt', 'scripts/RealtimeSanitizer.cmake') }}-${{ github.sha }}
+          restore-keys: |
+            rtsan-ccache-${{ runner.os }}-clang-20-${{ hashFiles('CMakePresets.json', 'CMakeLists.txt', 'scripts/RealtimeSanitizer.cmake') }}-
+            rtsan-ccache-${{ runner.os }}-clang-20-
       - name: Build the callback harness
         env:
           CC: clang-20
           CXX: clang++-20
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+          CCACHE_MAXSIZE: 500M
           CMAKE_BUILD_PARALLEL_LEVEL: 3
         run: |
-          cmake --preset rt-sanitize
+          ccache -z
+          cmake --preset rt-sanitize \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build/rt-sanitize --target sonoroom_rt_test
+          ccache -s
       - name: Exercise variable-size realtime audio callbacks
         run: xvfb-run -a ctest --test-dir build/rt-sanitize --output-on-failure -R '^sonoroom_rt$'
