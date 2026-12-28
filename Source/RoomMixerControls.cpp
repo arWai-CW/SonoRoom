@@ -721,8 +721,13 @@ namespace roommixer
     }
 
     PeakMeter::PeakMeter()
+        : vblankAttachment(this, [this](double timestampSec) { updateOnVBlank(timestampSec); })
     {
-        startTimerHz(30);
+    }
+
+    PeakMeter::~PeakMeter()
+    {
+        vblankAttachment = {};
     }
 
     void PeakMeter::refreshLocalizedText()
@@ -784,12 +789,7 @@ namespace roommixer
 
     void PeakMeter::setGainReductionDb(float grDb)
     {
-        const float clamped = juce::jlimit(0.0f, 18.0f, std::abs(grDb));
-        if (std::abs(clamped - gainReductionDb) > 0.01f) {
-            gainReductionDb = clamped;
-            if (isShowing())
-                repaint();
-        }
+        gainReductionDb = juce::jlimit(0.0f, 18.0f, std::abs(grDb));
     }
 
     float PeakMeter::getGainReductionDb() const
@@ -1060,8 +1060,22 @@ namespace roommixer
         }
     }
 
-    void PeakMeter::timerCallback()
+    void PeakMeter::updateOnVBlank(double timestampSec)
     {
+        if (!isShowing()) {
+            lastVBlankSec = -1.0;
+            return;
+        }
+        const double dtSec = (lastVBlankSec >= 0.0 && timestampSec > lastVBlankSec)
+            ? juce::jlimit(0.001, 0.1, timestampSec - lastVBlankSec)
+            : (1.0 / 60.0);
+        lastVBlankSec = timestampSec;
+
+        const float frames30 = (float)(dtSec * 30.0);
+        const float levelDecay = std::pow(0.90f, frames30);
+        const float levelFloor = 0.003f * frames30;
+        const float holdDecay = std::pow(0.985f, frames30);
+
         bool changed = false;
         for (int ch = 0; ch < 2; ++ch) {
             float target = 0.0f;
@@ -1083,21 +1097,41 @@ namespace roommixer
                 clipLatched = true;
                 changed = true;
             }
-            // instant attack, smooth decay ~30 dB/s
-            const float decay = 0.030f; // gain units per frame floor, plus proportional falloff
-            float next = target >= level[ch] ? target : juce::jmax(target, level[ch] * 0.90f - decay * 0.1f);
-            if (std::abs(next - level[ch]) > 0.0004f) {
+            // instant attack, time-normalized decay ~30 dB/s independent of refresh rate
+            float next = target >= level[ch] ? target : juce::jmax(target, level[ch] * levelDecay - levelFloor);
+            if (next < 0.0005f)
+                next = 0.0f;
+            if (std::abs(next - level[ch]) > 0.0004f || (next == 0.0f && level[ch] != 0.0f)) {
                 level[ch] = next;
                 changed = true;
             }
-            float nextHold = target >= hold[ch] ? target : juce::jmax(level[ch], hold[ch] * 0.985f);
-            if (std::abs(nextHold - hold[ch]) > 0.0004f) {
+            float nextHold = target >= hold[ch] ? target : juce::jmax(level[ch], hold[ch] * holdDecay);
+            if (nextHold < 0.0005f)
+                nextHold = 0.0f;
+            if (std::abs(nextHold - hold[ch]) > 0.0004f || (nextHold == 0.0f && hold[ch] != 0.0f)) {
                 hold[ch] = nextHold;
                 changed = true;
             }
         }
-        if (changed && isShowing())
+        if (std::abs(gainReductionDb - lastRenderedGrDb) > 0.01f) {
+            lastRenderedGrDb = gainReductionDb;
+            changed = true;
+        }
+        const bool clipVisible = isClipVisible();
+        const bool clipChanged = (clipVisible != lastClipVisible);
+        if (clipChanged) {
+            lastClipVisible = clipVisible;
+            changed = true;
+        }
+        if (!changed)
+            return;
+        if (clipChanged) {
             repaint();
+        } else {
+            const auto barCol = computeLayout().barColumn;
+            if (!barCol.isEmpty())
+                repaint(barCol.getSmallestIntegerContainer().expanded(1));
+        }
     }
 
     LufsReadoutPlate::LufsReadoutPlate()

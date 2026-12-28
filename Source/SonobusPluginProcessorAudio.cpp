@@ -860,6 +860,28 @@ std::vector<SonobusAudioProcessor::MixerPeer> SonobusAudioProcessor::getMixerPee
 }
 
 
+void SonobusAudioProcessor::forEachMixerPeerPeak(
+    const std::function<void(const std::weak_ptr<roompeerreceive::Insert>&,
+                             float peakL, float peakR, int numChannels)>& fn) const
+{
+    if (!fn)
+        return;
+    const ScopedReadLock lock(mCoreLock);
+    for (int i = 0; i < mRemotePeers.size(); ++i) {
+        auto* peer = mRemotePeers.getUnchecked(i);
+        if (peer->awaitingRoomRoster
+            || (!peer->connected && peer->userName.isEmpty() && peer->recvAllow))
+            continue;
+        const auto peakL = peer->mixerMeterPeak.exchange(0.0f, std::memory_order_relaxed);
+        const auto peakR = peer->mixerMeterPeakR.exchange(0.0f, std::memory_order_relaxed);
+        if (peer->recvAllow)
+            fn(peer->receiveInsert, peakL, peakR, peer->recvChannels);
+        else
+            fn(peer->receiveInsert, 0.0f, 0.0f, peer->recvChannels);
+    }
+}
+
+
 void SonobusAudioProcessor::resetMixerPeerLoudness(const std::weak_ptr<roompeerreceive::Insert>& target)
 {
     const ScopedReadLock lock(mCoreLock);
