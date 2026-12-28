@@ -924,7 +924,11 @@ void SonobusAudioProcessor::suggestNewGroupToPeers(const String & group, const S
 
 void SonobusAudioProcessor::handleRemotePeerInfoUpdate(RemotePeer * peer, const juce::var & infodata)
 {
-    peer->supportsSharedReverb = (bool)infodata.getProperty("sharedReverb", false);
+    const bool supportsReverb = (bool)infodata.getProperty("sharedReverb", false);
+    if (peer->supportsSharedReverb.get() != supportsReverb) {
+        peer->supportsSharedReverb = supportsReverb;
+        markSharedReverbDestinationsDirty();
+    }
     // core read lock already held
 
     // infodata should contain useful info

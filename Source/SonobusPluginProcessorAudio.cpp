@@ -491,6 +491,7 @@ void SonobusAudioProcessor::requestSharedReverb(bool enable)
 void SonobusAudioProcessor::setSharedReverbSendMuted(bool muted)
 {
     sharedReverbSendMuted = muted;
+    markSharedReverbDestinationsDirty();
     notifySendThread();
     markPersistentStateDirty();
 }
@@ -499,6 +500,7 @@ void SonobusAudioProcessor::setSharedReverbSendMuted(bool muted)
 void SonobusAudioProcessor::setSharedReverbBypassed(bool bypassed)
 {
     sharedReverbBypassed = bypassed;
+    markSharedReverbDestinationsDirty();
     notifySendThread();
     markPersistentStateDirty();
 }
@@ -553,30 +555,33 @@ void SonobusAudioProcessor::setSharedReverbStatus(const String& room, const Stri
     sharedReverbHost = host;
     sharedReverbAvailable.store(room.isNotEmpty(), std::memory_order_release);
     sharedReverbHosting.store(hosting, std::memory_order_release);
+    markSharedReverbDestinationsDirty();
     notifySendThread();
 }
 
 
 void SonobusAudioProcessor::updateSharedReverbDestinations()
 {
-    auto& destinations = sharedReverbDestinations;
-    destinations.erase(std::remove_if(destinations.begin(), destinations.end(), [&](const auto& item) {
-        for (auto* peer : mRemotePeers)
-            if (canSendSharedReverbTo(*peer) && peer->endpoint == item.first
-                && peer->remoteSinkId + sharedWetSinkOffset == item.second)
-                return false;
-        sharedReverbSource->remove_sink(item.first, item.second);
-        return true;
-    }), destinations.end());
-    for (auto* peer : mRemotePeers) {
-        if (canSendSharedReverbTo(*peer)) {
-            const auto item = std::make_pair(peer->endpoint, peer->remoteSinkId + sharedWetSinkOffset);
-            if (std::find(destinations.begin(), destinations.end(), item) == destinations.end()) {
-                sharedReverbSource->add_sink(item.first, item.second, endpoint_send);
-                destinations.push_back(item);
+    sharedReverbDestinationsDirty.syncIfDirty([this] {
+        auto& destinations = sharedReverbDestinations;
+        destinations.erase(std::remove_if(destinations.begin(), destinations.end(), [&](const auto& item) {
+            for (auto* peer : mRemotePeers)
+                if (canSendSharedReverbTo(*peer) && peer->endpoint == item.first
+                    && peer->remoteSinkId + sharedWetSinkOffset == item.second)
+                    return false;
+            sharedReverbSource->remove_sink(item.first, item.second);
+            return true;
+        }), destinations.end());
+        for (auto* peer : mRemotePeers) {
+            if (canSendSharedReverbTo(*peer)) {
+                const auto item = std::make_pair(peer->endpoint, peer->remoteSinkId + sharedWetSinkOffset);
+                if (std::find(destinations.begin(), destinations.end(), item) == destinations.end()) {
+                    sharedReverbSource->add_sink(item.first, item.second, endpoint_send);
+                    destinations.push_back(item);
+                }
             }
         }
-    }
+    });
 }
 
 
@@ -640,6 +645,7 @@ void SonobusAudioProcessor::clearSharedReverbPlugin()
         requestSharedReverb(false);
     sharedReverbWetOnly = false;
     sharedReverbBypassed = false;
+    markSharedReverbDestinationsDirty();
     setSharedReverbPlugin(nullptr);
     notifySendThread();
     markPersistentStateDirty();

@@ -706,6 +706,7 @@ void SonobusAudioProcessor::parameterChanged (const String &parameterID, float n
     else if (parameterID == paramMainSendMute) {
         const ScopedWriteLock sl (mCoreLock);
         mMainSendMute = newValue > 0;
+        markSharedReverbDestinationsDirty();
         for (auto* remote : mRemotePeers) {
             remote->sendAllow = remote->sendAllowCache && !mMainSendMute.get();
             if (!remote->sendAllow) {
