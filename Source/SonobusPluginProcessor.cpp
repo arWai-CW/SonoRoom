@@ -359,9 +359,16 @@ struct SonobusAudioProcessor::RemotePeer {
     bool soloed = false;
     bool invitedPeer = false;
     int  formatIndex = -1; // default
+    // SonoRoom: saved user LowLatency format while Chat mode is active
+    int savedLowLatencyFormatIndex = -1;
+    bool lowLatencyFormatSaved = false;
+    bool playoutReserveDrainEnabled = true;
     AudioCodecFormatInfo recvFormat;
     int reqRemoteSendFormatIndex = -1; // no pref
     int packetsize = 600;
+    int preRelayPacketsize = 600;
+    bool relayCappedPacketsize = false;
+    bool transportModeFailed = false;
     int sendChannels = 1; // actual current send channel count
     int nominalSendChannels = 1; // 0 matches input, 1 is 1, 2 is 2
     int sendChannelsOverride = -1; // -1 don't override
@@ -391,7 +398,7 @@ struct SonobusAudioProcessor::RemotePeer {
     bool autoNetbufInitCompleted = false;
     bool latencyMatched = false;
     void updatePlayoutDrain() {
-        int32_t drain = autosizeBufferMode == AutoNetBufferModeAutoFull && !latencyMatched;
+        int32_t drain = playoutReserveDrainEnabled && autosizeBufferMode == AutoNetBufferModeAutoFull && !latencyMatched;
         oursink->set_option(aoo_opt_drain_playout_reserve, AOO_ARG(drain));
     }
     bool resetSafetyMuted = true;
@@ -1370,6 +1377,9 @@ bool SonobusAudioProcessor::disconnectFromServer()
     // disconnect from everything else!
     removeAllRemotePeers();
 
+    // SonoRoom: leaving the room returns to LowLatency without broadcasting.
+    setSessionMode(RoomSessionMode::Mode::LowLatency, false);
+
     if (mMetEnabled.get()) {
         mMetEnabled = false;
         if (auto* param = mState.getParameter(paramMetEnabled))
@@ -1426,6 +1436,7 @@ bool SonobusAudioProcessor::beginInPlaceRoomRebuild(const AooServerConnectionInf
     }
 
     const bool wasHostingSharedReverb = isSharedReverbHosting();
+    mInPlaceRoomRebuildActive.store(true, std::memory_order_release);
 
     RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>>::SnapshotMap discarded;
     {
@@ -1482,6 +1493,7 @@ bool SonobusAudioProcessor::beginInPlaceRoomRebuild(const AooServerConnectionInf
 
 void SonobusAudioProcessor::cancelInPlaceRoomRebuild()
 {
+    mInPlaceRoomRebuildActive.store(false, std::memory_order_release);
     RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>>::SnapshotMap discarded;
     {
         const ScopedWriteLock sl(mCoreLock);
@@ -1601,11 +1613,14 @@ bool SonobusAudioProcessor::sendServerGroupJoin(const String & group, const Stri
 
 bool SonobusAudioProcessor::leaveServerGroup(const String & group)
 {
+    const bool wasInPlaceRebuild = isInPlaceRoomRebuildActive();
     cancelInPlaceRoomRebuild();
 
     if (!mAooClient) return false;
 
     int32_t retval = mAooClient->group_leave(group.toRawUTF8());
+    if (retval >= 0 && !wasInPlaceRebuild)
+        setSessionMode(RoomSessionMode::Mode::LowLatency, false);
     
     if (retval < 0) {
         DBG("Error leaving group " << group << " : " << retval);
@@ -1730,6 +1745,8 @@ void SonobusAudioProcessor::applyDefaultSendFormatToPeers()
 {
     const ScopedWriteLock lock(mCoreLock);
     for (auto* peer : mRemotePeers) {
+        if (peer->lowLatencyFormatSaved)
+            peer->savedLowLatencyFormatIndex = mDefaultAudioFormatIndex;
         if (peer->formatIndex == mDefaultAudioFormatIndex)
             continue;
         peer->formatIndex = mDefaultAudioFormatIndex;
@@ -1769,6 +1786,8 @@ void SonobusAudioProcessor::setRemotePeerAudioCodecFormat(int index, int formatI
  
     auto remote = mRemotePeers.getUnchecked(index);
     remote->formatIndex = formatIndex;
+    if (remote->lowLatencyFormatSaved)
+        remote->savedLowLatencyFormatIndex = formatIndex;
     applyPeerSourceFormat(remote);
 }
 
@@ -2861,6 +2880,10 @@ void SonobusAudioProcessor::doReceiveData()
 #define SONOBUS_MSG_SUGGEST_GROUP_LEN 14
 #define SONOBUS_FULLMSG_SUGGEST_GROUP SONOBUS_MSG_DOMAIN SONOBUS_MSG_SUGGEST_GROUP
 
+#define SONOBUS_MSG_SESSIONMODE "/sessionmode"
+#define SONOBUS_MSG_SESSIONMODE_LEN 12
+#define SONOBUS_FULLMSG_SESSIONMODE SONOBUS_MSG_DOMAIN SONOBUS_MSG_SESSIONMODE
+
 
 enum {
     SONOBUS_MSGTYPE_UNKNOWN = 0,
@@ -2873,7 +2896,8 @@ enum {
     SONOBUS_MSGTYPE_LATINFO,
     SONOBUS_MSGTYPE_SUGGESTLAT,
     SONOBUS_MSGTYPE_BLOCKEDINFO,
-    SONOBUS_MSGTYPE_SUGGESTGROUP
+    SONOBUS_MSGTYPE_SUGGESTGROUP,
+    SONOBUS_MSGTYPE_SESSIONMODE
 };
 
 static int32_t sonobusOscParsePattern(const char *msg, int32_t n, int32_t & rettype)
@@ -2954,11 +2978,167 @@ static int32_t sonobusOscParsePattern(const char *msg, int32_t n, int32_t & rett
             offset += SONOBUS_MSG_SUGGEST_GROUP_LEN;
             return offset;
         }
+        else if (n >= (offset + SONOBUS_MSG_SESSIONMODE_LEN)
+            && !memcmp(msg + offset, SONOBUS_MSG_SESSIONMODE, SONOBUS_MSG_SESSIONMODE_LEN))
+        {
+            rettype = SONOBUS_MSGTYPE_SESSIONMODE;
+            offset += SONOBUS_MSG_SESSIONMODE_LEN;
+            return offset;
+        }
         else {
             return 0;
         }
     }
     return 0;
+}
+
+static void setSessionModeSinkResendOptions(aoo::isink* sink, const RoomSessionMode::Profile& profile)
+{
+    if (!sink) return;
+    int32_t v = profile.resendIntervalMs;
+    sink->set_option(aoo_opt_resend_interval, AOO_ARG(v));
+    v = profile.resendLimit;
+    sink->set_option(aoo_opt_resend_limit, AOO_ARG(v));
+    v = profile.resendMaxNumFrames;
+    sink->set_option(aoo_opt_resend_maxnumframes, AOO_ARG(v));
+}
+
+static void setSessionModeSinkDrain(aoo::isink* sink, int32_t drain)
+{
+    if (sink) sink->set_option(aoo_opt_drain_playout_reserve, AOO_ARG(drain));
+}
+
+void SonobusAudioProcessor::applySessionModeProfileToPeer(RemotePeer* peer, const RoomSessionMode::Profile& profile,
+                                                          bool enteringChat, bool forceLowLatencyReset, bool reapplySourceFormat)
+{
+    if (!peer) return;
+
+    const bool restoreFromChat = !enteringChat && (forceLowLatencyReset || peer->lowLatencyFormatSaved);
+    peer->playoutReserveDrainEnabled = profile.enablePlayoutReserveDrain;
+
+    setSessionModeSinkResendOptions(peer->oursink.get(), profile);
+    setSessionModeSinkResendOptions(peer->echosink.get(), profile);
+    setSessionModeSinkResendOptions(peer->latencysink.get(), profile);
+
+    const int32_t drain = (profile.enablePlayoutReserveDrain
+        && peer->autosizeBufferMode == AutoNetBufferModeAutoFull && !peer->latencyMatched) ? 1 : 0;
+    peer->updatePlayoutDrain();
+    setSessionModeSinkDrain(peer->echosink.get(), drain);
+    setSessionModeSinkDrain(peer->latencysink.get(), drain);
+
+    if (peer->oursource) {
+        int32_t resendBuf = profile.resendBufferSizeMs;
+        peer->oursource->set_option(aoo_opt_resend_buffersize, AOO_ARG(resendBuf));
+    }
+
+    if (enteringChat) {
+        if (!peer->lowLatencyFormatSaved) {
+            peer->savedLowLatencyFormatIndex = peer->formatIndex;
+            peer->lowLatencyFormatSaved = true;
+        }
+    } else if (peer->lowLatencyFormatSaved) {
+        peer->formatIndex = peer->savedLowLatencyFormatIndex;
+        peer->savedLowLatencyFormatIndex = -1;
+        peer->lowLatencyFormatSaved = false;
+    }
+
+    if (peer->autosizeBufferMode != AutoNetBufferModeOff) {
+        const float minBufMs = getMinimumRemotePeerBufferTime();
+        const float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
+        if (enteringChat) {
+            const float target = jmax(profile.jitterBaselineMs, minBufMs);
+            if (peer->buffertimeMs < target) {
+                peer->buffertimeMs = target;
+                peer->totalEstLatency = peer->smoothPingTime.xbar + 2*peer->buffertimeMs + adjms;
+                if (peer->hasRealLatency)
+                    peer->totalEstLatency = peer->totalLatency + (peer->buffertimeMs - peer->bufferTimeAtRealLatency);
+                int32_t buffer = static_cast<int32_t>(peer->buffertimeMs);
+                if (peer->oursink) peer->oursink->set_buffersize(buffer);
+                if (peer->echosink) peer->echosink->set_buffersize(buffer);
+                if (peer->latencysink) peer->latencysink->set_buffersize(buffer);
+                peer->fillRatioSlow.reset();
+                peer->fillRatio.reset();
+                peer->latencyDirty = true;
+            }
+        } else if (restoreFromChat) {
+            const float floorMs = RoomJitterTuning::jitterFloor(minBufMs, peer->smoothPingTime.s2xx,
+                                                                peer->fillRatio.xbar, profile.jitterFloorMaxAllowanceMs);
+            const float target = jmax(minBufMs, floorMs);
+            peer->buffertimeMs = target;
+            peer->totalEstLatency = peer->smoothPingTime.xbar + 2*peer->buffertimeMs + adjms;
+            int32_t buffer = static_cast<int32_t>(peer->buffertimeMs);
+            if (peer->oursink) peer->oursink->set_option(aoo_opt_buffersize_rebuffer, AOO_ARG(buffer));
+            if (peer->echosink) peer->echosink->set_option(aoo_opt_buffersize_rebuffer, AOO_ARG(buffer));
+            if (peer->latencysink) peer->latencysink->set_option(aoo_opt_buffersize_rebuffer, AOO_ARG(buffer));
+            peer->fillRatioSlow.reset();
+            peer->fillRatio.reset();
+            peer->netBufAutoBaseline = minBufMs;
+            peer->latencyDirty = true;
+            peer->autoNetbufInitCompleted = false;
+            peer->lastDroptime = Time::getMillisecondCounterHiRes();
+            peer->lastDropRateSampleTime = peer->lastDroptime;
+            peer->resetDroptime = peer->lastDroptime;
+            peer->resetSafetyMuted = false;
+            peer->dataPacketsResent = 0;
+            peer->dataPacketsDropped = 0;
+            peer->lastDropCount = 0;
+            peer->fastDropRate.resetInitVal(0.0f);
+            if (peer->hasRealLatency)
+                peer->totalEstLatency = peer->totalLatency + (peer->buffertimeMs - peer->bufferTimeAtRealLatency);
+        }
+    }
+
+    if (reapplySourceFormat)
+        applyPeerSourceFormat(peer);
+}
+
+void SonobusAudioProcessor::sendSessionModeToPeer(RemotePeer* peer, RoomSessionMode::Mode mode)
+{
+    if (!peer || !peer->endpoint) return;
+    char buf[64];
+    osc::OutboundPacketStream msg(buf, sizeof(buf));
+    try {
+        msg << osc::BeginMessage(SONOBUS_FULLMSG_SESSIONMODE)
+            << static_cast<osc::int32>(mode)
+            << osc::EndMessage;
+    } catch (const osc::Exception& e) {
+        DBG("exception in SESSIONMODE message constructions: " << e.what());
+        return;
+    }
+    sendPeerMessage(peer, msg.Data(), static_cast<int32_t>(msg.Size()));
+}
+
+void SonobusAudioProcessor::broadcastSessionMode(RoomSessionMode::Mode mode)
+{
+    const ScopedReadLock sl (mCoreLock);
+    for (int i = 0; i < mRemotePeers.size(); ++i)
+        sendSessionModeToPeer(mRemotePeers.getUnchecked(i), mode);
+}
+
+void SonobusAudioProcessor::setSessionMode(RoomSessionMode::Mode mode, bool broadcastToPeers)
+{
+    const int newMode = static_cast<int>(mode);
+    const int oldMode = mSessionMode.exchange(newMode, std::memory_order_acq_rel);
+    const bool modeChanged = oldMode != newMode;
+    const bool enteringChat = mode == RoomSessionMode::Mode::Chat;
+    const bool leavingChat = modeChanged && oldMode == static_cast<int>(RoomSessionMode::Mode::Chat);
+    const auto profile = RoomSessionMode::profileFor(mode);
+
+    if (modeChanged)
+        mSessionModeRevision.fetch_add(1, std::memory_order_release);
+
+    {
+        const ScopedReadLock sl (mCoreLock);
+        for (int i = 0; i < mRemotePeers.size(); ++i) {
+            auto* peer = mRemotePeers.getUnchecked(i);
+            applySessionModeProfileToPeer(peer, profile, enteringChat, leavingChat, modeChanged);
+        }
+        if (modeChanged && mRemotePeers.size() > 0)
+            sendRemotePeerInfoUpdate(-1);
+    }
+
+    if (broadcastToPeers)
+        broadcastSessionMode(mode);
 }
 
 bool SonobusAudioProcessor::handleOtherMessage(EndpointState * endpoint, const char *msg, int32_t n)
@@ -3244,6 +3424,16 @@ bool SonobusAudioProcessor::handleOtherMessage(EndpointState * endpoint, const c
             }
             
             clientListeners.call(&SonobusAudioProcessor::ClientListener::peerBlockedInfoChanged, this, username, blocked);
+        }
+        else if (type == SONOBUS_MSGTYPE_SESSIONMODE) {
+            // args: i:mode (0 = LowLatency, 1 = Chat)
+            auto it = message.ArgumentsBegin();
+            int32_t modeVal = (it++)->AsInt32();
+
+            if (!isAddressBlocked(endpoint->ipaddr)) {
+                // Never rebroadcast received mode changes; prevents broadcast storms / loops.
+                setSessionMode(RoomSessionMode::modeFromInt(modeVal), false);
+            }
         }
         return true;
     } catch (const osc::Exception& e){
@@ -3618,6 +3808,10 @@ void SonobusAudioProcessor::sendRemotePeerInfoUpdate(int index, RemotePeer * top
 
         DBG("Sending peerinfo message to " << i);
         this->sendPeerMessage(peer, msg.Data(), (int32_t) msg.Size());
+
+        // SonoRoom: keep late joiners in sync with the current Chat session mode.
+        if (getSessionMode() == RoomSessionMode::Mode::Chat)
+            sendSessionModeToPeer(peer, RoomSessionMode::Mode::Chat);
 
         if (index == i || topeer == peer) break;
     }
@@ -5160,12 +5354,13 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                         double deltatime = (nowtime - peer->lastDropRateSampleTime) * 1e-3;
                         if (deltatime > adjustlimit) {
                             const float droprate = (peer->dataPacketsDropped - peer->lastDropCount) / deltatime;
+                            const auto sessionProfile = RoomSessionMode::profileFor(getSessionMode());
                             const float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
                             const float floor = peer->autosizeBufferMode == AutoNetBufferModeAutoFull
-                                ? RoomJitterTuning::jitterFloor(getMinimumRemotePeerBufferTime(), peer->smoothPingTime.s2xx, peer->fillRatio.xbar)
+                                ? RoomJitterTuning::jitterFloor(getMinimumRemotePeerBufferTime(), peer->smoothPingTime.s2xx, peer->fillRatio.xbar, sessionProfile.jitterFloorMaxAllowanceMs)
                                 : getMinimumRemotePeerBufferTime();
                             const auto desired = peer->autosizeBufferMode == AutoNetBufferModeAutoFull
-                                ? RoomJitterTuning::afterLoss(peer->buffertimeMs, adjms, floor, deltatime, droprate, dropratethresh)
+                                ? RoomJitterTuning::afterLoss(peer->buffertimeMs, adjms, floor, deltatime, droprate, dropratethresh, sessionProfile.jitterMaxAutoMs)
                                 : (1.0f / deltatime > dropratethresh ? peer->buffertimeMs + adjms : peer->buffertimeMs);
                             if (desired > peer->buffertimeMs) {
                                 peer->buffertimeMs = desired;
@@ -5293,12 +5488,16 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                 }
 
 
+                const auto sessionProfile = RoomSessionMode::profileFor(getSessionMode());
+                const bool chatMode = sessionProfile.mode == RoomSessionMode::Mode::Chat;
+
                 if (peer->autosizeBufferMode == AutoNetBufferModeAutoFull && !peer->latencyMatched) {
                     const float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
                     const auto floor = RoomJitterTuning::jitterFloor(
-                        jmax(peer->netBufAutoBaseline, getMinimumRemotePeerBufferTime()), peer->smoothPingTime.s2xx, peer->fillRatio.xbar);
+                        jmax(peer->netBufAutoBaseline, getMinimumRemotePeerBufferTime()), peer->smoothPingTime.s2xx, peer->fillRatio.xbar,
+                        sessionProfile.jitterFloorMaxAllowanceMs);
                     const auto desired = RoomJitterTuning::probe(peer->buffertimeMs, adjms, floor, deltadroptime,
-                        (nowtime - peer->lastNetBufDecrTime) * 1e-3, peer->netBufProbeCooldown);
+                        (nowtime - peer->lastNetBufDecrTime) * 1e-3, peer->netBufProbeCooldown, sessionProfile.enableAutoProbeDown);
                     if (desired != peer->buffertimeMs) {
                         if (desired < peer->buffertimeMs)
                             peer->lastNetBufDecrTime = nowtime;
@@ -5321,7 +5520,10 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
 
                 // SonoRoom: per-peer adaptive codec policy (auto PCM 16-bit on clean fast links, safe Opus 128/96 fallback)
                 if (automaticSafeCodec.get()) {
-                    const int currentFmt = getSafeCodecFormat(peer->formatIndex < 0 ? mDefaultAudioFormatIndex : peer->formatIndex);
+                    const int rawFmt = getSafeCodecFormat(peer->formatIndex < 0 ? mDefaultAudioFormatIndex : peer->formatIndex);
+                    const int currentFmt = chatMode
+                        ? ((rawFmt == RoomCodecPolicy::kOpus96Index || rawFmt == RoomCodecPolicy::kOpus128Index) ? rawFmt : RoomCodecPolicy::kOpus128Index)
+                        : rawFmt;
                     const double sinceFmtChange = peer->lastCodecChangeTime > 0.0
                         ? (nowtime - peer->lastCodecChangeTime) * 1e-3
                         : (nowtime - peer->resetDroptime) * 1e-3;
@@ -5334,8 +5536,11 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event ** events, int32
                     metrics.rttMs = peer->smoothPingTime.xbar;
                     metrics.rttStdDevMs = std::sqrt(std::max(0.0f, peer->smoothPingTime.s2xx));
                     metrics.automaticEnabled = true;
+                    metrics.allowPcmUpgrade = sessionProfile.allowPcmUpgrade;
                     const int nextFmt = RoomCodecPolicy::recommendedFormat(metrics);
-                    if (nextFmt != currentFmt && isPositiveAndBelow(nextFmt, mAudioFormats.size())) {
+                    const bool acceptableInChat = !chatMode
+                        || nextFmt == RoomCodecPolicy::kOpus96Index || nextFmt == RoomCodecPolicy::kOpus128Index;
+                    if (nextFmt != currentFmt && acceptableInChat && isPositiveAndBelow(nextFmt, mAudioFormats.size())) {
                         peer->formatIndex = nextFmt;
                         peer->lastCodecChangeTime = nowtime;
                         applyPeerSourceFormat(peer);
@@ -5523,6 +5728,7 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                     mSessionConnectionStamp = Time::getMillisecondCounterHiRes();
                     joinedGroupName = mCurrentJoinedGroup.toStdString();
                 }
+                mInPlaceRoomRebuildActive.store(false, std::memory_order_release);
 
                 RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>>::SnapshotMap discardedPreserved;
                 {
@@ -5550,6 +5756,11 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
 
                 // assume they are all part of the group, XXX
                 removeAllRemotePeers();
+
+                // SonoRoom: leaving a group returns to LowLatency without broadcasting,
+                // unless this is an in-place room rebuild (which preserves SessionMode).
+                if (!isInPlaceRoomRebuildActive())
+                    setSessionMode(RoomSessionMode::Mode::LowLatency, false);
 
                 //aoo_node_remove_group(x->x_node, gensym(e->name));
                 
@@ -5679,8 +5890,20 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
             
             if (e->result > 0){
                 DBG("Peer failed to join group " <<  e->group << " - user " << e->user);
-                
-                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerJoinFailed, this, CharPointer_UTF8 (e->group), CharPointer_UTF8 (e->user));
+                const String failGroup = CharPointer_UTF8 (e->group);
+                const String failUser = CharPointer_UTF8 (e->user);
+                {
+                    const ScopedWriteLock peersLock (mCoreLock);
+                    for (auto* peer : mRemotePeers) {
+                        if (peer && peer->groupName == failGroup && peer->userName == failUser) {
+                            peer->transportModeFailed = true;
+                            peer->connected = false;
+                            peer->recvActive = false;
+                            peer->sendActive = false;
+                        }
+                    }
+                }
+                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerJoinFailed, this, failGroup, failUser);
                 
             } else {
                 DBG("bug bad result on join event");
@@ -5751,6 +5974,14 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
                 remote->remoteSinkId = AOO_ID_NONE;
                 remote->remoteSourceId = AOO_ID_NONE;
                 remote->haveSentFirstPeerInfo = false;
+                remote->transportModeFailed = false;
+                if (!relayId && remote->relayCappedPacketsize) {
+                    remote->packetsize = remote->preRelayPacketsize;
+                    remote->relayCappedPacketsize = false;
+                    if (remote->oursource) remote->oursource->set_packetsize(remote->packetsize);
+                    if (remote->echosource) remote->echosource->set_packetsize(remote->packetsize);
+                    if (remote->latencysource) remote->latencysource->set_packetsize(remote->packetsize);
+                }
             }
             break;
         }
@@ -5758,6 +5989,10 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
     if (remote == nullptr)
         remote = doAddRemotePeerIfNecessary(endpoint, AOO_ID_NONE, username, groupname);
     if (relayId && remote->packetsize > aoo::net::relay::max_payload) {
+        if (!remote->relayCappedPacketsize) {
+            remote->preRelayPacketsize = remote->packetsize;
+            remote->relayCappedPacketsize = true;
+        }
         remote->packetsize = aoo::net::relay::max_payload;
         remote->oursource->set_packetsize(remote->packetsize);
         remote->echosource->set_packetsize(remote->packetsize);
@@ -5771,6 +6006,7 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
         DBG("Successfully invited remote peer at " << endpoint->ipaddr << ":" << endpoint->port << " - ourId " << remote->ourId);
         remote->connected = true;
         remote->invitedPeer = reciprocate;
+        remote->transportModeFailed = false;
         //remote->recvActive = reciprocate;
         if (remote->sendAllow && !mMainSendMute.get()) {
             remote->sendActive = true;
@@ -5782,6 +6018,9 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
             remote->sendActive = false;
             remote->oursource->stop();
         }
+        const auto mode = getSessionMode();
+        applySessionModeProfileToPeer(remote, RoomSessionMode::profileFor(mode),
+                                      mode == RoomSessionMode::Mode::Chat, false, true);
         sendBlockedInfoMessage(remote->endpoint, false);
         
     } else {
@@ -6384,6 +6623,52 @@ bool SonobusAudioProcessor::getRemotePeerRelayed(int index) const
 {
     const ScopedReadLock sl (mCoreLock);
     return isPositiveAndBelow(index, mRemotePeers.size()) && mRemotePeers.getUnchecked(index)->endpoint->relayId != 0;
+}
+
+int32_t SonobusAudioProcessor::getRemotePeerTransportMode(int index) const
+{
+    const ScopedReadLock sl (mCoreLock);
+    if (!isPositiveAndBelow(index, mRemotePeers.size()) || !mAooClient)
+        return aoo::net::PEER_TRANSPORT_AUTO;
+    auto* peer = mRemotePeers.getUnchecked(index);
+    if (!peer || peer->groupName.isEmpty() || peer->userName.isEmpty())
+        return aoo::net::PEER_TRANSPORT_AUTO;
+    return mAooClient->get_peer_transport_mode(peer->groupName.toRawUTF8(), peer->userName.toRawUTF8());
+}
+
+bool SonobusAudioProcessor::setRemotePeerTransportMode(int index, int32_t mode)
+{
+    const ScopedWriteLock sl (mCoreLock);
+    if (!isPositiveAndBelow(index, mRemotePeers.size()) || !mAooClient)
+        return false;
+    if (mode != aoo::net::PEER_TRANSPORT_AUTO && mode != aoo::net::PEER_TRANSPORT_DIRECT
+        && mode != aoo::net::PEER_TRANSPORT_RELAY)
+        return false;
+    auto* peer = mRemotePeers.getUnchecked(index);
+    if (!peer || peer->groupName.isEmpty() || peer->userName.isEmpty())
+        return false;
+    const int32_t result = mAooClient->set_peer_transport_mode(peer->groupName.toRawUTF8(),
+                                                               peer->userName.toRawUTF8(), mode);
+    if (result > 0)
+        peer->transportModeFailed = false;
+    return result > 0;
+}
+
+bool SonobusAudioProcessor::isRemotePeerRelayAvailable(int index) const
+{
+    const ScopedReadLock sl (mCoreLock);
+    if (!isPositiveAndBelow(index, mRemotePeers.size()) || !mAooClient)
+        return false;
+    auto* peer = mRemotePeers.getUnchecked(index);
+    if (!peer || peer->groupName.isEmpty() || peer->userName.isEmpty())
+        return false;
+    return mAooClient->is_peer_relay_available(peer->groupName.toRawUTF8(), peer->userName.toRawUTF8()) != 0;
+}
+
+bool SonobusAudioProcessor::isRemotePeerTransportModeFailed(int index) const
+{
+    const ScopedReadLock sl (mCoreLock);
+    return isPositiveAndBelow(index, mRemotePeers.size()) && mRemotePeers.getUnchecked(index)->transportModeFailed;
 }
 
 std::weak_ptr<roompeerreceive::Insert> SonobusAudioProcessor::getRemotePeerReceiveInsert(int index, String& displayName) const
@@ -7784,6 +8069,10 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         retpeer->lastSendPingTimeMs = Time::getMillisecondCounterHiRes() - PEER_PING_INTERVAL_MS/2; // so that first ping doesn't happen immediately
         retpeer->haveSentFirstPeerInfo = false;
 
+        // SonoRoom: apply active session profile (Chat raises jitter baseline, disables reserve drain).
+        applySessionModeProfileToPeer(retpeer, RoomSessionMode::profileFor(getSessionMode()),
+                                      getSessionMode() == RoomSessionMode::Mode::Chat, false, false);
+
         //retpeer->chanGroups[0].init(getSampleRate());
         for (auto chgrpi = 0; /*chgrpi < s->numChanGroups && */ chgrpi < MAX_CHANGROUPS; ++chgrpi) {
             retpeer->chanGroups[chgrpi].init(getSampleRate());
@@ -7817,6 +8106,9 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
                 retpeer->oursink->set_buffersize(retpeer->buffertimeMs);
                 retpeer->latencysink->set_buffersize(retpeer->buffertimeMs);
                 retpeer->echosink->set_buffersize(retpeer->buffertimeMs);
+
+                applySessionModeProfileToPeer(retpeer, RoomSessionMode::profileFor(getSessionMode()),
+                                              getSessionMode() == RoomSessionMode::Mode::Chat, false, false);
                 
                 for (auto i=0; i < retpeer->numChanGroups && i < MAX_CHANGROUPS; ++i) {
                     retpeer->chanGroups[i].commitCompressorParams();
@@ -8022,8 +8314,10 @@ bool SonobusAudioProcessor::isAnythingRoutedToPeer(int index) const
 ////
 
 bool SonobusAudioProcessor::formatInfoToAooFormat(const AudioCodecFormatInfo & info, int channels, aoo_format_storage & retformat) {
-                
-        if (info.codec == CodecPCM) {
+        const auto sessionProfile = RoomSessionMode::profileFor(getSessionMode());
+        const bool chatMode = sessionProfile.mode == RoomSessionMode::Mode::Chat;
+
+        if (info.codec == CodecPCM && !chatMode) {
             aoo_format_pcm *fmt = (aoo_format_pcm *)&retformat;
             fmt->header.codec = AOO_CODEC_PCM;
             fmt->header.blocksize = jmax<std::int32_t>(currSamplesPerBlock, info.min_preferred_blocksize);
@@ -8032,17 +8326,39 @@ bool SonobusAudioProcessor::formatInfoToAooFormat(const AudioCodecFormatInfo & i
             fmt->bitdepth = info.bitdepth == 2 ? AOO_PCM_INT16 : info.bitdepth == 3 ? AOO_PCM_INT24 : info.bitdepth == 4 ? AOO_PCM_FLOAT32 : info.bitdepth == 8 ? AOO_PCM_FLOAT64 : AOO_PCM_INT16;
 
             return true;
-        } 
-        else if (info.codec == CodecOpus) {
+        }
+
+        // Chat mode: never send PCM, stay within Opus 96-128 kbps, and use 20 ms frames.
+        const AudioCodecFormatInfo * selected = &info;
+        AudioCodecFormatInfo chatFallback(128000, 10, 0, 960);
+        if (chatMode) {
+            const bool keepOpus = info.codec == CodecOpus
+                && info.bitrate >= 96000 && info.bitrate <= 128000;
+            if (!keepOpus) {
+                if (isPositiveAndBelow(RoomCodecPolicy::kOpus128Index, mAudioFormats.size()))
+                    selected = &mAudioFormats.getReference(RoomCodecPolicy::kOpus128Index);
+                else
+                    selected = &chatFallback;
+            }
+        }
+
+        if (selected->codec == CodecOpus) {
             aoo_format_opus *fmt = (aoo_format_opus *)&retformat;
             fmt->header.codec = AOO_CODEC_OPUS;
-            fmt->header.blocksize = jmax<int>(currSamplesPerBlock, info.min_preferred_blocksize);
+            int blocksize = jmax<int>(currSamplesPerBlock, selected->min_preferred_blocksize);
+            if (chatMode) {
+                const int chatBlock = jmax(sessionProfile.opusMinPreferredBlockSize,
+                                           static_cast<int>(std::lround(getSampleRate() / 50.0)));
+                blocksize = jmax(blocksize, chatBlock);
+            }
+            fmt->header.blocksize = blocksize;
             fmt->header.samplerate = getSampleRate();
             fmt->header.nchannels = channels;
-            fmt->bitrate = info.bitrate * fmt->header.nchannels;
-            fmt->complexity = info.complexity;
-            fmt->signal_type = info.signal_type;
-            fmt->application_type = OPUS_APPLICATION_RESTRICTED_LOWDELAY;
+            fmt->bitrate = selected->bitrate * fmt->header.nchannels;
+            fmt->complexity = selected->complexity;
+            fmt->signal_type = selected->signal_type;
+            fmt->application_type = (chatMode && sessionProfile.opusApplicationType == 1)
+                ? OPUS_APPLICATION_AUDIO : OPUS_APPLICATION_RESTRICTED_LOWDELAY;
             //fmt->application_type = OPUS_APPLICATION_AUDIO;
             
             return true;

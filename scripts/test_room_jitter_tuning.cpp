@@ -321,5 +321,21 @@ int main()
                 "A shrinking packet queue reserves space for the next packet even if the backlog exactly fits");
     ok &= check(packets_retained_on_shrink(4, 10) == 4, "Shrinking leaves a short packet backlog intact");
 
+    // --- Session-mode optional parameters (Chat mode tuning) ---
+    ok &= check(nearlyEqual(jitterFloor(6, 1.0e6f, 1.0f, 100.0f), 106.0f),
+                "Optional jitterFloor allowance cap can be raised to 100 ms");
+    ok &= check(nearlyEqual(jitterFloor(6, 1.0e6f, 0.0f, 100.0f), 110.0f),
+                "Raised allowance cap still stacks the predictive cushion");
+    ok &= check(afterLoss(120, 2, variableFloor, 1, 100, 1) == 120,
+                "Default afterLoss ceiling remains 120 ms");
+    ok &= check(afterLoss(120, 2, variableFloor, 1, 100, 1, 200) == 122,
+                "Optional afterLoss maxAutoMs allows growth above 120 ms");
+    ok &= check(afterLoss(200, 2, variableFloor, 1, 100, 1, 200) == 200,
+                "Raised afterLoss ceiling still bounds the buffer");
+    ok &= check(probe(40, 2, variableFloor, 12, 99, 5) == 38,
+                "Default probe steps the buffer down when stable");
+    ok &= check(probe(40, 2, variableFloor, 12, 99, 5, false) == 40,
+                "probe with allowProbeDown=false holds the buffer steady");
+
     return ok ? 0 : 1;
 }

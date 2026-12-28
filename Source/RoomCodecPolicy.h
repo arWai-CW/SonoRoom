@@ -19,6 +19,7 @@ namespace RoomCodecPolicy
         float rttMs = 0.0f;
         float rttStdDevMs = 0.0f;
         bool automaticEnabled = true;
+        bool allowPcmUpgrade = true;
     };
 
     inline int recommendedFormat(const Metrics& m) noexcept
@@ -29,6 +30,10 @@ namespace RoomCodecPolicy
         const bool finiteMetrics = std::isfinite(m.rttMs) && std::isfinite(m.rttStdDevMs)
             && std::isfinite(m.dropRatePerSec);
         if (!finiteMetrics)
+            return kOpus128Index;
+
+        // Chat mode (or any caller that opts out of PCM) never stays on or upgrades to PCM.
+        if (!m.allowPcmUpgrade && m.currentFormatIndex >= kPcm16Index)
             return kOpus128Index;
 
         // 1. Immediate safety downgrade from PCM if link degrades or upload fan-out grows.
@@ -49,7 +54,8 @@ namespace RoomCodecPolicy
             return kOpus128Index;
 
         // 4. Per-peer lossless low-latency upgrade to PCM 16-bit on clean, fast links.
-        if (m.currentFormatIndex == kOpus128Index
+        if (m.allowPcmUpgrade
+            && m.currentFormatIndex == kOpus128Index
             && m.activePeerCount <= 4
             && m.dropRatePerSec == 0.0f
             && m.secondsSinceLastDrop >= 12.0

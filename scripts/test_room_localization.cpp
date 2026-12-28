@@ -49,7 +49,13 @@ int main(int argc, char** argv)
                             "Reconnect", "Reconnect peer", "Reconnecting peer...", "Rebuild room",
                             "Rebuild room connection in place", "Rebuilding room connection...",
                             "Room connection rebuilt.", "Failed to rebuild room: ",
-                            "Not connected to a room", "Could not reset the local connection" })
+                            "Not connected to a room", "Could not reset the local connection",
+                            "Low Latency", "Chat", "Session mode", "Relay", "(unavailable)",
+                            "Switching...", "Direct (Failed)", "Relay (Failed)",
+                            "Connection failed", "Connection failed. Click to choose Auto, Direct, or Relay.",
+                            "Auto transport", "Manual transport: Direct", "Manual transport: Relay",
+                            "Click to choose transport mode",
+                            "Low Latency is best for music practice. Chat keeps conversation stable over unstable networks (up to 300 ms). The room shares one mode." })
         ok &= check(strings.translate(key) != key, key);
 
     const auto receivePlugin = juce::String::fromUTF8("Receive Plugin\xE2\x80\xA6");

@@ -42,6 +42,8 @@ public:
 
     int64_t relay_id() const { return relay_id_; }
     bool is_relayed() const { return relayed_; }
+    int32_t transport_mode() const { return transport_mode_; }
+    void set_transport_mode(int32_t mode, time_tag now);
     void handle_relay_ping(char value);
     
     void set_public_address(const ip_address & addr);
@@ -83,6 +85,9 @@ private:
     time_tag start_time_;
     double last_pingtime_ = 0;
     bool timeout_ = false;
+    int32_t transport_mode_ = PEER_TRANSPORT_AUTO;
+    bool direct_switch_acked_ = false;
+    bool auto_switch_pending_ = false;
 };
 
 enum class client_state {
@@ -144,6 +149,10 @@ public:
 
     int32_t send_relay(int64_t id, const char *data, int32_t size) override;
     int64_t unwrap_relay(char *data, int32_t& size, void *addr) override;
+
+    int32_t set_peer_transport_mode(const char *group, const char *user, int32_t mode) override;
+    int32_t get_peer_transport_mode(const char *group, const char *user) override;
+    int32_t is_peer_relay_available(const char *group, const char *user) override;
 
     int32_t events_available() override;
 
