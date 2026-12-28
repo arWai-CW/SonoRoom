@@ -20,12 +20,18 @@ const Colour inkBg(0xff12101a);        // window background
 const Colour inkGlow(0xff241c38);      // radial ambience glow
 const Colour surface(0xff1e1a2b);      // tile / control bar surface
 const Colour surfaceHigh(0xff272135);  // hovered / raised surface
-const Colour edge(0x1fffffff);         // hairline border on dark
+const Colour edge(0x1fffffff);         // subtle hairline divider on dark
+const Colour edgeControl(0xff7a7190);  // interactive control outline (>= 3:1 on inkBg/surface)
 const Colour textPrimary(0xfff1eef8);
 const Colour textSecondary(0xff9b93ad);
-const Colour textMuted(0xff635b76);
+const Colour textMuted(0xff8f87a6);    // >= 4.5:1 on surface/inkBg
 const Colour violetAccent(0xff9d86e0); // primary action, meter
-const Colour violetDeep(0xff6c52b8);   // primary button fill
+const Colour violetDeep(0xff6147ad);   // primary button fill (normal, 6.1:1 vs textPrimary)
+const Colour violetDeepHover(0xff6c51ba); // primary button fill (hover, 5.2:1 vs textPrimary)
+const Colour focusRing(0xffb59ff2);    // keyboard focus ring (>= 2px)
+const Colour latencyWarn(0xffe6a832);  // plugin latency < 10 ms accent
+const Colour latencyHigh(0xffe86443);  // plugin latency >= 10 ms accent
+const Colour latencyBadgeText(0xff14161a); // high-contrast text on latency badges
 const Colour greenSpeak(0xff40c98a);   // active speaker
 const Colour redDestruct(0xffe0585f);  // leave, muted accents
 const Colour redMutedText(0xffff8089);
@@ -34,6 +40,82 @@ const Colour fieldBg(0xff1a1626);
 inline Font roomFont(float height, int style = Font::plain)
 {
     return Font(height, style);
+}
+
+// ---------------------------------------------------------------------------
+// Desktop/web :focus-visible behaviour. Mouse clicks never show a keyboard
+// focus ring; keyboard focus changes (Tab / Shift+Tab) do. The tracker lives
+// for the lifetime of the message loop (DeletedAtShutdown) and is absent in
+// headless tests where no MessageManager exists.
+// ---------------------------------------------------------------------------
+class FocusVisibleTracker final : private juce::MouseListener,
+                                  private juce::FocusChangeListener,
+                                  private juce::DeletedAtShutdown
+{
+public:
+    static FocusVisibleTracker* getOrCreate()
+    {
+        if (juce::MessageManager::getInstanceWithoutCreating() == nullptr)
+            return nullptr;
+        if (instance == nullptr)
+            instance = new FocusVisibleTracker();
+        return instance;
+    }
+
+    ~FocusVisibleTracker() override
+    {
+        juce::Desktop::getInstance().removeGlobalMouseListener(this);
+        juce::Desktop::getInstance().removeFocusChangeListener(this);
+        if (instance == this)
+            instance = nullptr;
+    }
+
+    bool isKeyboardFocusVisible() const { return keyboardFocusVisible; }
+
+private:
+    FocusVisibleTracker()
+    {
+        juce::Desktop::getInstance().addGlobalMouseListener(this);
+        juce::Desktop::getInstance().addFocusChangeListener(this);
+    }
+
+    void mouseDown(const juce::MouseEvent&) override { noteMouseEvent(); }
+    void mouseUp(const juce::MouseEvent&) override { noteMouseEvent(); }
+
+    void noteMouseEvent()
+    {
+        lastMouseEventMs = juce::Time::getMillisecondCounter();
+        if (keyboardFocusVisible) {
+            keyboardFocusVisible = false;
+            if (auto* focused = Component::getCurrentlyFocusedComponent())
+                focused->repaint();
+        }
+    }
+
+    void globalFocusChanged(Component* focusedComponent) override
+    {
+        if (focusedComponent == nullptr) {
+            keyboardFocusVisible = false;
+            return;
+        }
+        const bool recentMouse = juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()
+                                 || (juce::Time::getMillisecondCounter() - lastMouseEventMs) <= 150;
+        keyboardFocusVisible = !recentMouse;
+        if (keyboardFocusVisible)
+            focusedComponent->repaint();
+    }
+
+    static inline FocusVisibleTracker* instance = nullptr;
+    bool keyboardFocusVisible = false;
+    juce::uint32 lastMouseEventMs = 0;
+};
+
+inline bool shouldDrawFocusRing(const Component& c)
+{
+    if (!c.hasKeyboardFocus(true))
+        return false;
+    auto* tracker = FocusVisibleTracker::getOrCreate();
+    return tracker != nullptr && tracker->isKeyboardFocusVisible();
 }
 
 // ---------------------------------------------------------------------------
@@ -68,14 +150,14 @@ public:
         setColour(ToggleButton::tickDisabledColourId, textMuted);
         setColour(ComboBox::backgroundColourId, surface);
         setColour(ComboBox::textColourId, textPrimary);
-        setColour(ComboBox::outlineColourId, edge);
+        setColour(ComboBox::outlineColourId, edgeControl);
         setColour(ComboBox::arrowColourId, textSecondary);
         setColour(TextEditor::backgroundColourId, fieldBg);
         setColour(TextEditor::textColourId, textPrimary);
         setColour(TextEditor::highlightColourId, Colour(0x669d86e0));
         setColour(TextEditor::highlightedTextColourId, textPrimary);
-        setColour(TextEditor::outlineColourId, edge);
-        setColour(TextEditor::focusedOutlineColourId, violetAccent);
+        setColour(TextEditor::outlineColourId, edgeControl);
+        setColour(TextEditor::focusedOutlineColourId, focusRing);
         setColour(CaretComponent::caretColourId, violetAccent);
         setColour(Slider::backgroundColourId, surface);
         setColour(Slider::trackColourId, violetAccent);
@@ -84,7 +166,7 @@ public:
         setColour(Slider::textBoxBackgroundColourId, fieldBg);
         setColour(Slider::textBoxOutlineColourId, edge);
         setColour(ListBox::backgroundColourId, surface);
-        setColour(ListBox::outlineColourId, edge);
+        setColour(ListBox::outlineColourId, edgeControl);
         setColour(ListBox::textColourId, textSecondary);
         setColour(ScrollBar::thumbColourId, Colour(0x33ffffff));
         setColour(DrawableButton::textColourId, textSecondary);
@@ -141,6 +223,10 @@ public:
         g.setColour(!button.isEnabled() ? colour.withMultipliedAlpha(0.4f)
                    : pressed ? colour.brighter(0.12f) : hovered ? colour.brighter(0.06f) : colour);
         g.fillRoundedRectangle(bounds, bounds.getHeight() * 0.5f);
+        if (shouldDrawFocusRing(button)) {
+            g.setColour(focusRing);
+            g.drawRoundedRectangle(bounds.reduced(1.0f), bounds.getHeight() * 0.5f, 2.0f);
+        }
     }
 
     void fillTextEditorBackground(Graphics& g, int width, int height, TextEditor& editor) override
@@ -154,7 +240,7 @@ public:
         const bool focused = editor.hasKeyboardFocus(true);
         g.setColour(editor.findColour(focused ? TextEditor::focusedOutlineColourId : TextEditor::outlineColourId));
         g.drawRoundedRectangle(juce::Rectangle<float>(0.5f, 0.5f, width - 1.0f, height - 1.0f), 10.0f,
-                               focused ? 1.5f : 1.0f);
+                               focused ? 2.0f : 1.0f);
     }
 
     void drawLinearSlider(Graphics& g, int x, int y, int width, int height,
@@ -183,6 +269,11 @@ public:
         g.fillEllipse(cx - 6.0f, cy - 5.0f, 12.0f, 12.0f);
         g.setColour(Colour(0xfff4f0ff).withAlpha(slider.isEnabled() ? 1.0f : 0.5f));
         g.fillEllipse(cx - 5.0f, cy - 6.0f, 10.0f, 10.0f);
+        if (shouldDrawFocusRing(slider)) {
+            g.setColour(focusRing);
+            g.drawRoundedRectangle(juce::Rectangle<float>((float)x, (float)y, (float)width, (float)height).reduced(1.5f),
+                                   jmin(6.0f, jmin((float)width, (float)height) * 0.5f), 2.0f);
+        }
     }
 
     int getSliderThumbRadius(Slider&) override { return 5; }
@@ -203,13 +294,17 @@ public:
         g.setColour(fill.withMultipliedAlpha(alpha));
         g.fillRoundedRectangle(bounds, radius);
 
-        Colour outline = edge;
+        Colour outline = edgeControl;
         if (open)
             outline = violetAccent.withAlpha(0.85f);
         else if (hovered)
-            outline = edge.withAlpha(0.55f);
+            outline = edgeControl.brighter(0.12f);
         g.setColour(outline.withMultipliedAlpha(alpha));
         g.drawRoundedRectangle(bounds, radius, 1.0f);
+        if (shouldDrawFocusRing(box)) {
+            g.setColour(focusRing.withMultipliedAlpha(alpha));
+            g.drawRoundedRectangle(bounds.reduced(1.0f), radius - 1.0f, 2.0f);
+        }
 
         // chevron centred in the right inset zone
         const float arrowCx = width - 16.0f;
@@ -243,6 +338,7 @@ public:
     explicit RoomButton(Style styleIn = Style::pill) : style(styleIn)
     {
         setWantsKeyboardFocus(true);
+        setMouseClickGrabsKeyboardFocus(false);
         startTimerHz(60);
     }
 
@@ -261,7 +357,7 @@ public:
         const float alpha = isEnabled() ? 1.0f : 0.45f;
 
         if (style == Style::primary) {
-            auto fill = violetDeep.brighter(0.10f + hover * 0.12f - press * 0.04f);
+            auto fill = violetDeep.interpolatedWith(violetDeepHover, hover).darker(press * 0.08f);
             DropShadow(Colour(0x66000000), 8, { 0, 3 }).drawForRectangle(g, bounds.getSmallestIntegerContainer());
             g.setColour(fill.withMultipliedAlpha(alpha));
             g.fillRoundedRectangle(bounds, radius);
@@ -273,13 +369,18 @@ public:
         } else if (style == Style::pill) {
             g.setColour(surface.interpolatedWith(surfaceHigh, hover).withMultipliedAlpha(alpha));
             g.fillRoundedRectangle(bounds, radius);
-            g.setColour(edge.withMultipliedAlpha(alpha));
+            g.setColour(edgeControl.withMultipliedAlpha(alpha));
             g.drawRoundedRectangle(bounds, radius, 1.0f);
         } else { // ghost
             if (hover > 0.02f) {
                 g.setColour(Colour(0x14ffffff).withMultipliedAlpha(hover * alpha));
                 g.fillRoundedRectangle(bounds, radius);
             }
+        }
+
+        if (shouldDrawFocusRing(*this)) {
+            g.setColour(focusRing.withMultipliedAlpha(alpha));
+            g.drawRoundedRectangle(bounds.reduced(1.0f), jmax(2.0f, radius - 1.0f), 2.0f);
         }
 
         const Colour textColour = style == Style::ghost ? textSecondary.interpolatedWith(textPrimary, hover)

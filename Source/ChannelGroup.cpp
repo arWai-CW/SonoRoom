@@ -91,6 +91,7 @@ void ChannelGroupParams::setToDefaults(bool isplugin)
 void ChannelGroup::init(double sampRate)
 {
     sampleRate = sampRate;
+    reset();
     
     if (!compressor) {
         compressor = std::make_unique<faustCompressor>();
@@ -150,6 +151,14 @@ void ChannelGroup::init(double sampRate)
     commitLimiterParams();
     commitMonitorDelayParams();
 
+}
+
+void ChannelGroup::reset()
+{
+    mainProcState.lastPanGainFactor = 1.0f;
+    monProcState.lastPanGainFactor = 1.0f;
+    inRevProcState.lastPanGainFactor = 1.0f;
+    revProcState.lastPanGainFactor = 1.0f;
 }
 
 void ChannelGroup::setMonitoringDelayEnabled(bool enabled, int numchans)
@@ -328,6 +337,8 @@ void ChannelGroup::processPan (AudioBuffer<float>& frombuffer, int fromStartChan
     auto & procstate = oprocstate != nullptr ? *oprocstate : mainProcState;
 
 
+    const bool gainChanged = fabsf(gainfactor - procstate.lastPanGainFactor) > 0.00001f;
+
     if (destNumChans == 2) {
         //tobuffer.clear(0, numSamples);
 
@@ -344,10 +355,10 @@ void ChannelGroup::processPan (AudioBuffer<float>& frombuffer, int fromStartChan
                 pgain *= params.centerPanLaw + (fabsf(upan) * (1.0f - params.centerPanLaw));
                 pgain *= gainfactor;
 
-                if (fabsf(upan - lastpan) > 0.00001f) {
+                if (fabsf(upan - lastpan) > 0.00001f || gainChanged) {
                     float plastgain = channel == destStartChan ? (lastpan >= 0.0f ? (1.0f - lastpan) : 1.0f) : (lastpan >= 0.0f ? 1.0f : (1.0f+lastpan));
                     plastgain *= params.centerPanLaw + (fabsf(lastpan) * (1.0f - params.centerPanLaw));
-                    plastgain *= gainfactor;
+                    plastgain *= procstate.lastPanGainFactor;
 
                     tobuffer.addFromWithRamp(channel, 0, frombuffer.getReadPointer(i), numSamples, plastgain, pgain);
                 } else {
@@ -360,8 +371,10 @@ void ChannelGroup::processPan (AudioBuffer<float>& frombuffer, int fromStartChan
         // sum all into destChan
         int channel = destStartChan;
         for (int srcchan = fromStartChan; srcchan < fromStartChan + params.numChannels && srcchan < fromNumChan && channel < toNumChan; ++srcchan) {
-
-            tobuffer.addFrom(channel, 0, frombuffer, srcchan, 0, numSamples, gainfactor);
+            if (gainChanged)
+                tobuffer.addFromWithRamp(channel, 0, frombuffer.getReadPointer(srcchan), numSamples, procstate.lastPanGainFactor, gainfactor);
+            else
+                tobuffer.addFrom(channel, 0, frombuffer, srcchan, 0, numSamples, gainfactor);
         }
     }
     else {
@@ -371,11 +384,14 @@ void ChannelGroup::processPan (AudioBuffer<float>& frombuffer, int fromStartChan
             //int srcchan = channel < mainBusInputChannels ? channel : mainBusInputChannels - 1;
             //int srcchan = chanStartIndex  channel < mainBusInputChannels ? channel : mainBusInputChannels - 1;
 
-            tobuffer.addFrom(channel, 0, frombuffer, srcchan, 0, numSamples, gainfactor);
+            if (gainChanged)
+                tobuffer.addFromWithRamp(channel, 0, frombuffer.getReadPointer(srcchan), numSamples, procstate.lastPanGainFactor, gainfactor);
+            else
+                tobuffer.addFrom(channel, 0, frombuffer, srcchan, 0, numSamples, gainfactor);
         }
     }
     
-
+    procstate.lastPanGainFactor = gainfactor;
     procstate.laststereopan[0] = params.panStereo[0];
     procstate.laststereopan[1] = params.panStereo[1];
     for (int pani=0; pani < params.numChannels; ++pani) {

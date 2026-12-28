@@ -145,6 +145,19 @@ static String sharedReverbLevelKey("sharedReverbLevel");
 static String sharedReverbWetOnlyKey("sharedReverbWetOnly");
 static String sharedReverbPreFaderKey("sharedReverbPreFader");
 static String sharedReverbPluginKey("sharedReverbPlugin");
+static String selfStreamInsertKey("selfStreamInsert");
+static String masterPreInsertKey("masterInsert");
+static String masterPostInsertKey("masterPostInsert");
+static String masterLimiterEnabledKey("masterLimiterEnabled");
+static String masterLimiterThresholdDbKey("masterLimiterThresholdDb");
+static String masterLimiterCeilingDbKey("masterLimiterCeilingDb");
+static String masterInsertTargetKey("masterInsertTarget");
+static String masterMonitorStreamMixKey("masterMonitorStreamMix");
+static String mixerInsertWellHeightKey("mixerInsertWellHeight");
+static String mixerInputBayCollapsedKey("mixerInputBayCollapsed");
+static String mixerInputBayWidthKey("mixerInputBayWidth");
+static String mixerLiveSmoothEnabledKey("mixerLiveSmoothEnabled");
+static String mixerLiveSmoothDurationMsKey("mixerLiveSmoothDurationMs");
 
 static String blockedAddressesKey("BlockedAddresses");
 static String addressKey("Address");
@@ -176,6 +189,9 @@ static String peerNetbufKey("netbuf");
 static String peerNetbufAutoKey("netbufauto");
 static String peerSendFormatKey("sendformat");
 static String peerOrderPriorityKey("orderpriority");
+static String peerReceiveInsertKey("receiveInsert");
+static String peerSharedReverbTapModeKey("sharedReverbTapMode");
+static String peerLastUsedTimeKey("lastUsedTimeMs");
 
 
 #define METER_RMS_SEC 0.03
@@ -306,6 +322,16 @@ struct SonobusAudioProcessor::RemotePeer {
     aoo::isink::pointer oursink;
     aoo::isource::pointer oursource;
     std::shared_ptr<roompeerreceive::Insert> receiveInsert = std::make_shared<roompeerreceive::Insert>();
+    std::vector<roomeffectpresets::SlotSnapshot> receiveInsertSnapshot;
+    mutable std::mutex receiveInsertSnapshotMutex;
+    std::shared_ptr<std::atomic<bool>> receiveInsertAlive = std::make_shared<std::atomic<bool>>(true);
+    std::shared_ptr<std::atomic<uint64_t>> receiveInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
+
+    ~RemotePeer()
+    {
+        if (receiveInsertAlive)
+            receiveInsertAlive->store(false);
+    }
 
     aoo::isink::pointer latencysink;
     aoo::isource::pointer latencysource;
@@ -818,6 +844,7 @@ mState (*this, &mUndoManager, "SonoBusAoO",
     // (our send mix is folded into 2 channels for the stream device).
     selfStreamInsert->setReceiveChannels(2);
     masterInsert->setReceiveChannels(2);
+    masterPostInsert->setReceiveChannels(2);
 
     // use this to match our main app support dir
     PropertiesFile::Options options;
@@ -943,6 +970,7 @@ mState (*this, &mUndoManager, "SonoBusAoO",
 SonobusAudioProcessor::~SonobusAudioProcessor()
 {
     sharedReverbAlive->store(false);
+    pluginRestoreAlive->store(false);
     closeSharedReverbPluginEditor();
     stopTimer();
     mTransportSource.setSource(nullptr);
@@ -3895,12 +3923,14 @@ void SonobusAudioProcessor::setSharedReverbSendMuted(bool muted)
 {
     sharedReverbSendMuted = muted;
     notifySendThread();
+    markPersistentStateDirty();
 }
 
 void SonobusAudioProcessor::setSharedReverbBypassed(bool bypassed)
 {
     sharedReverbBypassed = bypassed;
     notifySendThread();
+    markPersistentStateDirty();
 }
 
 bool SonobusAudioProcessor::canSendSharedReverbTo(const RemotePeer& peer) const
@@ -3915,6 +3945,427 @@ bool SonobusAudioProcessor::canSendSharedReverbTo(const RemotePeer& peer) const
         && state.sendToPeer(peer.sharedReverbSinkReady.get(), peer.sendAllowCache, peer.supportsSharedReverb.get());
 }
 
+void SonobusAudioProcessor::markPersistentStateDirty()
+{
+    if (suppressPersistentStateDirty.load(std::memory_order_acquire))
+        return;
+    persistentStateRevision.fetch_add(1, std::memory_order_relaxed);
+    if (onPersistentStateChanged)
+        onPersistentStateChanged();
+}
+
+static inline uint64_t mixFingerprint(uint64_t hash, uint64_t value)
+{
+    hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2);
+    return hash;
+}
+
+uint64_t SonobusAudioProcessor::computeInsertFingerprint() const
+{
+    uint64_t hash = 1469598103934665603ull;
+    const auto mixInsert = [&](const roompeerreceive::Insert& insert) {
+        const auto slots = insert.getSlots();
+        for (int i = 0; i < roompeerreceive::Insert::capacity; ++i) {
+            hash = mixFingerprint(hash, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(slots[i].plugin.get())));
+            hash = mixFingerprint(hash, slots[i].bypassed ? 1u : 0u);
+            hash = mixFingerprint(hash, static_cast<uint64_t>(slots[i].channels));
+        }
+    };
+    const ScopedReadLock lock(mCoreLock);
+    for (auto* peer : mRemotePeers) {
+        if (!peer || !peer->receiveInsert)
+            continue;
+        mixInsert(*peer->receiveInsert);
+        hash = mixFingerprint(hash, static_cast<uint64_t>(peer->sharedReverbTapMode.load(std::memory_order_relaxed)));
+    }
+    if (selfStreamInsert)
+        mixInsert(*selfStreamInsert);
+    if (masterInsert)
+        mixInsert(*masterInsert);
+    if (masterPostInsert)
+        mixInsert(*masterPostInsert);
+    return hash;
+}
+
+uint64_t SonobusAudioProcessor::computeParamFingerprint() const
+{
+    uint64_t hash = 1469598103934665603ull;
+    hash = mixFingerprint(hash, sharedReverbSendMuted.get() ? 1u : 0u);
+    hash = mixFingerprint(hash, sharedReverbBypassed.get() ? 1u : 0u);
+    hash = mixFingerprint(hash, sharedReverbHearEnabled.get() ? 1u : 0u);
+    hash = mixFingerprint(hash, sharedReverbWetOnly.get() ? 1u : 0u);
+    hash = mixFingerprint(hash, sharedReverbPreFader.get() ? 1u : 0u);
+    hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(sharedReverbLevel.get())));
+    hash = mixFingerprint(hash, static_cast<uint64_t>(sharedReverbHostPlugin.getIdentifier().hashCode64()));
+    hash = mixFingerprint(hash, sharedReverbAvailable.load() ? 1u : 0u);
+    hash = mixFingerprint(hash, sharedReverbHosting.load() ? 1u : 0u);
+    hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(selfStreamGain.load(std::memory_order_acquire))));
+    hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(selfStreamPan.load(std::memory_order_acquire))));
+    hash = mixFingerprint(hash, selfStreamMuted.load(std::memory_order_acquire) ? 1u : 0u);
+    hash = mixFingerprint(hash, selfStreamAudition.load(std::memory_order_acquire) ? 1u : 0u);
+    hash = mixFingerprint(hash, isMasterLimiterEnabled() ? 1u : 0u);
+    hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(getMasterLimiterThresholdDb())));
+    hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(getMasterLimiterCeilingDb())));
+    hash = mixFingerprint(hash, static_cast<uint64_t>(static_cast<int>(getMasterInsertTarget())));
+    hash = mixFingerprint(hash, isMasterMonitorStreamMixEnabled() ? 1u : 0u);
+    return hash;
+}
+
+void SonobusAudioProcessor::captureReceiveInsertSnapshot(RemotePeer* peer)
+{
+    if (!peer || !peer->receiveInsert)
+        return;
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread())
+        return;
+    auto captured = roomeffectpresets::captureInsert(*peer->receiveInsert, {});
+    {
+        std::lock_guard<std::mutex> guard(peer->receiveInsertSnapshotMutex);
+        peer->receiveInsertSnapshot = std::move(captured.slots);
+    }
+}
+
+std::vector<roomeffectpresets::SlotSnapshot> SonobusAudioProcessor::getPeerReceiveInsertSnapshot(RemotePeer* peer) const
+{
+    if (!peer)
+        return {};
+    std::lock_guard<std::mutex> guard(peer->receiveInsertSnapshotMutex);
+    return peer->receiveInsertSnapshot;
+}
+
+void SonobusAudioProcessor::capturePersistentInsertSnapshots()
+{
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread())
+        return;
+    {
+        const ScopedReadLock lock(mCoreLock);
+        for (auto* peer : mRemotePeers)
+            captureReceiveInsertSnapshot(peer);
+    }
+    if (selfStreamInsert) {
+        auto captured = roomeffectpresets::captureInsert(*selfStreamInsert, {});
+        std::lock_guard<std::mutex> guard(selfStreamSnapshotMutex);
+        savedSelfStreamInsertSlots = std::move(captured.slots);
+    }
+    captureMasterInsertSnapshots();
+}
+
+bool SonobusAudioProcessor::pollPersistentStateDirty()
+{
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread())
+        return false;
+    const uint64_t insertFp = computeInsertFingerprint();
+    const uint64_t paramFp = computeParamFingerprint();
+    if (!persistentFingerprintInitialized.load(std::memory_order_acquire)) {
+        lastInsertFingerprint = insertFp;
+        lastParamFingerprint = paramFp;
+        persistentFingerprintInitialized.store(true, std::memory_order_release);
+        return false;
+    }
+    bool changed = false;
+    if (insertFp != lastInsertFingerprint) {
+        lastInsertFingerprint = insertFp;
+        capturePersistentInsertSnapshots();
+        changed = true;
+    }
+    if (paramFp != lastParamFingerprint) {
+        lastParamFingerprint = paramFp;
+        changed = true;
+    }
+    if (changed)
+        markPersistentStateDirty();
+    return changed;
+}
+
+void SonobusAudioProcessor::resetPersistentStateTracking()
+{
+    lastInsertFingerprint = computeInsertFingerprint();
+    lastParamFingerprint = computeParamFingerprint();
+    persistentFingerprintInitialized.store(true, std::memory_order_release);
+}
+
+std::shared_ptr<AudioPluginFormatManager> SonobusAudioProcessor::getPluginRestoreFormatsFor(const PluginDescription& description)
+{
+    if (!sharedReverbFormats) {
+        sharedReverbFormats = std::make_shared<AudioPluginFormatManager>();
+        sharedReverbFormats->addDefaultFormats();
+    }
+   #if JUCE_PLUGINHOST_LV2
+    for (auto* format : sharedReverbFormats->getFormats()) {
+        if (auto* lv2 = dynamic_cast<juce::LV2PluginFormat*>(format)) {
+            if (lv2->getName() == description.pluginFormatName && !lv2->doesPluginStillExist(description))
+                lv2->searchPathsForPlugins(lv2->getDefaultLocationsToSearch(), true, false);
+            break;
+        }
+    }
+   #endif
+    return sharedReverbFormats;
+}
+
+void SonobusAudioProcessor::restoreInsertChainAsync(std::weak_ptr<roompeerreceive::Insert> weakInsert,
+                                                    std::vector<roomeffectpresets::SlotSnapshot> slots,
+                                                    std::shared_ptr<std::atomic<bool>> alive,
+                                                    std::shared_ptr<std::atomic<uint64_t>> generation,
+                                                    std::shared_ptr<std::atomic<bool>> inFlight)
+{
+    if (slots.empty()) {
+        if (inFlight)
+            inFlight->store(false);
+        return;
+    }
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread()) {
+        MessageManager::callAsync([this, weakInsert, slots = std::move(slots), alive, generation, inFlight]() mutable {
+            if (!alive->load())
+                return;
+            restoreInsertChainAsync(weakInsert, std::move(slots), alive, generation, inFlight);
+        });
+        return;
+    }
+    auto insert = weakInsert.lock();
+    if (!insert || !alive->load()) {
+        if (inFlight)
+            inFlight->store(false);
+        return;
+    }
+    const auto playback = insert->getPlayback();
+    if (playback.rate <= 0 || playback.blockSize <= 0) {
+        const uint64_t expectedGen = generation->load();
+        Timer::callAfterDelay(150, [this, weakInsert, slots = std::move(slots), alive, generation, inFlight, expectedGen]() mutable {
+            if (!alive->load()) {
+                if (generation->load() == expectedGen && inFlight)
+                    inFlight->store(false);
+                return;
+            }
+            if (generation->load() != expectedGen)
+                return;
+            restoreInsertChainAsync(weakInsert, std::move(slots), alive, generation, inFlight);
+        });
+        return;
+    }
+
+    const double sampleRate = playback.rate;
+    const int blockSize = playback.blockSize;
+    const uint64_t expectedGeneration = generation->load();
+    struct RestoreState {
+        std::weak_ptr<roompeerreceive::Insert> weakInsert;
+        std::shared_ptr<std::vector<roomeffectpresets::SlotSnapshot>> slots;
+        std::shared_ptr<std::atomic<bool>> alive;
+        std::shared_ptr<std::atomic<uint64_t>> generation;
+        std::shared_ptr<std::atomic<bool>> inFlight;
+        uint64_t expectedGeneration = 0;
+        double sampleRate = 0;
+        int blockSize = 0;
+        int index = 0;
+        std::function<void()> advance;
+    };
+    auto state = std::make_shared<RestoreState>();
+    state->weakInsert = weakInsert;
+    state->slots = std::make_shared<std::vector<roomeffectpresets::SlotSnapshot>>(std::move(slots));
+    state->alive = alive;
+    state->generation = generation;
+    state->inFlight = inFlight;
+    state->expectedGeneration = expectedGeneration;
+    state->sampleRate = sampleRate;
+    state->blockSize = blockSize;
+
+    const auto stop = [](const std::shared_ptr<RestoreState>& st) {
+        if (st->generation->load() == st->expectedGeneration && st->inFlight)
+            st->inFlight->store(false);
+        st->advance = nullptr;
+    };
+
+    state->advance = [this, state, stop]() {
+        if (!state->alive->load() || state->generation->load() != state->expectedGeneration) {
+            stop(state);
+            return;
+        }
+        auto insert = state->weakInsert.lock();
+        if (!insert || state->index >= static_cast<int>(state->slots->size())) {
+            stop(state);
+            return;
+        }
+        const int slotIndex = state->index;
+        const auto snap = (*state->slots)[slotIndex];
+        const auto continueNext = [&] {
+            ++state->index;
+            if (auto next = state->advance)
+                next();
+            else if (state->inFlight)
+                state->inFlight->store(false);
+        };
+        if (insert->getSlots()[slotIndex].plugin) {
+            continueNext();
+            return;
+        }
+        auto formats = getPluginRestoreFormatsFor(snap.description);
+        if (!formats) {
+            continueNext();
+            return;
+        }
+        formats->createPluginInstanceAsync(snap.description, state->sampleRate, state->blockSize,
+            [this, state, stop, slotIndex, snap, formats](std::unique_ptr<AudioPluginInstance> instance, const String& error) mutable {
+                juce::ignoreUnused(formats);
+                if (!state->alive->load() || state->generation->load() != state->expectedGeneration) {
+                    if (state->generation->load() == state->expectedGeneration && state->inFlight)
+                        state->inFlight->store(false);
+                    state->advance = nullptr;
+                    return;
+                }
+                auto insert = state->weakInsert.lock();
+                if (!insert) {
+                    stop(state);
+                    return;
+                }
+                if (!instance) {
+                    DBG("Receive insert restore failed for " << snap.description.name << ": " << error);
+                    ++state->index;
+                    if (auto next = state->advance)
+                        next();
+                    else if (state->inFlight)
+                        state->inFlight->store(false);
+                    return;
+                }
+                if (insert->getSlots()[slotIndex].plugin) {
+                    ++state->index;
+                    if (auto next = state->advance)
+                        next();
+                    else if (state->inFlight)
+                        state->inFlight->store(false);
+                    return;
+                }
+                if (!insert->install(slotIndex, std::move(instance), snap.bypassed, nullptr)) {
+                    DBG("Receive insert restore install failed for " << snap.description.name);
+                    stop(state);
+                    return;
+                }
+                insert->setBypassed(slotIndex, snap.bypassed);
+                if (snap.state.getSize() > 0) {
+                    if (auto plugin = insert->getPlugin(slotIndex))
+                        plugin->setStateInformation(snap.state.getData(), (int)snap.state.getSize());
+                }
+                ++state->index;
+                if (auto next = state->advance)
+                    next();
+                else if (state->inFlight)
+                    state->inFlight->store(false);
+            });
+    };
+    auto first = state->advance;
+    if (first)
+        first();
+}
+
+void SonobusAudioProcessor::restoreSelfStreamInsertIfReady(bool forceReplace)
+{
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread()) {
+        auto alive = pluginRestoreAlive;
+        MessageManager::callAsync([this, alive, forceReplace] {
+            if (alive->load())
+                restoreSelfStreamInsertIfReady(forceReplace);
+        });
+        return;
+    }
+    if (forceReplace && selfStreamInsert) {
+        selfStreamInsert->clear();
+        selfStreamInsertRestoring->store(false);
+    }
+    if (getSampleRate() <= 0 || currSamplesPerBlock <= 0)
+        return;
+    if (selfStreamInsertRestoring->load())
+        return;
+    std::vector<roomeffectpresets::SlotSnapshot> slots;
+    {
+        std::lock_guard<std::mutex> guard(selfStreamSnapshotMutex);
+        slots = savedSelfStreamInsertSlots;
+    }
+    if (slots.empty() || !selfStreamInsert || (!forceReplace && selfStreamInsert->occupiedCount() > 0))
+        return;
+    selfStreamInsertRestoring->store(true);
+    restoreInsertChainAsync(selfStreamInsert, std::move(slots), pluginRestoreAlive,
+                            selfStreamInsertGeneration, selfStreamInsertRestoring);
+}
+
+void SonobusAudioProcessor::captureMasterInsertSnapshots()
+{
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread())
+        return;
+    std::vector<roomeffectpresets::SlotSnapshot> preSlots;
+    std::vector<roomeffectpresets::SlotSnapshot> postSlots;
+    if (masterInsert)
+        preSlots = roomeffectpresets::captureInsert(*masterInsert, {}).slots;
+    if (masterPostInsert)
+        postSlots = roomeffectpresets::captureInsert(*masterPostInsert, {}).slots;
+    std::lock_guard<std::mutex> guard(masterInsertSnapshotMutex);
+    savedMasterPreInsertSlots = std::move(preSlots);
+    savedMasterPostInsertSlots = std::move(postSlots);
+}
+
+void SonobusAudioProcessor::notifyMasterInsertStateChanged()
+{
+    captureMasterInsertSnapshots();
+    notifyPersistentStateChanged();
+}
+
+void SonobusAudioProcessor::restoreSavedMasterInsertsIfReady(bool forceReplace)
+{
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread()) {
+        auto alive = pluginRestoreAlive;
+        MessageManager::callAsync([this, alive, forceReplace] {
+            if (alive->load())
+                restoreSavedMasterInsertsIfReady(forceReplace);
+        });
+        return;
+    }
+    if (forceReplace) {
+        // Loading a new state replaces existing master chains even before the
+        // audio device is prepared (or when the new state is empty).
+        if (masterInsert) {
+            masterInsert->clear();
+            masterInsertRestoring->store(false);
+        }
+        if (masterPostInsert) {
+            masterPostInsert->clear();
+            masterPostInsertRestoring->store(false);
+        }
+    }
+    if (getSampleRate() <= 0 || currSamplesPerBlock <= 0)
+        return;
+
+    const auto restoreOne = [&](const std::shared_ptr<roompeerreceive::Insert>& insert,
+                                std::shared_ptr<std::atomic<uint64_t>> generation,
+                                std::shared_ptr<std::atomic<bool>> restoring,
+                                const std::vector<roomeffectpresets::SlotSnapshot>& savedSlots) {
+        if (!insert || restoring->load())
+            return;
+        std::vector<roomeffectpresets::SlotSnapshot> slots;
+        {
+            std::lock_guard<std::mutex> guard(masterInsertSnapshotMutex);
+            slots = savedSlots;
+        }
+        if (slots.empty() || (!forceReplace && insert->occupiedCount() > 0))
+            return;
+        restoring->store(true);
+        restoreInsertChainAsync(insert, std::move(slots), pluginRestoreAlive, generation, restoring);
+    };
+    restoreOne(masterInsert, masterInsertGeneration, masterInsertRestoring, savedMasterPreInsertSlots);
+    restoreOne(masterPostInsert, masterPostInsertGeneration, masterPostInsertRestoring, savedMasterPostInsertSlots);
+}
+
+void SonobusAudioProcessor::clearSharedReverbHostPluginOnMessageThread()
+{
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread()) {
+        auto alive = sharedReverbAlive;
+        MessageManager::callAsync([this, alive] {
+            if (alive->load())
+                clearSharedReverbHostPluginOnMessageThread();
+        });
+        return;
+    }
+    closeSharedReverbPluginEditor();
+    auto previous = sharedReverbHostPlugin.swapPlugin(nullptr, 0);
+    if (previous)
+        previous->releaseResources();
+}
+
 void SonobusAudioProcessor::setSharedReverbStatus(const String& room, const String& host)
 {
     const bool hosting = host.isNotEmpty() && host == getCurrentUsername();
@@ -3926,7 +4377,9 @@ void SonobusAudioProcessor::setSharedReverbStatus(const String& room, const Stri
         sharedReverbDestinations.clear();
         sharedReverbSource->stop();
         sharedReverbSourceRunning = false;
-        sharedReverbHostPlugin.resetIfPresent();
+        // NOTE: Do NOT reset sharedReverbHostPlugin / savedSharedReverbPlugin here.
+        // Leaving or switching rooms must keep the local shared reverb plugin and
+        // its parameters loaded so reopening a room restores them.
     }
     sharedReverbRoom = room;
     sharedReverbHost = host;
@@ -3959,9 +4412,10 @@ void SonobusAudioProcessor::updateSharedReverbDestinations()
 
 bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin, const MemoryBlock* savedState)
 {
+    const double sampleRate = getSampleRate();
     const int blockSize = currSamplesPerBlock;
     if (plugin) {
-        if (getSampleRate() <= 0 || blockSize <= 0)
+        if (sampleRate <= 0 || blockSize <= 0)
             return false;
         if (plugin->getTotalNumInputChannels() != 2 || plugin->getTotalNumOutputChannels() != 2) {
             auto layout = plugin->getBusesLayout();
@@ -3976,10 +4430,14 @@ bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginIns
             if (!plugin->setBusesLayout(layout))
                 return false;
         }
+        // Apply saved state before preparing, then re-apply after prepareToPlay:
+        // some AU/VST3 plugins reset restored parameters inside prepareToPlay().
         if (savedState && savedState->getSize() > 0)
             plugin->setStateInformation(savedState->getData(), (int)savedState->getSize());
-        plugin->setRateAndBufferSizeDetails(getSampleRate(), blockSize);
-        plugin->prepareToPlay(getSampleRate(), blockSize);
+        plugin->setRateAndBufferSizeDetails(sampleRate, blockSize);
+        plugin->prepareToPlay(sampleRate, blockSize);
+        if (savedState && savedState->getSize() > 0)
+            plugin->setStateInformation(savedState->getData(), (int)savedState->getSize());
     }
     closeSharedReverbPluginEditor();
     ++sharedReverbGeneration;
@@ -4000,6 +4458,8 @@ bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginIns
     auto previous = sharedReverbHostPlugin.swapPlugin(std::move(plugin), blockSize);
     if (previous)
         previous->releaseResources();
+    resetPersistentStateTracking();
+    markPersistentStateDirty();
     return true;
 }
 
@@ -4011,6 +4471,7 @@ void SonobusAudioProcessor::clearSharedReverbPlugin()
     sharedReverbBypassed = false;
     setSharedReverbPlugin(nullptr);
     notifySendThread();
+    markPersistentStateDirty();
 }
 
 bool SonobusAudioProcessor::hasSharedReverbPlugin() const
@@ -4058,8 +4519,10 @@ void SonobusAudioProcessor::setupSharedReverbSource(double sampleRate, int block
 
 void SonobusAudioProcessor::prepareSharedReverbPlugin(double sampleRate, int blockSize)
 {
+    if (sampleRate <= 0 || blockSize <= 0)
+        return;
     const bool hasPlugin = sharedReverbHostPlugin.reprepare(sampleRate, blockSize);
-    if (!hasPlugin && sampleRate > 0 && blockSize > 0) {
+    if (!hasPlugin) {
         bool hasSaved = false;
         {
             const ScopedLock savedLock(sharedReverbSavedLock);
@@ -4099,34 +4562,82 @@ void SonobusAudioProcessor::restoreSavedSharedReverbPluginIfReady()
     if (!snapshot)
         return;
 
-    if (!sharedReverbFormats) {
-        sharedReverbFormats = std::make_shared<AudioPluginFormatManager>();
-        sharedReverbFormats->addDefaultFormats();
-    }
-   #if JUCE_PLUGINHOST_LV2
-    for (auto* format : sharedReverbFormats->getFormats()) {
-        if (auto* lv2 = dynamic_cast<juce::LV2PluginFormat*>(format)) {
-            if (lv2->getName() == snapshot->description.pluginFormatName && !lv2->doesPluginStillExist(snapshot->description))
-                lv2->searchPathsForPlugins(lv2->getDefaultLocationsToSearch(), true, false);
-            break;
-        }
-    }
-   #endif
+    auto formats = getPluginRestoreFormatsFor(snapshot->description);
+    if (!formats)
+        return;
 
     const uint64_t generation = sharedReverbGeneration.load();
     sharedReverbRestoring.store(true);
     auto alive = sharedReverbAlive;
-    auto formats = sharedReverbFormats;
     formats->createPluginInstanceAsync(snapshot->description, sampleRate, blockSize,
-        [this, alive, formats, snapshot = std::move(*snapshot), generation](std::unique_ptr<AudioPluginInstance> instance, const String&) {
+        [this, alive, formats, snapshot = std::move(*snapshot), generation](std::unique_ptr<AudioPluginInstance> instance, const String& error) {
             juce::ignoreUnused(formats);
             if (!alive->load())
                 return;
             sharedReverbRestoring.store(false);
             if (sharedReverbGeneration.load() != generation || sharedReverbHostPlugin.hasPlugin())
                 return;
-            if (instance)
-                setSharedReverbPlugin(std::move(instance), &snapshot.state);
+            if (!instance) {
+                DBG("Shared reverb restore failed for " << snapshot.description.name << ": " << error);
+                return;
+            }
+            if (!setSharedReverbPlugin(std::move(instance), &snapshot.state))
+                DBG("Shared reverb restore rejected restored plugin: " << snapshot.description.name);
+        });
+}
+
+void SonobusAudioProcessor::restoreSharedReverbSnapshotAsync(const std::optional<roomeffectpresets::SlotSnapshot>& snapshot)
+{
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread()) {
+        auto alive = sharedReverbAlive;
+        const auto copy = snapshot;
+        MessageManager::callAsync([this, alive, copy] {
+            if (alive->load())
+                restoreSharedReverbSnapshotAsync(copy);
+        });
+        return;
+    }
+    {
+        const ScopedLock savedLock(sharedReverbSavedLock);
+        savedSharedReverbPlugin = snapshot;
+    }
+    const uint64_t expectedGen = ++sharedReverbGeneration;
+    sharedReverbRestoring.store(false);
+    if (!snapshot) {
+        clearSharedReverbHostPluginOnMessageThread();
+        notifyPersistentStateChanged();
+        return;
+    }
+    if (sharedReverbHostPlugin.hasPlugin()
+        && sharedReverbHostPlugin.getIdentifier() != snapshot->description.createIdentifierString()) {
+        clearSharedReverbHostPluginOnMessageThread();
+    }
+    const double sampleRate = getSampleRate();
+    const int blockSize = currSamplesPerBlock;
+    if (sampleRate <= 0 || blockSize <= 0)
+        return;
+    auto formats = getPluginRestoreFormatsFor(snapshot->description);
+    if (!formats)
+        return;
+    auto alive = sharedReverbAlive;
+    auto snapshotCopy = *snapshot;
+    sharedReverbRestoring.store(true);
+    formats->createPluginInstanceAsync(snapshotCopy.description, sampleRate, blockSize,
+        [this, alive, formats, snapshotCopy, expectedGen](std::unique_ptr<AudioPluginInstance> instance, const String& error) mutable {
+            juce::ignoreUnused(formats);
+            if (!alive->load())
+                return;
+            if (sharedReverbGeneration.load() != expectedGen)
+                return;
+            sharedReverbRestoring.store(false);
+            if (!instance) {
+                DBG("Shared reverb restore failed for " << snapshotCopy.description.name << ": " << error);
+                return;
+            }
+            if (!setSharedReverbPlugin(std::move(instance), &snapshotCopy.state))
+                DBG("Shared reverb restore rejected restored plugin: " << snapshotCopy.description.name);
+            else
+                notifyPersistentStateChanged();
         });
 }
 
@@ -4511,11 +5022,22 @@ void SonobusAudioProcessor::resyncReceiveInserts()
         }
     }
 
-    // Master insert chain shares the same device-format repair as peer chains.
-    if (rate > 0 && blockSize > 0 && masterInsert && masterInsert->isDeviceActive()) {
-        const auto playback = masterInsert->getPlayback();
-        if (playback.rate != rate || playback.blockSize != blockSize)
-            masterInsert->prepare(rate, blockSize);
+    // Master insert chains share the same device-format repair as peer chains.
+    if (masterInsert && masterInsert->getReceiveChannels() != 2)
+        masterInsert->setReceiveChannels(2);
+    if (masterPostInsert && masterPostInsert->getReceiveChannels() != 2)
+        masterPostInsert->setReceiveChannels(2);
+    if (rate > 0 && blockSize > 0) {
+        if (masterInsert && masterInsert->isDeviceActive()) {
+            const auto playback = masterInsert->getPlayback();
+            if (playback.rate != rate || playback.blockSize != blockSize)
+                masterInsert->prepare(rate, blockSize);
+        }
+        if (masterPostInsert && masterPostInsert->isDeviceActive()) {
+            const auto playback = masterPostInsert->getPlayback();
+            if (playback.rate != rate || playback.blockSize != blockSize)
+                masterPostInsert->prepare(rate, blockSize);
+        }
     }
 }
 
@@ -5962,6 +6484,15 @@ void SonobusAudioProcessor::setMixerPeerControl(const std::weak_ptr<roompeerrece
                 auto* peer = mRemotePeers.getUnchecked(i);
                 const auto nextMode = roomsharedreverb::tapModeForTarget(sharedReverbPreFader.get(), value != 0.0);
                 peer->sharedReverbTapMode.store(static_cast<uint8_t>(nextMode), std::memory_order_relaxed);
+                if (peer->userName.isNotEmpty()) {
+                    const ScopedLock cacheLock(mPeerStateCacheLock);
+                    auto found = mPeerStateCacheMap.find(peer->userName);
+                    if (found != mPeerStateCacheMap.end()) {
+                        found->second.sharedReverbTapMode = static_cast<int>(nextMode);
+                        found->second.lastUsedTimeMs = Time::currentTimeMillis();
+                    }
+                }
+                markPersistentStateDirty();
                 break;
             }
         }
@@ -7205,12 +7736,11 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         retpeer->gain = mDefUserLevel.get();
 
         retpeer->sendAllow = !mMainSendMute.get();
-        findAndLoadCacheForPeer(retpeer);
-
         auto preserved = mPreservedPeerRebuildStates.take(groupname.toStdString(), username.toStdString());
+        if (preserved && preserved->receiveInsert)
+            retpeer->receiveInsert = std::move(preserved->receiveInsert);
+        findAndLoadCacheForPeer(retpeer);
         if (preserved) {
-            if (preserved->receiveInsert)
-                retpeer->receiveInsert = std::move(preserved->receiveInsert);
             retpeer->soloed = preserved->soloed;
             retpeer->sharedReverbTapMode.store(preserved->sharedReverbTapMode, std::memory_order_relaxed);
             retpeer->autosizeBufferMode = static_cast<AutoNetBufferMode>(preserved->autosizeBufferMode);
@@ -7332,14 +7862,24 @@ void SonobusAudioProcessor::commitCacheForPeer(RemotePeer * retpeer)
         newcache.channelGroupMultiParams[i] = retpeer->lastMultiChanParams[i];
     }
 
-    PeerStateCacheMap::iterator found  = mPeerStateCacheMap.find(retpeer->userName);
-    
-    if (found != mPeerStateCacheMap.end()) {
-        found->second = newcache;
+    newcache.sharedReverbTapMode = (int)retpeer->sharedReverbTapMode.load(std::memory_order_relaxed);
+    newcache.lastUsedTimeMs = Time::currentTimeMillis();
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && mm->isThisTheMessageThread())
+        captureReceiveInsertSnapshot(retpeer);
+    newcache.receiveInsertSlots = getPeerReceiveInsertSnapshot(retpeer);
+
+    {
+        const ScopedLock cacheLock(mPeerStateCacheLock);
+        PeerStateCacheMap::iterator found = mPeerStateCacheMap.find(retpeer->userName);
+        if (found != mPeerStateCacheMap.end()) {
+            found->second = newcache;
+        } else {
+            mPeerStateCacheMap.insert(PeerStateCacheMap::value_type(retpeer->userName, newcache));
+            roomeffectpresets::evictLeastRecentlyUsed(mPeerStateCacheMap, 64,
+                [](const PeerStateCacheMap::value_type& entry) { return entry.second.lastUsedTimeMs; });
+        }
     }
-    else {
-        mPeerStateCacheMap.insert(PeerStateCacheMap::value_type(retpeer->userName, newcache));
-    }
+    markPersistentStateDirty();
 }
 
 bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer * retpeer)
@@ -7357,31 +7897,41 @@ bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer * retpeer)
     }
 
     // look for current peer by user name in peer cache and apply settings
-    PeerStateCacheMap::iterator found  = mPeerStateCacheMap.find(retpeer->userName);
-    if (found == mPeerStateCacheMap.end()) {
-        // no exact match, look for ones starting with the same beginning
-        String namebase = retpeer->userName;
-        StringArray nametoks = StringArray::fromTokens(retpeer->userName, false);
-        if (nametoks.size() > 1) {
-            nametoks.remove(nametoks.size()-1);
-            namebase = nametoks.joinIntoString(" ").trim();
-        }
-        
-        for (PeerStateCacheMap::iterator iter = mPeerStateCacheMap.begin(); iter != mPeerStateCacheMap.end(); ++iter) {
-            if (iter->first.startsWith(namebase)) {
-                // close match
-                DBG("Found close peer match: " << namebase << "  with cachename: " << iter->first);
-                found = iter;
-                break;
+    PeerStateCache cache;
+    bool foundCache = false;
+    {
+        const ScopedLock cacheLock(mPeerStateCacheLock);
+        PeerStateCacheMap::iterator found = mPeerStateCacheMap.find(retpeer->userName);
+        if (found == mPeerStateCacheMap.end()) {
+            // no exact match, look for ones starting with the same beginning
+            String namebase = retpeer->userName;
+            StringArray nametoks = StringArray::fromTokens(retpeer->userName, false);
+            if (nametoks.size() > 1) {
+                nametoks.remove(nametoks.size()-1);
+                namebase = nametoks.joinIntoString(" ").trim();
+            }
+
+            for (PeerStateCacheMap::iterator iter = mPeerStateCacheMap.begin(); iter != mPeerStateCacheMap.end(); ++iter) {
+                if (iter->first.startsWith(namebase)) {
+                    // close match
+                    DBG("Found close peer match: " << namebase << "  with cachename: " << iter->first);
+                    found = iter;
+                    break;
+                }
             }
         }
+        else {
+            DBG("Found exact peer match: " << retpeer->userName);
+        }
+
+        if (found != mPeerStateCacheMap.end()) {
+            found->second.lastUsedTimeMs = Time::currentTimeMillis();
+            cache = found->second;
+            foundCache = true;
+        }
     }
-    else {
-        DBG("Found exact peer match: " << retpeer->userName);
-    }
-    
-    if (found != mPeerStateCacheMap.end()) {
-        const PeerStateCache & cache = found->second;
+
+    if (foundCache) {
         retpeer->autosizeBufferMode = (AutoNetBufferMode) cache.netbufauto;
         retpeer->buffertimeMs = cache.netbuf;
         retpeer->formatIndex = cache.sendFormat;
@@ -7390,6 +7940,7 @@ bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer * retpeer)
         retpeer->lastMultiNumChanGroups = cache.numMultiChanGroups;
         retpeer->modifiedChanGroups = retpeer->modifiedMultiChanGroups = cache.modifiedChanGroups;
         retpeer->orderPriority  = cache.orderPriority;
+        retpeer->sharedReverbTapMode.store((uint8_t)jlimit(0, 2, cache.sharedReverbTapMode), std::memory_order_relaxed);
 
 
         for (int i=0; i < retpeer->numChanGroups  && i < MAX_CHANGROUPS; ++i) {
@@ -7400,8 +7951,21 @@ bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer * retpeer)
             retpeer->lastMultiChanParams[i] = cache.channelGroupMultiParams[i];
         }
 
+        if (!cache.receiveInsertSlots.empty() && retpeer->receiveInsert
+            && retpeer->receiveInsert->occupiedCount() == 0) {
+            auto slots = cache.receiveInsertSlots;
+            {
+                std::lock_guard<std::mutex> guard(retpeer->receiveInsertSnapshotMutex);
+                retpeer->receiveInsertSnapshot = slots;
+            }
+            retpeer->receiveInsertGeneration->fetch_add(1);
+            restoreInsertChainAsync(retpeer->receiveInsert, std::move(slots),
+                                    retpeer->receiveInsertAlive, retpeer->receiveInsertGeneration, nullptr);
+        }
+
         sendRemotePeerInfoUpdate(-1, retpeer); // send to this peer
 
+        markPersistentStateDirty();
         return true;
     }
     return false;
@@ -8052,12 +8616,22 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
         peer->mixerLoudnessMeter.prepare(sampleRate);
     }
     selfStreamInsert->prepare(sampleRate, samplesPerBlock);
+    restoreSelfStreamInsertIfReady();
+    masterInsert->setReceiveChannels(2);
+    masterPostInsert->setReceiveChannels(2);
     masterInsert->prepare(sampleRate, samplesPerBlock);
+    masterPostInsert->prepare(sampleRate, samplesPerBlock);
+    restoreSavedMasterInsertsIfReady();
     selfStreamLoudnessMeter.prepare(sampleRate);
     metLoudnessMeter.prepare(sampleRate);
     sharedReverbHostLoudnessMeter.prepare(sampleRate);
     sharedReverbReturnLoudnessMeter.prepare(sampleRate);
     outputLoudnessMeter.prepare(sampleRate);
+    mLastSelfStreamGain = 1.0f;
+    mLastSelfStreamPanL = 1.0f;
+    mLastSelfStreamPanR = 1.0f;
+    mLastSharedReverbLevel = 0.0f;
+    mLastMetGain = 0.0f;
     
     mMetronome->setSampleRate(sampleRate);
     mMainReverb->setSampleRate(sampleRate);
@@ -8195,6 +8769,7 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     filePlaybackMeterSource.resize (fileplaychans, meterRmsWindow);
     sharedReverbHostMeter.resize(roomsharedreverb::maxAooSendChannels, meterRmsWindow);
     sharedReverbSendMeter.resize(2, meterRmsWindow);
+    sharedReverbReturnMeter.resize(2, meterRmsWindow);
 
     if (sendMeterSource.getNumChannels() < realsendchans) {
         sendMeterSource.resize (realsendchans, meterRmsWindow);
@@ -8318,6 +8893,7 @@ void SonobusAudioProcessor::releaseResources()
         peer->receiveInsert->release();
     selfStreamInsert->release();
     masterInsert->release();
+    masterPostInsert->release();
 }
 
 #ifndef JucePlugin_PreferredChannelConfigurations
@@ -8355,6 +8931,10 @@ bool SonobusAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
 
 void SonobusAudioProcessor::timerCallback()
 {
+    if (++persistentPollCounter >= 15) {
+        persistentPollCounter = 0;
+        pollPersistentStateDirty();
+    }
     if (!mBuffersResizeNeeded.exchange(false, std::memory_order_acquire))
         return;
     const ScopedReadLock peersLock(mCoreLock);
@@ -8507,7 +9087,6 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
         streamMixBuffer.setSize(2, numSamples, false, false, true);
         streamMixBuffer.clear();
     }
-
     for (int i=0; i < mRemotePeers.size(); ++i) {
         auto* remote = mRemotePeers.getUnchecked(i);
         {
@@ -9041,6 +9620,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
     bool anysoloed = mAnythingSoloed.get();
     float sharedWetLevel = 0.0f;
+    bool sharedReverbReadyForMix = false;
     bool anyRemoteMet = false;
 
 
@@ -9401,13 +9981,9 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             if (canProcessSharedReverb && sharedReverbHosting.load(std::memory_order_acquire)) {
                 const roomsharedreverb::SendState state { true, mMainSendMute.get(), isSharedReverbSendMuted(), isSharedReverbBypassed() };
                 const int hostMeterChannels = roomsharedreverb::hostMeterChannelCount(sendCh > 0 ? voiceSendChannels : realsendchans);
-                if (state.mixHostInput()) {
+                if (state.mixHostInput())
                     sharedReverbHostMeter.measureBlock(sendWorkBuffer, 0, numSamples, hostMeterChannels);
-                    const float* const* hostLoudnessChannels = sendWorkBuffer.getArrayOfReadPointers();
-                    sharedReverbHostLoudnessMeter.processBlock(hostLoudnessChannels, jmin(2, hostMeterChannels), numSamples);
-                } else {
-                    sharedReverbHostLoudnessMeter.processSilence(numSamples);
-                }
+                bool wetProcessed = false;
                 if (!state.processPlugin()) {
                     // Bypassed: never run the plugin or leak dry audio into the wet return.
                     sharedReverbBuffer.clear(0, numSamples);
@@ -9460,7 +10036,6 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                                 offset += count;
                             }
                             if (state.sendWetAudio()) {
-                                sharedReverbSendMeter.measureBlock(sharedReverbBuffer, 0, numSamples);
                                 const float* channels[] { sharedReverbBuffer.getReadPointer(0), sharedReverbBuffer.getReadPointer(1) };
                                 sharedReverbSource->process(channels, numSamples, t);
                             }
@@ -9469,6 +10044,15 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                         // Never leak pre-fader dry audio into the wet return if the plugin is unavailable/paused.
                         sharedReverbBuffer.clear(0, numSamples);
                     }
+                    wetProcessed = processed;
+                }
+                // Pre-fader 100% wet stereo output (Host PRE meter view).
+                sharedReverbSendMeter.measureBlock(sharedReverbBuffer, 0, numSamples);
+                if (state.processPlugin() && wetProcessed) {
+                    const float* const* hostLoudnessChannels = sharedReverbBuffer.getArrayOfReadPointers();
+                    sharedReverbHostLoudnessMeter.processBlock(hostLoudnessChannels, 2, numSamples);
+                } else {
+                    sharedReverbHostLoudnessMeter.processSilence(numSamples);
                 }
             } else if (canProcessSharedReverb) {
                 for (auto* peer : mRemotePeers) {
@@ -9483,15 +10067,25 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                     }
                 }
             }
-            if (canProcessSharedReverb)
+            if (canProcessSharedReverb) {
                 sharedWetLevel = roomsharedreverb::localWetOutputGain(sharedReverbHearEnabled.get(), sharedReverbLevel.get());
-            if (!sharedReverbHosting.load(std::memory_order_acquire)) {
-                if (canProcessSharedReverb && sharedReverbHearEnabled.get()) {
+                const bool sharedReverbRamp = fabsf(sharedWetLevel - mLastSharedReverbLevel) > 0.00001f;
+                for (int ch = 0; ch < 2; ++ch) {
+                    if (sharedReverbRamp)
+                        sharedReverbBuffer.applyGainRamp(ch, 0, numSamples, mLastSharedReverbLevel, sharedWetLevel);
+                    else
+                        sharedReverbBuffer.applyGain(ch, 0, numSamples, sharedWetLevel);
+                }
+                sharedReverbReadyForMix = true;
+                sharedReverbReturnMeter.measureBlock(sharedReverbBuffer, 0, numSamples);
+                if (sharedWetLevel > 0.0f || mLastSharedReverbLevel > 0.0f) {
                     const float* const* returnChannels = sharedReverbBuffer.getArrayOfReadPointers();
                     sharedReverbReturnLoudnessMeter.processBlock(returnChannels, 2, numSamples);
                 } else {
                     sharedReverbReturnLoudnessMeter.processSilence(numSamples);
                 }
+                if (!sharedReverbHosting.load(std::memory_order_acquire))
+                    sharedReverbHostLoudnessMeter.processSilence(numSamples);
             }
         } else if (numSamples > 0) {
             sharedReverbHostLoudnessMeter.processSilence(numSamples);
@@ -9567,9 +10161,9 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
         buffer.addFrom(channel, 0, tempBuffer, channel, 0, numSamples);
     }
-    if (sharedWetLevel != 0.0f) {
+    if (sharedReverbReadyForMix && (sharedWetLevel != 0.0f || mLastSharedReverbLevel != 0.0f)) {
         for (int channel = 0; channel < jmin(2, mainBusOutputChannels); ++channel)
-            buffer.addFrom(channel, 0, sharedReverbBuffer, channel, 0, numSamples, sharedWetLevel);
+            buffer.addFrom(channel, 0, sharedReverbBuffer, channel, 0, numSamples);
     }
     
     
@@ -9643,10 +10237,13 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
     mHasRemoteMetronome.store(anyRemoteMet, std::memory_order_relaxed);
     const bool hasAnyMet = (hasMetBuffer && metenabled) || anyRemoteMet;
+    const float effectiveMetGain = metmuted ? 0.0f : metgain;
     if (hasMetMixBuffer) {
         if (hasAnyMet) {
-            const float effectiveMetGain = metmuted ? 0.0f : metgain;
-            metMixBuffer.applyGain(0, 0, numSamples, effectiveMetGain);
+            if (fabsf(effectiveMetGain - mLastMetGain) > 0.00001f)
+                metMixBuffer.applyGainRamp(0, 0, numSamples, mLastMetGain, effectiveMetGain);
+            else
+                metMixBuffer.applyGain(0, 0, numSamples, effectiveMetGain);
         }
         metMeterSource.measureBlock(metMixBuffer, 0, numSamples);
         const float* const* metChannels = metMixBuffer.getArrayOfReadPointers();
@@ -9664,14 +10261,101 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
     const bool streamMuted = selfStreamMuted.load(std::memory_order_acquire);
     const bool sendMuted = mMainSendMute.get();
+    const bool audition = selfStreamAudition.load(std::memory_order_acquire);
+
+    if (!selfStreamOk) {
+        selfStreamPeakL.store(0.0f, std::memory_order_relaxed);
+        selfStreamPeakR.store(0.0f, std::memory_order_relaxed);
+        selfStreamLoudnessMeter.processSilence(numSamples);
+    }
+    if (selfStreamOk) {
+        selfStreamWorkBuffer.clear(0, numSamples);
+        if (!sendMuted) {
+            int voiceIdx = 0;
+            for (int ch = 0; ch < sendPanChannels; ++ch) {
+                if (ch == metSendChannel)
+                    continue;
+                if (voiceIdx < 2)
+                    selfStreamWorkBuffer.copyFrom(voiceIdx, 0, sendWorkBuffer, ch, 0, numSamples);
+                else
+                    selfStreamWorkBuffer.addFrom(voiceIdx % 2, 0, sendWorkBuffer, ch, 0, numSamples);
+                ++voiceIdx;
+            }
+            if (voiceIdx == 1)
+                selfStreamWorkBuffer.copyFrom(1, 0, selfStreamWorkBuffer, 0, 0, numSamples);
+        }
+        RoomSafetyGuard::sanitizeBlock(selfStreamWorkBuffer.getArrayOfWritePointers(), 2, numSamples);
+
+        const float sgain = selfStreamGain.load(std::memory_order_acquire);
+        const float span = selfStreamPan.load(std::memory_order_acquire);
+        const float panL = span >= 0.0f ? (1.0f - span) : 1.0f;
+        const float panR = span >= 0.0f ? 1.0f : (1.0f + span);
+
+        selfStreamInsert->withLocalAudio(selfStreamWorkBuffer, 2, numSamples, [&](auto& audio) {
+            const float gainL = sgain * panL;
+            const float gainR = sgain * panR;
+            const float lastGainL = mLastSelfStreamGain * mLastSelfStreamPanL;
+            const float lastGainR = mLastSelfStreamGain * mLastSelfStreamPanR;
+            if (fabsf(gainL - lastGainL) > 0.00001f)
+                audio.applyGainRamp(0, 0, numSamples, lastGainL, gainL);
+            else
+                audio.applyGain(0, 0, numSamples, gainL);
+            if (audio.getNumChannels() > 1) {
+                if (fabsf(gainR - lastGainR) > 0.00001f)
+                    audio.applyGainRamp(1, 0, numSamples, lastGainR, gainR);
+                else
+                    audio.applyGain(1, 0, numSamples, gainR);
+            }
+            mLastSelfStreamGain = sgain;
+            mLastSelfStreamPanL = panL;
+            mLastSelfStreamPanR = panR;
+            if (!streamMuted) {
+                const float peakL = audio.getMagnitude(0, 0, numSamples);
+                const float peakR = audio.getNumChannels() > 1 ? audio.getMagnitude(1, 0, numSamples) : peakL;
+                selfStreamPeakL.store(peakL, std::memory_order_relaxed);
+                selfStreamPeakR.store(peakR, std::memory_order_relaxed);
+                const float* const* loudnessChannels = audio.getArrayOfReadPointers();
+                selfStreamLoudnessMeter.processBlock(loudnessChannels, jmin(2, audio.getNumChannels()), numSamples);
+            } else {
+                selfStreamPeakL.store(0.0f, std::memory_order_relaxed);
+                selfStreamPeakR.store(0.0f, std::memory_order_relaxed);
+                selfStreamLoudnessMeter.processSilence(numSamples);
+            }
+            if (&audio != &selfStreamWorkBuffer) {
+                for (int ch = 0; ch < 2 && ch < audio.getNumChannels(); ++ch)
+                    selfStreamWorkBuffer.copyFrom(ch, 0, audio, ch, 0, numSamples);
+            }
+        });
+    }
+
+    const bool hasMetOut = hasAnyMet && !metmuted && hasMetMixBuffer && fits(metOutBuffer, totalOutputChannels);
+    if (hasMetOut) {
+        metOutBuffer.clear(0, numSamples);
+        const int dstch = mMetChannelGroup.params.monDestStartIndex;
+        const int dstcnt = jmin(totalOutputChannels, mMetChannelGroup.params.monDestChannels);
+        const auto metOutGain = mMetChannelGroup.params.gain;
+        mMetChannelGroup.processMonitor(metMixBuffer, 0, metOutBuffer, dstch, dstcnt, numSamples, metOutGain);
+    }
+
     if (selfStreamOk) {
         const int streamChannels = jmin(2, totalOutputChannels);
         streamMixBuffer.clear(0, numSamples);
         for (int channel = 0; channel < streamChannels; ++channel)
             streamMixBuffer.copyFrom(channel, 0, buffer, channel, 0, numSamples);
-        applyOutputGain(streamMixBuffer, jmin(2, mainBusOutputChannels));
         if (streamChannels == 1)
             streamMixBuffer.copyFrom(1, 0, streamMixBuffer, 0, 0, numSamples);
+        if (!streamMuted) {
+            for (int ch = 0; ch < 2; ++ch)
+                streamMixBuffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
+        }
+        if (hasMetOut && metsendtostream) {
+            const int metChannels = jmin(2, totalOutputChannels);
+            for (int ch = 0; ch < metChannels; ++ch)
+                streamMixBuffer.addFrom(ch, 0, metOutBuffer, ch, 0, numSamples);
+            if (metChannels == 1)
+                streamMixBuffer.addFrom(1, 0, metOutBuffer, 0, 0, numSamples);
+        }
+        applyOutputGain(streamMixBuffer, 2);
     }
 
     for (int channel = 0; channel < totalOutputChannels; ++channel) {
@@ -9686,6 +10370,15 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 buffer.addFrom(channel, 0, inputRevBuffer, channel, 0, numSamples, inrevdirect ? 1.0f : drynow);
         }
     }
+    if (selfStreamOk && !streamMuted && audition && !micTestLoopback) {
+        for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
+            buffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
+    }
+    if (hasMetOut && !micTestLoopback) {
+        for (int ch = 0; ch < totalOutputChannels; ++ch)
+            buffer.addFrom(ch, 0, metOutBuffer, ch, 0, numSamples);
+    }
+    applyOutputGain(buffer, mainBusOutputChannels);
 
     
     // output to file writer if necessary
@@ -9804,14 +10497,9 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 }
 
                 if (activeMixWriter.load() != nullptr) {
-                    if (sharedWetLevel != 0.0f) {
-                        for (int channel = 0; channel < jmin(2, jmin(mainBusOutputChannels, totalRecordingChannels)); ++channel) {
-                            if (rampit)
-                                workBuffer.addFromWithRamp(channel, 0, sharedReverbBuffer.getReadPointer(channel), numSamples,
-                                                           sharedWetLevel * mLastWet, sharedWetLevel * wetnow);
-                            else
-                                workBuffer.addFrom(channel, 0, sharedReverbBuffer, channel, 0, numSamples, sharedWetLevel * wetnow);
-                        }
+                    if (sharedReverbReadyForMix && (sharedWetLevel != 0.0f || mLastSharedReverbLevel != 0.0f)) {
+                        for (int channel = 0; channel < jmin(2, jmin(mainBusOutputChannels, totalRecordingChannels)); ++channel)
+                            workBuffer.addFrom(channel, 0, sharedReverbBuffer, channel, 0, numSamples);
                     }
                     // write out full mix
                     activeMixWriter.load()->write (workBuffer.getArrayOfReadPointers(), numSamples);
@@ -9834,175 +10522,119 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 buffer.clear(channel, 0, numSamples);
             }
         }
+        // micTestLoopback is a pure 0.2x raw-input test: do not mix in the
+        // un-gained selfStream audition path here.
     }
-    // SonoRoom: self stream-output chain. Feeds our own send signal through
-    // the dedicated insert chain, applies gain/pan/mute, optionally auditions
-    // locally, and builds the stereo mix for the stream output device.
-    // Everything here is allocation-free: buffers are pre-sized in
-    // ensureBuffers() and oversized blocks simply bypass the chain.
+
+    // SonoRoom: master bus DSP chain (pre-insert -> configurable soft limiter ->
+    // post-insert -> non-finite guard), with selectable StreamMix / LocalOutput target.
     {
-        if (!selfStreamOk) {
-            selfStreamPeakL.store(0.0f, std::memory_order_relaxed);
-            selfStreamPeakR.store(0.0f, std::memory_order_relaxed);
-            selfStreamLoudnessMeter.processSilence(numSamples);
-        }
-        if (selfStreamOk) {
-            // fold the stereo send signal into the work buffer (skip the dedicated metronome channel)
-            selfStreamWorkBuffer.clear(0, numSamples);
-            if (!sendMuted) {
-                int voiceIdx = 0;
-                for (int ch = 0; ch < sendPanChannels; ++ch) {
-                    if (ch == metSendChannel)
-                        continue;
-                    if (voiceIdx < 2)
-                        selfStreamWorkBuffer.copyFrom(voiceIdx, 0, sendWorkBuffer, ch, 0, numSamples);
-                    else
-                        selfStreamWorkBuffer.addFrom(voiceIdx % 2, 0, sendWorkBuffer, ch, 0, numSamples);
-                    ++voiceIdx;
-                }
-                if (voiceIdx == 1)
-                    selfStreamWorkBuffer.copyFrom(1, 0, selfStreamWorkBuffer, 0, 0, numSamples);
-            }
-            // silence floating-point garbage before it can hit the FX chain
-            RoomSafetyGuard::sanitizeBlock(selfStreamWorkBuffer.getArrayOfWritePointers(), 2, numSamples);
+        const auto limiterParams = getMasterLimiterParams();
+        const auto target = getMasterInsertTarget();
+        const int localInsertChannels = jmin(2, totalOutputChannels);
+        const float blockSeconds = static_cast<float>(numSamples) / jmax(1.0f, static_cast<float>(getSampleRate()));
+        const float grDecay = 12.0f * blockSeconds;
 
-            const float sgain = selfStreamGain.load(std::memory_order_acquire);
-            const float span  = selfStreamPan.load(std::memory_order_acquire);
-            // same pan law as peer cross-routing: -1 is left, +1 is right
-            const float panL = span >= 0.0f ? (1.0f - span) : 1.0f;
-            const float panR = span >= 0.0f ? 1.0f : (1.0f + span);
-
-            selfStreamInsert->withLocalAudio(selfStreamWorkBuffer, 2, numSamples, [&](auto& audio) {
-                // NOTE: `audio` may be a scratch copy (when the chain is active),
-                // so all post-processing happens here and the result is copied
-                // back into selfStreamWorkBuffer below.
-                if (sgain != 1.0f)
-                    audio.applyGain(0, numSamples, sgain);
-                audio.applyGain(0, 0, numSamples, panL);
-                if (audio.getNumChannels() > 1)
-                    audio.applyGain(1, 0, numSamples, panR);
-                if (!streamMuted) {
-                    const float peakL = audio.getMagnitude(0, 0, numSamples);
-                    const float peakR = audio.getNumChannels() > 1 ? audio.getMagnitude(1, 0, numSamples) : peakL;
-                    selfStreamPeakL.store(peakL, std::memory_order_relaxed);
-                    selfStreamPeakR.store(peakR, std::memory_order_relaxed);
-                    const float* const* loudnessChannels = audio.getArrayOfReadPointers();
-                    selfStreamLoudnessMeter.processBlock(loudnessChannels, jmin(2, audio.getNumChannels()), numSamples);
-                } else {
-                    selfStreamPeakL.store(0.0f, std::memory_order_relaxed);
-                    selfStreamPeakR.store(0.0f, std::memory_order_relaxed);
-                    selfStreamLoudnessMeter.processSilence(numSamples);
+        const auto processInsert = [&](const auto& insert, auto& targetBuffer, int channels, auto&& effect) {
+            if (!insert || channels <= 0)
+                return;
+            insert->withLocalAudio(targetBuffer, channels, numSamples, [&](auto& audio) {
+                effect(audio);
+                if (&audio != &targetBuffer) {
+                    for (int ch = 0; ch < channels && ch < audio.getNumChannels(); ++ch)
+                        targetBuffer.copyFrom(ch, 0, audio, ch, 0, numSamples);
                 }
-                // copy the final effected voice back into the work buffer so
-                // audition / stream-mix consumers always read one place
-                if (&audio != &selfStreamWorkBuffer)
-                    for (int ch = 0; ch < 2 && ch < audio.getNumChannels(); ++ch)
-                        selfStreamWorkBuffer.copyFrom(ch, 0, audio, ch, 0, numSamples);
             });
+        };
 
-            const bool audition = selfStreamAudition.load(std::memory_order_acquire);
-            roomstream::routeSelf(streamMuted, audition, [&] {
-                for (int ch = 0; ch < 2; ++ch)
-                    streamMixBuffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
-            }, [&] {
-                for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
-                    buffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
-            });
-            if (hasAnyMet && !metmuted && hasMetMixBuffer && fits(metOutBuffer, totalOutputChannels)) {
-                metOutBuffer.clear(0, numSamples);
-                int dstch = mMetChannelGroup.params.monDestStartIndex;
-                int dstcnt = jmin(totalOutputChannels, mMetChannelGroup.params.monDestChannels);
-                // Render pre-master-fader; wetnow is applied below so the Main
-                // Out signal is scaled exactly once (after masterInsert).
-                auto fgain = mMetChannelGroup.params.gain;
-                mMetChannelGroup.processMonitor(metMixBuffer, 0, metOutBuffer, dstch, dstcnt, numSamples, fgain);
+        const auto updateMasterTelemetry = [&](const RoomSafetyGuard::SoftLimiterResult& res,
+                                                const juce::AudioBuffer<float>& processedBuffer, int channels) {
+            float postInsertPeak = 0.0f;
+            for (int ch = 0; ch < channels && ch < processedBuffer.getNumChannels(); ++ch)
+                postInsertPeak = jmax(postInsertPeak, processedBuffer.getMagnitude(ch, 0, numSamples));
+            const float prePeakDb = res.prePeakLinear > 0.0f
+                ? jmax(-100.0f, 20.0f * std::log10(res.prePeakLinear))
+                : -100.0f;
+            masterPrePeakDb.store(prePeakDb, std::memory_order_release);
+            const float previousGr = masterGainReductionDb.load(std::memory_order_relaxed);
+            const float decayedGr = jmax(0.0f, previousGr - grDecay);
+            masterGainReductionDb.store(jmax(res.maxGainReductionDb, decayedGr), std::memory_order_release);
+            if (res.prePeakLinear >= 1.0f || res.postPeakLinear >= 1.0f || postInsertPeak >= 1.0f)
+                masterClipLatched.store(true, std::memory_order_release);
+        };
 
-                const bool metrampit = fabsf(wetnow - mLastWet) > 0.00001f;
-                if (!micTestLoopback) {
-                    const int mainMetCh = jmin(totalOutputChannels, mainBusOutputChannels);
-                    for (int ch = 0; ch < mainMetCh; ++ch)
-                        buffer.addFrom(ch, 0, metOutBuffer, ch, 0, numSamples);
-                    for (int ch = mainMetCh; ch < totalOutputChannels; ++ch) {
-                        if (metrampit)
-                            buffer.addFromWithRamp(ch, 0, metOutBuffer.getReadPointer(ch), numSamples, mLastWet, wetnow);
-                        else
-                            buffer.addFrom(ch, 0, metOutBuffer, ch, 0, numSamples, wetnow);
-                    }
-                }
-                if (metsendtostream) {
-                    for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch) {
-                        if (metrampit)
-                            streamMixBuffer.addFromWithRamp(ch, 0, metOutBuffer.getReadPointer(ch), numSamples, mLastWet, wetnow);
-                        else
-                            streamMixBuffer.addFrom(ch, 0, metOutBuffer, ch, 0, numSamples, wetnow);
-                    }
-                }
+        const auto accumulateSafety = [&](const RoomSafetyGuard::SoftLimiterResult& res,
+                                          std::uint64_t sanitizedNonFinite) {
+            const std::uint64_t nonFinite = res.nonFiniteSamples + sanitizedNonFinite;
+            if (nonFinite > 0)
+                mSafetyNonFiniteCount.fetch_add(nonFinite, std::memory_order_relaxed);
+            if (res.softClippedSamples > 0)
+                mSafetySoftClipCount.fetch_add(res.softClippedSamples, std::memory_order_relaxed);
+        };
+
+        if (target == MasterInsertTarget::StreamMix) {
+            bool streamTelemetryUpdated = false;
+            if (selfStreamOk) {
+                processInsert(masterInsert, streamMixBuffer, 2, [](auto&) {});
+                const auto streamRes = masterStreamSoftLimiter.processBlock(
+                    streamMixBuffer.getArrayOfWritePointers(), 2, numSamples, limiterParams);
+                processInsert(masterPostInsert, streamMixBuffer, 2, [](auto&) {});
+                const auto streamSanitized = RoomSafetyGuard::sanitizeNonFiniteBlock(
+                    streamMixBuffer.getArrayOfWritePointers(), 2, numSamples);
+                updateMasterTelemetry(streamRes, streamMixBuffer, 2);
+                accumulateSafety(streamRes, streamSanitized);
+                streamTelemetryUpdated = true;
+                streamMixReady.publish(numSamples);
             }
-            RoomSafetyGuard::sanitizeBlock(streamMixBuffer.getArrayOfWritePointers(), 2, numSamples);
-            streamMixReady.publish(numSamples);
+            if (isMasterMonitorStreamMixEnabled() && selfStreamOk && !micTestLoopback) {
+                const int copyChannels = jmin(2, totalOutputChannels);
+                for (int ch = 0; ch < copyChannels; ++ch)
+                    buffer.copyFrom(ch, 0, streamMixBuffer, ch, 0, numSamples);
+                for (int ch = copyChannels; ch < totalOutputChannels; ++ch)
+                    buffer.clear(ch, 0, numSamples);
+            } else {
+                const auto localRes = masterLocalSoftLimiter.processBlock(
+                    buffer.getArrayOfWritePointers(), totalOutputChannels, numSamples, limiterParams);
+                const auto localSanitized = RoomSafetyGuard::sanitizeNonFiniteBlock(
+                    buffer.getArrayOfWritePointers(), totalOutputChannels, numSamples);
+                if (!streamTelemetryUpdated)
+                    updateMasterTelemetry(localRes, buffer, totalOutputChannels);
+                accumulateSafety(localRes, localSanitized);
+            }
         } else {
-            if (hasAnyMet && !metmuted && !micTestLoopback && hasMetMixBuffer && fits(metOutBuffer, totalOutputChannels)) {
-                metOutBuffer.clear(0, numSamples);
-                int dstch = mMetChannelGroup.params.monDestStartIndex;
-                int dstcnt = jmin(totalOutputChannels, mMetChannelGroup.params.monDestChannels);
-                // Render pre-master-fader; wetnow is applied below (or by
-                // applyOutputGain after masterInsert for the Main Out bus).
-                auto fgain = mMetChannelGroup.params.gain;
-                mMetChannelGroup.processMonitor(metMixBuffer, 0, metOutBuffer, dstch, dstcnt, numSamples, fgain);
-                const bool metrampit = fabsf(wetnow - mLastWet) > 0.00001f;
-                const int mainMetCh = jmin(totalOutputChannels, mainBusOutputChannels);
-                for (int ch = 0; ch < mainMetCh; ++ch)
-                    buffer.addFrom(ch, 0, metOutBuffer, ch, 0, numSamples);
-                for (int ch = mainMetCh; ch < totalOutputChannels; ++ch) {
-                    if (metrampit)
-                        buffer.addFromWithRamp(ch, 0, metOutBuffer.getReadPointer(ch), numSamples, mLastWet, wetnow);
-                    else
-                        buffer.addFrom(ch, 0, metOutBuffer, ch, 0, numSamples, wetnow);
+            const bool useStereoScratch = localInsertChannels == 1
+                && roomaudio::fits(masterWorkBuffer, 2, numSamples);
+            const auto processLocalInsert = [&](const auto& insert) {
+                if (!insert)
+                    return;
+                if (useStereoScratch) {
+                    masterWorkBuffer.copyFrom(0, 0, buffer, 0, 0, numSamples);
+                    masterWorkBuffer.copyFrom(1, 0, buffer, 0, 0, numSamples);
+                    processInsert(insert, masterWorkBuffer, 2, [](auto&) {});
+                    buffer.copyFrom(0, 0, masterWorkBuffer, 0, 0, numSamples);
+                } else {
+                    processInsert(insert, buffer, localInsertChannels, [](auto&) {});
                 }
+            };
+            processLocalInsert(masterInsert);
+            const auto localRes = masterLocalSoftLimiter.processBlock(
+                buffer.getArrayOfWritePointers(), totalOutputChannels, numSamples, limiterParams);
+            processLocalInsert(masterPostInsert);
+            const auto localSanitized = RoomSafetyGuard::sanitizeNonFiniteBlock(
+                buffer.getArrayOfWritePointers(), totalOutputChannels, numSamples);
+            updateMasterTelemetry(localRes, buffer, totalOutputChannels);
+            accumulateSafety(localRes, localSanitized);
+            if (selfStreamOk) {
+                const auto streamRes = masterStreamSoftLimiter.processBlock(
+                    streamMixBuffer.getArrayOfWritePointers(), 2, numSamples, limiterParams);
+                const auto streamSanitized = RoomSafetyGuard::sanitizeNonFiniteBlock(
+                    streamMixBuffer.getArrayOfWritePointers(), 2, numSamples);
+                accumulateSafety(streamRes, streamSanitized);
+                streamMixReady.publish(numSamples);
             }
+        }
+        if (!selfStreamOk)
             beginStreamOutputBlock();
-        }
-    }
-
-    // SonoRoom: Master track insert chain. Runs on the complete Main Out mix
-    // (stereo, pre-fader) before the Master Fader gain and the final safety
-    // limiter. Bypassed completely while mic test loopback is active.
-    if (!micTestLoopback) {
-        if (totalOutputChannels >= 2) {
-            RoomSafetyGuard::sanitizeNonFiniteBlock(buffer.getArrayOfWritePointers(), 2, numSamples);
-            // Stack-only non-owning alias: no heap allocation for <= 31 channels.
-            juce::AudioBuffer<float> mainStereo(buffer.getArrayOfWritePointers(), 2, numSamples);
-            masterInsert->withLocalAudio(mainStereo, 2, numSamples, [&](auto& audio) {
-                if (&audio != &mainStereo)
-                    for (int ch = 0; ch < 2 && ch < audio.getNumChannels(); ++ch)
-                        buffer.copyFrom(ch, 0, audio, ch, 0, numSamples);
-            });
-        } else if (totalOutputChannels == 1 && fits(masterWorkBuffer, 2)) {
-            masterWorkBuffer.copyFrom(0, 0, buffer, 0, 0, numSamples);
-            masterWorkBuffer.copyFrom(1, 0, buffer, 0, 0, numSamples);
-            RoomSafetyGuard::sanitizeNonFiniteBlock(masterWorkBuffer.getArrayOfWritePointers(), 2, numSamples);
-            masterInsert->withLocalAudio(masterWorkBuffer, 2, numSamples, [&](auto& audio) {
-                if (&audio != &masterWorkBuffer) {
-                    const float* left = audio.getReadPointer(0);
-                    const float* right = audio.getNumChannels() > 1 ? audio.getReadPointer(1) : left;
-                    float* out = buffer.getWritePointer(0);
-                    for (int i = 0; i < numSamples; ++i)
-                        out[i] = 0.5f * (left[i] + right[i]);
-                }
-            });
-        }
-        // Master Fader ramp is applied after the Master FX chain.
-        // Mic test loopback stays independent of Master Fader (wetnow).
-        applyOutputGain(buffer, mainBusOutputChannels);
-    }
-
-    // SonoRoom: final zero-latency NaN/Inf sanitizer + transparent soft-clipping safety limiter
-    {
-        const auto guardStats = RoomSafetyGuard::sanitizeBlock(buffer.getArrayOfWritePointers(), totalOutputChannels, numSamples);
-        if (guardStats.nonFiniteSamples > 0)
-            mSafetyNonFiniteCount.fetch_add(guardStats.nonFiniteSamples, std::memory_order_relaxed);
-        if (guardStats.softClippedSamples > 0)
-            mSafetySoftClipCount.fetch_add(guardStats.softClippedSamples, std::memory_order_relaxed);
     }
     outputMeterSource.measureBlock(buffer, 0, numSamples);
     {
@@ -10017,6 +10649,8 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     
     mLastWet = wetnow;
     mLastDry = drynow;
+    mLastSharedReverbLevel = sharedWetLevel;
+    mLastMetGain = effectiveMetGain;
     mLastInputGain = inGain;
     mLastInMonPan1 = inmonPan1;
     mLastInMonPan2 = inmonPan2;
@@ -10112,6 +10746,7 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     // You should use this method to store your parameters in the memory block.
     // You could do that either as raw data, or use the XML or ValueTree classes
     // as intermediaries to make it easy to save and load complex data.
+    suppressPersistentStateDirty.store(true, std::memory_order_release);
     MemoryOutputStream stream(destData, false);
 
     auto tempstate = mState.copyState();
@@ -10166,11 +10801,23 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     extraTree.setProperty(sharedReverbLevelKey, (double)sharedReverbLevel.get(), nullptr);
     extraTree.setProperty(sharedReverbWetOnlyKey, isSharedReverbWetOnlyConfirmed(), nullptr);
     extraTree.setProperty(sharedReverbPreFaderKey, isSharedReverbPreFader(), nullptr);
+    extraTree.setProperty(masterLimiterEnabledKey, isMasterLimiterEnabled(), nullptr);
+    extraTree.setProperty(masterLimiterThresholdDbKey, (double)getMasterLimiterThresholdDb(), nullptr);
+    extraTree.setProperty(masterLimiterCeilingDbKey, (double)getMasterLimiterCeilingDb(), nullptr);
+    extraTree.setProperty(masterInsertTargetKey, (int)getMasterInsertTarget(), nullptr);
+    extraTree.setProperty(masterMonitorStreamMixKey, isMasterMonitorStreamMixEnabled(), nullptr);
+    extraTree.setProperty(mixerInsertWellHeightKey, mixerInsertWellHeight, nullptr);
+    extraTree.setProperty(mixerInputBayCollapsedKey, mixerInputBayCollapsed, nullptr);
+    extraTree.setProperty(mixerInputBayWidthKey, mixerInputBayWidth, nullptr);
+    extraTree.setProperty(mixerLiveSmoothEnabledKey, mixerLiveSmoothEnabled, nullptr);
+    extraTree.setProperty(mixerLiveSmoothDurationMsKey, mixerLiveSmoothDurationMs, nullptr);
     {
         std::optional<roomeffectpresets::SlotSnapshot> snapshot;
         auto* mm = MessageManager::getInstanceWithoutCreating();
-        if (auto* instance = sharedReverbHostPlugin.getForEditorOnMessageThread();
-            instance && (!mm || mm->isThisTheMessageThread())) {
+        AudioPluginInstance* instance = nullptr;
+        if (!mm || mm->isThisTheMessageThread())
+            instance = sharedReverbHostPlugin.getForEditorOnMessageThread();
+        if (instance) {
             roomeffectpresets::SlotSnapshot live;
             live.description = instance->getPluginDescription();
             instance->getStateInformation(live.state);
@@ -10181,10 +10828,63 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
             const ScopedLock savedLock(sharedReverbSavedLock);
             snapshot = savedSharedReverbPlugin;
         }
+        bool wroteSharedReverb = false;
         if (snapshot) {
-            if (auto xml = roomeffectpresets::slotToXml(*snapshot, 0))
+            if (auto xml = roomeffectpresets::slotToXml(*snapshot, 0)) {
                 extraTree.setProperty(sharedReverbPluginKey, xml->toString(), nullptr);
+                wroteSharedReverb = true;
+            }
         }
+        if (!wroteSharedReverb)
+            extraTree.removeProperty(sharedReverbPluginKey, nullptr);
+    }
+    {
+        std::vector<roomeffectpresets::SlotSnapshot> selfSlots;
+        auto* mm = MessageManager::getInstanceWithoutCreating();
+        if (mm && mm->isThisTheMessageThread()) {
+            if (selfStreamInsert) {
+                auto captured = roomeffectpresets::captureInsert(*selfStreamInsert, {});
+                selfSlots = captured.slots;
+            }
+            std::lock_guard<std::mutex> guard(selfStreamSnapshotMutex);
+            savedSelfStreamInsertSlots = selfSlots;
+        } else {
+            std::lock_guard<std::mutex> guard(selfStreamSnapshotMutex);
+            selfSlots = savedSelfStreamInsertSlots;
+        }
+        if (!selfSlots.empty()) {
+            const auto xml = roomeffectpresets::slotsToXmlString(selfSlots, "SelfStreamInsert");
+            if (xml.isNotEmpty())
+                extraTree.setProperty(selfStreamInsertKey, xml, nullptr);
+            else
+                extraTree.removeProperty(selfStreamInsertKey, nullptr);
+        } else {
+            extraTree.removeProperty(selfStreamInsertKey, nullptr);
+        }
+    }
+    {
+        captureMasterInsertSnapshots();
+        std::vector<roomeffectpresets::SlotSnapshot> preSlots;
+        std::vector<roomeffectpresets::SlotSnapshot> postSlots;
+        {
+            std::lock_guard<std::mutex> guard(masterInsertSnapshotMutex);
+            preSlots = savedMasterPreInsertSlots;
+            postSlots = savedMasterPostInsertSlots;
+        }
+        const auto writeSlots = [&](const String& key, const String& rootTag,
+                                    const std::vector<roomeffectpresets::SlotSnapshot>& slots) {
+            if (!slots.empty()) {
+                const auto xml = roomeffectpresets::slotsToXmlString(slots, rootTag);
+                if (xml.isNotEmpty())
+                    extraTree.setProperty(key, xml, nullptr);
+                else
+                    extraTree.removeProperty(key, nullptr);
+            } else {
+                extraTree.removeProperty(key, nullptr);
+            }
+        };
+        writeSlots(masterPreInsertKey, "MasterPreInsert", preSlots);
+        writeSlots(masterPostInsertKey, "MasterPostInsert", postSlots);
     }
     extraTree.setProperty(langOverrideCodeKey, mLangOverrideCode, nullptr);
     extraTree.setProperty(uiScaleFactorKey, (double) mUiScaleFactor, nullptr);
@@ -10228,11 +10928,23 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     
     ValueTree peerCacheTree = tempstate.getOrCreateChildWithName(peerStateCacheMapKey, nullptr);
     if (includecache) {
+        if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && mm->isThisTheMessageThread()) {
+            const ScopedReadLock peersLock(mCoreLock);
+            for (auto* peer : mRemotePeers) {
+                if (peer && peer->userName.isNotEmpty())
+                    commitCacheForPeer(peer);
+            }
+        }
         // update state with our recents info
         peerCacheTree.removeAllChildren(nullptr);
-        for (auto & info : mPeerStateCacheMap) {
-            peerCacheTree.appendChild(info.second.getValueTree(), nullptr);
+        std::vector<ValueTree> cacheTrees;
+        {
+            const ScopedLock cacheLock(mPeerStateCacheLock);
+            for (auto & info : mPeerStateCacheMap)
+                cacheTrees.push_back(info.second.getValueTree());
         }
+        for (auto & tree : cacheTrees)
+            peerCacheTree.appendChild(tree, nullptr);
     } else {
         tempstate.removeChild(peerCacheTree, nullptr);
     }
@@ -10244,6 +10956,9 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
         tempstate.writeToStream (stream);
     }
 
+    suppressPersistentStateDirty.store(false, std::memory_order_release);
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); !mm || mm->isThisTheMessageThread())
+        resetPersistentStateTracking();
     DBG("GETSTATE: " << tempstate.toXmlString());
 }
 
@@ -10259,6 +10974,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
 {
     // You should use this method to restore your parameters from this memory block,
     // whose contents will have been created by the getStateInformation() call.
+    suppressPersistentStateDirty.store(true, std::memory_order_release);
     ValueTree tree;
 
     if (xmlformat) {
@@ -10280,6 +10996,20 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
         sharedReverbLevel = jlimit(0.0f, 1.0f, (float)(double)extraTree.getProperty(sharedReverbLevelKey, 0.5));
         setSharedReverbWetOnlyConfirmed((bool)extraTree.getProperty(sharedReverbWetOnlyKey, false));
         setSharedReverbPreFader((bool)extraTree.getProperty(sharedReverbPreFaderKey, false));
+        {
+            const auto clamped = RoomSafetyGuard::SoftLimiter::clampParams({
+                (bool)extraTree.getProperty(masterLimiterEnabledKey, true),
+                (float)(double)extraTree.getProperty(masterLimiterThresholdDbKey, -1.0),
+                (float)(double)extraTree.getProperty(masterLimiterCeilingDbKey, -0.2) });
+            masterLimiterEnabled.store(clamped.enabled, std::memory_order_release);
+            masterLimiterThresholdDb.store(clamped.thresholdDb, std::memory_order_release);
+            masterLimiterCeilingDb.store(clamped.ceilingDb, std::memory_order_release);
+            const int targetInt = (int)extraTree.getProperty(masterInsertTargetKey, 0);
+            masterInsertTarget.store(targetInt == static_cast<int>(MasterInsertTarget::LocalOutput) ? 1 : 0,
+                                     std::memory_order_release);
+            masterMonitorStreamMix.store((bool)extraTree.getProperty(masterMonitorStreamMixKey, false),
+                                         std::memory_order_release);
+        }
         {
             const String savedPluginXml = extraTree.getProperty(sharedReverbPluginKey, String()).toString();
             std::optional<roomeffectpresets::SlotSnapshot> restored;
@@ -10309,10 +11039,73 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
                             }
                         });
                     }
-                } else if (!sharedReverbHostPlugin.hasPlugin()) {
-                    restoreSavedSharedReverbPluginIfReady();
+                } else {
+                    // No plugin loaded, or a different plugin is loaded: replace the
+                    // live plugin with the snapshot from the newly loaded state.
+                    restoreSharedReverbSnapshotAsync(restored);
                 }
+            } else {
+                // Missing/empty shared reverb state: clear any previously loaded plugin
+                // and saved snapshot so stale plugin state cannot survive a reset/load.
+                restoreSharedReverbSnapshotAsync(std::nullopt);
             }
+        }
+        {
+            std::vector<roomeffectpresets::SlotSnapshot> selfSlots;
+            const String selfXml = extraTree.getProperty(selfStreamInsertKey, String()).toString();
+            if (selfXml.isNotEmpty())
+                selfSlots = roomeffectpresets::slotsFromXmlString(selfXml);
+            {
+                std::lock_guard<std::mutex> guard(selfStreamSnapshotMutex);
+                savedSelfStreamInsertSlots = selfSlots;
+            }
+            selfStreamInsertGeneration->fetch_add(1);
+            selfStreamInsertRestoring->store(false);
+            if (!selfSlots.empty()) {
+                restoreSelfStreamInsertIfReady(true);
+            } else if (selfStreamInsert) {
+                // Clearing self-stream chain on an empty state.
+                auto alive = pluginRestoreAlive;
+                const uint64_t expectedGen = selfStreamInsertGeneration->load();
+                MessageManager::callAsync([this, alive, expectedGen] {
+                    if (alive->load() && selfStreamInsertGeneration->load() == expectedGen && selfStreamInsert)
+                        selfStreamInsert->clear();
+                });
+            }
+        }
+        {
+            const auto prepareMasterChain = [&](const String& key,
+                                                const std::shared_ptr<roompeerreceive::Insert>& insert,
+                                                const std::shared_ptr<std::atomic<uint64_t>>& generation,
+                                                const std::shared_ptr<std::atomic<bool>>& restoring,
+                                                std::vector<roomeffectpresets::SlotSnapshot>& savedSlots) {
+                std::vector<roomeffectpresets::SlotSnapshot> slots;
+                const String xml = extraTree.getProperty(key, String()).toString();
+                if (xml.isNotEmpty())
+                    slots = roomeffectpresets::slotsFromXmlString(xml);
+                {
+                    std::lock_guard<std::mutex> guard(masterInsertSnapshotMutex);
+                    savedSlots = slots;
+                }
+                generation->fetch_add(1);
+                restoring->store(false);
+                if (slots.empty() && insert) {
+                    auto alive = pluginRestoreAlive;
+                    const uint64_t expectedGen = generation->load();
+                    MessageManager::callAsync([this, alive, expectedGen, insert, generation] {
+                        if (alive->load() && generation->load() == expectedGen && insert)
+                            insert->clear();
+                    });
+                }
+                return !slots.empty();
+            };
+            prepareMasterChain(masterPreInsertKey, masterInsert,
+                               masterInsertGeneration, masterInsertRestoring,
+                               savedMasterPreInsertSlots);
+            prepareMasterChain(masterPostInsertKey, masterPostInsert,
+                               masterPostInsertGeneration, masterPostInsertRestoring,
+                               savedMasterPostInsertSlots);
+            restoreSavedMasterInsertsIfReady(true);
         }
         if (includecache) {
             ValueTree recentsTree = mState.state.getChildWithName(recentsCollectionKey);
@@ -10388,6 +11181,11 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
             setLastBrowseDirectory(extraTree.getProperty(lastBrowseDirKey, mLastBrowseDir));
 #endif
             setSlidersSnapToMousePosition(extraTree.getProperty(sliderSnapKey, mSliderSnapToMouse));
+            setMixerInsertWellHeight((int)extraTree.getProperty(mixerInsertWellHeightKey, mixerInsertWellHeight));
+            setMixerInputBayCollapsed((bool)extraTree.getProperty(mixerInputBayCollapsedKey, mixerInputBayCollapsed));
+            setMixerInputBayWidth((int)extraTree.getProperty(mixerInputBayWidthKey, mixerInputBayWidth));
+            setMixerLiveSmoothEnabled((bool)extraTree.getProperty(mixerLiveSmoothEnabledKey, mixerLiveSmoothEnabled));
+            setMixerLiveSmoothDurationMs((int)extraTree.getProperty(mixerLiveSmoothDurationMsKey, mixerLiveSmoothDurationMs));
             setDisableKeyboardShortcuts(extraTree.getProperty(disableShortcutsKey, mDisableKeyboardShortcuts));
             setPeerDisplayMode((PeerDisplayMode)(int)extraTree.getProperty(peerDisplayModeKey, (int)mPeerDisplayMode));
             setLastChatWidth((int)extraTree.getProperty(lastChatWidthKey, (int)mLastChatWidth));
@@ -10491,6 +11289,9 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
             mFreshInit = false;
         }
     }
+    suppressPersistentStateDirty.store(false, std::memory_order_release);
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); !mm || mm->isThisTheMessageThread())
+        resetPersistentStateTracking();
 }
 
 void SonobusAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
@@ -10617,6 +11418,13 @@ ValueTree SonobusAudioProcessor::PeerStateCache::getValueTree() const
     item.setProperty(modifiedChanGroupsKey, modifiedChanGroups, nullptr);
     item.appendChild(channelGroupsMultiTree, nullptr);
 
+    item.setProperty(peerSharedReverbTapModeKey, sharedReverbTapMode, nullptr);
+    item.setProperty(peerLastUsedTimeKey, lastUsedTimeMs, nullptr);
+    if (!receiveInsertSlots.empty()) {
+        const auto xml = roomeffectpresets::slotsToXmlString(receiveInsertSlots, "ReceiveInsert");
+        if (xml.isNotEmpty())
+            item.setProperty(peerReceiveInsertKey, xml, nullptr);
+    }
 
     return item;
 }
@@ -10662,7 +11470,9 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree & i
     numMultiChanGroups = std::max(0, std::min((int) (MAX_CHANGROUPS-1), (int)item.getProperty(numMultiChanGroupsKey, numMultiChanGroups)));
     modifiedChanGroups = item.getProperty(modifiedChanGroupsKey, modifiedChanGroups);
 
-    ValueTree channelGroupsMultiTree = item.getChildWithName(channelGroupsStateKey);
+    ValueTree channelGroupsMultiTree = item.getChildWithName(channelGroupsMultiStateKey);
+    if (!channelGroupsMultiTree.isValid())
+        channelGroupsMultiTree = item.getChildWithName(channelGroupsStateKey);
     if (channelGroupsMultiTree.isValid()) {
 
         int i = 0;
@@ -10674,18 +11484,28 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree & i
             ++i;
         }
     }
+
+    sharedReverbTapMode = (int)item.getProperty(peerSharedReverbTapModeKey, sharedReverbTapMode);
+    lastUsedTimeMs = (int64)item.getProperty(peerLastUsedTimeKey, lastUsedTimeMs);
+    receiveInsertSlots.clear();
+    const String insertXml = item.getProperty(peerReceiveInsertKey, String()).toString();
+    if (insertXml.isNotEmpty())
+        receiveInsertSlots = roomeffectpresets::slotsFromXmlString(insertXml);
 }
 
 void SonobusAudioProcessor::loadPeerCacheFromState()
 {
     ValueTree peerCacheMapTree = mState.state.getChildWithName(peerStateCacheMapKey);
     if (peerCacheMapTree.isValid()) {
+        const ScopedLock cacheLock(mPeerStateCacheLock);
         mPeerStateCacheMap.clear();
         for (auto child : peerCacheMapTree) {
             PeerStateCache info;
             info.setFromValueTree(child);
             mPeerStateCacheMap.insert(PeerStateCacheMap::value_type(info.name, info));
         }
+        roomeffectpresets::evictLeastRecentlyUsed(mPeerStateCacheMap, 64,
+            [](const PeerStateCacheMap::value_type& entry) { return entry.second.lastUsedTimeMs; });
     }
     
 }
@@ -10695,9 +11515,14 @@ void SonobusAudioProcessor::storePeerCacheToState()
     ValueTree peerCacheTree = mState.state.getOrCreateChildWithName(peerStateCacheMapKey, nullptr);
     // update state with our recents info
     peerCacheTree.removeAllChildren(nullptr);
-    for (auto & info : mPeerStateCacheMap) {
-        peerCacheTree.appendChild(info.second.getValueTree(), nullptr);        
+    std::vector<ValueTree> cacheTrees;
+    {
+        const ScopedLock cacheLock(mPeerStateCacheLock);
+        for (auto & info : mPeerStateCacheMap)
+            cacheTrees.push_back(info.second.getValueTree());
     }
+    for (auto & tree : cacheTrees)
+        peerCacheTree.appendChild(tree, nullptr);
 
 }
 

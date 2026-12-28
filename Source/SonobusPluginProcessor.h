@@ -10,7 +10,9 @@
 #include "aoo/aoo.hpp"
 #include "aoo/aoo_net.hpp"
 
+#include <functional>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <tuple>
@@ -31,6 +33,7 @@
 #include "RoomStreamMix.h"
 #include "RoomLoudnessMeter.h"
 #include "RoomReconnectState.h"
+#include "RoomSafetyGuard.h"
 
 typedef MVerb<float> MVerbFloat;
 
@@ -341,6 +344,7 @@ public:
     void requestSharedReverb(bool enable);
     bool setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin, const MemoryBlock* savedState = nullptr);
     void clearSharedReverbPlugin();
+    void restoreSharedReverbSnapshotAsync(const std::optional<roomeffectpresets::SlotSnapshot>& snapshot);
     AudioPluginInstance* getSharedReverbPlugin() const { return sharedReverbHostPlugin.getForEditorOnMessageThread(); }
     bool hasSharedReverbPlugin() const;
     String getSharedReverbPluginName() const;
@@ -353,14 +357,15 @@ public:
     bool isSharedReverbSendMuted() const { return sharedReverbSendMuted.get(); }
     void setSharedReverbBypassed(bool bypassed);
     bool isSharedReverbBypassed() const { return sharedReverbBypassed.get(); }
-    void setSharedReverbHearEnabled(bool enabled) { sharedReverbHearEnabled = enabled; }
+    void setSharedReverbHearEnabled(bool enabled) { sharedReverbHearEnabled = enabled; markPersistentStateDirty(); }
     bool isSharedReverbHearEnabled() const { return sharedReverbHearEnabled.get(); }
-    void setSharedReverbWetOnlyConfirmed(bool confirmed) { sharedReverbWetOnly = confirmed; }
+    void setSharedReverbWetOnlyConfirmed(bool confirmed) { sharedReverbWetOnly = confirmed; markPersistentStateDirty(); }
     bool isSharedReverbWetOnlyConfirmed() const { return sharedReverbWetOnly.get(); }
-    void setSharedReverbPreFader(bool preFader) { sharedReverbPreFader = preFader; }
+    void setSharedReverbPreFader(bool preFader) { sharedReverbPreFader = preFader; markPersistentStateDirty(); }
     bool isSharedReverbPreFader() const { return sharedReverbPreFader.get(); }
     foleys::LevelMeterSource& getSharedReverbHostMeterSource() { return sharedReverbHostMeter; }
     foleys::LevelMeterSource& getSharedReverbSendMeterSource() { return sharedReverbSendMeter; }
+    foleys::LevelMeterSource& getSharedReverbReturnMeterSource() { return sharedReverbReturnMeter; }
     Atomic<float> sharedReverbLevel { 0.5f };
     Atomic<bool> sharedReverbHearEnabled { true };
     bool setWatchPublicGroups(bool flag);
@@ -458,6 +463,13 @@ public:
     void setMixerPeerControl(const std::weak_ptr<roompeerreceive::Insert>& target, MixerControl control, double value);
     void resetMixerPeerLoudness(const std::weak_ptr<roompeerreceive::Insert>& target);
 
+    // SonoRoom: persist the self stream-output insert chain & shared reverb across restarts.
+    std::function<void()> onPersistentStateChanged;
+    void markPersistentStateDirty();
+    void notifyPersistentStateChanged() { markPersistentStateDirty(); }
+    bool pollPersistentStateDirty();
+    void resetPersistentStateTracking();
+
     // SonoRoom: dedicated self stream-output insert chain & mixer controls.
     // This chain processes our own send (mic/file/met) signal so the stream
     // output (OBS virtual device) can carry an effected voice that is
@@ -466,13 +478,13 @@ public:
     // SonoRoom: Master track insert chain (stereo Main Out, pre-fader).
     std::weak_ptr<roompeerreceive::Insert> getMasterInsert() { return masterInsert; }
     float getSelfStreamGain() const { return selfStreamGain.load(std::memory_order_acquire); }
-    void setSelfStreamGain(float v) { selfStreamGain.store(juce::jlimit(0.0f, 2.0f, v), std::memory_order_release); }
+    void setSelfStreamGain(float v) { selfStreamGain.store(juce::jlimit(0.0f, 2.0f, v), std::memory_order_release); markPersistentStateDirty(); }
     float getSelfStreamPan() const { return selfStreamPan.load(std::memory_order_acquire); }
-    void setSelfStreamPan(float v) { selfStreamPan.store(juce::jlimit(-1.0f, 1.0f, v), std::memory_order_release); }
+    void setSelfStreamPan(float v) { selfStreamPan.store(juce::jlimit(-1.0f, 1.0f, v), std::memory_order_release); markPersistentStateDirty(); }
     bool getSelfStreamMuted() const { return selfStreamMuted.load(std::memory_order_acquire); }
-    void setSelfStreamMuted(bool v) { selfStreamMuted.store(v, std::memory_order_release); }
+    void setSelfStreamMuted(bool v) { selfStreamMuted.store(v, std::memory_order_release); markPersistentStateDirty(); }
     bool getSelfStreamAudition() const { return selfStreamAudition.load(std::memory_order_acquire); }
-    void setSelfStreamAudition(bool v) { selfStreamAudition.store(v, std::memory_order_release); }
+    void setSelfStreamAudition(bool v) { selfStreamAudition.store(v, std::memory_order_release); markPersistentStateDirty(); }
     void getSelfStreamPeaks(float& left, float& right) const
     {
         left  = selfStreamPeakL.exchange(0.0f, std::memory_order_relaxed);
@@ -481,6 +493,64 @@ public:
     float getSelfStreamIntegratedLufs() const { return selfStreamLoudnessMeter.getIntegratedLufs(); }
     void resetSelfStreamLoudness() { selfStreamLoudnessMeter.requestReset(); }
     void beginStreamOutputBlock() noexcept { streamMixReady.reset(); }
+
+    // SonoRoom: master bus insert chains, configurable soft limiter, and telemetry.
+    enum class MasterInsertTarget : int { StreamMix = 0, LocalOutput = 1 };
+
+    std::shared_ptr<roompeerreceive::Insert> getMasterPreInsert() const { return masterInsert; }
+    std::shared_ptr<roompeerreceive::Insert> getMasterPostInsert() const { return masterPostInsert; }
+    void notifyMasterInsertStateChanged();
+
+    bool isMasterLimiterEnabled() const { return masterLimiterEnabled.load(std::memory_order_acquire); }
+    void setMasterLimiterEnabled(bool enabled)
+    {
+        masterLimiterEnabled.store(enabled, std::memory_order_release);
+        notifyPersistentStateChanged();
+    }
+    float getMasterLimiterThresholdDb() const { return masterLimiterThresholdDb.load(std::memory_order_acquire); }
+    void setMasterLimiterThresholdDb(float db)
+    {
+        const auto clamped = RoomSafetyGuard::SoftLimiter::clampParams(
+            { isMasterLimiterEnabled(), db, getMasterLimiterCeilingDb() });
+        masterLimiterThresholdDb.store(clamped.thresholdDb, std::memory_order_release);
+        masterLimiterCeilingDb.store(clamped.ceilingDb, std::memory_order_release);
+        notifyPersistentStateChanged();
+    }
+    float getMasterLimiterCeilingDb() const { return masterLimiterCeilingDb.load(std::memory_order_acquire); }
+    void setMasterLimiterCeilingDb(float db)
+    {
+        const auto clamped = RoomSafetyGuard::SoftLimiter::clampParams(
+            { isMasterLimiterEnabled(), getMasterLimiterThresholdDb(), db });
+        masterLimiterThresholdDb.store(clamped.thresholdDb, std::memory_order_release);
+        masterLimiterCeilingDb.store(clamped.ceilingDb, std::memory_order_release);
+        notifyPersistentStateChanged();
+    }
+    RoomSafetyGuard::SoftLimiterParams getMasterLimiterParams() const
+    {
+        return RoomSafetyGuard::SoftLimiter::clampParams(
+            { isMasterLimiterEnabled(), getMasterLimiterThresholdDb(), getMasterLimiterCeilingDb() });
+    }
+    MasterInsertTarget getMasterInsertTarget() const
+    {
+        return masterInsertTarget.load(std::memory_order_acquire) == static_cast<int>(MasterInsertTarget::LocalOutput)
+            ? MasterInsertTarget::LocalOutput : MasterInsertTarget::StreamMix;
+    }
+    void setMasterInsertTarget(MasterInsertTarget target)
+    {
+        masterInsertTarget.store(static_cast<int>(target), std::memory_order_release);
+        notifyPersistentStateChanged();
+    }
+    bool isMasterMonitorStreamMixEnabled() const { return masterMonitorStreamMix.load(std::memory_order_acquire); }
+    void setMasterMonitorStreamMixEnabled(bool enabled)
+    {
+        masterMonitorStreamMix.store(enabled, std::memory_order_release);
+        notifyPersistentStateChanged();
+    }
+    float getMasterPrePeakDb() const { return masterPrePeakDb.load(std::memory_order_acquire); }
+    float getMasterGainReductionDb() const { return masterGainReductionDb.load(std::memory_order_acquire); }
+    bool getMasterClipLatched() const { return masterClipLatched.load(std::memory_order_acquire); }
+    void resetMasterClipLatched() { masterClipLatched.store(false, std::memory_order_release); }
+    bool isMasterLimiterEngaged() const { return getMasterGainReductionDb() > 0.05f; }
 
     template <typename Consume>
     bool consumeStreamMix(int numSamples, Consume&& consume) noexcept
@@ -716,6 +786,53 @@ public:
     bool getSlidersSnapToMousePosition() const { return mSliderSnapToMouse; }
     void setSlidersSnapToMousePosition(bool flag) {  mSliderSnapToMouse = flag; }
 
+    // SonoRoom: Console Mixer UI preferences (persisted in ExtraState).
+    int getMixerInsertWellHeight() const { return mixerInsertWellHeight; }
+    void setMixerInsertWellHeight(int h)
+    {
+        h = juce::jlimit(108, 420, h);
+        if (h == mixerInsertWellHeight)
+            return;
+        mixerInsertWellHeight = h;
+        notifyPersistentStateChanged();
+    }
+    bool isMixerInputBayCollapsed() const { return mixerInputBayCollapsed; }
+    void setMixerInputBayCollapsed(bool collapsed)
+    {
+        if (collapsed == mixerInputBayCollapsed)
+            return;
+        mixerInputBayCollapsed = collapsed;
+        notifyPersistentStateChanged();
+    }
+    int getMixerInputBayWidth() const { return mixerInputBayWidth; }
+    void setMixerInputBayWidth(int w)
+    {
+        w = juce::jlimit(68, 320, w);
+        if (w == mixerInputBayWidth)
+            return;
+        mixerInputBayWidth = w;
+        notifyPersistentStateChanged();
+    }
+    bool isMixerLiveSmoothEnabled() const { return mixerLiveSmoothEnabled; }
+    void setMixerLiveSmoothEnabled(bool enabled)
+    {
+        if (enabled == mixerLiveSmoothEnabled)
+            return;
+        mixerLiveSmoothEnabled = enabled;
+        notifyPersistentStateChanged();
+    }
+    int getMixerLiveSmoothDurationMs() const { return mixerLiveSmoothDurationMs; }
+    void setMixerLiveSmoothDurationMs(int ms)
+    {
+        ms = juce::jlimit(250, 5000, ms);
+        if (ms == mixerLiveSmoothDurationMs)
+            return;
+        mixerLiveSmoothDurationMs = ms;
+        notifyPersistentStateChanged();
+    }
+
+    juce::UndoManager& getUndoManager() { return mUndoManager; }
+
     bool getDisableKeyboardShortcuts() const { return mDisableKeyboardShortcuts; }
     void setDisableKeyboardShortcuts(bool flag) {  mDisableKeyboardShortcuts = flag; }
 
@@ -810,14 +927,15 @@ public:
     void resetMetronomeLoudness() { metLoudnessMeter.requestReset(); }
     float getOutputIntegratedLufs() const { return outputLoudnessMeter.getIntegratedLufs(); }
     void resetOutputLoudness() { outputLoudnessMeter.requestReset(); }
-    float getSharedReverbIntegratedLufs(bool hosting) const
+    // preFaderSend = true reads the 2ch pre-fader 100% wet send; false reads the 2ch post-fader wet return.
+    float getSharedReverbIntegratedLufs(bool preFaderSend) const
     {
-        return hosting ? sharedReverbHostLoudnessMeter.getIntegratedLufs()
-                       : sharedReverbReturnLoudnessMeter.getIntegratedLufs();
+        return preFaderSend ? sharedReverbHostLoudnessMeter.getIntegratedLufs()
+                            : sharedReverbReturnLoudnessMeter.getIntegratedLufs();
     }
-    void resetSharedReverbLoudness(bool hosting)
+    void resetSharedReverbLoudness(bool preFaderSend)
     {
-        if (hosting)
+        if (preFaderSend)
             sharedReverbHostLoudnessMeter.requestReset();
         else
             sharedReverbReturnLoudnessMeter.requestReset();
@@ -1036,6 +1154,9 @@ private:
         int numMultiChanGroups = 0;
         bool modifiedChanGroups = false;
         int orderPriority = -1;
+        int sharedReverbTapMode = 0;
+        int64 lastUsedTimeMs = 0;
+        std::vector<roomeffectpresets::SlotSnapshot> receiveInsertSlots;
     };
 
     // key is peer name
@@ -1121,6 +1242,21 @@ private:
 
     void commitCacheForPeer(RemotePeer * peer);
     bool findAndLoadCacheForPeer(RemotePeer * peer);
+    void captureReceiveInsertSnapshot(RemotePeer * peer);
+    std::vector<roomeffectpresets::SlotSnapshot> getPeerReceiveInsertSnapshot(RemotePeer * peer) const;
+    std::shared_ptr<AudioPluginFormatManager> getPluginRestoreFormatsFor(const PluginDescription& description);
+    void restoreInsertChainAsync(std::weak_ptr<roompeerreceive::Insert> weakInsert,
+                                 std::vector<roomeffectpresets::SlotSnapshot> slots,
+                                 std::shared_ptr<std::atomic<bool>> alive,
+                                 std::shared_ptr<std::atomic<uint64_t>> generation,
+                                 std::shared_ptr<std::atomic<bool>> inFlight);
+    void restoreSelfStreamInsertIfReady(bool forceReplace = false);
+    void captureMasterInsertSnapshots();
+    void restoreSavedMasterInsertsIfReady(bool forceReplace = false);
+    void clearSharedReverbHostPluginOnMessageThread();
+    uint64_t computeInsertFingerprint() const;
+    uint64_t computeParamFingerprint() const;
+    void capturePersistentInsertSnapshots();
     
     void loadPeerCacheFromState();
     void storePeerCacheToState();
@@ -1160,17 +1296,47 @@ private:
     // SonoRoom: self stream-output chain state. Buffers are pre-allocated in
     // ensureBuffers(); processBlock() never resizes them.
     std::shared_ptr<roompeerreceive::Insert> selfStreamInsert = std::make_shared<roompeerreceive::Insert>();
-    std::shared_ptr<roompeerreceive::Insert> masterInsert = std::make_shared<roompeerreceive::Insert>();
     std::atomic<float> selfStreamGain { 1.0f };
     std::atomic<float> selfStreamPan { 0.0f };
     std::atomic<bool> selfStreamMuted { false };
     std::atomic<bool> selfStreamAudition { false };
+    std::atomic<bool> persistentFingerprintInitialized { false };
+    std::atomic<bool> suppressPersistentStateDirty { false };
+    std::atomic<uint64_t> persistentStateRevision { 0 };
+    uint64_t lastInsertFingerprint = 0;
+    uint64_t lastParamFingerprint = 0;
+    int persistentPollCounter = 0;
+    mutable std::mutex selfStreamSnapshotMutex;
+    std::vector<roomeffectpresets::SlotSnapshot> savedSelfStreamInsertSlots;
+    std::shared_ptr<std::atomic<uint64_t>> selfStreamInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
+    std::shared_ptr<std::atomic<bool>> selfStreamInsertRestoring = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<std::atomic<bool>> pluginRestoreAlive = std::make_shared<std::atomic<bool>>(true);
     mutable std::atomic<float> selfStreamPeakL { 0.0f };
     mutable std::atomic<float> selfStreamPeakR { 0.0f };
     mutable roomloudness::IntegratedLoudnessMeter selfStreamLoudnessMeter;
     juce::AudioBuffer<float> selfStreamWorkBuffer;
     juce::AudioBuffer<float> masterWorkBuffer;
     juce::AudioBuffer<float> streamMixBuffer;
+    // SonoRoom: master pre/post insert chains, soft limiter settings, and telemetry.
+    std::shared_ptr<roompeerreceive::Insert> masterInsert = std::make_shared<roompeerreceive::Insert>();
+    std::shared_ptr<roompeerreceive::Insert> masterPostInsert = std::make_shared<roompeerreceive::Insert>();
+    std::atomic<bool> masterLimiterEnabled { true };
+    std::atomic<float> masterLimiterThresholdDb { -1.0f };
+    std::atomic<float> masterLimiterCeilingDb { -0.2f };
+    std::atomic<int> masterInsertTarget { 0 };
+    std::atomic<bool> masterMonitorStreamMix { false };
+    mutable std::atomic<float> masterPrePeakDb { -100.0f };
+    mutable std::atomic<float> masterGainReductionDb { 0.0f };
+    mutable std::atomic<bool> masterClipLatched { false };
+    RoomSafetyGuard::SoftLimiter masterStreamSoftLimiter;
+    RoomSafetyGuard::SoftLimiter masterLocalSoftLimiter;
+    mutable std::mutex masterInsertSnapshotMutex;
+    std::vector<roomeffectpresets::SlotSnapshot> savedMasterPreInsertSlots;
+    std::vector<roomeffectpresets::SlotSnapshot> savedMasterPostInsertSlots;
+    std::shared_ptr<std::atomic<uint64_t>> masterInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
+    std::shared_ptr<std::atomic<bool>> masterInsertRestoring = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<std::atomic<uint64_t>> masterPostInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
+    std::shared_ptr<std::atomic<bool>> masterPostInsertRestoring = std::make_shared<std::atomic<bool>>(false);
     roomstream::FreshMix streamMixReady;
     roomsharedreverb::PluginHost sharedReverbHostPlugin;
     std::unique_ptr<DocumentWindow> sharedReverbPluginEditor;
@@ -1190,7 +1356,7 @@ private:
     std::shared_ptr<std::atomic<bool>> sharedReverbAlive = std::make_shared<std::atomic<bool>>(true);
     std::atomic<bool> sharedReverbRestoring { false };
     std::atomic<uint64_t> sharedReverbGeneration { 0 };
-    foleys::LevelMeterSource sharedReverbHostMeter, sharedReverbSendMeter;
+    foleys::LevelMeterSource sharedReverbHostMeter, sharedReverbSendMeter, sharedReverbReturnMeter;
     roomloudness::IntegratedLoudnessMeter sharedReverbHostLoudnessMeter;
     roomloudness::IntegratedLoudnessMeter sharedReverbReturnLoudnessMeter;
     void setSharedReverbStatus(const String& room, const String& host);
@@ -1254,6 +1420,11 @@ private:
     float mLastInputGain    = 0.0f;
     float mLastDry    = 0.0f;
     float mLastWet    = 0.0f;
+    float mLastSelfStreamGain = 1.0f;
+    float mLastSelfStreamPanL = 1.0f;
+    float mLastSelfStreamPanR = 1.0f;
+    float mLastSharedReverbLevel = 0.0f;
+    float mLastMetGain = 0.0f;
     float mLastInMonMonoPan = 0.0f;
     float mLastInMonPan1 = -1.0f;
     float mLastInMonPan2 = 1.0f;
@@ -1320,6 +1491,7 @@ private:
     PeerDisplayMode mPeerDisplayMode = PeerDisplayModeFull;
     
     PeerStateCacheMap mPeerStateCacheMap;
+    mutable CriticalSection mPeerStateCacheLock;
     using RoomPeerKey = std::tuple<String, int, String, String>;
     std::set<RoomPeerKey> mSendDisabledRoomPeers;
     RoomPeerKey getRoomPeerKey(const RemotePeer& peer) const;
@@ -1526,6 +1698,11 @@ private:
    
     // misc
     bool mSliderSnapToMouse = true;
+    int mixerInsertWellHeight = 164;
+    bool mixerInputBayCollapsed = false;
+    int mixerInputBayWidth = 138;
+    bool mixerLiveSmoothEnabled = false;
+    int mixerLiveSmoothDurationMs = 1500;
     bool mDisableKeyboardShortcuts = false;
     VideoLinkInfo mVideoLinkInfo;
     

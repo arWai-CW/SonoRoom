@@ -77,6 +77,52 @@ inline std::optional<SlotSnapshot> slotFromXml(const juce::XmlElement& elem)
     return snapshot;
 }
 
+inline juce::String slotsToXmlString(const std::vector<SlotSnapshot>& slots, const juce::String& rootTag = "ReceiveInsert")
+{
+    juce::XmlElement root(rootTag);
+    root.setAttribute("version", 1);
+    int idx = 0;
+    for (const auto& slot : slots) {
+        if (idx >= roompeerreceive::Insert::capacity)
+            break;
+        if (auto slotXml = slotToXml(slot, idx)) {
+            root.addChildElement(slotXml.release());
+            ++idx;
+        }
+    }
+    return root.toString();
+}
+
+inline std::vector<SlotSnapshot> slotsFromXmlString(const juce::String& text)
+{
+    std::vector<SlotSnapshot> slots;
+    if (text.isEmpty())
+        return slots;
+    auto root = juce::parseXML(text);
+    if (!root)
+        return slots;
+    for (auto* child : root->getChildWithTagNameIterator("Slot")) {
+        if ((int)slots.size() >= roompeerreceive::Insert::capacity)
+            break;
+        if (auto slot = slotFromXml(*child))
+            slots.push_back(std::move(*slot));
+    }
+    return slots;
+}
+
+template <typename Map, typename TimeFn>
+inline void evictLeastRecentlyUsed(Map& map, size_t maxEntries, TimeFn&& timeOf)
+{
+    while (map.size() > maxEntries) {
+        auto oldest = map.begin();
+        for (auto it = map.begin(); it != map.end(); ++it) {
+            if (timeOf(*it) < timeOf(*oldest))
+                oldest = it;
+        }
+        map.erase(oldest);
+    }
+}
+
 inline std::unique_ptr<juce::XmlElement> chainToXml(const ChainPreset& preset)
 {
     auto root = std::make_unique<juce::XmlElement>("ChannelEffectPreset");

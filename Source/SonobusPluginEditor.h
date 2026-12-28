@@ -28,6 +28,16 @@
 class RandomSentenceGenerator;
 class WaveformTransportComponent;
 
+// Room-level undo/redo commands (SonobusTypes.h is shared with upstream code).
+namespace SonoRoomCommandIDs
+{
+enum : juce::CommandID
+{
+    Undo = 0x2001,
+    Redo = 0x2002
+};
+}
+
 class SonobusAudioProcessorEditor;
 class ChannelGroupsView;
 class MonitorDelayView;

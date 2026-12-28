@@ -6,6 +6,7 @@
 #include "SonoDrawableButton.h"
 //#include "ConfigurationRowView.h"
 #include "SonoTextButton.h"
+#include "RoomStyle.h"
 
 #include <JuceHeader.h>
 
@@ -68,7 +69,7 @@ SonoLookAndFeel::SonoLookAndFeel(bool useUniversalFont) : mUseUniversalFont(useU
     //setColour (TextButton::buttonColourId, Colour::fromFloatRGBA(0.15, 0.15, 0.15, 0.0));
     //setColour (TextButton::buttonOnColourId, Colour (0xff3d70c8));
     setColour (TextButton::buttonOnColourId, Colour::fromFloatRGBA(0.5, 0.4, 0.6, 0.8));
-    setColour (TextButton::textColourOnId, Colour (0xddcccccc));
+    setColour (TextButton::textColourOnId, Colour (0xfff1eef8));
     setColour (TextButton::textColourOffId, Colour (0xdde9e9e9));
 
     setColour (ToggleButton::textColourId, Colour (0xddcccccc));
@@ -87,7 +88,7 @@ SonoLookAndFeel::SonoLookAndFeel(bool useUniversalFont) : mUseUniversalFont(useU
     setColour (TextEditor::textColourId, Colour (0xffe9e9e9));
     setColour (TextEditor::highlightColourId, Colour (0xff5959f9));
     setColour (TextEditor::outlineColourId, Colour::fromFloatRGBA(0.3, 0.3, 0.3, 0.5));
-    setColour (TextEditor::focusedOutlineColourId, Colour::fromFloatRGBA(0.5, 0.5, 0.5, 0.7));
+    setColour (TextEditor::focusedOutlineColourId, Colour (0xffb59ff2));
 
     setColour (Slider::backgroundColourId, Colour::fromFloatRGBA(0.2, 0.2, 0.2, 1.0));
     setColour (Slider::rotarySliderOutlineColourId, Colour::fromFloatRGBA(0.2, 0.2, 0.2, 1.0));
@@ -408,7 +409,7 @@ void SonoLookAndFeel::createTabTextLayout (const TabBarButton& button, float len
 {
     float fontsize = button.getExtraComponent() != nullptr ? jmin(depth, 32.0f) * 0.5f : jmin(depth, 32.0f) * 0.5f;
     Font font = myFont.withHeight(fontsize * fontScale);
-    font.setUnderline (button.hasKeyboardFocus (false));
+    font.setUnderline (roomstyle::shouldDrawFocusRing (button));
 
     AttributedString s;
     s.setWordWrap(AttributedString::byWord);
@@ -602,7 +603,7 @@ void SonoLookAndFeel::drawTabButtonText (TabBarButton& button, Graphics& g, bool
         std::swap (length, depth);
     
     Font font  = myFont.withHeight(jmin(depth,30.0f) * 0.6f * fontScale);
-    font.setUnderline (button.hasKeyboardFocus (false));
+    font.setUnderline (roomstyle::shouldDrawFocusRing (button));
     
     AffineTransform t;
     
@@ -969,13 +970,11 @@ void SonoLookAndFeel::drawTreeviewPlusMinusBox (Graphics& g, const Rectangle<flo
 void SonoLookAndFeel::drawToggleButton (Graphics& g, ToggleButton& button,
                                        bool isMouseOverButton, bool isButtonDown)
 {
-    /*
-    if (button.hasKeyboardFocus (true))
+    if (roomstyle::shouldDrawFocusRing (button))
     {
         g.setColour (button.findColour (TextEditor::focusedOutlineColourId));
-        g.drawRect (0, 0, button.getWidth(), button.getHeight());
+        g.drawRoundedRectangle (button.getLocalBounds().toFloat().reduced (1.5f), 4.0f, 2.0f);
     }
-     */
 
     float fontSize = jmin (15.0f, button.getHeight() * 0.75f) * fontScale;
     const float tickWidth = fontSize * 1.1f;
@@ -1456,13 +1455,11 @@ Button* SonoBigTextLookAndFeel::createSliderButton (Slider&, const bool isIncrem
 void SonoBigTextLookAndFeel::drawToggleButton (Graphics& g, ToggleButton& button,
                                        bool isMouseOverButton, bool isButtonDown)
 {
-    /*
-    if (button.hasKeyboardFocus (true))
+    if (roomstyle::shouldDrawFocusRing (button))
     {
         g.setColour (button.findColour (TextEditor::focusedOutlineColourId));
-        g.drawRect (0, 0, button.getWidth(), button.getHeight());
+        g.drawRoundedRectangle (button.getLocalBounds().toFloat().reduced (1.5f), 4.0f, 2.0f);
     }
-     */
 
     float fontSize = jmin (maxSize, button.getHeight() * 0.75f) * fontScale;
     const float tickWidth = fontSize * 1.1f;
@@ -1738,7 +1735,7 @@ void SonoDashedBorderButtonLookAndFeel::drawButtonBackground(Graphics& g, Button
     auto cornerSize = 6.0f;
     auto bounds = button.getLocalBounds().toFloat().reduced (0.5f, 0.5f);
 
-    auto baseColour = backgroundColour.withMultipliedSaturation (button.hasKeyboardFocus (true) ? 1.3f : 0.9f)
+    auto baseColour = backgroundColour.withMultipliedSaturation (roomstyle::shouldDrawFocusRing (button) ? 1.3f : 0.9f)
         .withMultipliedAlpha (button.isEnabled() ? 1.0f : 0.5f);
 
     if (shouldDrawButtonAsDown || shouldDrawButtonAsHighlighted)
@@ -1791,4 +1788,10 @@ void SonoDashedBorderButtonLookAndFeel::drawButtonBackground(Graphics& g, Button
 
     g.setColour(button.findColour(ComboBox::outlineColourId));
     g.strokePath(strokePath, stroke);
+
+    if (roomstyle::shouldDrawFocusRing (button))
+    {
+        g.setColour (button.findColour (TextEditor::focusedOutlineColourId));
+        g.drawRoundedRectangle (bounds.reduced (1.0f), cornerSize, 2.0f);
+    }
 }
