@@ -67,14 +67,14 @@ public:
         syncCollapsedUi();
         startTimerHz(10);
         refreshNow();
-        meterVBlank = juce::VBlankAttachment(this, [this](double timestampSec) {
+        meterTimer.start([this](double timestampSec) {
             onVBlankMeters(timestampSec);
         });
     }
 
     ~LocalInputsStrip() override
     {
-        meterVBlank = {};
+        meterTimer.stop();
         stopTimer();
     }
 
@@ -960,7 +960,7 @@ private:
     CollapseButton collapseButton;
     juce::Component laneContainer;
     juce::Viewport laneViewport;
-    juce::VBlankAttachment meterVBlank;
+    MeterFrameTimer meterTimer;
 };
 
 } // namespace roommixer

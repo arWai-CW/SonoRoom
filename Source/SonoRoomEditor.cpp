@@ -958,7 +958,7 @@ public:
         mixerHeader.setVisible(false);
 
         startTimerHz(10);
-        meterVBlank = juce::VBlankAttachment(this, [this](double) {
+        meterTimer.start([this](double) {
             if (!isShowing() || !inRoom)
                 return;
             const double nowMs = Time::getMillisecondCounterHiRes();
@@ -972,7 +972,7 @@ public:
 
     ~RoomSurface() override
     {
-        meterVBlank = {};
+        meterTimer.stop();
         stopTimer();
         pipOverlay.dismiss();
         setLookAndFeel(nullptr);
@@ -3691,7 +3691,7 @@ public:
     double chipSinceMs = 0.0;
     Array<int> separators;
     String separatorLabel;
-    juce::VBlankAttachment meterVBlank;
+    roommixer::MeterFrameTimer meterTimer;
 
     friend class ParticipantTile;
 };

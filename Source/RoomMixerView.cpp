@@ -668,7 +668,7 @@ namespace roommixer
         setChannelMode(2);
         startTimerHz(10);
         timerCallback();
-        meterVBlank = juce::VBlankAttachment(this, [this](double) {
+        meterTimer.start([this](double) {
             if (!isShowing())
                 return;
             float left = 0.0f, right = 0.0f;
@@ -679,7 +679,7 @@ namespace roommixer
 
     SelfStreamStrip::~SelfStreamStrip()
     {
-        meterVBlank = {};
+        meterTimer.stop();
         stopTimer();
         insertWindow.reset();
     }
@@ -2034,7 +2034,7 @@ namespace roommixer
         setChannelMode(2);
         startTimerHz(10);
         timerCallback();
-        meterVBlank = juce::VBlankAttachment(this, [this](double) {
+        meterTimer.start([this](double) {
             if (!isShowing())
                 return;
             meter.setGainReductionDb(processor.getMasterGainReductionDb());
@@ -2044,7 +2044,7 @@ namespace roommixer
 
     MasterStrip::~MasterStrip()
     {
-        meterVBlank = {};
+        meterTimer.stop();
         stopTimer();
         insertWindow.reset();
     }
@@ -2598,7 +2598,7 @@ namespace roommixer
         if (getWidth() == 0 || getHeight() == 0)
             setSize(820, 610);
         startTimerHz(10);
-        meterVBlank = juce::VBlankAttachment(this, [this](double) {
+        meterTimer.start([this](double) {
             if (!isShowing() || strips.empty())
                 return;
             processor.forEachMixerPeerPeak([this](const std::weak_ptr<roompeerreceive::Insert>& insert,
@@ -2615,7 +2615,7 @@ namespace roommixer
 
     View::~View()
     {
-        meterVBlank = {};
+        meterTimer.stop();
         stopTimer();
         // peer strip insert windows close with their owning strips
         strips.clear();
