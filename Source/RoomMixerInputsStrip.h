@@ -43,6 +43,7 @@ public:
         addAndMakeVisible(headerLabel);
 
         muteSend.setButtonText("M");
+        muteSend.setIcon(StudioButton::Icon::micMute);
         muteSend.setTooltip(TRANS("Main Send Mute"));
         muteSendAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             p.getValueTreeState(), SonobusAudioProcessor::paramMainSendMute, muteSend);
@@ -252,6 +253,7 @@ private:
             addAndMakeVisible(solo);
 
             mute.setButtonText("M");
+            mute.setIcon(StudioButton::Icon::micMute);
             mute.setClickingTogglesState(false);
             mute.setTooltip(TRANS("Mute this input"));
             mute.onClick = [this] {

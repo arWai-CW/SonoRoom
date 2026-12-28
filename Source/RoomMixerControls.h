@@ -59,7 +59,7 @@ constexpr int sendsWell = 60;
 constexpr int sendsTotal = sendsHeader + sendsWell; // 86
 constexpr int colorBar = 3;
 constexpr int panSection = 62;
-constexpr int buttonsSection = 54;
+constexpr int buttonsSection = 30;
 constexpr int footer = 44;
 constexpr int faderMin = 170;
 constexpr int fixedHeight = insertsTotal + sendsTotal + colorBar + panSection + buttonsSection + footer;
@@ -210,12 +210,22 @@ public:
 class StudioButton final : public juce::Button
 {
 public:
+    enum class Icon { none, mute, micMute };
+
     explicit StudioButton(const juce::String& label, juce::Colour activeColour = console::blue)
         : juce::Button(label), active(activeColour)
     {
         setClickingTogglesState(true);
         setWantsKeyboardFocus(true);
         setMouseClickGrabsKeyboardFocus(false);
+    }
+
+    void setIcon(Icon newIcon)
+    {
+        if (icon != newIcon) {
+            icon = newIcon;
+            repaint();
+        }
     }
 
     void paintButton(juce::Graphics& g, bool hovered, bool pressed) override
@@ -242,9 +252,22 @@ public:
         const juce::Colour activeText = active.getPerceivedBrightness() < 0.55f
                                             ? juce::Colour(0xfff1eef8)
                                             : console::plateText;
-        g.setColour(!isEnabled() ? console::textFaint : on ? activeText : console::textBright);
-        g.setFont(console::stripFont(juce::jmin(11.0f, bounds.getHeight() * 0.58f), juce::Font::bold));
-        g.drawFittedText(getButtonText(), bounds.toNearestInt().reduced(2, 0), juce::Justification::centred, 1);
+        const juce::Colour fg = !isEnabled() ? console::textFaint : on ? activeText : console::textBright;
+        g.setColour(fg);
+        if (icon == Icon::mute) {
+            const float s = juce::jmin(13.0f, bounds.getHeight() * 0.60f);
+            roomstyle::RoomButton::drawIcon(g, on ? roomstyle::RoomButton::Icon::speakerMuted
+                                                  : roomstyle::RoomButton::Icon::speaker,
+                                            bounds.withSizeKeepingCentre(s, s), fg);
+        } else if (icon == Icon::micMute) {
+            const float s = juce::jmin(13.5f, bounds.getHeight() * 0.62f);
+            roomstyle::RoomButton::drawIcon(g, on ? roomstyle::RoomButton::Icon::micMuted
+                                                  : roomstyle::RoomButton::Icon::mic,
+                                            bounds.withSizeKeepingCentre(s, s), fg);
+        } else {
+            g.setFont(console::stripFont(juce::jmin(11.0f, bounds.getHeight() * 0.58f), juce::Font::bold));
+            g.drawFittedText(getButtonText(), bounds.toNearestInt().reduced(2, 0), juce::Justification::centred, 1);
+        }
         if (roomstyle::shouldDrawFocusRing(*this)) {
             g.setColour(console::blue);
             g.drawRect(getLocalBounds().toFloat().reduced(1.0f), 2.0f);
@@ -253,6 +276,81 @@ public:
 
 private:
     juce::Colour active;
+    Icon icon = Icon::none;
+};
+
+// ---------------------------------------------------------------------------
+// ToolbarIconButton: crisp vector icon-only button for console toolbar
+// actions (Undo, Redo, Insert height +/-).
+// ---------------------------------------------------------------------------
+class ToolbarIconButton final : public juce::Button
+{
+public:
+    enum class Icon { undo, redo, minus, plus };
+
+    explicit ToolbarIconButton(Icon iconIn) : juce::Button("toolbarIcon"), icon(iconIn)
+    {
+        setWantsKeyboardFocus(true);
+        setMouseClickGrabsKeyboardFocus(false);
+    }
+
+    void paintButton(juce::Graphics& g, bool hovered, bool pressed) override
+    {
+        auto b = getLocalBounds().toFloat().reduced(0.5f);
+        juce::Colour fill = console::well.brighter(0.05f);
+        if (!isEnabled())
+            fill = fill.withMultipliedAlpha(0.45f);
+        else if (pressed)
+            fill = console::sectionHeader.brighter(0.14f);
+        else if (hovered)
+            fill = console::sectionHeader.brighter(0.08f);
+        g.setColour(fill);
+        g.fillRoundedRectangle(b, 4.0f);
+        g.setColour(hovered && isEnabled() ? console::blue.withAlpha(0.75f) : console::border);
+        g.drawRoundedRectangle(b, 4.0f, 1.0f);
+
+        const juce::Colour fg = !isEnabled() ? console::textFaint.withAlpha(0.45f)
+                              : (hovered || pressed) ? juce::Colours::white
+                                                     : console::textBright;
+        g.setColour(fg);
+        const auto box = b.withSizeKeepingCentre(13.0f, 13.0f);
+        const float x = box.getX(), y = box.getY(), w = box.getWidth(), h = box.getHeight();
+        const float cx = box.getCentreX(), cy = box.getCentreY();
+
+        if (icon == Icon::undo || icon == Icon::redo) {
+            const bool isUndo = (icon == Icon::undo);
+            const float dir = isUndo ? 1.0f : -1.0f;
+            // curved return arrow: Undo points left (↶), Redo points right (↷)
+            juce::Path arc;
+            const float endX = cx - dir * w * 0.34f;
+            arc.startNewSubPath(endX, y + h * 0.36f);
+            arc.lineTo(cx + dir * w * 0.08f, y + h * 0.36f);
+            arc.cubicTo(cx + dir * w * 0.44f, y + h * 0.36f,
+                        cx + dir * w * 0.44f, y + h * 0.80f,
+                        cx + dir * w * 0.06f, y + h * 0.80f);
+            arc.lineTo(cx - dir * w * 0.14f, y + h * 0.80f);
+            g.strokePath(arc, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            // arrowhead at endX
+            juce::Path head;
+            head.startNewSubPath(endX + dir * w * 0.24f, y + h * 0.16f);
+            head.lineTo(endX, y + h * 0.36f);
+            head.lineTo(endX + dir * w * 0.24f, y + h * 0.56f);
+            g.strokePath(head, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        } else if (icon == Icon::minus) {
+            g.drawLine(x + w * 0.18f, cy, x + w * 0.82f, cy, 1.7f);
+        } else if (icon == Icon::plus) {
+            g.drawLine(x + w * 0.18f, cy, x + w * 0.82f, cy, 1.7f);
+            g.drawLine(cx, y + h * 0.18f, cx, y + h * 0.82f, 1.7f);
+        }
+
+        if (roomstyle::shouldDrawFocusRing(*this)) {
+            g.setColour(console::blue);
+            g.drawRoundedRectangle(b.reduced(1.0f), 3.0f, 2.0f);
+        }
+    }
+
+private:
+    Icon icon;
 };
 
 // ---------------------------------------------------------------------------
@@ -400,12 +498,22 @@ public:
 
     std::function<void(double startValue, double endValue)> onUserChangeCommitted;
 
-    void setSnapToMousePreference(bool snap)
+    void setSnapToMousePreference(bool /*snap*/)
     {
-        snapToMouse = snap;
-        setSliderSnapsToMousePosition(snap);
+        // Console faders always use relative drag: pressing stays in place
+        // and dragging vertically adjusts the fader without accidental jumps.
+        snapToMouse = false;
+        setSliderSnapsToMousePosition(false);
     }
     bool getSnapToMousePreference() const { return snapToMouse; }
+
+    static double computeRelativeNorm(double startNorm, double dragStartY, double currentY, double trackLength) noexcept
+    {
+        const double denom = trackLength > 1.0 ? trackLength : 180.0;
+        const double deltaNorm = (dragStartY - currentY) / denom;
+        const double next = startNorm + deltaNorm;
+        return next < 0.0 ? 0.0 : (next > 1.0 ? 1.0 : next);
+    }
 
     void setLiveSmoothEnabled(bool enabled)
     {
@@ -540,39 +648,36 @@ public:
         if (!isEnabled())
             return;
         grabKeyboardFocus();
-        if (liveSmoothEnabled) {
-            if (!gestureActive && !ghostModel.gliding)
-                beginGesture(getValue());
-            ghostModel.currentNorm = valueToProportionOfLength(getValue());
-            ghostModel.setTarget(ghostModel.currentNorm, proportionForY(e.position.y));
-            if (ghostModel.gliding) {
-                lastTimerMs = juce::Time::getMillisecondCounterHiRes();
-                startTimerHz(60);
-            } else {
-                stopTimer();
-                commitGesture(true);
-            }
-            repaint();
-            return;
-        }
         if (e.getNumberOfClicks() >= 2)
             return;
-        beginGesture(getValue());
+        // Stay in place on press; only vertical dragging adjusts the fader.
         dragStartY = e.position.y;
+        dragMoved = false;
+        if (liveSmoothEnabled) {
+            dragStartNorm = ghostModel.gliding
+                ? ghostModel.targetNorm
+                : valueToProportionOfLength(getValue());
+            return;
+        }
+        beginGesture(getValue());
         dragStartNorm = valueToProportionOfLength(getValue());
-        if (snapToMouse)
-            setValue(valueForY(e.position.y), juce::sendNotificationSync);
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (!isEnabled())
             return;
+        const double dy = dragStartY - (double)e.position.y;
+        if (!dragMoved && std::abs(dy) < 1.5)
+            return;
+        dragMoved = true;
+        const double trackLen = juce::jmax(120.0, (double)(trackBottom() - trackTop()));
+        const double newNorm = computeRelativeNorm(dragStartNorm, dragStartY, (double)e.position.y, trackLen);
         if (liveSmoothEnabled) {
             if (!gestureActive && !ghostModel.gliding)
                 beginGesture(getValue());
             ghostModel.currentNorm = valueToProportionOfLength(getValue());
-            ghostModel.setTarget(ghostModel.currentNorm, proportionForY(e.position.y));
+            ghostModel.setTarget(ghostModel.currentNorm, newNorm);
             if (ghostModel.gliding) {
                 lastTimerMs = juce::Time::getMillisecondCounterHiRes();
                 startTimerHz(60);
@@ -588,20 +693,14 @@ public:
             dragStartY = e.position.y;
             dragStartNorm = valueToProportionOfLength(getValue());
         }
-        if (snapToMouse) {
-            setValue(valueForY(e.position.y), juce::sendNotificationSync);
-        } else {
-            const double deltaNorm = (dragStartY - e.position.y) / 180.0;
-            const double newNorm = juce::jlimit(0.0, 1.0, dragStartNorm + deltaNorm);
-            setValue(proportionOfLengthToValue(newNorm), juce::sendNotificationSync);
-        }
+        setValue(proportionOfLengthToValue(newNorm), juce::sendNotificationSync);
     }
 
     void mouseUp(const juce::MouseEvent&) override
     {
         if (liveSmoothEnabled)
             return; // glide keeps running; commit fires when the glide arrives
-        commitGesture(false);
+        commitGesture(true);
     }
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
@@ -748,8 +847,9 @@ private:
     roomundo::GhostFaderModel ghostModel;
     bool liveSmoothEnabled = false;
     int liveSmoothDurationMs = 1500;
-    bool snapToMouse = true;
+    bool snapToMouse = false;
     bool gestureActive = false;
+    bool dragMoved = false;
     double dragStartValue = 0.0;
     double dragStartY = 0.0;
     double dragStartNorm = 0.0;

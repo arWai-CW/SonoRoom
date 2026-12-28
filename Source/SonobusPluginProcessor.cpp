@@ -1379,6 +1379,7 @@ bool SonobusAudioProcessor::disconnectFromServer()
 
     // SonoRoom: leaving the room returns to LowLatency without broadcasting.
     setSessionMode(RoomSessionMode::Mode::LowLatency, false);
+    setRoomTitle({}, false);
 
     if (mMetEnabled.get()) {
         mMetEnabled = false;
@@ -1619,8 +1620,10 @@ bool SonobusAudioProcessor::leaveServerGroup(const String & group)
     if (!mAooClient) return false;
 
     int32_t retval = mAooClient->group_leave(group.toRawUTF8());
-    if (retval >= 0 && !wasInPlaceRebuild)
+    if (retval >= 0 && !wasInPlaceRebuild) {
         setSessionMode(RoomSessionMode::Mode::LowLatency, false);
+        setRoomTitle({}, false);
+    }
     
     if (retval < 0) {
         DBG("Error leaving group " << group << " : " << retval);
@@ -2884,6 +2887,10 @@ void SonobusAudioProcessor::doReceiveData()
 #define SONOBUS_MSG_SESSIONMODE_LEN 12
 #define SONOBUS_FULLMSG_SESSIONMODE SONOBUS_MSG_DOMAIN SONOBUS_MSG_SESSIONMODE
 
+#define SONOBUS_MSG_ROOMTITLE "/roomtitle"
+#define SONOBUS_MSG_ROOMTITLE_LEN 10
+#define SONOBUS_FULLMSG_ROOMTITLE SONOBUS_MSG_DOMAIN SONOBUS_MSG_ROOMTITLE
+
 
 enum {
     SONOBUS_MSGTYPE_UNKNOWN = 0,
@@ -2897,7 +2904,8 @@ enum {
     SONOBUS_MSGTYPE_SUGGESTLAT,
     SONOBUS_MSGTYPE_BLOCKEDINFO,
     SONOBUS_MSGTYPE_SUGGESTGROUP,
-    SONOBUS_MSGTYPE_SESSIONMODE
+    SONOBUS_MSGTYPE_SESSIONMODE,
+    SONOBUS_MSGTYPE_ROOMTITLE
 };
 
 static int32_t sonobusOscParsePattern(const char *msg, int32_t n, int32_t & rettype)
@@ -2983,6 +2991,13 @@ static int32_t sonobusOscParsePattern(const char *msg, int32_t n, int32_t & rett
         {
             rettype = SONOBUS_MSGTYPE_SESSIONMODE;
             offset += SONOBUS_MSG_SESSIONMODE_LEN;
+            return offset;
+        }
+        else if (n >= (offset + SONOBUS_MSG_ROOMTITLE_LEN)
+            && !memcmp(msg + offset, SONOBUS_MSG_ROOMTITLE, SONOBUS_MSG_ROOMTITLE_LEN))
+        {
+            rettype = SONOBUS_MSGTYPE_ROOMTITLE;
+            offset += SONOBUS_MSG_ROOMTITLE_LEN;
             return offset;
         }
         else {
@@ -3139,6 +3154,52 @@ void SonobusAudioProcessor::setSessionMode(RoomSessionMode::Mode mode, bool broa
 
     if (broadcastToPeers)
         broadcastSessionMode(mode);
+}
+
+String SonobusAudioProcessor::getRoomTitle() const
+{
+    const ScopedLock sl(mRoomTitleLock);
+    return mRoomTitle;
+}
+
+void SonobusAudioProcessor::sendRoomTitleToPeer(RemotePeer* peer, const String& title)
+{
+    if (!peer || !peer->endpoint) return;
+    char buf[512];
+    osc::OutboundPacketStream msg(buf, sizeof(buf));
+    try {
+        msg << osc::BeginMessage(SONOBUS_FULLMSG_ROOMTITLE)
+            << title.toRawUTF8()
+            << osc::EndMessage;
+    } catch (const osc::Exception& e) {
+        DBG("exception in ROOMTITLE message construction: " << e.what());
+        return;
+    }
+    sendPeerMessage(peer, msg.Data(), static_cast<int32_t>(msg.Size()));
+}
+
+void SonobusAudioProcessor::broadcastRoomTitle(const String& title)
+{
+    const ScopedReadLock sl (mCoreLock);
+    for (int i = 0; i < mRemotePeers.size(); ++i)
+        sendRoomTitleToPeer(mRemotePeers.getUnchecked(i), title);
+}
+
+void SonobusAudioProcessor::setRoomTitle(const String& title, bool broadcastToPeers)
+{
+    const auto sanitized = String::fromUTF8(RoomTitle::sanitizeUtf8(title.toStdString()).c_str());
+    bool changed = false;
+    {
+        const ScopedLock sl(mRoomTitleLock);
+        if (mRoomTitle != sanitized) {
+            mRoomTitle = sanitized;
+            changed = true;
+        }
+    }
+    if (changed)
+        mRoomTitleRevision.fetch_add(1, std::memory_order_release);
+    if (broadcastToPeers)
+        broadcastRoomTitle(sanitized);
 }
 
 bool SonobusAudioProcessor::handleOtherMessage(EndpointState * endpoint, const char *msg, int32_t n)
@@ -3433,6 +3494,15 @@ bool SonobusAudioProcessor::handleOtherMessage(EndpointState * endpoint, const c
             if (!isAddressBlocked(endpoint->ipaddr)) {
                 // Never rebroadcast received mode changes; prevents broadcast storms / loops.
                 setSessionMode(RoomSessionMode::modeFromInt(modeVal), false);
+            }
+        }
+        else if (type == SONOBUS_MSGTYPE_ROOMTITLE) {
+            // args: s:title (empty string resets to default room code title)
+            auto it = message.ArgumentsBegin();
+            const char* rawTitle = (it++)->AsString();
+
+            if (!isAddressBlocked(endpoint->ipaddr) && rawTitle != nullptr) {
+                setRoomTitle(String::fromUTF8(rawTitle), false);
             }
         }
         return true;
@@ -3809,9 +3879,12 @@ void SonobusAudioProcessor::sendRemotePeerInfoUpdate(int index, RemotePeer * top
         DBG("Sending peerinfo message to " << i);
         this->sendPeerMessage(peer, msg.Data(), (int32_t) msg.Size());
 
-        // SonoRoom: keep late joiners in sync with the current Chat session mode.
+        // SonoRoom: keep late joiners in sync with the current Chat session mode and custom room title.
         if (getSessionMode() == RoomSessionMode::Mode::Chat)
             sendSessionModeToPeer(peer, RoomSessionMode::Mode::Chat);
+        const auto currentRoomTitle = getRoomTitle();
+        if (currentRoomTitle.isNotEmpty())
+            sendRoomTitleToPeer(peer, currentRoomTitle);
 
         if (index == i || topeer == peer) break;
     }
@@ -5759,8 +5832,10 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
 
                 // SonoRoom: leaving a group returns to LowLatency without broadcasting,
                 // unless this is an in-place room rebuild (which preserves SessionMode).
-                if (!isInPlaceRoomRebuildActive())
+                if (!isInPlaceRoomRebuildActive()) {
                     setSessionMode(RoomSessionMode::Mode::LowLatency, false);
+                    setRoomTitle({}, false);
+                }
 
                 //aoo_node_remove_group(x->x_node, gensym(e->name));
                 

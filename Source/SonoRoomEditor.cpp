@@ -2,6 +2,8 @@
 
 #include "SonobusPluginProcessor.h"
 #include "SonobusPluginEditor.h"
+#include "ChatView.h"
+#include "CrossPlatformUtils.h"
 #include "RoomMicTest.h"
 #include "RoomMixerView.h"
 #include "SharedReverbView.h"
@@ -11,6 +13,7 @@
 #include "RoomLocalization.h"
 #include "RoomPeerNetworkStats.h"
 #include "RoomStyle.h"
+#include "RoomTitle.h"
 
 #include <cmath>
 
@@ -781,11 +784,11 @@ public:
         title.setFont(roomFont(30.0f, Font::bold));
         title.setColour(Label::textColourId, textPrimary);
         title.setInterceptsMouseClicks(false, false);
-        for (auto* label : { &subtitle, &nameLabel, &serverLabel, &codeLabel, &waiting, &inputLabel })
+        for (auto* label : { &subtitle, &nameLabel, &serverLabel, &codeLabel, &roomNameLabel, &waiting, &inputLabel })
             label->setColour(Label::textColourId, textSecondary);
-        for (auto* label : { &subtitle, &nameLabel, &serverLabel, &codeLabel, &waiting, &inputLabel })
+        for (auto* label : { &subtitle, &nameLabel, &serverLabel, &codeLabel, &roomNameLabel, &waiting, &inputLabel })
             label->setFont(roomFont(14.0f));
-        for (auto* label : { &nameLabel, &serverLabel, &codeLabel })
+        for (auto* label : { &nameLabel, &serverLabel, &codeLabel, &roomNameLabel })
             label->setFont(roomFont(12.0f, Font::bold).withExtraKerningFactor(0.05f));
         intro.setColour(Label::textColourId, textMuted);
         intro.setFont(roomFont(12.0f, Font::bold).withExtraKerningFactor(0.24f));
@@ -797,7 +800,7 @@ public:
         roomLink.setColour(Label::textColourId, violetAccent);
         roomLink.setInterceptsMouseClicks(false, false);
 
-        for (auto* field : { &name, &server, &code }) {
+        for (auto* field : { &name, &server, &code, &roomNameInput }) {
             field->setColour(TextEditor::backgroundColourId, fieldBg);
             field->setColour(TextEditor::outlineColourId, edgeControl);
             field->setColour(TextEditor::focusedOutlineColourId, focusRing);
@@ -814,12 +817,45 @@ public:
         server.setTextToShowWhenEmpty("host[:port]", textMuted);
         code.setTitle(TRANS("Room code or invite link"));
         code.setTextToShowWhenEmpty("room:CODE@host[:port]", textMuted);
+        roomNameInput.setTitle(TRANS("Room name"));
+        roomNameInput.setInputRestrictions(RoomTitle::maxCharacters);
+        roomNameInput.setTextToShowWhenEmpty(TRANS("Optional room name"), textMuted);
+
+        roomTitleButton.onClick = [this] { beginRenameRoom(); };
+        roomTitleEditor.setColour(TextEditor::backgroundColourId, fieldBg);
+        roomTitleEditor.setColour(TextEditor::outlineColourId, violetAccent);
+        roomTitleEditor.setColour(TextEditor::focusedOutlineColourId, focusRing);
+        roomTitleEditor.setColour(TextEditor::textColourId, textPrimary);
+        roomTitleEditor.setColour(TextEditor::highlightColourId, Colour(0x669d86e0));
+        roomTitleEditor.setColour(TextEditor::highlightedTextColourId, textPrimary);
+        roomTitleEditor.setColour(CaretComponent::caretColourId, violetAccent);
+        roomTitleEditor.setFont(roomFont(19.0f, Font::bold));
+        roomTitleEditor.setIndents(8, 4);
+        roomTitleEditor.setInputRestrictions(RoomTitle::maxCharacters);
+        roomTitleEditor.setSelectAllWhenFocused(true);
+        roomTitleEditor.onReturnKey = [this] { commitRenameRoom(); };
+        roomTitleEditor.onEscapeKey = [this] { cancelRenameRoom(); };
+        roomTitleEditor.onFocusLost = [this] { commitRenameRoom(); };
+        addChildComponent(roomTitleButton);
+        addChildComponent(roomTitleEditor);
 
         mute.setClickingTogglesState(true);
         mute.setIcon(RoomButton::Icon::mic);
+        mute.setIconOnly(true);
+        leave.setIcon(RoomButton::Icon::leave);
+        leave.setIconOnly(true);
         audioSettings.setIcon(RoomButton::Icon::gear);
         audioSettings.setIconOnly(true);
         rebuildRoom.setIcon(RoomButton::Icon::refresh);
+        rebuildRoom.setIconOnly(true);
+        copy.setIcon(RoomButton::Icon::link);
+        copy.setIconOnly(true);
+        copyCode.setIcon(RoomButton::Icon::copy);
+        copyCode.setIconOnly(true);
+        pipButton.setIcon(RoomButton::Icon::pip);
+        pipButton.setIconOnly(true);
+        pipButton.setTitle(TRANS("Picture-in-Picture"));
+        pipButton.setTooltip(TRANS("Picture-in-Picture"));
         muteAttachment = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment>(
             processor.getValueTreeState(), SonobusAudioProcessor::paramMainSendMute, mute);
 
@@ -835,9 +871,8 @@ public:
         peers.getVerticalScrollBar().setColour(ScrollBar::thumbColourId, Colour(0x33ffffff));
 
         // Unified bottom dock owns the in-room call controls plus the
-        // shared-reverb strip tier. The Mixer toggle is intentionally NOT
-        // inside the dock: it is an independent circular button anchored
-        // bottom-left so it can never overlap the controls.
+        // shared-reverb strip tier. The Mixer (bottom-left) and Chat
+        // (bottom-right) toggles sit outside the dock so they never overlap.
         for (auto* item : std::initializer_list<Component*> { &inputLabel, &meter, &mute, &leave, &audioSettings })
             controls.addAndMakeVisible(item);
         controls.attachControls(meter, inputLabel);
@@ -846,15 +881,45 @@ public:
         };
         sessionModeToggle.setVisible(false);
         rebuildRoom.setVisible(false);
+        pipButton.setVisible(false);
 
         language.setTitle(TRANS("Language"));
         language.setTooltip(TRANS("Language"));
 
         for (auto* item : std::initializer_list<Component*> { &intro, &title, &subtitle, &nameLabel,
-                            &serverLabel, &codeLabel, &roomLink, &waiting, &name, &server, &code,
-                            &advanced, &micTest, &join, &create, &lobby, &copy,
-                            &copyCode, &sessionModeToggle, &rebuildRoom, &peers, &controls, &chip, &language, &uiScale, &mixer })
+                            &serverLabel, &codeLabel, &roomNameLabel, &roomLink, &waiting,
+                            &name, &server, &code, &roomNameInput,
+                            &micTest, &join, &create, &lobby, &copy,
+                            &copyCode, &sessionModeToggle, &rebuildRoom, &pipButton, &peers,
+                            &controls, &chip, &language, &uiScale, &mixer, &chatButton })
             addAndMakeVisible(item);
+        // Advanced entry moved to View menu; keep hidden button for PendingTile / menu callback.
+        addChildComponent(advanced);
+        advanced.setVisible(false);
+
+        chatButton.setVisible(false);
+        addChildComponent(chatBubble);
+        chatBubble.onClose = [this] { setChatBubbleOpen(false); };
+        chatBubble.onSendMessage = [this](const String& text) {
+            if (onSendChatMessage)
+                onSendChatMessage(text);
+        };
+
+        pipOverlay.onExitPiP = [this] {
+            if (onTogglePiP)
+                onTogglePiP(false);
+        };
+        pipOverlay.onOpenChat = [this] {
+            if (onTogglePiP)
+                onTogglePiP(false);
+            setChatBubbleOpen(true);
+        };
+        pipOverlay.onToggleMute = [this] {
+            if (auto* p = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramMainSendMute)) {
+                const bool currentlyMuted = p->getValue() > 0.5f;
+                p->setValueNotifyingHost(currentlyMuted ? 0.0f : 1.0f);
+            }
+        };
 
         drawer.onClose = [this] { closeDrawer(); };
         addChildComponent(drawerScrim);
@@ -898,6 +963,7 @@ public:
     ~RoomSurface() override
     {
         stopTimer();
+        pipOverlay.dismiss();
         setLookAndFeel(nullptr);
     }
 
@@ -1033,6 +1099,7 @@ public:
 
     void finishDrawerOpen()
     {
+        setChatBubbleOpen(false);
         resized();
         drawer.grabInitialFocus();
         repaint();
@@ -1203,7 +1270,7 @@ public:
         g.setGradientFill(glow);
         g.fillRect(getLocalBounds());
 
-        if (!inRoom && formWidth > 0) {
+        if (!pipMode && !inRoom && formWidth > 0) {
             // hairline separators in the home form
             auto area = getLocalBounds();
             const float cx = area.getCentreX();
@@ -1226,6 +1293,8 @@ public:
 
     void paintOverChildren(Graphics& g) override
     {
+        if (pipMode)
+            return;
         if (inRoom && waiting.isVisible())
             paintWaitingFigure(g);
         if (!chip.isVisible())
@@ -1243,32 +1312,181 @@ public:
         g.drawFittedText(chip.getText(), b.toNearestInt(), Justification::centred, 1);
     }
 
-
-
-    void setRoom(bool joined)
+    void beginRenameRoom()
     {
-        inRoom = joined;
-        // audioSettings lives in the control bar in-room (icon only), in the footer on home (text)
-        if (joined) {
+        if (!inRoom || pipMode)
+            return;
+        editingRoomTitle = true;
+        const auto currentCustom = processor.getRoomTitle();
+        roomTitleEditor.setText(currentCustom, false);
+        roomTitleEditor.setTextToShowWhenEmpty(defaultRoomTitleText, textMuted);
+        roomTitleButton.setVisible(false);
+        roomTitleEditor.setVisible(true);
+        resized();
+        roomTitleEditor.toFront(false);
+        roomTitleEditor.grabKeyboardFocus();
+        roomTitleEditor.selectAll();
+    }
+
+    void commitRenameRoom()
+    {
+        if (!editingRoomTitle)
+            return;
+        editingRoomTitle = false;
+        const auto nextTitle = roomTitleEditor.getText();
+        roomTitleEditor.setVisible(false);
+        roomTitleButton.setVisible(inRoom && !pipMode);
+        processor.setRoomTitle(nextTitle, true);
+        lastRoomTitleRevision = processor.getRoomTitleRevision();
+        updateDisplayedRoomTitle();
+        resized();
+        repaint();
+    }
+
+    void cancelRenameRoom()
+    {
+        if (!editingRoomTitle)
+            return;
+        editingRoomTitle = false;
+        roomTitleEditor.setVisible(false);
+        roomTitleButton.setVisible(inRoom && !pipMode);
+        resized();
+        repaint();
+    }
+
+    void updateDisplayedRoomTitle()
+    {
+        const auto custom = processor.getRoomTitle();
+        const auto shown = custom.isNotEmpty() ? custom : defaultRoomTitleText;
+        roomTitleButton.setTitleText(shown);
+        pipOverlay.setRoomTitle(inRoom ? shown : TRANS("SonoRoom"));
+        if (!inRoom)
+            title.setText(TRANS("SonoRoom"), dontSendNotification);
+    }
+
+    void setPiPMode(bool enabled)
+    {
+        if (pipMode == enabled)
+            return;
+        pipMode = enabled;
+        if (pipMode) {
+            cancelRenameRoom();
+            closeDrawer();
+            setChatBubbleOpen(false);
+            pipOverlay.setRoomTitle(inRoom ? roomTitleButton.getTitleText() : TRANS("SonoRoom"));
+            pipOverlay.setInRoom(inRoom);
+            pipOverlay.setUnreadCount(chatUnreadCount);
+            pipOverlay.present(getTopLevelComponent() ? getTopLevelComponent()->getScreenBounds() : Rectangle<int>());
+        } else {
+            pipOverlay.dismiss();
+        }
+        applyVisibilityForCurrentState();
+        resized();
+        repaint();
+    }
+
+    void setChatBubbleOpen(bool open)
+    {
+        if (!inRoom || pipMode)
+            open = false;
+        if (chatBubbleOpen == open)
+            return;
+        chatBubbleOpen = open;
+        chatBubble.setVisible(chatBubbleOpen);
+        chatButton.setActiveState(chatBubbleOpen);
+        if (chatBubbleOpen) {
+            chatUnreadCount = 0;
+            chatButton.setUnreadCount(0);
+            chatBubble.refreshFromProcessor(true);
+            layoutChatBubble();
+            chatBubble.toFront(false);
+            chatBubble.focusInput();
+        }
+        repaint();
+    }
+
+    void toggleChatBubble()
+    {
+        setChatBubbleOpen(!chatBubbleOpen);
+    }
+
+    void onChatEventsUpdated()
+    {
+        const auto& events = processor.getAllChatEvents();
+        const int total = events.size();
+        if (total < lastSeenChatEventCount)
+            lastSeenChatEventCount = 0;
+
+        int addedUserMessages = 0;
+        for (int i = lastSeenChatEventCount; i < total; ++i) {
+            const auto& ev = events.getReference(i);
+            if (ev.type == SBChatEvent::UserType)
+                ++addedUserMessages;
+        }
+        lastSeenChatEventCount = total;
+
+        if (chatBubbleOpen) {
+            chatBubble.refreshFromProcessor(false);
+            chatUnreadCount = 0;
+            chatButton.setUnreadCount(0);
+            pipOverlay.setUnreadCount(0);
+        } else if (addedUserMessages > 0 && inRoom) {
+            chatUnreadCount += addedUserMessages;
+            chatButton.setUnreadCount(chatUnreadCount);
+            pipOverlay.setUnreadCount(chatUnreadCount);
+        }
+    }
+
+    void applyVisibilityForCurrentState()
+    {
+        if (pipMode)
+            return;
+
+        // Normal (non-PiP) visibility
+        if (inRoom) {
             controls.addAndMakeVisible(&audioSettings);
             audioSettings.setIconOnly(true);
         } else {
             addAndMakeVisible(&audioSettings);
             audioSettings.setIconOnly(false);
         }
+        title.setVisible(!inRoom);
+        roomTitleButton.setVisible(inRoom && !editingRoomTitle);
+        roomTitleEditor.setVisible(inRoom && editingRoomTitle);
+        language.setVisible(true);
+        uiScale.setVisible(true);
+        pipButton.setVisible(true);
         for (auto* item : std::initializer_list<Component*> { &intro, &subtitle, &nameLabel, &serverLabel, &codeLabel,
-                            &name, &server, &code, &join, &create, &lobby, &micTest })
-            item->setVisible(!joined);
-        for (auto* item : std::initializer_list<Component*> { &roomLink, &copy, &copyCode, &controls,
-                                                             &sessionModeToggle, &rebuildRoom })
-            item->setVisible(joined);
-        // Mute and Mixer are 100% independent: entering or updating a room
-        // must never force the mixer open. Leaving resets it to closed.
+                            &roomNameLabel, &name, &server, &code, &roomNameInput, &join, &create, &lobby, &micTest })
+            item->setVisible(!inRoom);
+        for (auto* item : std::initializer_list<Component*> { &roomLink, &controls, &sessionModeToggle, &rebuildRoom })
+            item->setVisible(inRoom);
+        mixer.setVisible(inRoom);
+        chatButton.setVisible(inRoom);
+        chatBubble.setVisible(inRoom && chatBubbleOpen);
+    }
+
+    void setRoom(bool joined)
+    {
+        const bool wasInRoom = inRoom;
+        inRoom = joined;
         if (!joined) {
+            cancelRenameRoom();
             mixerExpanded = false;
+            chatBubbleOpen = false;
+            chatUnreadCount = 0;
+            chatButton.setUnreadCount(0);
+            chatButton.setActiveState(false);
+            pipOverlay.setUnreadCount(0);
             chip.setVisible(false);
+        } else if (!wasInRoom) {
+            lastSeenChatEventCount = processor.getAllChatEvents().size();
+            chatUnreadCount = 0;
+            chatButton.setUnreadCount(0);
+            pipOverlay.setUnreadCount(0);
         }
-        mixer.setVisible(joined);
+        pipOverlay.setInRoom(joined);
+        applyVisibilityForCurrentState();
         separators.clear();
         resized();
         repaint();
@@ -1314,7 +1532,17 @@ public:
             const bool chatMode = processor.getSessionMode() == RoomSessionMode::Mode::Chat;
             if (chatMode != sessionModeToggle.isChatMode())
                 sessionModeToggle.setChatMode(chatMode);
+            const uint32_t titleRev = processor.getRoomTitleRevision();
+            if (titleRev != lastRoomTitleRevision) {
+                lastRoomTitleRevision = titleRev;
+                updateDisplayedRoomTitle();
+                resized();
+            }
+            if (processor.getAllChatEvents().size() != lastSeenChatEventCount)
+                onChatEventsUpdated();
         }
+        if (pipMode)
+            pipOverlay.tick(nowMs, inRoom, processor);
     }
 
     void updateParticipants(SonobusAudioProcessor& processor, int count,
@@ -1343,8 +1571,8 @@ public:
             pendingTiles[i]->update(pending.getReference(i));
 
         const int total = count + pending.size();
-        peers.setVisible(inRoom && total > 0);
-        waiting.setVisible(inRoom && total == 0);
+        peers.setVisible(!pipMode && inRoom && total > 0);
+        waiting.setVisible(!pipMode && inRoom && total == 0);
         if (added || participantTiles.size() + pendingTiles.size() != lastTileCount) {
             lastTileCount = participantTiles.size() + pendingTiles.size();
             layoutTiles();
@@ -1398,6 +1626,9 @@ public:
 
     void resized() override
     {
+        if (pipMode)
+            return;
+
         const bool drawerOpen = drawerKind != DrawerKind::none;
         // Below ~760 px wide the drawer overlays the content instead of
         // shrinking it to an unusable width.
@@ -1425,56 +1656,56 @@ public:
         }
 
         // Single unified top header row: 40px tall, 16px top margin, 24px
-        // side padding. Left side hosts the room header (title + copy
-        // actions) in Connected view; right side hosts the top controls
-        // ([uiScale] [language] [Advanced]) at the same vertical centreline.
+        // side padding. Right side hosts [PiP] [uiScale] [language]; Advanced
+        // lives in the View menu.
         area.removeFromTop(16);
         auto topBar = area.removeFromTop(40).reduced(24, 0);
-        advanced.setBounds(topBar.removeFromRight(110).reduced(0, 6));
-        topBar.removeFromRight(6);
+        advanced.setBounds({});
         language.setBounds(topBar.removeFromRight(112).reduced(0, 6));
         topBar.removeFromRight(6);
         uiScale.setBounds(topBar.removeFromRight(76).reduced(0, 6));
+        topBar.removeFromRight(6);
+        pipButton.setBounds(topBar.removeFromRight(34).reduced(0, 6));
 
         rebuildRoom.setVisible(inRoom);
         sessionModeToggle.setVisible(inRoom);
         if (inRoom) {
-            // Header row in-room: left group [title] [Copy link] [Copy code]
-            // stays snug against the left edge; right group [Session mode]
-            // [Rebuild] sits beside the existing [uiScale] [language]
-            // [Advanced] controls, leaving flexible space in the middle.
-            title.setFont(roomFont(22.0f, Font::bold));
-            title.setJustificationType(Justification::centredLeft);
-            title.setMinimumHorizontalScale(0.55f);
-            const bool compactHeader = topBar.getWidth() < 980;
+            // Header row in-room: left group [editable title] [copy link icon]
+            // [copy code icon]; right group [Session mode] [Rebuild icon]
+            // beside [PiP] [uiScale] [language].
+            const bool compactHeader = topBar.getWidth() < 760;
             sessionModeToggle.setCompact(compactHeader);
             sessionModeToggle.setChatMode(processor.getSessionMode() == RoomSessionMode::Mode::Chat);
-            rebuildRoom.setIconOnly(compactHeader);
+            rebuildRoom.setIconOnly(true);
             const int toggleW = sessionModeToggle.preferredWidth();
-            const int rebuildW = compactHeader
-                ? 34
-                : jlimit(104, 146, roomFont(14.0f, Font::bold).getStringWidth(rebuildRoom.getButtonText()) + 48);
             topBar.removeFromRight(6);
-            rebuildRoom.setBounds(topBar.removeFromRight(rebuildW).reduced(0, 6));
+            rebuildRoom.setBounds(topBar.removeFromRight(34).reduced(0, 6));
             topBar.removeFromRight(6);
             sessionModeToggle.setBounds(topBar.removeFromRight(toggleW).reduced(0, 6));
             topBar.removeFromRight(8);
             auto leftZone = topBar;
             const bool showCopy = copy.isVisible();
             const bool showCopyCode = copyCode.isVisible();
-            const int copyTotalW = (showCopy ? 84 : 0) + (showCopyCode ? 84 : 0)
+            constexpr int copyBtnW = 32;
+            const int copyTotalW = (showCopy ? copyBtnW : 0) + (showCopyCode ? copyBtnW : 0)
                 + ((showCopy && showCopyCode) ? 6 : 0) + ((showCopy || showCopyCode) ? 8 : 0);
-            const int desiredTitleW = title.getFont().getStringWidth(title.getText()) + 6;
-            title.setBounds(leftZone.removeFromLeft(jmin(desiredTitleW, jmax(0, leftZone.getWidth() - copyTotalW))));
+            const int maxTitleW = jmax(80, leftZone.getWidth() - copyTotalW);
+            const int desiredTitleW = editingRoomTitle
+                ? jmin(300, maxTitleW)
+                : jmin(roomTitleButton.preferredWidth(), maxTitleW);
+            auto titleSlot = leftZone.removeFromLeft(desiredTitleW);
+            roomTitleButton.setBounds(titleSlot.reduced(0, 2));
+            if (editingRoomTitle)
+                roomTitleEditor.setBounds(titleSlot.reduced(0, 3));
             if (showCopy) {
                 leftZone.removeFromLeft(8);
-                copy.setBounds(leftZone.removeFromLeft(jmin(84, leftZone.getWidth())).reduced(0, 8));
+                copy.setBounds(leftZone.removeFromLeft(jmin(copyBtnW, leftZone.getWidth())).reduced(0, 6));
             } else {
                 copy.setBounds({});
             }
             if (showCopyCode) {
                 leftZone.removeFromLeft(showCopy ? 6 : 8);
-                copyCode.setBounds(leftZone.removeFromLeft(jmin(84, leftZone.getWidth())).reduced(0, 8));
+                copyCode.setBounds(leftZone.removeFromLeft(jmin(copyBtnW, leftZone.getWidth())).reduced(0, 6));
             } else {
                 copyCode.setBounds({});
             }
@@ -1486,7 +1717,7 @@ public:
             // Unified floating bottom dock: one continuous rounded surface
             // hosting the shared-reverb strip tier (top, hidden while the
             // mixer is expanded) and the main-controls tier (bottom).
-            constexpr int mixerBtnSize = 56;
+            constexpr int cornerBtnSize = 56;
             constexpr int lowerTierH = 56;
             constexpr int upperTierH = 38;
             constexpr int dockBottomMargin = 16;
@@ -1501,22 +1732,19 @@ public:
             const int dockH = lowerTierH + (stripVisible ? upperTierH : 0) + (metStripVisible ? BottomDock::metTierH : 0);
             controlBarHeight = dockH;
             auto bottomBand = area.removeFromBottom(dockH + dockBottomMargin);
-            // Mixer circle (56x56) hugs the dock's left edge with a 12px gap
-            // and is bottom-aligned with the 56px main-controls tier, so the
-            // two can never overlap at any window width.
-            const int mixerRight = bottomBand.getX() + 16 + mixerBtnSize;
-            const int mixerGapX = mixerRight + 12;
-            int dockW = jmax(180, jmin(bottomBand.getRight() - 16 - mixerGapX, 580));
-            const int centeredX = bottomBand.getX() + (bottomBand.getWidth() - dockW) / 2;
-            int dockX = jmax(mixerGapX, centeredX);
-            if (dockX + dockW > bottomBand.getRight() - 16) {
-                dockX = jmax(mixerGapX, bottomBand.getRight() - 16 - dockW);
-                dockW = jmin(dockW, bottomBand.getRight() - 16 - dockX);
-            }
+            // Mixer circle (56x56) sits bottom-left and Chat circle (56x56)
+            // sits bottom-right; BottomDock stays centred between them.
+            const int leftEdge = bottomBand.getX() + 16 + cornerBtnSize + 12;
+            const int rightEdge = bottomBand.getRight() - 16 - cornerBtnSize - 12;
+            const int availDockW = jmax(180, rightEdge - leftEdge);
+            const int dockW = jmin(availDockW, 560);
+            const int dockX = leftEdge + jmax(0, (availDockW - dockW) / 2);
             controls.setBounds(dockX, bottomBand.getY(), dockW, dockH);
             controls.setStripVisible(stripVisible, metStripVisible);
             controls.syncFromProcessor();
-            mixer.setBounds(bottomBand.getX() + 16, bottomBand.getY() + dockH - mixerBtnSize, mixerBtnSize, mixerBtnSize);
+            mixer.setBounds(bottomBand.getX() + 16, bottomBand.getY() + dockH - cornerBtnSize, cornerBtnSize, cornerBtnSize);
+            chatButton.setBounds(bottomBand.getRight() - 16 - cornerBtnSize,
+                                 bottomBand.getY() + dockH - cornerBtnSize, cornerBtnSize, cornerBtnSize);
 
             area.removeFromBottom(6);
 
@@ -1551,12 +1779,14 @@ public:
             waiting.setBounds(wa.withY((int)(wa.getCentreY() + 40)).withHeight(22));
             peers.setBounds(area);
             layoutTiles();
+            layoutChatBubble();
         } else {
             // Home: single centred column
             controlBarHeight = 0;
             controls.setBounds({});
             mixerViewport.setVisible(false);
             mixerHeader.setVisible(false);
+            chatBubble.setVisible(false);
             peers.setBounds({});
             waiting.setBounds({});
             roomLink.setBounds({});
@@ -1564,55 +1794,57 @@ public:
             copyCode.setBounds({});
             sessionModeToggle.setBounds({});
             rebuildRoom.setBounds({});
+            roomTitleButton.setBounds({});
+            roomTitleEditor.setBounds({});
 
             const int w = jmin(area.getWidth() - 48, 460);
             formWidth = w;
             auto col = Rectangle<int>(area.getCentreX() - w / 2, 0, w, area.getHeight());
-            // content column is roughly 600pt tall; bias slightly above true centre
-            int y = jmax(30, (area.getHeight() - 600) / 2 + 10);
-
-            auto place = [&](Component& c, int h, int gapAfter) {
-                c.setBounds(col.getX(), y, w, h);
-                y += h + gapAfter;
-            };
+            // content column is roughly 640pt tall; bias slightly above true centre
+            int y = jmax(18, (area.getHeight() - 640) / 2 + 4);
 
             intro.setJustificationType(Justification::centred);
             title.setFont(roomFont(34.0f, Font::bold));
             title.setJustificationType(Justification::centred);
             subtitle.setJustificationType(Justification::centred);
             intro.setBounds(col.getX(), y, w, 16);
-            y += 16 + 8;
-            title.setBounds(col.getX(), y, w, 44);
-            y += 44 + 8;
+            y += 16 + 6;
+            title.setBounds(col.getX(), y, w, 42);
+            y += 42 + 6;
             subtitle.setBounds(col.getX(), y, w, 20);
-            y += 20 + 38;
+            y += 20 + 26;
 
             nameLabel.setBounds(col.getX(), y, w, 16);
-            y += 16 + 6;
-            name.setBounds(col.getX(), y, w, 50);
-            y += 50 + 20;
+            y += 16 + 5;
+            name.setBounds(col.getX(), y, w, 46);
+            y += 46 + 16;
 
             codeLabel.setBounds(col.getX(), y, w, 16);
-            y += 16 + 6;
-            code.setBounds(col.getX(), y, w - 102, 50);
-            join.setBounds(col.getX() + w - 92, y, 92, 50);
-            y += 50 + 32;
+            y += 16 + 5;
+            code.setBounds(col.getX(), y, w - 102, 46);
+            join.setBounds(col.getX() + w - 92, y, 92, 46);
+            y += 46 + 24;
 
             // hairline separator position recorded for paint()
             separators.clear();
             separators.add(y);
             separatorLabel = TRANS("SERVER & OTHER OPTIONS").toUpperCase();
-            y += 26;
+            y += 22;
 
             serverLabel.setBounds(col.getX(), y, w, 16);
-            y += 16 + 6;
-            server.setBounds(col.getX(), y, w, 46);
-            y += 44 + 26;
+            y += 16 + 5;
+            server.setBounds(col.getX(), y, w, 44);
+            y += 44 + 14;
 
-            create.setBounds(col.getX(), y, w, 50);
-            y += 50 + 8;
-            lobby.setBounds(col.getX(), y, w, 34);
-            y += 34 + 24;
+            roomNameLabel.setBounds(col.getX(), y, w, 16);
+            y += 16 + 5;
+            roomNameInput.setBounds(col.getX(), y, w, 44);
+            y += 44 + 18;
+
+            create.setBounds(col.getX(), y, w, 48);
+            y += 48 + 8;
+            lobby.setBounds(col.getX(), y, w, 32);
+            y += 32 + 16;
 
             // footer links centred as a pair
             const int fw = 110;
@@ -1624,6 +1856,19 @@ public:
         }
         showChipBoundsOnly();
         repaint();
+    }
+
+    void layoutChatBubble()
+    {
+        if (!chatBubbleOpen || !inRoom || pipMode)
+            return;
+        const int w = jlimit(240, 350, getWidth() - 32);
+        const int maxH = jmax(200, chatButton.getY() - 72);
+        const int h = jmin(380, maxH);
+        const int x = jmax(16, chatButton.getRight() - w);
+        const int y = jmax(60, chatButton.getY() - h - 10);
+        chatBubble.setBounds(x, y, w, h);
+        chatBubble.toFront(false);
     }
 
     void showChipBoundsOnly() {}
@@ -1714,9 +1959,10 @@ public:
             title.setInterceptsMouseClicks(false, false);
             title.setText(TRANS("Mixer"), dontSendNotification);
             addAndMakeVisible(title);
-            collapse.setColour(TextButton::buttonColourId, Colour(0x00000000));
-            collapse.setColour(TextButton::textColourOffId, textSecondary);
-            collapse.setButtonText(TRANS("Hide Mixer"));
+            collapse.setIcon(RoomButton::Icon::chevronDown);
+            collapse.setIconOnly(true);
+            collapse.setTitle(TRANS("Hide Mixer"));
+            collapse.setTooltip(TRANS("Hide Mixer"));
             collapse.setMouseCursor(MouseCursor::NormalCursor);
             collapse.onClick = [this] { owner.toggleMixerExpanded(); };
             addAndMakeVisible(collapse);
@@ -1747,7 +1993,8 @@ public:
         void refreshLocalizedText()
         {
             title.setText(TRANS("Mixer"), dontSendNotification);
-            collapse.setButtonText(TRANS("Hide Mixer"));
+            collapse.setTitle(TRANS("Hide Mixer"));
+            collapse.setTooltip(TRANS("Hide Mixer"));
             setTitle(TRANS("Mixer height"));
             stepDown.setTitle(TRANS("Decrease mixer height"));
             stepDown.setTooltip(TRANS("Decrease mixer height"));
@@ -1792,7 +2039,7 @@ public:
         void resized() override
         {
             auto area = getLocalBounds();
-            collapse.setBounds(area.removeFromRight(110).reduced(4, 2));
+            collapse.setBounds(area.removeFromRight(32).withSizeKeepingCentre(26, 24));
             stepUp.setBounds(area.removeFromRight(28).withSizeKeepingCentre(24, 24));
             stepDown.setBounds(area.removeFromRight(28).withSizeKeepingCentre(24, 24));
             title.setBounds(area.reduced(20, 0));
@@ -1831,13 +2078,893 @@ public:
     private:
         RoomSurface& owner;
         Label title;
-        TextButton collapse;
+        RoomButton collapse { RoomButton::Style::ghost };
         TextButton stepDown;
         TextButton stepUp;
         bool hovered = false;
         bool dragging = false;
         int dragStartScreenY = 0;
         int dragStartHeight = 0;
+    };
+
+    // ------------------------------------------------------------------
+    // Clickable in-room title with hover affordance and subtle edit pencil.
+    // ------------------------------------------------------------------
+    class RoomTitleButton : public Button
+    {
+    public:
+        RoomTitleButton() : Button("roomTitle")
+        {
+            setMouseCursor(MouseCursor::PointingHandCursor);
+            setWantsKeyboardFocus(true);
+            setMouseClickGrabsKeyboardFocus(false);
+            setTitle(TRANS("Rename room"));
+            setTooltip(TRANS("Click to rename room"));
+        }
+
+        void setTitleText(const String& text)
+        {
+            if (titleText != text) {
+                titleText = text;
+                setButtonText(text);
+                repaint();
+            }
+        }
+
+        const String& getTitleText() const { return titleText; }
+
+        int preferredWidth() const
+        {
+            const int textW = roomFont(21.0f, Font::bold).getStringWidth(titleText);
+            return jlimit(72, 320, textW + 36);
+        }
+
+        void paintButton(Graphics& g, bool hovered, bool pressed) override
+        {
+            auto b = getLocalBounds().toFloat();
+            if (hovered || pressed) {
+                g.setColour(Colour(pressed ? 0x22ffffff : 0x12ffffff));
+                g.fillRoundedRectangle(b, 8.0f);
+            }
+            if (shouldDrawFocusRing(*this)) {
+                g.setColour(focusRing);
+                g.drawRoundedRectangle(b.reduced(1.0f), 7.0f, 2.0f);
+            }
+            auto content = b.reduced(6.0f, 0.0f);
+            const float pencilSize = 13.0f;
+            auto pencilArea = content.removeFromRight(pencilSize + 4.0f)
+                                  .withSizeKeepingCentre(pencilSize, pencilSize);
+            content.removeFromRight(4.0f);
+            g.setColour(textPrimary);
+            g.setFont(roomFont(21.0f, Font::bold));
+            g.drawFittedText(titleText, content.toNearestInt(), Justification::centredLeft, 1, 0.72f);
+
+            const Colour pencilCol = hovered ? violetAccent : textMuted.withAlpha(0.55f);
+            RoomButton::drawIcon(g, RoomButton::Icon::pencil, pencilArea, pencilCol);
+        }
+
+    private:
+        String titleText;
+    };
+
+    // ------------------------------------------------------------------
+    // Independent circular Chat button anchored bottom-right of the
+    // connected view, mirroring the bottom-left Mixer toggle. Displays an
+    // unread badge dot/count when new chat messages arrive while closed.
+    // ------------------------------------------------------------------
+    class ChatToggleButton : public TextButton
+    {
+    public:
+        explicit ChatToggleButton(RoomSurface& ownerIn) : owner(ownerIn)
+        {
+            setTitle(TRANS("Chat"));
+            setTooltip(TRANS("Chat"));
+            setWantsKeyboardFocus(true);
+            setMouseClickGrabsKeyboardFocus(false);
+        }
+
+        void setActiveState(bool isActive)
+        {
+            if (active != isActive) {
+                active = isActive;
+                repaint();
+            }
+        }
+
+        void setUnreadCount(int count)
+        {
+            if (unreadCount != count) {
+                unreadCount = count;
+                repaint();
+            }
+        }
+
+        void clicked(const ModifierKeys&) override
+        {
+            owner.toggleChatBubble();
+        }
+
+        void paintButton(Graphics& g, bool hovered, bool pressed) override
+        {
+            ignoreUnused(pressed);
+            auto b = getLocalBounds().toFloat().reduced(1.5f);
+            setToggleState(active, dontSendNotification);
+            if (shouldDrawFocusRing(*this)) {
+                g.setColour(focusRing);
+                g.drawEllipse(b.reduced(1.0f), 2.0f);
+            }
+            DropShadow(Colour(0x66000000), 12, { 0, 3 }).drawForRectangle(g, b.getSmallestIntegerContainer());
+            g.setColour(active ? violetAccent.withAlpha(hovered ? 0.42f : 0.30f)
+                               : Colour(0xf21c1827).interpolatedWith(surfaceHigh, hovered ? 0.4f : 0.0f));
+            g.fillEllipse(b);
+            if (active) {
+                g.setColour(violetAccent.withAlpha(0.85f));
+                g.drawEllipse(b.reduced(0.5f), 1.6f);
+            } else {
+                g.setColour(Colour(0x1effffff));
+                g.drawEllipse(b.reduced(0.5f), 1.0f);
+            }
+            const Colour iconColour = active ? textPrimary
+                : textSecondary.interpolatedWith(textPrimary, hovered ? 1.0f : 0.0f);
+            const auto iconBox = b.withSizeKeepingCentre(20.0f, 20.0f);
+            RoomButton::drawIcon(g, RoomButton::Icon::chat, iconBox, iconColour);
+
+            if (unreadCount > 0 && !active) {
+                const String badgeText = unreadCount > 9 ? "9+" : String(unreadCount);
+                const float badgeH = 18.0f;
+                const float badgeW = jmax(badgeH, (float)roomFont(10.5f, Font::bold).getStringWidth(badgeText) + 9.0f);
+                const auto badgeRect = Rectangle<float>(b.getRight() - badgeW + 1.0f, b.getY() - 1.0f, badgeW, badgeH);
+                g.setColour(redDestruct);
+                g.fillRoundedRectangle(badgeRect, badgeH * 0.5f);
+                g.setColour(inkBg);
+                g.drawRoundedRectangle(badgeRect, badgeH * 0.5f, 1.5f);
+                g.setColour(Colours::white);
+                g.setFont(roomFont(10.5f, Font::bold));
+                g.drawText(badgeText, badgeRect.toNearestInt(), Justification::centred, false);
+            }
+        }
+
+    private:
+        RoomSurface& owner;
+        bool active = false;
+        int unreadCount = 0;
+    };
+
+    // ------------------------------------------------------------------
+    // Floating speech-bubble chat popover anchored above the bottom-right
+    // Chat button so it never takes up main visual space when collapsed.
+    // ------------------------------------------------------------------
+    class ChatBubblePopover : public Component
+    {
+    public:
+        explicit ChatBubblePopover(SonobusAudioProcessor& proc) : processor(proc)
+        {
+            setWantsKeyboardFocus(true);
+            setFocusContainerType(Component::FocusContainerType::keyboardFocusContainer);
+
+            headerTitle.setText(TRANS("Chat"), dontSendNotification);
+            headerTitle.setFont(roomFont(14.0f, Font::bold));
+            headerTitle.setColour(Label::textColourId, textPrimary);
+            headerTitle.setInterceptsMouseClicks(false, false);
+            addAndMakeVisible(headerTitle);
+
+            closeButton.setIcon(RoomButton::Icon::close);
+            closeButton.setIconOnly(true);
+            closeButton.setTitle(TRANS("Close"));
+            closeButton.setTooltip(TRANS("Close"));
+            closeButton.onClick = [this] { if (onClose) onClose(); };
+            addAndMakeVisible(closeButton);
+
+            viewport.setViewedComponent(&messageList, false);
+            viewport.setScrollBarsShown(true, false);
+            viewport.setScrollBarThickness(6);
+            viewport.getVerticalScrollBar().setColour(ScrollBar::thumbColourId, Colour(0x33ffffff));
+            addAndMakeVisible(viewport);
+
+            input.setColour(TextEditor::backgroundColourId, fieldBg);
+            input.setColour(TextEditor::outlineColourId, edgeControl);
+            input.setColour(TextEditor::focusedOutlineColourId, focusRing);
+            input.setColour(TextEditor::textColourId, textPrimary);
+            input.setColour(TextEditor::highlightColourId, Colour(0x669d86e0));
+            input.setColour(TextEditor::highlightedTextColourId, textPrimary);
+            input.setColour(CaretComponent::caretColourId, violetAccent);
+            input.setFont(roomFont(13.5f));
+            input.setIndents(10, 7);
+            input.setTextToShowWhenEmpty(TRANS("Type a message..."), textMuted);
+            input.setTitle(TRANS("Chat message"));
+            input.onReturnKey = [this] { submitMessage(); };
+            input.onEscapeKey = [this] { if (onClose) onClose(); };
+            addAndMakeVisible(input);
+
+            sendButton.setIcon(RoomButton::Icon::send);
+            sendButton.setIconOnly(true);
+            sendButton.setTitle(TRANS("Send"));
+            sendButton.setTooltip(TRANS("Send"));
+            sendButton.onClick = [this] { submitMessage(); };
+            addAndMakeVisible(sendButton);
+        }
+
+        void refreshLocalizedText()
+        {
+            headerTitle.setText(TRANS("Chat"), dontSendNotification);
+            closeButton.setTitle(TRANS("Close"));
+            closeButton.setTooltip(TRANS("Close"));
+            input.setTextToShowWhenEmpty(TRANS("Type a message..."), textMuted);
+            input.setTitle(TRANS("Chat message"));
+            sendButton.setTitle(TRANS("Send"));
+            sendButton.setTooltip(TRANS("Send"));
+            messageList.emptyText = TRANS("No messages yet");
+            messageList.repaint();
+        }
+
+        void focusInput()
+        {
+            if (input.isShowing())
+                input.grabKeyboardFocus();
+        }
+
+        void refreshFromProcessor(bool scrollToBottom)
+        {
+            const int prevBottomGap = jmax(0, messageList.getHeight() - (viewport.getViewPositionY() + viewport.getHeight()));
+            const bool stickToBottom = scrollToBottom || prevBottomGap <= 28;
+            messageList.syncEvents(processor.getAllChatEvents());
+            layoutMessages();
+            if (stickToBottom)
+                viewport.setViewPosition(0, jmax(0, messageList.getHeight() - viewport.getHeight()));
+        }
+
+        bool keyPressed(const KeyPress& key) override
+        {
+            if (key == KeyPress::escapeKey) {
+                if (onClose) onClose();
+                return true;
+            }
+            return false;
+        }
+
+        void paint(Graphics& g) override
+        {
+            const auto card = getLocalBounds().toFloat().withTrimmedBottom(8.0f).reduced(1.0f);
+            Path bubble;
+            bubble.addRoundedRectangle(card, 16.0f);
+            // small downward speech-bubble tail pointing toward bottom-right chat button
+            const float tipX = card.getRight() - 28.0f;
+            Path tail;
+            tail.startNewSubPath(tipX - 8.0f, card.getBottom() - 1.0f);
+            tail.lineTo(tipX, card.getBottom() + 7.5f);
+            tail.lineTo(tipX + 8.0f, card.getBottom() - 1.0f);
+            tail.closeSubPath();
+
+            DropShadow(Colour(0x80000000), 18, { 0, 6 }).drawForPath(g, bubble);
+            g.setColour(Colour(0xf71b1726));
+            g.fillPath(bubble);
+            g.fillPath(tail);
+            g.setColour(Colour(0x28ffffff));
+            g.strokePath(bubble, PathStrokeType(1.0f));
+            // header divider
+            g.setColour(Colour(0x16ffffff));
+            g.fillRect((int)card.getX() + 12, (int)card.getY() + 38, (int)card.getWidth() - 24, 1);
+            // footer divider
+            g.fillRect((int)card.getX() + 12, (int)card.getBottom() - 48, (int)card.getWidth() - 24, 1);
+        }
+
+        void resized() override
+        {
+            auto card = getLocalBounds().withTrimmedBottom(8).reduced(2);
+            auto header = card.removeFromTop(38).reduced(10, 0);
+            closeButton.setBounds(header.removeFromRight(28).withSizeKeepingCentre(26, 26));
+            headerTitle.setBounds(header);
+
+            auto footer = card.removeFromBottom(48).reduced(10, 8);
+            sendButton.setBounds(footer.removeFromRight(34).withSizeKeepingCentre(32, 32));
+            footer.removeFromRight(6);
+            input.setBounds(footer);
+
+            viewport.setBounds(card.reduced(6, 4));
+            layoutMessages();
+        }
+
+        std::function<void()> onClose;
+        std::function<void(const String&)> onSendMessage;
+
+    private:
+        class MessageList : public Component
+        {
+        public:
+            String emptyText { TRANS("No messages yet") };
+
+            void syncEvents(const SBChatEventList& source)
+            {
+                const ScopedLock sl(source.getLock());
+                items.clearQuick();
+                const int start = jmax(0, source.size() - 200);
+                for (int i = start; i < source.size(); ++i)
+                    items.add(source.getReference(i));
+                repaint();
+            }
+
+            int computeHeightForWidth(int width) const
+            {
+                if (items.isEmpty())
+                    return 64;
+                const int maxBubbleW = jmax(80, (int)(width * 0.78f));
+                const Font msgFont = roomFont(13.0f);
+                const Font nameFont = roomFont(11.0f, Font::bold);
+                int y = 6;
+                for (const auto& ev : items) {
+                    if (ev.type == SBChatEvent::SystemType) {
+                        AttributedString as;
+                        as.append(ev.message, roomFont(11.5f), textMuted);
+                        TextLayout tl;
+                        tl.createLayout(as, (float)jmax(60, width - 24));
+                        y += (int)std::ceil(tl.getHeight()) + 10;
+                        continue;
+                    }
+                    const bool isSelf = (ev.type == SBChatEvent::SelfType);
+                    if (!isSelf && ev.from.isNotEmpty())
+                        y += (int)std::ceil(nameFont.getHeight()) + 2;
+                    AttributedString as;
+                    as.append(ev.message, msgFont, textPrimary);
+                    TextLayout tl;
+                    tl.createLayout(as, (float)(maxBubbleW - 18));
+                    y += (int)std::ceil(tl.getHeight()) + 14 + 8;
+                }
+                return y + 6;
+            }
+
+            void paint(Graphics& g) override
+            {
+                if (items.isEmpty()) {
+                    g.setColour(textMuted);
+                    g.setFont(roomFont(13.0f));
+                    g.drawText(emptyText, getLocalBounds(), Justification::centred, false);
+                    return;
+                }
+
+                const int width = getWidth();
+                const int maxBubbleW = jmax(80, (int)(width * 0.78f));
+                const Font msgFont = roomFont(13.0f);
+                const Font nameFont = roomFont(11.0f, Font::bold);
+                int y = 6;
+
+                for (const auto& ev : items) {
+                    if (ev.type == SBChatEvent::SystemType) {
+                        AttributedString as;
+                        as.setJustification(Justification::centred);
+                        as.append(ev.message, roomFont(11.5f), textMuted);
+                        TextLayout tl;
+                        tl.createLayout(as, (float)jmax(60, width - 24));
+                        const int h = (int)std::ceil(tl.getHeight());
+                        tl.draw(g, Rectangle<float>(12.0f, (float)y, (float)jmax(60, width - 24), (float)h + 2.0f));
+                        y += h + 10;
+                        continue;
+                    }
+
+                    const bool isSelf = (ev.type == SBChatEvent::SelfType);
+                    if (!isSelf && ev.from.isNotEmpty()) {
+                        uint32 h = 5381;
+                        for (const auto c : ev.from)
+                            h = h * 33 + (uint32)c;
+                        static const float hues[] = { 0.74f, 0.55f, 0.94f, 0.45f, 0.63f, 0.85f, 0.36f, 0.70f, 0.50f, 0.90f };
+                        g.setColour(Colour::fromHSV(hues[h % 10], 0.48f, 0.88f, 1.0f));
+                        g.setFont(nameFont);
+                        const int nameH = (int)std::ceil(nameFont.getHeight());
+                        g.drawText(ev.from, 10, y, width - 20, nameH, Justification::centredLeft, true);
+                        y += nameH + 2;
+                    }
+
+                    AttributedString as;
+                    as.append(ev.message, msgFont, textPrimary);
+                    TextLayout tl;
+                    tl.createLayout(as, (float)(maxBubbleW - 18));
+                    const float textW = jmin((float)(maxBubbleW - 18), tl.getWidth());
+                    const float bubbleW = jmax(36.0f, textW + 18.0f);
+                    const float bubbleH = std::ceil(tl.getHeight()) + 12.0f;
+                    const float bx = isSelf ? ((float)width - bubbleW - 8.0f) : 8.0f;
+                    const Rectangle<float> bubbleRect(bx, (float)y, bubbleW, bubbleH);
+
+                    g.setColour(isSelf ? violetDeep.withAlpha(0.75f) : surfaceHigh);
+                    g.fillRoundedRectangle(bubbleRect, 11.0f);
+                    g.setColour(isSelf ? violetAccent.withAlpha(0.35f) : edge);
+                    g.drawRoundedRectangle(bubbleRect, 11.0f, 0.9f);
+                    tl.draw(g, bubbleRect.reduced(9.0f, 6.0f));
+                    y += (int)bubbleH + 8;
+                }
+            }
+
+        private:
+            Array<SBChatEvent> items;
+        };
+
+        void layoutMessages()
+        {
+            const int w = jmax(120, viewport.getMaximumVisibleWidth());
+            const int h = jmax(viewport.getHeight(), messageList.computeHeightForWidth(w));
+            messageList.setSize(w, h);
+        }
+
+        void submitMessage()
+        {
+            const auto text = input.getText().trim();
+            if (text.isEmpty())
+                return;
+            input.clear();
+            if (onSendMessage)
+                onSendMessage(text);
+            refreshFromProcessor(true);
+        }
+
+        SonobusAudioProcessor& processor;
+        Label headerTitle;
+        RoomButton closeButton { RoomButton::Style::ghost };
+        Viewport viewport;
+        MessageList messageList;
+        TextEditor input;
+        RoomButton sendButton { RoomButton::Style::primary };
+    };
+
+    // ------------------------------------------------------------------
+    // ------------------------------------------------------------------
+    // Frameless, translucent always-on-top Picture-in-Picture HUD overlay.
+    // Top: drag header (status + room title + unread badge + expand icon).
+    // Middle: remote participants with individual speaking dots & meters.
+    // Bottom: separated self microphone strip (mute toggle + self label +
+    //         self input meter) so own mic and peers are never conflated.
+    // ------------------------------------------------------------------
+    class PiPOverlayWindow : public Component
+    {
+    public:
+        static constexpr int overlayWidth = 264;
+        static constexpr int headerH = 30;
+        static constexpr int peerRowH = 24;
+        static constexpr int selfRowH = 40;
+        static constexpr int maxVisiblePeers = 5;
+
+        explicit PiPOverlayWindow(RoomLookAndFeel& lnf)
+        {
+            setLookAndFeel(&lnf);
+            setOpaque(false);
+            setAlwaysOnTop(true);
+            setWantsKeyboardFocus(true);
+
+            exitButton.setIcon(RoomButton::Icon::pipExit);
+            exitButton.setIconOnly(true);
+            exitButton.setTitle(TRANS("Exit Picture-in-Picture"));
+            exitButton.setTooltip(TRANS("Exit Picture-in-Picture"));
+            exitButton.onClick = [this] { if (onExitPiP) onExitPiP(); };
+            addAndMakeVisible(exitButton);
+
+            chatBadgeButton.setTitle(TRANS("Chat"));
+            chatBadgeButton.setTooltip(TRANS("Chat"));
+            chatBadgeButton.onClick = [this] { if (onOpenChat) onOpenChat(); };
+            addChildComponent(chatBadgeButton);
+
+            muteButton.setIcon(RoomButton::Icon::mic);
+            muteButton.setIconOnly(true);
+            muteButton.setTitle(TRANS("Mute"));
+            muteButton.setTooltip(TRANS("Mute"));
+            muteButton.onClick = [this] { if (onToggleMute) onToggleMute(); };
+            addAndMakeVisible(muteButton);
+        }
+
+        ~PiPOverlayWindow() override
+        {
+            dismiss();
+            setLookAndFeel(nullptr);
+        }
+
+        void present(Rectangle<int> anchorWindowBounds)
+        {
+            const int h = preferredHeight();
+            if (!isOnDesktop()) {
+                addToDesktop(ComponentPeer::windowIsSemiTransparent | ComponentPeer::windowHasDropShadow);
+                setAlwaysOnTop(true);
+               #if JUCE_MAC
+                if (auto* peer = getPeer())
+                    configureMacFloatingOverlayWindow(peer->getNativeHandle());
+               #endif
+            }
+
+            Rectangle<int> target;
+            if (hasSavedPosition) {
+                target = { savedPosition.x, savedPosition.y, overlayWidth, h };
+            } else {
+                Rectangle<int> workArea;
+                if (!anchorWindowBounds.isEmpty()) {
+                    if (const auto* d = Desktop::getInstance().getDisplays().getDisplayForRect(anchorWindowBounds))
+                        workArea = d->userArea.reduced(20);
+                }
+                if (workArea.isEmpty()) {
+                    if (const auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay())
+                        workArea = d->userArea.reduced(20);
+                }
+                target = { workArea.getRight() - overlayWidth, workArea.getBottom() - h, overlayWidth, h };
+            }
+            if (const auto* d = Desktop::getInstance().getDisplays().getDisplayForRect(target))
+                target = target.constrainedWithin(d->userArea.reduced(8));
+
+            setBounds(target);
+            setVisible(true);
+            toFront(false);
+        }
+
+        void dismiss()
+        {
+            if (isOnDesktop()) {
+                savedPosition = getScreenPosition();
+                hasSavedPosition = true;
+                setVisible(false);
+                removeFromDesktop();
+            }
+        }
+
+        void setRoomTitle(const String& text)
+        {
+            if (roomTitle != text) {
+                roomTitle = text;
+                repaint();
+            }
+        }
+
+        void setInRoom(bool joined)
+        {
+            if (inRoom != joined) {
+                inRoom = joined;
+                updateOverlayHeight();
+                repaint();
+            }
+        }
+
+        void setUnreadCount(int count)
+        {
+            if (unreadCount != count) {
+                unreadCount = count;
+                chatBadgeButton.unreadCount = count;
+                chatBadgeButton.setVisible(count > 0 && inRoom);
+                resized();
+                repaint();
+            }
+        }
+
+        void refreshLocalizedText()
+        {
+            exitButton.setTitle(TRANS("Exit Picture-in-Picture"));
+            exitButton.setTooltip(TRANS("Exit Picture-in-Picture"));
+            chatBadgeButton.setTitle(TRANS("Chat"));
+            chatBadgeButton.setTooltip(TRANS("Chat"));
+            const auto muteTip = selfMuted ? TRANS("Unmute") : TRANS("Mute");
+            muteButton.setTitle(muteTip);
+            muteButton.setTooltip(muteTip);
+            repaint();
+        }
+
+        void tick(double nowMs, bool joined, SonobusAudioProcessor& processor)
+        {
+            if (!isOnDesktop())
+                return;
+
+            setInRoom(joined);
+            const double dtMs = jmax(1.0, nowMs - lastTickMs);
+            lastTickMs = nowMs;
+            const float release = (float)std::exp(-dtMs / 240.0);
+
+            // Smooth hover opacity transition so idle HUD stays mostly transparent
+            const bool over = isMouseOver(true);
+            const float targetHover = over ? 1.0f : 0.0f;
+            hoverAlpha += (targetHover - hoverAlpha) * 0.22f;
+
+            // Self mic state & input meter (strictly separated from peers)
+            const bool isMuted = processor.getValueTreeState()
+                .getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0.0f;
+            if (isMuted != selfMuted) {
+                selfMuted = isMuted;
+                muteButton.setIcon(selfMuted ? RoomButton::Icon::micMuted : RoomButton::Icon::mic);
+                muteButton.setActiveDanger(selfMuted);
+                const auto tip = selfMuted ? TRANS("Unmute") : TRANS("Mute");
+                muteButton.setTitle(tip);
+                muteButton.setTooltip(tip);
+            }
+            selfName = processor.getCurrentUsername();
+            if (selfMuted) {
+                selfLevel *= release;
+                if (selfLevel < 0.005f) selfLevel = 0.0f;
+            } else {
+                float maxLvl = 0.0f;
+                auto& meterSource = processor.getSendMeterSource();
+                for (int ch = 0; ch < meterSource.getNumChannels(); ++ch)
+                    maxLvl = jmax(maxLvl, meterSource.getMaxLevel(ch));
+                const float measured = jlimit(0.0f, 1.0f, (Decibels::gainToDecibels(maxLvl, -60.0f) + 60.0f) / 60.0f);
+                selfLevel = jmax(measured, selfLevel * release);
+                if (selfLevel < 0.004f) selfLevel = 0.0f;
+            }
+
+            // Per-peer live voice activity (each peer gets its own real incoming peak)
+            const int numPeers = joined ? processor.getNumberRemotePeers() : 0;
+            const bool countChanged = (numPeers != totalPeers);
+            totalPeers = numPeers;
+            const int shownCount = jmin(numPeers, maxVisiblePeers);
+            if ((int)peerRows.size() != shownCount)
+                peerRows.resize((size_t)shownCount);
+
+            for (int i = 0; i < shownCount; ++i) {
+                auto& row = peerRows[(size_t)i];
+                const auto uname = processor.getRemotePeerUserName(i);
+                if (row.userName != uname) {
+                    row.userName = uname;
+                    row.level = 0.0f;
+                }
+                row.displayName = processor.getRemotePeerDisplayName(i);
+                row.muted = !processor.getRemotePeerRecvAllow(i);
+                const float peak = processor.consumeRemotePeerRecvPeak(i);
+                const float measured = row.muted
+                    ? 0.0f
+                    : jlimit(0.0f, 1.0f, (Decibels::gainToDecibels(peak, -60.0f) + 60.0f) / 60.0f);
+                row.level = jmax(measured, row.level * release);
+                if (row.level < 0.004f) row.level = 0.0f;
+            }
+            // Drain peaks for any overflow peers beyond maxVisiblePeers
+            for (int i = shownCount; i < numPeers; ++i)
+                processor.consumeRemotePeerRecvPeak(i);
+
+            if (countChanged)
+                updateOverlayHeight();
+            repaint();
+        }
+
+        bool keyPressed(const KeyPress& key) override
+        {
+            if (key == KeyPress::escapeKey) {
+                if (onExitPiP) onExitPiP();
+                return true;
+            }
+            return false;
+        }
+
+        void mouseDown(const MouseEvent& e) override
+        {
+            if (e.mods.isLeftButtonDown())
+                dragger.startDraggingComponent(this, e);
+        }
+
+        void mouseDrag(const MouseEvent& e) override
+        {
+            if (e.mods.isLeftButtonDown()) {
+                dragger.dragComponent(this, e, nullptr);
+                savedPosition = getScreenPosition();
+                hasSavedPosition = true;
+            }
+        }
+
+        void mouseDoubleClick(const MouseEvent& e) override
+        {
+            if (e.position.y <= (float)headerH + 6.0f && onExitPiP)
+                onExitPiP();
+        }
+
+        void paint(Graphics& g) override
+        {
+            const auto card = getLocalBounds().toFloat().reduced(1.0f);
+            // Translucent dark glass: ~44% opaque at rest (unobtrusive), ~80% on hover
+            const float bgAlpha = jmap(hoverAlpha, 0.44f, 0.80f);
+            const float borderAlpha = jmap(hoverAlpha, 0.16f, 0.30f);
+
+            g.setColour(Colour(0xff13101c).withAlpha(bgAlpha));
+            g.fillRoundedRectangle(card, 13.0f);
+
+            // Subtle translucent top header band
+            {
+                Graphics::ScopedSaveState clipState(g);
+                Path cardClip;
+                cardClip.addRoundedRectangle(card, 13.0f);
+                g.reduceClipRegion(cardClip);
+                g.setColour(Colour(0xffffffff).withAlpha(jmap(hoverAlpha, 0.05f, 0.09f)));
+                g.fillRect(card.getX(), card.getY(), card.getWidth(), (float)headerH);
+                g.setColour(Colour(0xffffffff).withAlpha(0.10f));
+                g.fillRect(card.getX(), card.getY() + (float)headerH, card.getWidth(), 1.0f);
+            }
+
+            g.setColour(Colour(0xffffffff).withAlpha(borderAlpha));
+            g.drawRoundedRectangle(card, 13.0f, 1.0f);
+
+            // Header: status dot + room title with soft shadow for legibility over any wallpaper
+            const Colour statusDot = inRoom ? (totalPeers > 0 ? greenSpeak : violetAccent) : textMuted;
+            const float dotY = card.getY() + ((float)headerH - 7.0f) * 0.5f;
+            g.setColour(statusDot);
+            g.fillEllipse(card.getX() + 11.0f, dotY, 7.0f, 7.0f);
+
+            const int titleRight = chatBadgeButton.isVisible() ? (chatBadgeButton.getX() - 4) : (exitButton.getX() - 4);
+            const Rectangle<int> titleRect((int)card.getX() + 24, (int)card.getY(),
+                                           jmax(20, titleRight - ((int)card.getX() + 24)), headerH);
+            g.setFont(roomFont(12.5f, Font::bold));
+            g.setColour(Colour(0x99000000));
+            g.drawFittedText(roomTitle, titleRect.translated(0, 1), Justification::centredLeft, 1, 0.8f);
+            g.setColour(textPrimary.withAlpha(jmap(hoverAlpha, 0.90f, 1.0f)));
+            g.drawFittedText(roomTitle, titleRect, Justification::centredLeft, 1, 0.8f);
+
+            // Middle: Remote participants voice rows
+            int y = (int)card.getY() + headerH + 6;
+            const int leftX = (int)card.getX() + 11;
+            const int innerW = (int)card.getWidth() - 22;
+
+            if (!inRoom || totalPeers == 0) {
+                g.setFont(roomFont(11.5f));
+                g.setColour(textSecondary.withAlpha(jmap(hoverAlpha, 0.78f, 0.95f)));
+                const auto msg = !inRoom ? TRANS("Not connected") : TRANS("Waiting...");
+                g.drawFittedText(msg, Rectangle<int>(leftX, y, innerW, peerRowH), Justification::centredLeft, 1);
+                y += peerRowH;
+            } else {
+                constexpr int barW = 64;
+                for (const auto& peer : peerRows) {
+                    const bool speaking = !peer.muted && peer.level > 0.08f;
+                    const float cy = (float)y + (float)peerRowH * 0.5f;
+
+                    // Speaking / muted indicator dot
+                    if (speaking) {
+                        g.setColour(greenSpeak.withAlpha(0.28f));
+                        g.fillEllipse((float)leftX - 2.0f, cy - 5.5f, 11.0f, 11.0f);
+                    }
+                    g.setColour(peer.muted ? redDestruct.withAlpha(0.85f)
+                                           : speaking ? greenSpeak : textMuted.withAlpha(0.50f));
+                    g.fillEllipse((float)leftX, cy - 3.5f, 7.0f, 7.0f);
+
+                    // Peer name
+                    const Rectangle<int> nameRect(leftX + 14, y, jmax(20, innerW - 14 - barW - 8), peerRowH);
+                    g.setFont(roomFont(12.0f, speaking ? Font::bold : Font::plain));
+                    g.setColour(Colour(0x88000000));
+                    g.drawFittedText(peer.displayName, nameRect.translated(0, 1), Justification::centredLeft, 1, 0.85f);
+                    g.setColour(peer.muted ? textMuted.withAlpha(0.65f)
+                                           : speaking ? textPrimary : textSecondary.withAlpha(0.92f));
+                    g.drawFittedText(peer.displayName, nameRect, Justification::centredLeft, 1, 0.85f);
+
+                    // Peer's own voice level bar
+                    const Rectangle<float> barRect((float)(leftX + innerW - barW), cy - 2.0f, (float)barW, 4.0f);
+                    paintMiniBar(g, barRect, peer.level, peer.muted);
+                    y += peerRowH;
+                }
+                if (totalPeers > maxVisiblePeers) {
+                    g.setFont(roomFont(10.5f));
+                    g.setColour(textMuted);
+                    g.drawText("+" + String(totalPeers - maxVisiblePeers),
+                               Rectangle<int>(leftX + 14, y, innerW - 14, 16), Justification::centredLeft, false);
+                    y += 16;
+                }
+            }
+
+            // Hairline divider separating peers (above) from self mic control (below)
+            y += 4;
+            g.setColour(Colour(0xffffffff).withAlpha(0.14f));
+            g.fillRect(leftX, y, innerW, 1);
+            y += 5;
+
+            // Bottom: Self microphone section (unmistakably YOUR mic)
+            const int selfTextX = muteButton.getRight() + 9;
+            const int selfTextW = jmax(20, (int)card.getRight() - 11 - selfTextX);
+            const auto selfLabel = selfName.isNotEmpty() ? selfName : TRANS("You");
+            const auto statusText = selfMuted ? TRANS("Muted") : TRANS("Mic");
+            const int statusW = roomFont(10.5f, Font::bold).getStringWidth(statusText) + 4;
+
+            g.setFont(roomFont(11.5f, Font::bold));
+            g.setColour(Colour(0x88000000));
+            g.drawFittedText(selfLabel, Rectangle<int>(selfTextX, y + 3, jmax(20, selfTextW - statusW - 4), 15).translated(0, 1),
+                             Justification::centredLeft, 1, 0.85f);
+            g.setColour(selfMuted ? textMuted : textPrimary.withAlpha(0.95f));
+            g.drawFittedText(selfLabel, Rectangle<int>(selfTextX, y + 3, jmax(20, selfTextW - statusW - 4), 15),
+                             Justification::centredLeft, 1, 0.85f);
+
+            g.setFont(roomFont(10.5f, Font::bold));
+            g.setColour(selfMuted ? redMutedText : greenSpeak.withAlpha(0.90f));
+            g.drawText(statusText, Rectangle<int>(selfTextX + selfTextW - statusW, y + 3, statusW, 15),
+                       Justification::centredRight, false);
+
+            // Self input level bar directly below own name
+            const Rectangle<float> selfBarRect((float)selfTextX, (float)(y + 23), (float)selfTextW, 4.5f);
+            paintMiniBar(g, selfBarRect, selfLevel, selfMuted);
+        }
+
+        void resized() override
+        {
+            const auto card = getLocalBounds().reduced(1);
+            const int btnSize = 24;
+            const int btnY = card.getY() + (headerH - btnSize) / 2;
+            exitButton.setBounds(card.getRight() - 6 - btnSize, btnY, btnSize, btnSize);
+            if (chatBadgeButton.isVisible())
+                chatBadgeButton.setBounds(exitButton.getX() - 4 - 30, btnY + 2, 30, 20);
+            else
+                chatBadgeButton.setBounds({});
+
+            const int selfY = card.getBottom() - 6 - selfRowH;
+            muteButton.setBounds(card.getX() + 10, selfY + (selfRowH - 30) / 2, 30, 30);
+        }
+
+        std::function<void()> onExitPiP;
+        std::function<void()> onOpenChat;
+        std::function<void()> onToggleMute;
+
+    private:
+        struct PeerVoiceRow
+        {
+            String userName;
+            String displayName;
+            float level = 0.0f;
+            bool muted = false;
+        };
+
+        class ChatUnreadPill : public Button
+        {
+        public:
+            ChatUnreadPill() : Button("pipChatUnread")
+            {
+                setMouseCursor(MouseCursor::PointingHandCursor);
+                setWantsKeyboardFocus(false);
+            }
+            int unreadCount = 0;
+            void paintButton(Graphics& g, bool hovered, bool) override
+            {
+                auto b = getLocalBounds().toFloat().reduced(0.5f);
+                g.setColour(redDestruct.withAlpha(hovered ? 1.0f : 0.88f));
+                g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
+                g.setColour(Colours::white);
+                g.setFont(roomFont(10.0f, Font::bold));
+                const String txt = unreadCount > 9 ? "9+" : String(unreadCount);
+                g.drawText(txt, b.toNearestInt(), Justification::centred, false);
+            }
+        };
+
+        static void paintMiniBar(Graphics& g, Rectangle<float> r, float level, bool muted)
+        {
+            g.setColour(Colour(0x28ffffff));
+            g.fillRoundedRectangle(r, r.getHeight() * 0.5f);
+            if (muted || level <= 0.005f)
+                return;
+            const float fw = jmax(r.getHeight(), r.getWidth() * jlimit(0.0f, 1.0f, level));
+            auto fillRect = r.withWidth(fw);
+            ColourGradient grad(greenSpeak, fillRect.getX(), 0.0f,
+                                violetAccent, r.getRight(), 0.0f, false);
+            grad.addColour(0.85, violetAccent);
+            grad.addColour(1.0, redDestruct);
+            g.setGradientFill(grad);
+            g.fillRoundedRectangle(fillRect, r.getHeight() * 0.5f);
+        }
+
+        int preferredHeight() const
+        {
+            const int rows = (inRoom && totalPeers > 0) ? jmin(totalPeers, maxVisiblePeers) : 1;
+            const int overflowH = (inRoom && totalPeers > maxVisiblePeers) ? 16 : 0;
+            return 2 + headerH + 6 + rows * peerRowH + overflowH + 10 + selfRowH + 6;
+        }
+
+        void updateOverlayHeight()
+        {
+            if (!isOnDesktop())
+                return;
+            const int targetH = preferredHeight();
+            if (getHeight() == targetH)
+                return;
+            const int oldBottom = getBottom();
+            Rectangle<int> next(getX(), oldBottom - targetH, overlayWidth, targetH);
+            if (const auto* d = Desktop::getInstance().getDisplays().getDisplayForRect(getBounds()))
+                next = next.constrainedWithin(d->userArea.reduced(8));
+            setBounds(next);
+            savedPosition = getScreenPosition();
+            hasSavedPosition = true;
+        }
+
+        String roomTitle { TRANS("SonoRoom") };
+        String selfName;
+        RoomButton exitButton { RoomButton::Style::ghost };
+        ChatUnreadPill chatBadgeButton;
+        RoomButton muteButton { RoomButton::Style::pill };
+        ComponentDragger dragger;
+        std::vector<PeerVoiceRow> peerRows;
+        Point<int> savedPosition;
+        bool hasSavedPosition = false;
+        bool inRoom = false;
+        bool selfMuted = false;
+        int totalPeers = 0;
+        int unreadCount = 0;
+        float selfLevel = 0.0f;
+        float hoverAlpha = 0.0f;
+        double lastTickMs = Time::getMillisecondCounterHiRes();
     };
 
     // ------------------------------------------------------------------
@@ -2001,6 +3128,7 @@ public:
 
             metMuteButton.isOn = [this] { return metMuted; };
             metMuteButton.activeColour = redDestruct;
+            metMuteButton.iconMode = true;
             metMuteButton.setWantsKeyboardFocus(true);
             metMuteButton.setMouseClickGrabsKeyboardFocus(false);
             metMuteButton.setButtonText(TRANS("Mute"));
@@ -2202,7 +3330,7 @@ public:
                 metStreamButton.setBounds(area.removeFromRight(streamW).withSizeKeepingCentre(streamW, 24));
                 area.removeFromRight(6);
 
-                constexpr int muteW = 50;
+                constexpr int muteW = 30;
                 metMuteButton.setBounds(area.removeFromRight(muteW).withSizeKeepingCentre(muteW, 24));
                 area.removeFromRight(8);
 
@@ -2242,26 +3370,25 @@ public:
             // ---- lower tier: main controls --------------------------------
             auto bounds = Rectangle<int>(0, lowerY, getWidth(), lowerTierH).reduced(12, 0);
 
-            // right zone first: [gear] [Leave]
-            constexpr int gearW = 42;
-            constexpr int gap = 6;
-            const int desiredRightW = 92 + gap + gearW;
-            const int rightW = jmin(desiredRightW, jmin(bounds.getWidth(), jmax(120, bounds.getWidth() * 2 / 3)));
+            // right zone first: [gear icon] [leave icon]
+            constexpr int iconBtnW = 40;
+            constexpr int gap = 8;
+            const int desiredRightW = iconBtnW * 2 + gap;
+            const int rightW = jmin(desiredRightW, bounds.getWidth());
             auto rightZone = bounds.removeFromRight(rightW);
             divider2X = 0;
-            const int leaveW = jmax(0, rightZone.getWidth() - gearW - gap);
-            owner.leave.setBounds(rightZone.removeFromRight(leaveW).reduced(0, 13));
+            owner.leave.setBounds(rightZone.removeFromRight(jmin(iconBtnW, rightZone.getWidth())).reduced(0, 11));
             if (!rightZone.isEmpty())
                 rightZone.removeFromRight(gap);
-            owner.audioSettings.setBounds(rightZone.removeFromRight(jmin(gearW, rightZone.getWidth())).reduced(0, 11));
+            owner.audioSettings.setBounds(rightZone.removeFromRight(jmin(iconBtnW, rightZone.getWidth())).reduced(0, 11));
 
-            bounds.removeFromRight(14); // divider gap
+            bounds.removeFromRight(12); // divider gap
             divider1X = bounds.getRight() + 1;
 
-            // left zone fills the remainder: [Mute] [avatar] [meter]
+            // left zone fills the remainder: [Mute icon] [avatar] [meter]
             auto leftZone = bounds;
-            owner.mute.setBounds(leftZone.removeFromLeft(jmin(96, leftZone.getWidth() / 2)).reduced(0, 13));
-            leftZone.removeFromLeft(6);
+            owner.mute.setBounds(leftZone.removeFromLeft(jmin(44, leftZone.getWidth() / 2)).reduced(0, 11));
+            leftZone.removeFromLeft(8);
             // own monogram: the user's presence in the room
             owner.selfAvatarBounds = Rectangle<float>((float)leftZone.getX() + 2.0f, (float)leftZone.getCentreY() - 16.0f, 32.0f, 32.0f);
             leftZone.removeFromLeft(40);
@@ -2330,6 +3457,7 @@ public:
         public:
             std::function<bool()> isOn;
             Colour activeColour { greenSpeak };
+            bool iconMode = false;
             void paintButton(Graphics& g, bool hovered, bool pressed) override
             {
                 ignoreUnused(pressed);
@@ -2345,6 +3473,13 @@ public:
                 g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
                 g.setColour(on ? activeColour : Colour(0x24ffffff));
                 g.drawRoundedRectangle(b, b.getHeight() * 0.5f, 1.0f);
+                if (iconMode) {
+                    const Colour iconCol = on ? redMutedText
+                                              : textSecondary.interpolatedWith(textPrimary, hovered ? 1.0f : 0.0f);
+                    RoomButton::drawIcon(g, on ? RoomButton::Icon::speakerMuted : RoomButton::Icon::speaker,
+                                         b.withSizeKeepingCentre(13.0f, 13.0f), iconCol);
+                    return;
+                }
                 g.setColour(on ? textPrimary : textSecondary);
                 g.setFont(roomFont(11.0f, Font::bold));
                 g.drawFittedText(getButtonText(), b.toNearestInt(), Justification::centred, 1);
@@ -2385,6 +3520,7 @@ public:
         nameLabel.setText(TRANS("YOUR NAME"), dontSendNotification);
         serverLabel.setText(TRANS("SERVER ADDRESS"), dontSendNotification);
         codeLabel.setText(TRANS("ROOM CODE OR INVITE LINK"), dontSendNotification);
+        roomNameLabel.setText(TRANS("ROOM NAME (OPTIONAL)"), dontSendNotification);
         waiting.setText(TRANS("Waiting for someone to join. Send them your link."), dontSendNotification);
         inputLabel.setText(TRANS("Your input"), dontSendNotification);
 
@@ -2393,25 +3529,46 @@ public:
         server.setTextToShowWhenEmpty(TRANS("host[:port]"), textMuted);
         code.setTitle(TRANS("Room code or invite link"));
         code.setTextToShowWhenEmpty(TRANS("room:CODE@host[:port]"), textMuted);
+        roomNameInput.setTitle(TRANS("Room name"));
+        roomNameInput.setTextToShowWhenEmpty(TRANS("Optional room name"), textMuted);
+        roomTitleButton.setTitle(TRANS("Rename room"));
+        roomTitleButton.setTooltip(TRANS("Click to rename room"));
 
         advanced.setButtonText(TRANS("Advanced"));
         audioSettings.setButtonText(TRANS("Audio settings"));
+        audioSettings.setTitle(TRANS("Audio settings"));
+        audioSettings.setTooltip(TRANS("Audio settings"));
         micTest.setButtonText(TRANS("Mic test"));
         join.setButtonText(TRANS("Join"));
         create.setButtonText(TRANS("Create room"));
         lobby.setButtonText(TRANS("Lobby"));
         copy.setButtonText(TRANS("Copy link"));
+        copy.setTitle(TRANS("Copy link"));
+        copy.setTooltip(TRANS("Copy link"));
         copyCode.setButtonText(TRANS("Copy code"));
+        copyCode.setTitle(TRANS("Copy code"));
+        copyCode.setTooltip(TRANS("Copy code"));
         leave.setButtonText(TRANS("Leave"));
+        leave.setTitle(TRANS("Leave"));
+        leave.setTooltip(TRANS("Leave"));
         mute.setButtonText(TRANS("Mute"));
+        mute.setTitle(TRANS("Mute"));
+        mute.setTooltip(TRANS("Mute"));
         rebuildRoom.setButtonText(TRANS("Rebuild room"));
+        rebuildRoom.setTitle(TRANS("Rebuild room"));
         rebuildRoom.setTooltip(TRANS("Rebuild room connection in place"));
+        pipButton.setTitle(TRANS("Picture-in-Picture"));
+        pipButton.setTooltip(TRANS("Picture-in-Picture"));
         sessionModeToggle.refreshLocalizedText();
         for (auto* tile : participantTiles)
             if (tile)
                 tile->refreshLocalizedText();
         mixer.setButtonText(TRANS("Mixer"));
         mixer.setTooltip(TRANS("Mixer"));
+        chatButton.setTitle(TRANS("Chat"));
+        chatButton.setTooltip(TRANS("Chat"));
+        chatBubble.refreshLocalizedText();
+        pipOverlay.refreshLocalizedText();
         meter.setTooltip(TRANS("Your input"));
         mixerHeader.refreshLocalizedText();
         controls.refreshLocalizedText();
@@ -2467,12 +3624,15 @@ public:
     Label nameLabel { {}, TRANS("YOUR NAME") };
     Label serverLabel { {}, TRANS("SERVER ADDRESS") };
     Label codeLabel { {}, TRANS("ROOM CODE OR INVITE LINK") };
+    Label roomNameLabel { {}, TRANS("ROOM NAME (OPTIONAL)") };
     Label roomLink;
     String shareableRoomCode, shareableRoomLink;
+    String defaultRoomTitleText;
     Label inputLabel { {}, TRANS("Your input") };
     Label waiting { {}, TRANS("Waiting for someone to join. Send them your link.") };
     Label chip;
-    TextEditor name, server, code;
+    TextEditor name, server, code, roomNameInput, roomTitleEditor;
+    RoomTitleButton roomTitleButton;
 
     RoomButton advanced { RoomButton::Style::ghost };
     RoomButton audioSettings { RoomButton::Style::ghost };
@@ -2485,10 +3645,16 @@ public:
     RoomButton leave { RoomButton::Style::danger };
     RoomButton mute { RoomButton::Style::pill };
     RoomButton rebuildRoom { RoomButton::Style::pill };
+    RoomButton pipButton { RoomButton::Style::pill };
     SessionModeToggle sessionModeToggle;
     MixerToggleButton mixer { *this };
+    ChatToggleButton chatButton { *this };
+    ChatBubblePopover chatBubble { processor };
+    PiPOverlayWindow pipOverlay { look };
     DrawerScrim drawerScrim;
     Component::SafePointer<Component> drawerReturnFocus;
+    std::function<void(bool)> onTogglePiP;
+    std::function<void(const String&)> onSendChatMessage;
 
     ComboBox language;
     ComboBox uiScale;
@@ -2506,6 +3672,12 @@ public:
     std::unique_ptr<roommixer::View> embeddedMixer;
     Viewport mixerViewport;
     bool mixerExpanded = false;
+    bool chatBubbleOpen = false;
+    bool pipMode = false;
+    bool editingRoomTitle = false;
+    uint32_t lastRoomTitleRevision = 0;
+    int lastSeenChatEventCount = 0;
+    int chatUnreadCount = 0;
     bool lastMetStripActive = false;
     int customMixerHeight = -1;
     String selfName, selfInitial;
@@ -2591,12 +3763,36 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->create.setButtonText(TRANS("Create room"));
     roomHome->lobby.setButtonText(TRANS("Lobby"));
     roomHome->copy.setButtonText(TRANS("Copy link"));
+    roomHome->copy.setTitle(TRANS("Copy link"));
+    roomHome->copy.setTooltip(TRANS("Copy link"));
     roomHome->copyCode.setButtonText(TRANS("Copy code"));
+    roomHome->copyCode.setTitle(TRANS("Copy code"));
+    roomHome->copyCode.setTooltip(TRANS("Copy code"));
     roomHome->leave.setButtonText(TRANS("Leave"));
+    roomHome->leave.setTitle(TRANS("Leave"));
+    roomHome->leave.setTooltip(TRANS("Leave"));
     roomHome->mute.setButtonText(TRANS("Mute"));
+    roomHome->mute.setTitle(TRANS("Mute"));
+    roomHome->mute.setTooltip(TRANS("Mute"));
+    roomHome->audioSettings.setTitle(TRANS("Audio settings"));
+    roomHome->audioSettings.setTooltip(TRANS("Audio settings"));
     roomHome->rebuildRoom.setButtonText(TRANS("Rebuild room"));
+    roomHome->rebuildRoom.setTitle(TRANS("Rebuild room"));
     roomHome->rebuildRoom.setTooltip(TRANS("Rebuild room connection in place"));
     roomHome->mixer.setButtonText(TRANS("Mixer"));
+    roomHome->pipButton.onClick = [this] { setPiPMode(!pipActive); };
+    roomHome->onTogglePiP = [this](bool enabled) { setPiPMode(enabled); };
+    roomHome->onSendChatMessage = [this](const String& text) {
+        SBChatEvent event;
+        event.from = processor.getCurrentUsername();
+        event.group = currGroup.isNotEmpty() ? currGroup : currConnectionInfo.groupName;
+        event.message = text;
+        processor.sendChatEvent(event);
+        event.type = SBChatEvent::SelfType;
+        processor.getAllChatEvents().add(event);
+        if (mChatView)
+            mChatView->refreshMessages();
+    };
 
     // Compact top-right language selector: switches the whole UI immediately.
     roomHome->refreshLanguageSelector(processor.getLanguageOverrideCode());
@@ -2650,6 +3846,10 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         if (roomHome->code.getText().isNotEmpty())
             joinFromInvite(roomHome->code.getText());
     };
+    roomHome->roomNameInput.onReturnKey = [this] {
+        if (roomHome->create.isEnabled() && roomHome->create.onClick)
+            roomHome->create.onClick();
+    };
     roomHome->join.onClick = roomHome->code.onReturnKey;
     roomHome->create.onClick = [this] {
         if (processor.isRetryingServerConnection()) {
@@ -2657,6 +3857,7 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
             roomHome->showChip({});
             updatePeerState(true);
         } else {
+            pendingCreatedRoomTitle = roomHome->roomNameInput.getText().trim();
             joinFromInvite(RoomInvite::createCode(), {}, true);
         }
     };
@@ -2808,8 +4009,13 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
 
     if (roomHome) {
         roomJoinPending = true;
-        if (creating)
+        if (creating) {
             roomCodeToCopy = RoomInvite::shareableCode(info.groupName, { info.serverHost, info.serverPort });
+            processor.setRoomTitle(pendingCreatedRoomTitle, false);
+        } else {
+            pendingCreatedRoomTitle.clear();
+            processor.setRoomTitle({}, false);
+        }
         roomHome->showChip(TRANS("Joining room..."));
         roomHome->join.setEnabled(false);
         roomHome->create.setEnabled(false);
@@ -2857,6 +4063,7 @@ void SonobusAudioProcessorEditor::finishInviteJoin(const String& status)
         copyStatus = TRANS("Room created. Code copied.");
     }
     roomCodeToCopy.clear();
+    pendingCreatedRoomTitle.clear();
     roomHome->join.setEnabled(true);
     roomHome->create.setEnabled(true);
     roomHome->lobby.setEnabled(true);
@@ -2896,8 +4103,52 @@ void SonobusAudioProcessorEditor::showAdvancedView(std::function<void(SonobusAud
         after(*this);
 }
 
+void SonobusAudioProcessorEditor::setPiPMode(bool enabled)
+{
+    if (!roomHome)
+        return;
+    if (enabled && !isSimpleRoomVisible())
+        showSimpleRoom(true);
+    if (pipActive == enabled)
+        return;
+
+    pipActive = enabled;
+    if (enabled) {
+        roomHome->setPiPMode(true);
+        if (setStandalonePiPMode)
+            setStandalonePiPMode(true, 264, 120);
+    } else {
+        if (setStandalonePiPMode)
+            setStandalonePiPMode(false, 264, 120);
+        roomHome->setPiPMode(false);
+        updateSimpleRoom();
+    }
+    if (menuBarModel)
+        menuBarModel->menuItemsChanged();
+    commandManager.commandStatusChanged();
+    resized();
+    repaint();
+}
+
+void SonobusAudioProcessorEditor::toggleSimpleRoomChat()
+{
+    if (!roomHome || !isSimpleRoomVisible())
+        return;
+    if (pipActive)
+        setPiPMode(false);
+    roomHome->toggleChatBubble();
+}
+
+void SonobusAudioProcessorEditor::notifySimpleRoomChatEvents()
+{
+    if (roomHome)
+        roomHome->onChatEventsUpdated();
+}
+
 void SonobusAudioProcessorEditor::showSimpleRoom(bool show)
 {
+    if (!show && pipActive)
+        setPiPMode(false);
     if (show != roomHome->isVisible()) {
         const auto name = processor.getCurrentUsername();
         if (show) {
@@ -2916,6 +4167,9 @@ void SonobusAudioProcessorEditor::showSimpleRoom(bool show)
         tooltipWindow->enableDarkMode(show);
     updateSimpleRoom();
     updateLayout();
+    if (menuBarModel)
+        menuBarModel->menuItemsChanged();
+    commandManager.commandStatusChanged();
     resized();
 }
 
@@ -2995,11 +4249,13 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
     } else {
         roomHome->updateParticipants(processor, 0, {});
     }
-    roomHome->title.setText(joined ? TRANS("Room") + " " + activeGroup : TRANS("SonoRoom"), dontSendNotification);
+    roomHome->defaultRoomTitleText = joined ? TRANS("Room") + " " + activeGroup : TRANS("SonoRoom");
+    roomHome->lastRoomTitleRevision = processor.getRoomTitleRevision();
+    roomHome->updateDisplayedRoomTitle();
     const auto code = RoomInvite::parseCode(activeGroup);
     const bool shortInvite = code.isNotEmpty() && code == activeGroup && !activeInfo.groupIsPublic
         && activeInfo.groupPassword.isEmpty();
-    const bool showInviteActions = joined && shortInvite;
+    const bool showInviteActions = joined && shortInvite && !pipActive;
     const bool inviteVisibilityChanged = roomHome->copy.isVisible() != showInviteActions
         || roomHome->copyCode.isVisible() != showInviteActions;
     roomHome->copy.setVisible(showInviteActions);
@@ -3009,10 +4265,14 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
     const auto server = RoomServerAddress::Address { activeInfo.serverHost, activeInfo.serverPort };
     roomHome->shareableRoomCode = shortInvite ? RoomInvite::shareableCode(code, server) : String();
     roomHome->shareableRoomLink = shortInvite ? RoomInvite::link(code, server) : String();
-    roomHome->roomLink.setText(shortInvite ? roomHome->shareableRoomCode : TRANS("Use Advanced to share this room."), dontSendNotification);
+    roomHome->roomLink.setText(shortInvite ? roomHome->shareableRoomCode : TRANS("Use View > Advanced View to share this room."), dontSendNotification);
     const bool muted = processor.getValueTreeState().getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0;
-    roomHome->mute.setButtonText(muted ? TRANS("Unmute") : TRANS("Mute"));
+    const auto muteText = muted ? TRANS("Unmute") : TRANS("Mute");
+    roomHome->mute.setButtonText(muteText);
+    roomHome->mute.setTitle(muteText);
+    roomHome->mute.setTooltip(muteText);
     roomHome->mute.setIcon(muted ? RoomButton::Icon::micMuted : RoomButton::Icon::mic);
+    roomHome->mute.setActiveDanger(muted);
     roomHome->controls.repaint();
 
     if (roomHome->isVisible())

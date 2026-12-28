@@ -32,6 +32,7 @@
 #include "RoomInputMute.h"
 #include "RoomStreamMix.h"
 #include "RoomSessionMode.h"
+#include "RoomTitle.h"
 #include "RoomLoudnessMeter.h"
 #include "RoomReconnectState.h"
 #include "RoomSafetyGuard.h"
@@ -794,6 +795,13 @@ public:
     {
         return mSessionModeRevision.load(std::memory_order_relaxed);
     }
+
+    String getRoomTitle() const;
+    void setRoomTitle(const String& title, bool broadcastToPeers = true);
+    uint32_t getRoomTitleRevision() const noexcept
+    {
+        return mRoomTitleRevision.load(std::memory_order_acquire);
+    }
     
     bool getSendingFilePlaybackAudio() const { return mSendPlaybackAudio.get(); }
 
@@ -903,6 +911,8 @@ public:
                                        bool enteringChat, bool forceLowLatencyReset, bool reapplySourceFormat);
     void sendSessionModeToPeer(RemotePeer* peer, RoomSessionMode::Mode mode);
     void broadcastSessionMode(RoomSessionMode::Mode mode);
+    void sendRoomTitleToPeer(RemotePeer* peer, const String& title);
+    void broadcastRoomTitle(const String& title);
 
 
     // danger
@@ -1620,6 +1630,9 @@ private:
     // SonoRoom: session mode is runtime-only; never persisted, always starts LowLatency.
     std::atomic<int> mSessionMode { static_cast<int>(RoomSessionMode::Mode::LowLatency) };
     std::atomic<uint32_t> mSessionModeRevision { 0 };
+    mutable CriticalSection mRoomTitleLock;
+    String mRoomTitle;
+    std::atomic<uint32_t> mRoomTitleRevision { 0 };
     std::atomic<bool> mInPlaceRoomRebuildActive { false };
     int getSafeCodecFormat(int formatIndex) const;
     // SonoRoom: RT heartbeat and safety telemetry

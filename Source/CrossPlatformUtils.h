@@ -10,6 +10,7 @@ void getSafeAreaInsets(void * component, float & top, float & bottom, float & le
 #if JUCE_MAC
 
 void disableAppNap();
+void configureMacFloatingOverlayWindow(void* nativeViewHandle);
 
 #endif
 

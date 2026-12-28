@@ -4190,6 +4190,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
     if (haveNewChatEvents.compareAndSetBool(false, true))
     {
         mChatView->refreshMessages();
+        notifySimpleRoomChatEvents();
     }
 
     if (mReloadFile) {
@@ -4584,12 +4585,18 @@ void SonobusAudioProcessorEditor::resized()
     auto mainBounds = getLocalBounds();
     const auto menuHeight = getLookAndFeel().getDefaultMenuBarHeight();
 
-    processor.setLastPluginBounds(mainBounds); // just relative
+    if (!pipActive)
+        processor.setLastPluginBounds(mainBounds); // just relative
     
 
     if (mMenuBar) {
-        auto menuBounds = mainBounds.removeFromTop(menuHeight);
-        mMenuBar->setBounds(menuBounds);
+        if (pipActive) {
+            mMenuBar->setVisible(false);
+        } else {
+            mMenuBar->setVisible(true);
+            auto menuBounds = mainBounds.removeFromTop(menuHeight);
+            mMenuBar->setBounds(menuBounds);
+        }
     }
 
     if (layoutSimpleRoom(mainBounds))
@@ -5569,6 +5576,24 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
             }
             break;
         }
+        case SonoRoomCommandIDs::ToggleAdvancedView:
+        {
+            info.setInfo (TRANS("Advanced View"),
+                          TRANS("Switch between Simple Room and Advanced View"),
+                          TRANS("View"), 0);
+            info.setActive(roomHome != nullptr);
+            info.setTicked(roomHome != nullptr && !isSimpleRoomVisible());
+            break;
+        }
+        case SonoRoomCommandIDs::TogglePiP:
+        {
+            info.setInfo (TRANS("Picture-in-Picture"),
+                          TRANS("Toggle compact always-on-top Picture-in-Picture window"),
+                          TRANS("View"), 0);
+            info.setActive(roomHome != nullptr);
+            info.setTicked(pipActive);
+            break;
+        }
         case SonobusCommands::MuteAllInput:
             info.setInfo (TRANS("Mute All Input"),
                           TRANS("Toggle Mute all input"),
@@ -5866,6 +5891,8 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
 void SonobusAudioProcessorEditor::getAllCommands (Array<CommandID>& cmds) {
     cmds.add(SonoRoomCommandIDs::Undo);
     cmds.add(SonoRoomCommandIDs::Redo);
+    cmds.add(SonoRoomCommandIDs::ToggleAdvancedView);
+    cmds.add(SonoRoomCommandIDs::TogglePiP);
     cmds.add(SonobusCommands::MuteAllInput);
     cmds.add(SonobusCommands::MuteAllPeers);
     cmds.add(SonobusCommands::TogglePlayPause);
@@ -5939,6 +5966,22 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
             } else {
                 ret = false;
             }
+            break;
+        }
+        case SonoRoomCommandIDs::ToggleAdvancedView:
+        {
+            if (roomHome != nullptr) {
+                if (isSimpleRoomVisible())
+                    showAdvancedView();
+                else
+                    showSimpleRoom(true);
+            }
+            break;
+        }
+        case SonoRoomCommandIDs::TogglePiP:
+        {
+            if (roomHome != nullptr)
+                setPiPMode(!pipActive);
             break;
         }
         case SonobusCommands::MuteAllInput:
@@ -6044,6 +6087,10 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
         case SonobusCommands::ChatToggle:
         case SonobusCommands::SoundboardToggle: {
             const bool chat = info.commandID == SonobusCommands::ChatToggle;
+            if (chat && isSimpleRoomVisible()) {
+                toggleSimpleRoomChat();
+                break;
+            }
             const bool panelOpen = chat ? mChatView->isVisible() : mSoundboardView->isVisible();
             if (isSimpleRoomVisible()) {
                 showAdvancedView([chat, panelOpen](auto& editor) {
@@ -6233,6 +6280,11 @@ PopupMenu SonobusAudioProcessorEditor::SonobusMenuBarModel::getMenuForIndex (int
             retval.addCommandItem (&parent.commandManager, SonobusCommands::ChatToggle);
             retval.addCommandItem (&parent.commandManager, SonobusCommands::SoundboardToggle);
             retval.addCommandItem (&parent.commandManager, SonobusCommands::ToggleFullInfoView);
+            if (parent.roomHome != nullptr) {
+                retval.addSeparator();
+                retval.addCommandItem (&parent.commandManager, SonoRoomCommandIDs::TogglePiP);
+                retval.addCommandItem (&parent.commandManager, SonoRoomCommandIDs::ToggleAdvancedView);
+            }
             break;
 
         case MenuHelpIndex:
