@@ -1420,24 +1420,10 @@ private:
                         // and the feedback-loop mute.
                         return owner.getPluginHolder()->createSettingsComponent();
                     };
-                    sonoeditor->reloadStandaloneEditor = [safeWindow = Component::SafePointer<StandaloneFilterWindow>(&owner)](auto after) {
-                        MessageManager::callAsync([safeWindow, after = std::move(after)]() mutable {
-                            if (auto* window = safeWindow.getComponent()) {
-                                window->setPiPWindowMode(false, 0, 0);
-                                window->clearContentComponent();
-                                auto* replacement = new MainContentComponent(*window);
-                                window->setContentOwned(replacement, true);
-                                if (auto* editor = dynamic_cast<SonobusAudioProcessorEditor*>(replacement->editor.get()))
-                                    after(*editor);
-                            }
-                        });
-                    };
                     sonoeditor->setStandalonePiPMode = [safeWindow = Component::SafePointer<StandaloneFilterWindow>(&owner)](bool enabled, int width, int height) {
                         if (auto* window = safeWindow.getComponent())
                             window->setPiPWindowMode(enabled, width, height);
                     };
-                    sonoeditor->getInputChannelGroupsView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
-                    sonoeditor->getPeersContainerView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
                     sonoeditor->isInterAppAudioConnected = [this]() { return owner.pluginHolder->isInterAppAudioConnected();  };
                     sonoeditor->getIAAHostIcon = [this](int size) { return owner.pluginHolder->getIAAHostIcon(size);  };
                     sonoeditor->switchToHostApplication = [this]() { return owner.pluginHolder->switchToHostApplication(); };
