@@ -36,10 +36,10 @@
 #include "LatencyMeasurer.h"
 #include "Metronome.h"
 
-using namespace SonoAudio;
-
 #if JUCE_WINDOWS
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <WinSock2.h>
 #include <WS2tcpip.h>
 typedef int socklen_t;
@@ -50,106 +50,158 @@ typedef int socklen_t;
 #include <netdb.h>
 #endif
 
+// OSC message paths used by peer control messages.
+#define SONOBUS_MSG_DOMAIN "/sb"
+#define SONOBUS_MSG_DOMAIN_LEN 3
+
+#define SONOBUS_MSG_PEERINFO "/pinfo"
+#define SONOBUS_MSG_PEERINFO_LEN 6
+#define SONOBUS_FULLMSG_PEERINFO SONOBUS_MSG_DOMAIN SONOBUS_MSG_PEERINFO
+
+#define SONOBUS_MSG_LAYOUTINFO "/clayinfo"
+#define SONOBUS_MSG_LAYOUTINFO_LEN 9
+#define SONOBUS_FULLMSG_LAYOUTINFO SONOBUS_MSG_DOMAIN SONOBUS_MSG_LAYOUTINFO
+
+#define SONOBUS_MSG_CHAT "/chat"
+#define SONOBUS_MSG_CHAT_LEN 5
+#define SONOBUS_FULLMSG_CHAT SONOBUS_MSG_DOMAIN SONOBUS_MSG_CHAT
+
+#define SONOBUS_MSG_PING "/ping"
+#define SONOBUS_MSG_PING_LEN 5
+#define SONOBUS_FULLMSG_PING SONOBUS_MSG_DOMAIN SONOBUS_MSG_PING
+
+#define SONOBUS_MSG_PINGACK "/pngack"
+#define SONOBUS_MSG_PINGACK_LEN 7
+#define SONOBUS_FULLMSG_PINGACK SONOBUS_MSG_DOMAIN SONOBUS_MSG_PINGACK
+
+#define SONOBUS_MSG_REQLATINFO "/reqlatinfo"
+#define SONOBUS_MSG_REQLATINFO_LEN 12
+#define SONOBUS_FULLMSG_REQLATINFO SONOBUS_MSG_DOMAIN SONOBUS_MSG_REQLATINFO
+
+#define SONOBUS_MSG_LATINFO "/latinfo"
+#define SONOBUS_MSG_LATINFO_LEN 8
+#define SONOBUS_FULLMSG_LATINFO SONOBUS_MSG_DOMAIN SONOBUS_MSG_LATINFO
+
+#define SONOBUS_MSG_SUGGESTLAT "/suggestlat"
+#define SONOBUS_MSG_SUGGESTLAT_LEN 11
+#define SONOBUS_FULLMSG_SUGGESTLAT SONOBUS_MSG_DOMAIN SONOBUS_MSG_SUGGESTLAT
+
+#define SONOBUS_MSG_BLOCKEDINFO "/blockedinfo"
+#define SONOBUS_MSG_BLOCKEDINFO_LEN 13
+#define SONOBUS_FULLMSG_BLOCKEDINFO SONOBUS_MSG_DOMAIN SONOBUS_MSG_BLOCKEDINFO
+
+#define SONOBUS_MSG_SUGGEST_GROUP "/suggestgroup"
+#define SONOBUS_MSG_SUGGEST_GROUP_LEN 14
+#define SONOBUS_FULLMSG_SUGGEST_GROUP SONOBUS_MSG_DOMAIN SONOBUS_MSG_SUGGEST_GROUP
+
+#define SONOBUS_MSG_SESSIONMODE "/sessionmode"
+#define SONOBUS_MSG_SESSIONMODE_LEN 12
+#define SONOBUS_FULLMSG_SESSIONMODE SONOBUS_MSG_DOMAIN SONOBUS_MSG_SESSIONMODE
+
+#define SONOBUS_MSG_ROOMTITLE "/roomtitle"
+#define SONOBUS_MSG_ROOMTITLE_LEN 10
+#define SONOBUS_FULLMSG_ROOMTITLE SONOBUS_MSG_DOMAIN SONOBUS_MSG_ROOMTITLE
+
 #define MAX_DELAY_SAMPLES 192000
 #define SENDBUFSIZE_SCALAR 2.0f
 #define PEER_PING_INTERVAL_MS 2000.0
 
 // Shared internal declarations for the SonobusAudioProcessor implementation split.
-inline String recentsCollectionKey("RecentConnections");
-inline String recentsItemKey("ServerConnectionInfo");
+inline constexpr const char* recentsCollectionKey = "RecentConnections";
+inline constexpr const char* recentsItemKey = "ServerConnectionInfo";
 
-inline String extraStateCollectionKey("ExtraState");
-inline String useSpecificUdpPortKey("UseUdpPort");
-inline String changeQualForAllKey("ChangeQualForAll");
-inline String changeRecvQualForAllKey("ChangeRecvQualForAll");
-inline String defRecordOptionsKey("DefaultRecordingOptions");
-inline String defRecordFormatKey("DefaultRecordingFormat");
-inline String defRecordBitsKey("DefaultRecordingBitsPerSample");
-inline String recordSelfPreFxKey("RecordSelfPreFx");
-inline String recordSelfSilenceMutedKey("RecordSelfSilenceWhenMuted");
-inline String recordFinishOpenKey("RecordFinishOpen");
-inline String defRecordDirKey("DefaultRecordDir");
-inline String defRecordDirURLKey("DefaultRecordDirURL");
-inline String lastBrowseDirKey("LastBrowseDir");
-inline String sliderSnapKey("SliderSnapToMouse");
-inline String disableShortcutsKey("DisableKeyShortcuts");
-inline String peerDisplayModeKey("PeerDisplayMode");
-inline String lastChatWidthKey("lastChatWidth");
-inline String lastChatShownKey("lastChatShown");
-inline String lastSoundboardWidthKey("lastSoundboardWidth");
-inline String lastSoundboardShownKey("lastSoundboardShown");
-inline String chatUseFixedWidthFontKey("chatFixedWidthFont");
-inline String chatFontSizeOffsetKey("chatFontSizeOffset");
-inline String linkMonitoringDelayTimesKey("linkMonDelayTimes");
-inline String langOverrideCodeKey("langOverrideCode");
-inline String uiScaleFactorKey("uiScaleFactor");
-inline String useUnivFontKey("useUnivFont");
-inline String lastWindowWidthKey("lastWindowWidth");
-inline String lastWindowHeightKey("lastWindowHeight");
-inline String autoresizeDropRateThreshKey("autoDropRateThreshNew");
-inline String reconnectServerLossKey("reconnServLoss");
+inline constexpr const char* extraStateCollectionKey = "ExtraState";
+inline constexpr const char* useSpecificUdpPortKey = "UseUdpPort";
+inline constexpr const char* changeQualForAllKey = "ChangeQualForAll";
+inline constexpr const char* changeRecvQualForAllKey = "ChangeRecvQualForAll";
+inline constexpr const char* defRecordOptionsKey = "DefaultRecordingOptions";
+inline constexpr const char* defRecordFormatKey = "DefaultRecordingFormat";
+inline constexpr const char* defRecordBitsKey = "DefaultRecordingBitsPerSample";
+inline constexpr const char* recordSelfPreFxKey = "RecordSelfPreFx";
+inline constexpr const char* recordSelfSilenceMutedKey = "RecordSelfSilenceWhenMuted";
+inline constexpr const char* recordFinishOpenKey = "RecordFinishOpen";
+inline constexpr const char* defRecordDirKey = "DefaultRecordDir";
+inline constexpr const char* defRecordDirURLKey = "DefaultRecordDirURL";
+inline constexpr const char* lastBrowseDirKey = "LastBrowseDir";
+inline constexpr const char* sliderSnapKey = "SliderSnapToMouse";
+inline constexpr const char* disableShortcutsKey = "DisableKeyShortcuts";
+inline constexpr const char* peerDisplayModeKey = "PeerDisplayMode";
+inline constexpr const char* lastChatWidthKey = "lastChatWidth";
+inline constexpr const char* lastChatShownKey = "lastChatShown";
+inline constexpr const char* lastSoundboardWidthKey = "lastSoundboardWidth";
+inline constexpr const char* lastSoundboardShownKey = "lastSoundboardShown";
+inline constexpr const char* chatUseFixedWidthFontKey = "chatFixedWidthFont";
+inline constexpr const char* chatFontSizeOffsetKey = "chatFontSizeOffset";
+inline constexpr const char* linkMonitoringDelayTimesKey = "linkMonDelayTimes";
+inline constexpr const char* langOverrideCodeKey = "langOverrideCode";
+inline constexpr const char* uiScaleFactorKey = "uiScaleFactor";
+inline constexpr const char* useUnivFontKey = "useUnivFont";
+inline constexpr const char* lastWindowWidthKey = "lastWindowWidth";
+inline constexpr const char* lastWindowHeightKey = "lastWindowHeight";
+inline constexpr const char* autoresizeDropRateThreshKey = "autoDropRateThreshNew";
+inline constexpr const char* reconnectServerLossKey = "reconnServLoss";
 
-inline String compressorStateKey("CompressorState");
-inline String expanderStateKey("ExpanderState");
-inline String limiterStateKey("LimiterState");
-inline String eqStateKey("ParametricEqState");
+inline constexpr const char* compressorStateKey = "CompressorState";
+inline constexpr const char* expanderStateKey = "ExpanderState";
+inline constexpr const char* limiterStateKey = "LimiterState";
+inline constexpr const char* eqStateKey = "ParametricEqState";
 
-inline String lastUsernameKey("lastUsername");
-inline String roomServerAddressKey("roomServerAddress");
-inline String sharedReverbSendMutedKey("sharedReverbSendMuted");
-inline String sharedReverbBypassedKey("sharedReverbBypassed");
-inline String sharedReverbHearEnabledKey("sharedReverbHearEnabled");
-inline String sharedReverbLevelKey("sharedReverbLevel");
-inline String sharedReverbWetOnlyKey("sharedReverbWetOnly");
-inline String sharedReverbPreFaderKey("sharedReverbPreFader");
-inline String sharedReverbPluginKey("sharedReverbPlugin");
-inline String selfStreamInsertKey("selfStreamInsert");
-inline String masterPreInsertKey("masterInsert");
-inline String masterPostInsertKey("masterPostInsert");
-inline String masterLimiterEnabledKey("masterLimiterEnabled");
-inline String masterLimiterThresholdDbKey("masterLimiterThresholdDb");
-inline String masterLimiterCeilingDbKey("masterLimiterCeilingDb");
-inline String masterInsertTargetKey("masterInsertTarget");
-inline String masterMonitorStreamMixKey("masterMonitorStreamMix");
-inline String mixerInsertWellHeightKey("mixerInsertWellHeight");
-inline String mixerInputBayCollapsedKey("mixerInputBayCollapsed");
-inline String mixerInputBayWidthKey("mixerInputBayWidth");
-inline String mixerLiveSmoothEnabledKey("mixerLiveSmoothEnabled");
-inline String mixerLiveSmoothDurationMsKey("mixerLiveSmoothDurationMs");
+inline constexpr const char* lastUsernameKey = "lastUsername";
+inline constexpr const char* roomServerAddressKey = "roomServerAddress";
+inline constexpr const char* sharedReverbSendMutedKey = "sharedReverbSendMuted";
+inline constexpr const char* sharedReverbBypassedKey = "sharedReverbBypassed";
+inline constexpr const char* sharedReverbHearEnabledKey = "sharedReverbHearEnabled";
+inline constexpr const char* sharedReverbLevelKey = "sharedReverbLevel";
+inline constexpr const char* sharedReverbWetOnlyKey = "sharedReverbWetOnly";
+inline constexpr const char* sharedReverbPreFaderKey = "sharedReverbPreFader";
+inline constexpr const char* sharedReverbPluginKey = "sharedReverbPlugin";
+inline constexpr const char* selfStreamInsertKey = "selfStreamInsert";
+inline constexpr const char* masterPreInsertKey = "masterInsert";
+inline constexpr const char* masterPostInsertKey = "masterPostInsert";
+inline constexpr const char* masterLimiterEnabledKey = "masterLimiterEnabled";
+inline constexpr const char* masterLimiterThresholdDbKey = "masterLimiterThresholdDb";
+inline constexpr const char* masterLimiterCeilingDbKey = "masterLimiterCeilingDb";
+inline constexpr const char* masterInsertTargetKey = "masterInsertTarget";
+inline constexpr const char* masterMonitorStreamMixKey = "masterMonitorStreamMix";
+inline constexpr const char* mixerInsertWellHeightKey = "mixerInsertWellHeight";
+inline constexpr const char* mixerInputBayCollapsedKey = "mixerInputBayCollapsed";
+inline constexpr const char* mixerInputBayWidthKey = "mixerInputBayWidth";
+inline constexpr const char* mixerLiveSmoothEnabledKey = "mixerLiveSmoothEnabled";
+inline constexpr const char* mixerLiveSmoothDurationMsKey = "mixerLiveSmoothDurationMs";
 
-inline String blockedAddressesKey("BlockedAddresses");
-inline String addressKey("Address");
-inline String addressValueKey("value");
+inline constexpr const char* blockedAddressesKey = "BlockedAddresses";
+inline constexpr const char* addressKey = "Address";
+inline constexpr const char* addressValueKey = "value";
 
 
 //static String inputEffectsStateKey("InputEffects");
 
-inline String inputChannelGroupsStateKey("InputChannelGroups");
-inline String extraChannelGroupsStateKey("ExtraChannelGroups");
-inline String channelGroupsStateKey("ChannelGroups");
-inline String channelGroupsMultiStateKey("MultiChannelGroups");
-inline String channelGroupStateKey("ChannelGroup");
-inline String numChanGroupsKey("numChanGroups");
-inline String numMultiChanGroupsKey("numMultiChanGroups");
-inline String modifiedChanGroupsKey("modifiedChanGroups");
+inline constexpr const char* inputChannelGroupsStateKey = "InputChannelGroups";
+inline constexpr const char* extraChannelGroupsStateKey = "ExtraChannelGroups";
+inline constexpr const char* channelGroupsStateKey = "ChannelGroups";
+inline constexpr const char* channelGroupsMultiStateKey = "MultiChannelGroups";
+inline constexpr const char* channelGroupStateKey = "ChannelGroup";
+inline constexpr const char* numChanGroupsKey = "numChanGroups";
+inline constexpr const char* numMultiChanGroupsKey = "numMultiChanGroups";
+inline constexpr const char* modifiedChanGroupsKey = "modifiedChanGroups";
 
-inline String channelLayoutsKey("ChannelLayouts");
+inline constexpr const char* channelLayoutsKey = "ChannelLayouts";
 
 
-inline String peerStateCacheMapKey("PeerStateCacheMap");
-inline String peerStateCacheKey("PeerStateCache");
-inline String peerNameKey("name");
-inline String peerLevelKey("level");
-inline String peerMonoPanKey("pan");
-inline String peerPan1Key("span1");
-inline String peerPan2Key("span2");
-inline String peerNetbufKey("netbuf");
-inline String peerNetbufAutoKey("netbufauto");
-inline String peerSendFormatKey("sendformat");
-inline String peerOrderPriorityKey("orderpriority");
-inline String peerReceiveInsertKey("receiveInsert");
-inline String peerSharedReverbTapModeKey("sharedReverbTapMode");
-inline String peerLastUsedTimeKey("lastUsedTimeMs");
+inline constexpr const char* peerStateCacheMapKey = "PeerStateCacheMap";
+inline constexpr const char* peerStateCacheKey = "PeerStateCache";
+inline constexpr const char* peerNameKey = "name";
+inline constexpr const char* peerLevelKey = "level";
+inline constexpr const char* peerMonoPanKey = "pan";
+inline constexpr const char* peerPan1Key = "span1";
+inline constexpr const char* peerPan2Key = "span2";
+inline constexpr const char* peerNetbufKey = "netbuf";
+inline constexpr const char* peerNetbufAutoKey = "netbufauto";
+inline constexpr const char* peerSendFormatKey = "sendformat";
+inline constexpr const char* peerOrderPriorityKey = "orderpriority";
+inline constexpr const char* peerReceiveInsertKey = "receiveInsert";
+inline constexpr const char* peerSharedReverbTapModeKey = "sharedReverbTapMode";
+inline constexpr const char* peerLastUsedTimeKey = "lastUsedTimeMs";
 
 
 #define METER_RMS_SEC 0.03
@@ -194,40 +246,98 @@ inline addrinfo* getAddressInfo (bool isDatagram, const String& hostName, int po
 }
 
 struct SonobusAudioProcessor::EndpointState {
-    EndpointState(String ipaddr_="", int port_=0) : ipaddr(ipaddr_), port(port_) {
-        rawaddr.sa_family = AF_UNSPEC;
+    EndpointState(String ipaddr_ = {}, int port_ = 0)
+        : ipaddr(std::move(ipaddr_)), port(port_)
+    {
+        const ScopedLock sl (addressLock);
+        resolveAddressLocked();
     }
-    
 
-    DatagramSocket *owner;
-    //struct sockaddr_storage addr;
-    //socklen_t addrlen;
+    DatagramSocket *owner = nullptr;
     String ipaddr;
     int port = 0;
     int64_t relayId = 0;
     aoo::net::iclient* relayClient = nullptr;
-    
-    
-    struct sockaddr * getRawAddr() {
-        if (rawaddr.sa_family == AF_UNSPEC) {
-            struct addrinfo * info = getAddressInfo(true, ipaddr, port);
-            if (info) {
-                memcpy(&rawaddr, info->ai_addr, info->ai_addrlen);
 
-                freeaddrinfo(info);
-            }
-        }
-        return &rawaddr;
+    // Updates the destination host/port and re-resolves the cached sockaddr.
+    bool setAddress(const String& newHost, int newPort)
+    {
+        const ScopedLock sl (addressLock);
+        if (newHost == ipaddr && newPort == port && addressValid)
+            return true;
+        ipaddr = newHost;
+        port = newPort;
+        return resolveAddressLocked();
     }
-    
-    
+
+    // Returns the cached sockaddr (AF_UNSPEC while unresolved).
+    struct sockaddr * getRawAddr()
+    {
+        const ScopedLock sl (addressLock);
+        return reinterpret_cast<struct sockaddr*>(&rawaddr);
+    }
+
+    // Sends one datagram directly to the cached sockaddr. No DNS lookup and no
+    // shared socket state, so it is safe to call from any send/recv thread.
+    int32_t sendRaw(const char * data, int32_t size)
+    {
+        if (owner == nullptr) return -1;
+        const int rawHandle = owner->getRawSocketHandle();
+#if JUCE_WINDOWS
+        const SOCKET sock = static_cast<SOCKET>(rawHandle);
+        if (sock == INVALID_SOCKET) return -1;
+#else
+        const int sock = rawHandle;
+        if (sock < 0) return -1;
+#endif
+        struct sockaddr_storage dest {};
+        socklen_t destLen = 0;
+        {
+            const ScopedLock sl (addressLock);
+            if (!addressValid) return -1;
+            dest = rawaddr;
+            destLen = rawaddrlen;
+        }
+        const int result = static_cast<int>(
+            ::sendto(sock, data, static_cast<size_t>(size), 0,
+                     reinterpret_cast<const struct sockaddr*>(&dest), destLen));
+        if (result > 0)
+            sentBytes.fetch_add(result + UDP_OVERHEAD_BYTES, std::memory_order_relaxed);
+        return result;
+    }
+
     // runtime state
-    int64_t sentBytes = 0;
-    int64_t recvBytes = 0;
-    
+    std::atomic<int64_t> sentBytes { 0 };
+    std::atomic<int64_t> recvBytes { 0 };
+
 private:
-    struct sockaddr rawaddr;
-    
+    // Held while the endpoint address changes, but never across sendto().
+    bool resolveAddressLocked()
+    {
+        addressValid = false;
+        rawaddrlen = 0;
+        memset(&rawaddr, 0, sizeof(rawaddr));
+        rawaddr.ss_family = AF_UNSPEC;
+        if (ipaddr.isEmpty() || port <= 0)
+            return false;
+
+        struct addrinfo * info = getAddressInfo(true, ipaddr, port);
+        if (info) {
+            if (info->ai_addr != nullptr && info->ai_addrlen > 0
+                && static_cast<size_t>(info->ai_addrlen) <= sizeof(rawaddr)) {
+                memcpy(&rawaddr, info->ai_addr, info->ai_addrlen);
+                rawaddrlen = static_cast<socklen_t>(info->ai_addrlen);
+                addressValid = true;
+            }
+            freeaddrinfo(info);
+        }
+        return addressValid;
+    }
+
+    mutable CriticalSection addressLock;
+    struct sockaddr_storage rawaddr {};
+    socklen_t rawaddrlen = 0;
+    bool addressValid = false;
 };
 
 
@@ -435,15 +545,12 @@ inline int32_t endpoint_send(void *e, const char *data, int32_t size)
     int result = -1;
     if (endpoint->relayClient) {
         result = endpoint->relayClient->send_relay(endpoint->relayId, data, size);
+        if (result > 0)
+            endpoint->sentBytes.fetch_add(result + UDP_OVERHEAD_BYTES, std::memory_order_relaxed);
     } else {
-        result = endpoint->owner->write(endpoint->ipaddr, endpoint->port, data, size);
+        result = endpoint->sendRaw(data, size);
     }
-    
-    if (result > 0) {
-        // include UDP overhead
-        endpoint->sentBytes += result + UDP_OVERHEAD_BYTES;
-    }
-    else if (result < 0) {
+    if (result < 0) {
         DBG("Error sending bytes to endpoint " << endpoint->ipaddr);
     }
     return result;
@@ -452,18 +559,31 @@ inline int32_t endpoint_send(void *e, const char *data, int32_t size)
 inline int32_t client_send(void *e, const char *data, int32_t size, void *raddr)
 {
     SonobusAudioProcessor::EndpointState * endpoint = static_cast<SonobusAudioProcessor::EndpointState*>(e);
-    int result = -1;
+    if (endpoint == nullptr || endpoint->owner == nullptr || raddr == nullptr)
+        return -1;
 
-    const struct sockaddr *addr = (struct sockaddr *)raddr;
-    
-    if (addr->sa_family == AF_INET){
-        result = (int) ::sendto(endpoint->owner->getRawSocketHandle(), data, (size_t)size, 0, addr, sizeof(struct sockaddr_in));
-    }
-    
-    if (result > 0) {
-        endpoint->sentBytes += result + UDP_OVERHEAD_BYTES;
-    }
-    
+    const struct sockaddr *addr = static_cast<const struct sockaddr*>(raddr);
+    socklen_t addrlen = 0;
+    if (addr->sa_family == AF_INET)
+        addrlen = sizeof(struct sockaddr_in);
+    else if (addr->sa_family == AF_INET6)
+        addrlen = sizeof(struct sockaddr_in6);
+    else
+        return -1;
+
+    const int rawHandle = endpoint->owner->getRawSocketHandle();
+#if JUCE_WINDOWS
+    const SOCKET sock = static_cast<SOCKET>(rawHandle);
+    if (sock == INVALID_SOCKET) return -1;
+#else
+    const int sock = rawHandle;
+    if (sock < 0) return -1;
+#endif
+
+    const int result = static_cast<int>(
+        ::sendto(sock, data, static_cast<size_t>(size), 0, addr, addrlen));
+    if (result > 0)
+        endpoint->sentBytes.fetch_add(result + UDP_OVERHEAD_BYTES, std::memory_order_relaxed);
     return result;
 }
 

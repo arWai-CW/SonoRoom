@@ -4,6 +4,8 @@
 
 #include "SonobusPluginProcessorInternal.h"
 
+using namespace SonoAudio;
+
 
 void SonobusAudioProcessor::setInputCompressorParams(int changroup, CompressorParams & params)
 {

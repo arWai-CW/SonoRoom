@@ -3,8 +3,9 @@
 
 
 #include "SonobusPluginProcessorInternal.h"
-
 #include "SonobusPluginEditor.h"
+
+using namespace SonoAudio;
 
 
 String SonobusAudioProcessor::paramInGain     ("ingain");
