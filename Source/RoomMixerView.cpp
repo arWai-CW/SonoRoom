@@ -367,7 +367,23 @@ namespace roommixer
 
     bool PeerStrip::matches(const PeerStrip::Peer& peer) const
     {
-        return !target.owner_before(peer.insert) && !peer.insert.owner_before(target);
+        return matchesInsert(peer.insert);
+    }
+
+    bool PeerStrip::matchesInsert(const std::weak_ptr<roompeerreceive::Insert>& insert) const
+    {
+        return !target.owner_before(insert) && !insert.owner_before(target);
+    }
+
+    void PeerStrip::pushPeerPeak(float peakL, float peakR, int numChannels)
+    {
+        if (numChannels >= 2) {
+            meter.setRawPeakMode(2);
+            meter.pushRawPeak(peakL, peakR);
+        } else {
+            meter.setRawPeakMode(1);
+            meter.pushRawPeak(peakL);
+        }
     }
 
     void PeerStrip::refresh(const PeerStrip::Peer& peer, int index)
@@ -650,12 +666,20 @@ namespace roommixer
         meter.setRawPeakMode(2);
         lufsPlate.onResetLufs = [this] { processor.resetSelfStreamLoudness(); };
         setChannelMode(2);
-        startTimerHz(20);
+        startTimerHz(10);
         timerCallback();
+        meterVBlank = juce::VBlankAttachment(this, [this](double) {
+            if (!isShowing())
+                return;
+            float left = 0.0f, right = 0.0f;
+            processor.getSelfStreamPeaks(left, right);
+            meter.pushRawPeak(left, right);
+        });
     }
 
     SelfStreamStrip::~SelfStreamStrip()
     {
+        meterVBlank = {};
         stopTimer();
         insertWindow.reset();
     }
@@ -727,9 +751,8 @@ namespace roommixer
 
     void SelfStreamStrip::timerCallback()
     {
-        float left = 0.0f, right = 0.0f;
-        processor.getSelfStreamPeaks(left, right);
-        meter.pushRawPeak(left, right);
+        if (!isShowing())
+            return;
         lufsPlate.setIntegratedLufs(processor.getSelfStreamIntegratedLufs());
         if (!fader.isMouseButtonDown(true) && !fader.isGhostGliding()) {
             const float gain = processor.getSelfStreamGain();
@@ -1771,7 +1794,7 @@ namespace roommixer
         addAndMakeVisible(resetButton);
 
         setSize(320, 204);
-        startTimerHz(20);
+        startTimerHz(10);
         syncFromProcessor();
     }
 
@@ -2009,12 +2032,19 @@ namespace roommixer
         meter.onResetClip = [this] { processor.resetMasterClipLatched(); };
         lufsPlate.onResetLufs = [this] { processor.resetOutputLoudness(); };
         setChannelMode(2);
-        startTimerHz(20);
+        startTimerHz(10);
         timerCallback();
+        meterVBlank = juce::VBlankAttachment(this, [this](double) {
+            if (!isShowing())
+                return;
+            meter.setGainReductionDb(processor.getMasterGainReductionDb());
+            meter.setClipLatched(processor.getMasterClipLatched());
+        });
     }
 
     MasterStrip::~MasterStrip()
     {
+        meterVBlank = {};
         stopTimer();
         insertWindow.reset();
     }
@@ -2567,11 +2597,25 @@ namespace roommixer
         // parent assigns the bounds and resized() lays everything out inside them.
         if (getWidth() == 0 || getHeight() == 0)
             setSize(820, 610);
-        startTimerHz(20);
+        startTimerHz(10);
+        meterVBlank = juce::VBlankAttachment(this, [this](double) {
+            if (!isShowing() || strips.empty())
+                return;
+            processor.forEachMixerPeerPeak([this](const std::weak_ptr<roompeerreceive::Insert>& insert,
+                                                  float peakL, float peakR, int numChannels) {
+                for (auto& strip : strips) {
+                    if (strip && strip->matchesInsert(insert)) {
+                        strip->pushPeerPeak(peakL, peakR, numChannels);
+                        return;
+                    }
+                }
+            });
+        });
     }
 
     View::~View()
     {
+        meterVBlank = {};
         stopTimer();
         // peer strip insert windows close with their owning strips
         strips.clear();

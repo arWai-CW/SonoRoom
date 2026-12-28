@@ -82,6 +82,8 @@ public:
     ~PeerStrip() override;
 
     bool matches(const Peer& peer) const;
+    bool matchesInsert(const std::weak_ptr<roompeerreceive::Insert>& insert) const;
+    void pushPeerPeak(float peakL, float peakR, int numChannels);
 
     void refresh(const Peer& peer, int index);
 
@@ -152,6 +154,7 @@ private:
     StudioButton streamToggle { "Stream Output", juce::Colour(0xff2ea67a) };
     StudioButton mute { "M", console::redMute };
     StudioButton audition { "S", console::amberSolo };
+    juce::VBlankAttachment meterVBlank;
 };
 
 // ---------------------------------------------------------------------------
@@ -370,6 +373,7 @@ private:
     StudioButton mute { "M", console::redMute };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> wetAttach;
+    juce::VBlankAttachment meterVBlank;
 };
 
 // ---------------------------------------------------------------------------
@@ -526,5 +530,6 @@ private:
     int inputResizeStartWidth = defaultInputBayWidth;
     bool inputResizeStartCollapsed = false;
     int dividerDragStartHeight = bands::insertWell;
+    juce::VBlankAttachment meterVBlank;
 };
 } // namespace roommixer

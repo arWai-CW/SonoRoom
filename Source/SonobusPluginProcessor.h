@@ -469,6 +469,8 @@ public:
     };
     enum class MixerControl { gain, pan, mute, solo, reverbPreFader };
     std::vector<MixerPeer> getMixerPeers() const;
+    void forEachMixerPeerPeak(const std::function<void(const std::weak_ptr<roompeerreceive::Insert>&,
+                                                       float peakL, float peakR, int numChannels)>& fn) const;
     void setMixerPeerControl(const std::weak_ptr<roompeerreceive::Insert>& target, MixerControl control, double value);
     void resetMixerPeerLoudness(const std::weak_ptr<roompeerreceive::Insert>& target);
 

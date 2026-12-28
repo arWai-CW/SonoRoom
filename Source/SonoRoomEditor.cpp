@@ -68,12 +68,20 @@ public:
         const double dtMs = jmax(1.0, nowMs - lastMs);
         lastMs = nowMs;
         const float release = (float)std::exp(-dtMs / 280.0);
-        level = jmax(measured, level * release);
-        if (level < 0.003f) level = 0.0f;
+        float nextLevel = jmax(measured, level * release);
+        if (nextLevel < 0.003f) nextLevel = 0.0f;
         const float peakRelease = (float)std::exp(-dtMs / 1400.0);
-        peak = jmax(measured, peak * peakRelease);
-        if (peak < 0.003f) peak = 0.0f;
-        repaint();
+        float nextPeak = jmax(measured, peak * peakRelease);
+        if (nextPeak < 0.003f) nextPeak = 0.0f;
+
+        const bool changed = (std::abs(nextLevel - level) > 0.0005f)
+                          || (std::abs(nextPeak - peak) > 0.0005f)
+                          || (nextLevel == 0.0f && level != 0.0f)
+                          || (nextPeak == 0.0f && peak != 0.0f);
+        level = nextLevel;
+        peak = nextPeak;
+        if (changed)
+            repaint();
     }
 
     float level = 0.0f;
@@ -240,7 +248,7 @@ public:
         meter.tick(nowMs);
         const bool entranceRunning = nowMs - revealMs < 380.0;
         const float act = jlimit(0.0f, 1.0f, (meter.smoothedLevel() - 0.03f) / 0.16f);
-        if (entranceRunning || act > 0.01f || activity > 0.01f)
+        if (entranceRunning || std::abs(act - activity) > 0.002f || (act == 0.0f && activity != 0.0f))
             repaint();
     }
 
@@ -949,11 +957,22 @@ public:
         addAndMakeVisible(mixerHeader);
         mixerHeader.setVisible(false);
 
-        startTimerHz(30);
+        startTimerHz(10);
+        meterVBlank = juce::VBlankAttachment(this, [this](double) {
+            if (!isShowing() || !inRoom)
+                return;
+            const double nowMs = Time::getMillisecondCounterHiRes();
+            if (waiting.isVisible())
+                repaint();
+            meter.tick(nowMs);
+            for (auto* tile : participantTiles)
+                tile->tick(nowMs);
+        });
     }
 
     ~RoomSurface() override
     {
+        meterVBlank = {};
         stopTimer();
         pipOverlay.dismiss();
         setLookAndFeel(nullptr);
@@ -1509,12 +1528,7 @@ public:
             chip.setVisible(false);
             repaint();
         }
-        if (inRoom && waiting.isVisible())
-            repaint();
         if (inRoom) {
-            meter.tick(nowMs);
-            for (auto* tile : participantTiles)
-                tile->tick(nowMs);
             const bool metActive = processor.isMetronomeActiveForUser();
             if (metActive != lastMetStripActive) {
                 lastMetStripActive = metActive;
@@ -3677,6 +3691,7 @@ public:
     double chipSinceMs = 0.0;
     Array<int> separators;
     String separatorLabel;
+    juce::VBlankAttachment meterVBlank;
 
     friend class ParticipantTile;
 };

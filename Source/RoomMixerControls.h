@@ -240,11 +240,11 @@ private:
 // Reads either a raw peak float fed by the owner or a foleys::LevelMeterSource.
 // ---------------------------------------------------------------------------
 class PeakMeter final : public juce::Component,
-                        public juce::SettableTooltipClient,
-                        private juce::Timer
+                        public juce::SettableTooltipClient
 {
 public:
     PeakMeter();
+    ~PeakMeter() override;
 
     void refreshLocalizedText();
 
@@ -299,7 +299,7 @@ private:
 
     void drawChannel(juce::Graphics& g, juce::Rectangle<float> lane, int ch);
 
-    void timerCallback() override;
+    void updateOnVBlank(double timestampSec);
 
     foleys::LevelMeterSource* source = nullptr;
     int sourceStartChannel = 0;
@@ -310,7 +310,11 @@ private:
     float rawPeakR = 0.0f;
     bool showGainReduction = false;
     float gainReductionDb = 0.0f;
+    float lastRenderedGrDb = 0.0f;
     bool clipLatched = false;
+    bool lastClipVisible = false;
+    double lastVBlankSec = -1.0;
+    juce::VBlankAttachment vblankAttachment;
 };
 
 // ---------------------------------------------------------------------------
