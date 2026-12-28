@@ -152,7 +152,7 @@ public:
             return;
         float maxLevel = 0.0f;
         for (int ch = 0; ch < meterSource.getNumChannels(); ++ch)
-            maxLevel = jmax(maxLevel, meterSource.getMaxLevel(ch));
+            maxLevel = jmax(maxLevel, meterSource.getRecentPeak(ch));
         const float measured = jlimit(0.0f, 1.0f, (Decibels::gainToDecibels(maxLevel, -60.0f) + 60.0f) / 60.0f);
         bar.pushLevel(measured, nowMs);
     }
@@ -2675,7 +2675,7 @@ public:
                 float maxLvl = 0.0f;
                 auto& meterSource = processor.getSendMeterSource();
                 for (int ch = 0; ch < meterSource.getNumChannels(); ++ch)
-                    maxLvl = jmax(maxLvl, meterSource.getMaxLevel(ch));
+                    maxLvl = jmax(maxLvl, meterSource.getRecentPeak(ch));
                 const float measured = jlimit(0.0f, 1.0f, (Decibels::gainToDecibels(maxLvl, -60.0f) + 60.0f) / 60.0f);
                 selfLevel = jmax(measured, selfLevel * release);
                 if (selfLevel < 0.004f) selfLevel = 0.0f;
