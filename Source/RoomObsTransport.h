@@ -196,8 +196,22 @@ public:
             (void) ::fchmod (fd, 0600);
 
         struct stat st {};
-        if (fstat (fd, &st) != 0
-            || ! S_ISREG (st.st_mode)
+        if (fstat (fd, &st) != 0)
+        {
+            ::close (fd);
+            if (! existed)
+                ::shm_unlink (name);
+            return result;
+        }
+
+        const mode_t fileType = st.st_mode & S_IFMT;
+#ifdef __APPLE__
+        // On macOS (XNU), fstat() on a shm_open() fd reports permission bits with S_IFMT == 0.
+        const bool isRegularOrShm = (fileType == 0 || fileType == S_IFREG);
+#else
+        const bool isRegularOrShm = (fileType == S_IFREG);
+#endif
+        if (! isRegularOrShm
             || st.st_uid != ::geteuid()
             || (st.st_mode & 0777) != 0600)
         {

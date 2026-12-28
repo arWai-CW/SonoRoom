@@ -361,7 +361,11 @@ static void testPosixSharedMemoryHardening()
     require (checkFd >= 0, "re-open newly created segment to inspect mode");
     struct stat st {};
     require (::fstat (checkFd, &st) == 0, "fstat newly created segment");
+#ifdef __APPLE__
+    require ((st.st_mode & S_IFMT) == 0 || S_ISREG (st.st_mode), "segment is regular file or macOS shm");
+#else
     require (S_ISREG (st.st_mode), "segment is regular file");
+#endif
     require (st.st_uid == ::geteuid(), "segment owned by effective UID");
     require ((st.st_mode & 0777) == 0600, "segment has exact 0600 permissions");
     ::close (checkFd);
