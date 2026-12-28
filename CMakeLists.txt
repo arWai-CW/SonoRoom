@@ -108,6 +108,31 @@ if(_sonoroom_opus_universal)
         endif()
         list(APPEND _opus_arch_libs "${_opus_arch_lib}")
         list(APPEND _opus_build_stamps "${_opus_universal_stamp_dir}/${_opus_arch_name}-build")
+        set(_opus_cmake_args
+            -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+            -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+            -DCMAKE_SYSTEM_NAME=Darwin
+            -DCMAKE_SYSTEM_PROCESSOR=${_arch}
+            -DCMAKE_OSX_ARCHITECTURES=${_arch}
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
+            -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY=${_opus_arch_dir}
+            -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_DEBUG=${_opus_arch_dir}
+            -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELEASE=${_opus_arch_dir}
+            -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELWITHDEBINFO=${_opus_arch_dir}
+            -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_MINSIZEREL=${_opus_arch_dir}
+            -DOPUS_DRED=ON
+            -DOPUS_OSCE=OFF
+            -DOPUS_BUILD_SHARED_LIBRARY=OFF
+            -DOPUS_BUILD_TESTING=OFF
+            -DOPUS_BUILD_PROGRAMS=OFF
+            -DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF
+            -DOPUS_INSTALL_CMAKE_CONFIG_MODULE=OFF
+            -DOPUS_STATIC_RUNTIME=ON
+            -DOPUS_PRESUME_NEON=${_opus_preset_neon}
+        )
+        if(CMAKE_C_COMPILER_LAUNCHER)
+            list(APPEND _opus_cmake_args -DCMAKE_C_COMPILER_LAUNCHER=${CMAKE_C_COMPILER_LAUNCHER})
+        endif()
         ExternalProject_Add(${_opus_arch_name}
             SOURCE_DIR "${opus_SOURCE_DIR}"
             BINARY_DIR "${_opus_arch_dir}"
@@ -117,27 +142,7 @@ if(_sonoroom_opus_universal)
             PATCH_COMMAND ""
             BUILD_BYPRODUCTS "${_opus_arch_lib}"
             INSTALL_COMMAND ""
-            CMAKE_ARGS
-                -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
-                -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
-                -DCMAKE_SYSTEM_NAME=Darwin
-                -DCMAKE_SYSTEM_PROCESSOR=${_arch}
-                -DCMAKE_OSX_ARCHITECTURES=${_arch}
-                -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
-                -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY=${_opus_arch_dir}
-                -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_DEBUG=${_opus_arch_dir}
-                -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELEASE=${_opus_arch_dir}
-                -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELWITHDEBINFO=${_opus_arch_dir}
-                -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_MINSIZEREL=${_opus_arch_dir}
-                -DOPUS_DRED=ON
-                -DOPUS_OSCE=OFF
-                -DOPUS_BUILD_SHARED_LIBRARY=OFF
-                -DOPUS_BUILD_TESTING=OFF
-                -DOPUS_BUILD_PROGRAMS=OFF
-                -DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF
-                -DOPUS_INSTALL_CMAKE_CONFIG_MODULE=OFF
-                -DOPUS_STATIC_RUNTIME=ON
-                -DOPUS_PRESUME_NEON=${_opus_preset_neon}
+            CMAKE_ARGS ${_opus_cmake_args}
         )
         list(APPEND _opus_arch_targets ${_opus_arch_name})
     endforeach()
