@@ -1480,6 +1480,9 @@ int32_t source_desc::decode_block(const char* data, int32_t size, aoo_sample* ou
 #if USE_CODEC_OPUS
 int32_t source_desc::decode_dred_block(const char* data, int32_t size, int32_t blocks_back,
                                        aoo_sample* output, int32_t samples){
+    if (!decoder_->has_opus_dred()){
+        return -1;
+    }
     if (playout_decoder_){
         scoped_lock<spinlock> lock(decoder_lock_);
         return decoder_->decode_opus_dred(data, size, blocks_back, output, samples);
@@ -1718,12 +1721,15 @@ void source_desc::process_blocks(const sink& s, int32_t before){
             }
 #if USE_CODEC_OPUS
             // SonoRoom Chat mode: if a later complete packet is already queued,
-            // recover this missing block from its Opus DRED history.
-            for (auto it = b; it != blockqueue_.end(); ++it){
-                if (it->sequence > next && it->complete()){
-                    dred_source = &*it;
-                    dred_blocks_back = it->sequence - next;
-                    break;
+            // recover this missing block from its Opus DRED history. Music and
+            // low-latency modes have no DRED state, so skip the linear scan.
+            if (decoder_->has_opus_dred()){
+                for (auto it = b; it != blockqueue_.end(); ++it){
+                    if (it->sequence > next && it->complete()){
+                        dred_source = &*it;
+                        dred_blocks_back = it->sequence - next;
+                        break;
+                    }
                 }
             }
 #endif

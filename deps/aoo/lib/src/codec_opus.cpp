@@ -467,7 +467,10 @@ static int32_t parse_opus_subpacket(const unsigned char *data, int32_t len,
 
     if (self_delimited){
         plain.clear();
-        plain.reserve(packet_offset - sd_len);
+        const size_t needed = size_t(packet_offset - sd_len);
+        if (plain.capacity() < needed){
+            plain.reserve(needed);
+        }
         plain.insert(plain.end(), data, data + pre_sd);
         plain.insert(plain.end(), data + pre_sd + sd_len, data + packet_offset);
     }
@@ -495,6 +498,7 @@ struct decoder : codec {
     OpusDREDDecoder *dred_decoder = nullptr;
     OpusDRED *dred = nullptr;
     std::vector<unsigned char> dred_scratch;
+    std::vector<float> dred_tmp;
 #endif
 };
 
@@ -572,6 +576,8 @@ bool decoder_dosetformat(decoder *c, aoo_format_opus& f){
             opus_multistream_decoder_ctl(c->state, OPUS_GET_COMPLEXITY(&f.decoder_complexity));
         }
         // Chat mode: prepare DRED decoder state for loss recovery.
+        c->dred_scratch.clear();
+        c->dred_tmp.clear();
         if (f.dred_duration > 0){
             int dred_error = OPUS_OK;
             c->dred_decoder = opus_dred_decoder_create(&dred_error);
@@ -583,7 +589,19 @@ bool decoder_dosetformat(decoder *c, aoo_format_opus& f){
                 c->dred = opus_dred_alloc(&dred_error);
                 if (!c->dred || dred_error != OPUS_OK){
                     LOG_WARNING("Opus: failed to allocate DRED state (" << dred_error << ")");
-                    c->dred = nullptr;
+                    if (c->dred){
+                        opus_dred_free(c->dred);
+                        c->dred = nullptr;
+                    }
+                    opus_dred_decoder_destroy(c->dred_decoder);
+                    c->dred_decoder = nullptr;
+                } else {
+                    // Preallocate loss-recovery scratch buffers so the packet
+                    // loss path does not allocate on the audio thread.
+                    c->dred_scratch.reserve(4096);
+                    const int32_t max_frames = std::max<int32_t>(
+                        f.header.blocksize, (f.header.samplerate * 120) / 1000);
+                    c->dred_tmp.assign(size_t(std::max<int32_t>(max_frames, 960)), 0.0f);
                 }
             }
         }
@@ -709,6 +727,19 @@ void aoo_codec_opus_setup(aoo_codec_registerfn fn){
     fn(AOO_CODEC_OPUS, &codec_class);
 }
 
+bool aoo::decoder::has_opus_dred() const {
+#ifdef OPUS_SET_DRED_DURATION
+    if (codec_ != &codec_class || !obj_){
+        return false;
+    }
+    auto c = static_cast<::decoder*>(obj_);
+    return c->state && c->dred_decoder && c->dred &&
+           c->format.dred_duration > 0;
+#else
+    return false;
+#endif
+}
+
 bool aoo::decoder::copy_opus_state_to(aoo::decoder& target) const {
     if (codec_ != &codec_class || target.codec_ != codec_ ||
         target.nchannels() != nchannels() || target.samplerate() != samplerate()){
@@ -745,6 +776,9 @@ int32_t aoo::decoder::decode_opus_dred(const char *buf, int32_t size,
         return -1;
     }
     const int32_t framesize = n / nchannels;
+    if (framesize <= 0 || size_t(framesize) > c->dred_tmp.size()){
+        return -1;
+    }
     const int32_t blocks_samples = blocks_back * framesize;
     if (blocks_samples > samplerate){
         // DRED history is at most one second.
@@ -754,7 +788,7 @@ int32_t aoo::decoder::decode_opus_dred(const char *buf, int32_t size,
     const int32_t dred_offset = blocks_samples;
     const unsigned char *data = reinterpret_cast<const unsigned char *>(buf);
     int32_t pos = 0;
-    std::vector<float> tmp(framesize);
+    float *tmp = c->dred_tmp.data();
     for (int32_t stream = 0; stream < nchannels; ++stream){
         if (pos >= size) return -1;
         const unsigned char *dred_data = nullptr;
@@ -786,7 +820,7 @@ int32_t aoo::decoder::decode_opus_dred(const char *buf, int32_t size,
             return -1;
         }
         int32_t ret = opus_decoder_dred_decode_float(stream_dec, c->dred,
-                                                     dred_offset, tmp.data(),
+                                                     dred_offset, tmp,
                                                      framesize);
         if (ret != framesize) return -1;
         for (int32_t i = 0; i < framesize; ++i){
