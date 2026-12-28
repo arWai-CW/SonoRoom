@@ -154,7 +154,7 @@ private:
     StudioButton streamToggle { "Stream Output", juce::Colour(0xff2ea67a) };
     StudioButton mute { "M", console::redMute };
     StudioButton audition { "S", console::amberSolo };
-    juce::VBlankAttachment meterVBlank;
+    MeterFrameTimer meterTimer;
 };
 
 // ---------------------------------------------------------------------------
@@ -373,7 +373,7 @@ private:
     StudioButton mute { "M", console::redMute };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> wetAttach;
-    juce::VBlankAttachment meterVBlank;
+    MeterFrameTimer meterTimer;
 };
 
 // ---------------------------------------------------------------------------
@@ -530,6 +530,6 @@ private:
     int inputResizeStartWidth = defaultInputBayWidth;
     bool inputResizeStartCollapsed = false;
     int dividerDragStartHeight = bands::insertWell;
-    juce::VBlankAttachment meterVBlank;
+    MeterFrameTimer meterTimer;
 };
 } // namespace roommixer

@@ -239,8 +239,31 @@ private:
 // high-contrast dB scale aligned to the bar range (+6 .. -60 dB).
 // Reads either a raw peak float fed by the owner or a foleys::LevelMeterSource.
 // ---------------------------------------------------------------------------
+struct MeterFrameTimer final : private juce::Timer
+{
+    std::function<void(double)> onTick;
+    void start(std::function<void(double)> cb, int hz = 60)
+    {
+        onTick = std::move(cb);
+        startTimerHz(hz);
+    }
+    void stop()
+    {
+        stopTimer();
+        onTick = {};
+    }
+    ~MeterFrameTimer() override { stopTimer(); }
+private:
+    void timerCallback() override
+    {
+        if (onTick)
+            onTick(juce::Time::getMillisecondCounterHiRes() * 0.001);
+    }
+};
+
 class PeakMeter final : public juce::Component,
-                        public juce::SettableTooltipClient
+                        public juce::SettableTooltipClient,
+                        private juce::Timer
 {
 public:
     PeakMeter();
@@ -300,6 +323,7 @@ private:
     void drawChannel(juce::Graphics& g, juce::Rectangle<float> lane, int ch);
 
     void updateOnVBlank(double timestampSec);
+    void timerCallback() override { updateOnVBlank(juce::Time::getMillisecondCounterHiRes() * 0.001); }
 
     foleys::LevelMeterSource* source = nullptr;
     int sourceStartChannel = 0;
@@ -314,7 +338,6 @@ private:
     bool clipLatched = false;
     bool lastClipVisible = false;
     double lastVBlankSec = -1.0;
-    juce::VBlankAttachment vblankAttachment;
 };
 
 // ---------------------------------------------------------------------------

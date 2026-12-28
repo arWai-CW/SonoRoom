@@ -721,13 +721,13 @@ namespace roommixer
     }
 
     PeakMeter::PeakMeter()
-        : vblankAttachment(this, [this](double timestampSec) { updateOnVBlank(timestampSec); })
     {
+        startTimerHz(60);
     }
 
     PeakMeter::~PeakMeter()
     {
-        vblankAttachment = {};
+        stopTimer();
     }
 
     void PeakMeter::refreshLocalizedText()
