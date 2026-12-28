@@ -51,12 +51,113 @@ set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+# Match CMAKE_MSVC_RUNTIME_LIBRARY (/MT, /MTd) so Opus does not trigger
+# LNK2038 runtime-library mismatch errors when linking the Windows executable.
+set(OPUS_STATIC_RUNTIME ON CACHE BOOL "Build Opus with the static MSVC runtime" FORCE)
+if(APPLE)
+    # Opus only presumes NEON for CMAKE_SYSTEM_PROCESSOR=aarch64, while macOS
+    # reports arm64. Force the presumption so ARM slices use NEON intrinsics
+    # instead of falling back to scalar C code.
+    set(OPUS_MAY_HAVE_NEON ON CACHE BOOL "" FORCE)
+    if(CMAKE_OSX_ARCHITECTURES MATCHES "arm64" OR CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+        set(OPUS_PRESUME_NEON ON CACHE BOOL "" FORCE)
+    endif()
+endif()
 FetchContent_Declare(opus
     URL https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
     URL_HASH SHA256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
-FetchContent_MakeAvailable(opus)
+set(_sonoroom_opus_universal FALSE)
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    list(LENGTH CMAKE_OSX_ARCHITECTURES _sonoroom_osx_arch_count)
+    if(_sonoroom_osx_arch_count GREATER 1)
+        set(_sonoroom_opus_universal TRUE)
+    endif()
+endif()
+if(_sonoroom_opus_universal)
+    # Opus selects SSE/AVX2 vs NEON sources from CMAKE_SYSTEM_PROCESSOR and
+    # cannot enable both in one multi-arch build. Build one static libopus.a
+    # per architecture so every slice keeps its native SIMD, then lipo them.
+    if(POLICY CMP0169)
+        cmake_policy(PUSH)
+        cmake_policy(SET CMP0169 OLD)
+        FetchContent_Populate(opus)
+        cmake_policy(POP)
+    else()
+        FetchContent_Populate(opus)
+    endif()
+    include(ExternalProject)
+    find_program(SONOROOM_LIPO NAMES lipo)
+    if(NOT SONOROOM_LIPO)
+        message(FATAL_ERROR "Universal Opus build requires lipo")
+    endif()
+    set(_opus_universal_root "${CMAKE_BINARY_DIR}/opus-universal")
+    set(_opus_universal_stamp_dir "${_opus_universal_root}/stamps")
+    set(_opus_universal_lib "${_opus_universal_root}/libopus.a")
+    set(_opus_arch_libs)
+    set(_opus_build_stamps)
+    set(_opus_arch_targets)
+    foreach(_arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+        set(_opus_arch_name "sonoroom_opus_${_arch}")
+        set(_opus_arch_dir "${_opus_universal_root}/${_arch}")
+        set(_opus_arch_lib "${_opus_arch_dir}/libopus.a")
+        set(_opus_preset_neon OFF)
+        if(_arch MATCHES "arm64|aarch64")
+            set(_opus_preset_neon ON)
+        endif()
+        list(APPEND _opus_arch_libs "${_opus_arch_lib}")
+        list(APPEND _opus_build_stamps "${_opus_universal_stamp_dir}/${_opus_arch_name}-build")
+        ExternalProject_Add(${_opus_arch_name}
+            SOURCE_DIR "${opus_SOURCE_DIR}"
+            BINARY_DIR "${_opus_arch_dir}"
+            STAMP_DIR "${_opus_universal_stamp_dir}"
+            DOWNLOAD_COMMAND ""
+            UPDATE_COMMAND ""
+            PATCH_COMMAND ""
+            BUILD_BYPRODUCTS "${_opus_arch_lib}"
+            INSTALL_COMMAND ""
+            CMAKE_ARGS
+                -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+                -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+                -DCMAKE_SYSTEM_NAME=Darwin
+                -DCMAKE_SYSTEM_PROCESSOR=${_arch}
+                -DCMAKE_OSX_ARCHITECTURES=${_arch}
+                -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
+                -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY=${_opus_arch_dir}
+                -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_DEBUG=${_opus_arch_dir}
+                -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELEASE=${_opus_arch_dir}
+                -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELWITHDEBINFO=${_opus_arch_dir}
+                -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_MINSIZEREL=${_opus_arch_dir}
+                -DOPUS_DRED=ON
+                -DOPUS_OSCE=OFF
+                -DOPUS_BUILD_SHARED_LIBRARY=OFF
+                -DOPUS_BUILD_TESTING=OFF
+                -DOPUS_BUILD_PROGRAMS=OFF
+                -DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF
+                -DOPUS_INSTALL_CMAKE_CONFIG_MODULE=OFF
+                -DOPUS_STATIC_RUNTIME=ON
+                -DOPUS_PRESUME_NEON=${_opus_preset_neon}
+        )
+        list(APPEND _opus_arch_targets ${_opus_arch_name})
+    endforeach()
+    add_custom_command(
+        OUTPUT "${_opus_universal_lib}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_opus_universal_root}"
+        COMMAND "${SONOROOM_LIPO}" -create ${_opus_arch_libs} -output "${_opus_universal_lib}"
+        DEPENDS ${_opus_build_stamps}
+        COMMENT "Creating universal libopus.a (${CMAKE_OSX_ARCHITECTURES})"
+        VERBATIM
+    )
+    add_custom_target(opus_universal DEPENDS "${_opus_universal_lib}")
+    add_dependencies(opus_universal ${_opus_arch_targets})
+    add_library(opus INTERFACE)
+    target_link_libraries(opus INTERFACE "${_opus_universal_lib}")
+    target_include_directories(opus INTERFACE "${opus_SOURCE_DIR}/include")
+    add_dependencies(opus opus_universal)
+else()
+    FetchContent_MakeAvailable(opus)
+endif()
 
 
 # If you've installed JUCE somehow (via a package manager, or directly using the CMake install
@@ -549,6 +650,8 @@ if(SONOROOM_BUILD_TESTS)
         room_shared_reverb_send
         room_device_buffer
         room_jitter_tuning
+        room_session_mode
+        room_title
         room_safety_guard
         room_audio_watchdog
         room_codec_policy
