@@ -224,10 +224,40 @@ public:
             const auto pill = pluginPillBounds.toFloat().reduced(0.5f);
             g.setColour(roomstyle::surface);
             g.fillRoundedRectangle(pill, 5.0f);
+            const bool latencyActive = pillHasPlugin && !pillBypassed && latencyTier > 0;
+            const auto latencyAccent = latencyTier >= 2 ? roomstyle::latencyHigh : roomstyle::latencyWarn;
             g.setColour(pillHasPlugin
-                            ? (pillBypassed ? roomstyle::edge : roomstyle::violetAccent.withAlpha(0.55f))
+                            ? (latencyActive ? latencyAccent
+                                             : (pillBypassed ? roomstyle::edge : roomstyle::violetAccent.withAlpha(0.55f)))
                             : roomstyle::edge);
-            g.drawRoundedRectangle(pill, 5.0f, 1.0f);
+            g.drawRoundedRectangle(pill, 5.0f, latencyActive ? 1.5f : 1.0f);
+            if (latencyActive) {
+                g.setColour(latencyAccent);
+                g.fillRoundedRectangle(pill.getX() + 1.0f, pill.getY() + 3.0f, 3.0f, pill.getHeight() - 6.0f, 1.5f);
+                if (!pluginLatencyBadgeBounds.isEmpty()) {
+                    auto badge = pluginLatencyBadgeBounds.toFloat();
+                    g.setColour(latencyAccent);
+                    g.fillRoundedRectangle(badge, badge.getHeight() * 0.5f);
+                    const float ix = badge.getX() + 9.0f;
+                    const float iy = badge.getCentreY();
+                    g.setColour(roomstyle::latencyBadgeText);
+                    if (latencyTier >= 2) {
+                        juce::Path tri;
+                        tri.addTriangle(ix, iy - 4.5f, ix - 4.5f, iy + 3.5f, ix + 4.5f, iy + 3.5f);
+                        g.strokePath(tri, juce::PathStrokeType(1.2f));
+                        g.drawLine(ix, iy - 2.0f, ix, iy + 0.8f, 1.2f);
+                        g.fillEllipse(ix - 0.7f, iy + 1.6f, 1.4f, 1.4f);
+                    } else {
+                        g.drawEllipse(ix - 4.0f, iy - 4.0f, 8.0f, 8.0f, 1.2f);
+                        g.drawLine(ix, iy, ix, iy - 2.4f, 1.2f);
+                        g.drawLine(ix, iy, ix + 2.0f, iy + 0.6f, 1.2f);
+                    }
+                    g.setFont(roomstyle::roomFont(11.0f, juce::Font::bold));
+                    g.drawText(juce::String(latencyMsValue, 1) + " ms",
+                               badge.withTrimmedLeft(17.0f).withTrimmedRight(4.0f).toNearestInt(),
+                               juce::Justification::centredLeft, false);
+                }
+            }
         }
         g.setColour(juce::Colour(0x18ffffff));
         if (sectionDivider1Y > 0)
@@ -256,7 +286,11 @@ public:
         y += M::gapAfterStatus;
 
         pluginPillBounds = row(M::pillH);
-        pluginSummary.setBounds(pluginPillBounds.reduced(8, 1));
+        const int badgeW = latencyTier > 0 ? 78 : 0;
+        pluginSummary.setBounds(pluginPillBounds.reduced(8, 1).withTrimmedRight(badgeW));
+        pluginLatencyBadgeBounds = badgeW > 0
+            ? pluginPillBounds.reduced(6, 4).removeFromRight(badgeW - 4)
+            : juce::Rectangle<int>{};
         y += M::gapAfterPill;
 
         scan.setBounds(row(M::scanH));
@@ -488,13 +522,22 @@ private:
                        juce::dontSendNotification);
 
         juce::String summaryText;
+        juce::String latencyTooltip;
+        int latencyTierNow = 0;
+        int latencySamples = 0;
+        double latencyMs = 0.0;
         if (havePlugin) {
             summaryText = processor.getSharedReverbPluginName();
             const double sampleRate = processor.getSampleRate();
             if (sampleRate > 0.0) {
-                const int latencySamples = processor.getSharedReverbLatencySamples();
-                summaryText += juce::String::fromUTF8(" \xC2\xB7 ")
-                    + juce::String(1000.0 * latencySamples / sampleRate, 2) + " ms";
+                latencySamples = processor.getSharedReverbLatencySamples();
+                latencyMs = 1000.0 * latencySamples / sampleRate;
+                latencyTooltip = TRANS("Plugin latency:") + " " + juce::String(latencyMs, 2) + " ms ("
+                    + juce::String(latencySamples) + " " + TRANS("samples") + ")";
+                if (!bypassed && latencySamples > 0)
+                    latencyTierNow = latencyMs >= 10.0 ? 2 : 1;
+                else
+                    summaryText += juce::String::fromUTF8(" \xC2\xB7 ") + juce::String(latencyMs, 2) + " ms";
             }
             if (bypassed)
                 summaryText += juce::String::fromUTF8(" \xC2\xB7 ") + TRANS("Bypassed");
@@ -503,15 +546,21 @@ private:
         } else {
             summaryText = TRANS("No plugin loaded");
         }
+        latencySamplesValue = latencySamples;
+        latencyMsValue = latencyMs;
         pluginSummary.setText(summaryText, juce::dontSendNotification);
-        pluginSummary.setTooltip(summaryText);
+        pluginSummary.setTooltip(latencyTooltip.isNotEmpty() ? summaryText + "\n" + latencyTooltip : summaryText);
         pluginSummary.setColour(juce::Label::textColourId,
                                 !havePlugin ? roomstyle::textMuted
                                             : bypassed ? roomstyle::textMuted
                                             : roomstyle::textPrimary);
-        if (pillHasPlugin != havePlugin || pillBypassed != bypassed) {
+        const bool tierChanged = latencyTier != latencyTierNow;
+        if (pillHasPlugin != havePlugin || pillBypassed != bypassed || tierChanged) {
             pillHasPlugin = havePlugin;
             pillBypassed = bypassed;
+            latencyTier = latencyTierNow;
+            if (tierChanged)
+                resized();
             repaint(pluginPillBounds);
         }
 
@@ -597,6 +646,10 @@ private:
     bool lastHosting = false;
     bool hostMeterActive = false, sendMeterActive = false;
     bool pillHasPlugin = false, pillBypassed = false;
+    int latencyTier = 0;
+    int latencySamplesValue = 0;
+    double latencyMsValue = 0.0;
+    juce::Rectangle<int> pluginLatencyBadgeBounds;
     juce::Rectangle<int> pluginPillBounds;
     juce::String lastPluginId;
     int sectionDivider1Y = 0, sectionDivider2Y = 0;

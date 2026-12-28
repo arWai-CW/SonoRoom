@@ -4,7 +4,46 @@
 
 #include "SonoPlaybackProgressButton.h"
 
+#include <algorithm>
 #include <utility>
+#include <cmath>
+
+namespace
+{
+float relativeLuminance(const Colour& c)
+{
+    const auto linear = [](float v) {
+        return v <= 0.03928f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+    };
+    return 0.2126f * linear(c.getFloatRed())
+         + 0.7152f * linear(c.getFloatGreen())
+         + 0.0722f * linear(c.getFloatBlue());
+}
+
+float contrastRatio(const Colour& a, const Colour& b)
+{
+    const float la = relativeLuminance(a);
+    const float lb = relativeLuminance(b);
+    const float hi = std::max(la, lb);
+    const float lo = std::min(la, lb);
+    return (hi + 0.05f) / (lo + 0.05f);
+}
+
+Colour bestTextColourFor(const Colour& background)
+{
+    const Colour dark(0xff14161a);
+    const Colour light(0xfff1eef8);
+    return contrastRatio(background, dark) >= contrastRatio(background, light) ? dark : light;
+}
+
+void updatePlaybackButtonTextColour(TextButton& button, uint32 buttonColour)
+{
+    const Colour background(buttonColour | SoundboardButtonColors::DEFAULT_BUTTON_COLOUR_ALPHA);
+    const Colour textColour = bestTextColourFor(background);
+    button.setColour(TextButton::textColourOffId, textColour);
+    button.setColour(TextButton::textColourOnId, textColour);
+}
+} // namespace
 
 SonoPlaybackProgressButton::SonoPlaybackProgressButton() : TextButton()
 {
@@ -32,6 +71,7 @@ SonoPlaybackProgressButton::~SonoPlaybackProgressButton()
 void SonoPlaybackProgressButton::initStuff()
 {
     editImage = Drawable::createFromImageData(BinaryData::dots_svg, BinaryData::dots_svgSize);
+    updatePlaybackButtonTextColour(*this, buttonColour);
 }
 
 void SonoPlaybackProgressButton::setPlaybackPosition(double value)
@@ -42,6 +82,7 @@ void SonoPlaybackProgressButton::setPlaybackPosition(double value)
 void SonoPlaybackProgressButton::setButtonColour(int newRgb)
 {
     buttonColour = newRgb;
+    updatePlaybackButtonTextColour(*this, buttonColour);
 }
 
 void SonoPlaybackProgressButton::setShowEditArea(bool show)
@@ -59,12 +100,16 @@ void SonoPlaybackProgressButton::paintButton(Graphics& graphics,
 {
     auto& lf = getLookAndFeel();
 
+    const Colour backgroundColour(buttonColour | SoundboardButtonColors::DEFAULT_BUTTON_COLOUR_ALPHA);
     lf.drawButtonBackground(
             graphics,
             *this,
-            Colour(buttonColour | SoundboardButtonColors::DEFAULT_BUTTON_COLOUR_ALPHA),
+            backgroundColour,
             shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown
     );
+
+    // Text colour is computed from the WCAG contrast ratio in setButtonColour()
+    // / initStuff() (never mutated from paintButton()).
 
     // Probably not the best place for this code
     auto cornerSize = 6.0f;
