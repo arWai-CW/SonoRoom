@@ -295,7 +295,6 @@ public:
         };
         detail::wireInsertRackUndo(insertRack, processor, target);
         addAndMakeVisible(insertRack);
-        fx.setClickingTogglesState(false);
         // read-only status indicator: lit while shared reverb is active in the
         // room. Per-peer sends into the shared reverb are not a mixer control.
         sendPower.setClickingTogglesState(false);
@@ -324,6 +323,7 @@ public:
         addChildComponent(preFaderButton);
 
         mute.setButtonText("M");
+        mute.setIcon(StudioButton::Icon::mute);
         mute.setTooltip(TRANS("Mute"));
         mute.onClick = [this] {
             const bool newState = mute.getToggleState();
@@ -353,10 +353,7 @@ public:
             roomundo::performScalarChange(proc->getUndoManager(), TRANS("Solo"),
                 [apply, newState] { apply(newState); }, [apply, oldState = !newState] { apply(oldState); });
         };
-        fx.setButtonText("FX");
-        fx.setTooltip(TRANS("Channel presets & insert chain"));
-        fx.onClick = [this] { openInsertWindow(); };
-        for (auto* b : { &mute, &solo, &fx })
+        for (auto* b : { &mute, &solo })
             addAndMakeVisible(b);
 
         fader.setRange(0.0, 2.0);
@@ -471,13 +468,11 @@ public:
             sendStatus.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(4).withHeight(20));
         if (preFaderButton.isVisible())
             preFaderButton.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(30).withHeight(24));
-        // buttons: 2 rows of 24px targets with 2px gap inside 54px band
-        auto buttonsArea = buttonsRect.reduced(6, 2);
+        // buttons: single row of 24px targets inside 30px band
+        auto buttonsArea = buttonsRect.reduced(6, 3);
         auto row1 = buttonsArea.removeFromTop(24);
         mute.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
         solo.setBounds(row1.reduced(1, 0));
-        buttonsArea.removeFromTop(2);
-        fx.setBounds(buttonsArea.removeFromTop(24).reduced(1, 0));
     }
 
     void paintOverChildren(juce::Graphics& g) override
@@ -488,7 +483,6 @@ public:
             g.setColour(console::blue);
             g.fillRect(row.getX() - 5, row.getY() + 2, 3, row.getHeight() - 4);
         }
-        detail::paintLatencyOverlay(g, fx.getBounds(), fxLatency);
     }
 
 private:
@@ -522,8 +516,6 @@ public:
         sendPower.setTooltip(TRANS("Shared reverb active in the room"));
         mute.setTooltip(TRANS("Mute"));
         solo.setTooltip(TRANS("Solo"));
-        fx.setTooltip(TRANS("Channel presets & insert chain"));
-        updateFxLatencyBadge();
         fader.setTitle(TRANS("Level"));
         sendStatus.setText(TRANS("Shared Reverb"), juce::dontSendNotification);
         preFaderButton.setButtonText(TRANS("Pre-Fader"));
@@ -533,27 +525,12 @@ public:
     }
 
 private:
-    void updateFxLatencyBadge()
-    {
-        const auto next = detail::latencyBadgeFor(insertRack.getMaxActiveLatencySamples(),
-                                                  insertRack.getLastSampleRate());
-        const bool changed = next.samples != fxLatency.samples
-                          || next.warn != fxLatency.warn
-                          || next.high != fxLatency.high
-                          || next.sampleRate != fxLatency.sampleRate;
-        fxLatency = next;
-        const auto tip = detail::fxTooltipWithLatency(TRANS("Channel presets & insert chain"), fxLatency);
-        if (fx.getTooltip() != tip)
-            fx.setTooltip(tip);
-        if (changed)
-            repaint(fx.getBounds());
-    }
+    void updateFxLatencyBadge() {}
 
     SonobusAudioProcessor& processor;
     std::weak_ptr<roompeerreceive::Insert> target;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
     std::unique_ptr<roompeerreceive::Window> insertWindow;
-    detail::LatencyBadgeInfo fxLatency;
     PowerIcon bypassAll, sendPower;
     PresetIcon presetButton;
     AddIcon addButton;
@@ -562,7 +539,6 @@ private:
     StudioButton preFaderButton { "Pre", console::amberSolo };
     StudioButton mute { "M", console::redMute };
     StudioButton solo { "S", console::amberSolo };
-    StudioButton fx { "FX", console::blue };
 };
 
 // ---------------------------------------------------------------------------
@@ -640,31 +616,40 @@ public:
         detail::wireInsertRackUndo(insertRack, processor, processor.getSelfStreamInsert());
         addAndMakeVisible(insertRack);
 
-        // emerald-tinted purpose badge in the sends well
-        streamBadge.setText(TRANS("Stream Output"), juce::dontSendNotification);
-        streamBadge.setFont(console::stripFont(9.0f, juce::Font::bold));
-        streamBadge.setColour(juce::Label::textColourId, accent);
-        streamBadge.setJustificationType(juce::Justification::centred);
-        addAndMakeVisible(streamBadge);
-        sendPower.setClickingTogglesState(false);
-        sendPower.setInterceptsMouseClicks(false, false);
-        sendPower.setToggleState(true, juce::dontSendNotification);
-        sendPower.setTooltip(TRANS("Stream Output"));
-        addAndMakeVisible(sendPower);
-
-        mute.setButtonText("M");
-        mute.setTooltip(TRANS("Mute in stream"));
-        mute.onClick = [this] {
-            const bool newState = mute.getToggleState();
+        // Clickable Stream Output toggle + power icon synced with selfStreamMuted.
+        auto toggleSelfStreamMuted = [this](bool makeMuted, const juce::String& actionName) {
             auto* proc = &processor;
             auto safe = juce::Component::SafePointer<SelfStreamStrip>(this);
             auto apply = [proc, safe](bool v) {
                 proc->setSelfStreamMuted(v);
                 if (safe)
-                    safe->mute.setToggleState(v, juce::dontSendNotification);
+                    safe->syncStreamOutputState(v);
             };
-            roomundo::performScalarChange(proc->getUndoManager(), TRANS("Mute in stream"),
-                [apply, newState] { apply(newState); }, [apply, oldState = !newState] { apply(oldState); });
+            roomundo::performScalarChange(proc->getUndoManager(), actionName,
+                [apply, makeMuted] { apply(makeMuted); }, [apply, oldState = !makeMuted] { apply(oldState); });
+        };
+
+        streamToggle.setButtonText(TRANS("Stream Output"));
+        streamToggle.setTooltip(TRANS("Toggle your voice in stream output"));
+        streamToggle.setClickingTogglesState(false);
+        streamToggle.onClick = [this, toggleSelfStreamMuted] {
+            toggleSelfStreamMuted(!processor.getSelfStreamMuted(), TRANS("Stream Output"));
+        };
+        addAndMakeVisible(streamToggle);
+
+        sendPower.setClickingTogglesState(false);
+        sendPower.setToggleState(!processor.getSelfStreamMuted(), juce::dontSendNotification);
+        sendPower.setTooltip(TRANS("Toggle your voice in stream output"));
+        sendPower.onClick = [this, toggleSelfStreamMuted] {
+            toggleSelfStreamMuted(!processor.getSelfStreamMuted(), TRANS("Stream Output"));
+        };
+        addAndMakeVisible(sendPower);
+
+        mute.setButtonText("M");
+        mute.setIcon(StudioButton::Icon::mute);
+        mute.setTooltip(TRANS("Mute in stream"));
+        mute.onClick = [this, toggleSelfStreamMuted] {
+            toggleSelfStreamMuted(mute.getToggleState(), TRANS("Mute in stream"));
         };
         audition.setButtonText("S");
         audition.setTooltip(TRANS("Audition your stream effects locally"));
@@ -680,10 +665,7 @@ public:
             roomundo::performScalarChange(proc->getUndoManager(), TRANS("Audition your stream effects locally"),
                 [apply, newState] { apply(newState); }, [apply, oldState = !newState] { apply(oldState); });
         };
-        fx.setButtonText("FX");
-        fx.setTooltip(TRANS("Channel presets & insert chain"));
-        fx.onClick = [this] { openInsertWindow(); };
-        for (auto* b : { &mute, &audition, &fx })
+        for (auto* b : { &mute, &audition })
             addAndMakeVisible(b);
 
         fader.setRange(0.0, 2.0);
@@ -750,22 +732,16 @@ public:
         sendPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getCentreY() - 12, 24, 24);
         sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 29, sendsHeaderRect.getY(),
                                    juce::jmax(0, sendsHeaderRect.getWidth() - 32), bands::sendsHeader);
-        streamBadge.setBounds(sendsWellRect.reduced(4, 0).withTrimmedTop(12).withHeight(24));
-        auto buttonsArea = buttonsRect.reduced(6, 2);
+        streamToggle.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(16).withHeight(26));
+        auto buttonsArea = buttonsRect.reduced(6, 3);
         auto row1 = buttonsArea.removeFromTop(24);
         mute.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
         audition.setBounds(row1.reduced(1, 0));
-        buttonsArea.removeFromTop(2);
-        fx.setBounds(buttonsArea.removeFromTop(24).reduced(1, 0));
     }
 
     void paintOverChildren(juce::Graphics& g) override
     {
-        // emerald indicator bar beside the purpose badge
-        auto row = streamBadge.getBounds();
-        g.setColour(accent);
-        g.fillRect(row.getX() - 2, row.getY() + 2, 3, row.getHeight() - 4);
-        detail::paintLatencyOverlay(g, fx.getBounds(), fxLatency);
+        juce::ignoreUnused(g);
     }
 
     void refreshLocalizedText() override
@@ -778,12 +754,11 @@ public:
         bypassAll.setTooltip(TRANS("Bypass all insert plugins"));
         presetButton.setTooltip(TRANS("Channel effect presets..."));
         addButton.setTooltip(TRANS("Add insert plugin"));
-        streamBadge.setText(TRANS("Stream Output"), juce::dontSendNotification);
-        sendPower.setTooltip(TRANS("Stream Output"));
+        streamToggle.setButtonText(TRANS("Stream Output"));
+        streamToggle.setTooltip(TRANS("Toggle your voice in stream output"));
+        sendPower.setTooltip(TRANS("Toggle your voice in stream output"));
         mute.setTooltip(TRANS("Mute in stream"));
         audition.setTooltip(TRANS("Audition your stream effects locally"));
-        fx.setTooltip(TRANS("Channel presets & insert chain"));
-        updateFxLatencyBadge();
         fader.setTitle(TRANS("Level"));
         insertRack.setChannelName(TRANS("You (Stream)"));
         insertRack.refreshLocalizedText();
@@ -791,6 +766,14 @@ public:
     }
 
 private:
+    void syncStreamOutputState(bool muted)
+    {
+        const bool active = !muted;
+        sendPower.setToggleState(active, juce::dontSendNotification);
+        streamToggle.setToggleState(active, juce::dontSendNotification);
+        mute.setToggleState(muted, juce::dontSendNotification);
+    }
+
     void openInsertWindow()
     {
         if (openInsertsFn) {
@@ -821,40 +804,21 @@ private:
         if (!panBar.isMouseButtonDown(true))
             panBar.setValue(processor.getSelfStreamPan(), juce::dontSendNotification);
         panPlate.setText(panText(panBar.getValue()));
-        mute.setToggleState(processor.getSelfStreamMuted(), juce::dontSendNotification);
+        syncStreamOutputState(processor.getSelfStreamMuted());
         audition.setToggleState(processor.getSelfStreamAudition(), juce::dontSendNotification);
         insertRack.refresh(processor.getSampleRate());
-        updateFxLatencyBadge();
-    }
-
-    void updateFxLatencyBadge()
-    {
-        const auto next = detail::latencyBadgeFor(insertRack.getMaxActiveLatencySamples(),
-                                                  insertRack.getLastSampleRate());
-        const bool changed = next.samples != fxLatency.samples
-                          || next.warn != fxLatency.warn
-                          || next.high != fxLatency.high
-                          || next.sampleRate != fxLatency.sampleRate;
-        fxLatency = next;
-        const auto tip = detail::fxTooltipWithLatency(TRANS("Channel presets & insert chain"), fxLatency);
-        if (fx.getTooltip() != tip)
-            fx.setTooltip(tip);
-        if (changed)
-            repaint(fx.getBounds());
     }
 
     SonobusAudioProcessor& processor;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
     std::unique_ptr<roompeerreceive::Window> insertWindow;
-    detail::LatencyBadgeInfo fxLatency;
     PowerIcon bypassAll, sendPower;
     PresetIcon presetButton;
     AddIcon addButton;
     InsertRack insertRack;
-    juce::Label streamBadge;
+    StudioButton streamToggle { "Stream Output", juce::Colour(0xff2ea67a) };
     StudioButton mute { "M", console::redMute };
     StudioButton audition { "S", console::amberSolo };
-    StudioButton fx { "FX", console::blue };
 };
 
 // ---------------------------------------------------------------------------
@@ -941,6 +905,7 @@ public:
         addAndMakeVisible(streamRow);
 
         muteButton.setButtonText("M");
+        muteButton.setIcon(StudioButton::Icon::mute);
         muteButton.setTooltip(TRANS("Mute Metronome"));
         muteAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             p.getValueTreeState(), SonobusAudioProcessor::paramMetMuted, muteButton);
@@ -948,15 +913,7 @@ public:
         streamButton.setTooltip(TRANS("Send Metronome to Stream"));
         streamBtnAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             p.getValueTreeState(), SonobusAudioProcessor::paramMetSendToStream, streamButton);
-        onButton.setButtonText("ON");
-        onButton.setTooltip(TRANS("Metronome Enabled"));
-        onAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-            p.getValueTreeState(), SonobusAudioProcessor::paramMetEnabled, onButton);
-        sndButton.setButtonText("SND");
-        sndButton.setTooltip(TRANS("Send Metronome Audio"));
-        sndAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-            p.getValueTreeState(), SonobusAudioProcessor::paramSendMetAudio, sndButton);
-        for (auto* b : { &muteButton, &streamButton, &onButton, &sndButton })
+        for (auto* b : { &muteButton, &streamButton })
             addAndMakeVisible(b);
 
         // Every attachment writes through the processor UndoManager; a fresh
@@ -972,8 +929,6 @@ public:
         streamRow.onClick = [beginTx] { beginTx(TRANS("Send Metronome to Stream")); };
         muteButton.onClick = [beginTx] { beginTx(TRANS("Mute Metronome")); };
         streamButton.onClick = [beginTx] { beginTx(TRANS("Send Metronome to Stream")); };
-        onButton.onClick = [beginTx] { beginTx(TRANS("Metronome Enabled")); };
-        sndButton.onClick = [beginTx] { beginTx(TRANS("Send Metronome Audio")); };
         bpm.onDragStart = [beginTx] { beginTx(TRANS("Tempo")); };
         fader.onDragStart = [beginTx] { beginTx(TRANS("Metronome Gain")); };
         timeSigBox.onChange = [beginTx] { beginTx(TRANS("Time Signature")); };
@@ -1042,14 +997,10 @@ public:
         sendRow.setBounds(sendsWell.removeFromTop(24));
         sendsWell.removeFromTop(4);
         streamRow.setBounds(sendsWell.removeFromTop(juce::jmin(24, sendsWell.getHeight())));
-        auto buttonsArea = buttonsRect.reduced(6, 2);
+        auto buttonsArea = buttonsRect.reduced(6, 3);
         auto row1 = buttonsArea.removeFromTop(24);
         muteButton.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
         streamButton.setBounds(row1.reduced(1, 0));
-        buttonsArea.removeFromTop(2);
-        auto row2 = buttonsArea.removeFromTop(24);
-        onButton.setBounds(row2.removeFromLeft(row2.getWidth() / 2).reduced(1, 0));
-        sndButton.setBounds(row2.reduced(1, 0));
     }
 
 public:
@@ -1075,8 +1026,6 @@ public:
         streamRow.setTooltip(TRANS("Send Metronome to Stream"));
         muteButton.setTooltip(TRANS("Mute Metronome"));
         streamButton.setTooltip(TRANS("Send Metronome to Stream"));
-        onButton.setTooltip(TRANS("Metronome Enabled"));
-        sndButton.setTooltip(TRANS("Send Metronome Audio"));
         fader.setTitle(TRANS("Metronome Gain"));
         repaint();
     }
@@ -1222,8 +1171,7 @@ private:
     StudioButton streamRow { {}, juce::Colour(0xff2ea67a) };
     StudioButton muteButton { "M", console::redMute };
     StudioButton streamButton { "STR", juce::Colour(0xff2ea67a) };
-    StudioButton onButton { "ON", console::blue }, sndButton { "SND", console::amberSolo };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> powerAttach, syncAttach, recordAttach, sendsPowerAttach, sendAttach, streamRowAttach, muteAttach, streamBtnAttach, onAttach, sndAttach;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> powerAttach, syncAttach, recordAttach, sendsPowerAttach, sendAttach, streamRowAttach, muteAttach, streamBtnAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bpmAttach, gainAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> timeSigAttach;
 };
@@ -1250,6 +1198,14 @@ public:
         addChildComponent(meterPreButton);
         syncMeterSource();
         setChannelMode(2);
+
+        setupButton.setTooltip(TRANS("Open shared reverb setup"));
+        setupButton.setTitle(TRANS("Open shared reverb setup"));
+        setupButton.onClick = [this] {
+            if (openSharedReverb)
+                openSharedReverb();
+        };
+        addAndMakeVisible(setupButton);
 
         addButton.setTooltip(TRANS("Select or replace shared reverb plugin"));
         addButton.setTitle(TRANS("Select or replace shared reverb plugin"));
@@ -1335,6 +1291,7 @@ public:
 
         // Buttons section aligned with PeerStrip / SelfStreamStrip
         mute.setButtonText("M");
+        mute.setIcon(StudioButton::Icon::mute);
         mute.setTooltip(TRANS("Mute local shared reverb return"));
         mute.onClick = [this] {
             const bool newState = !mute.getToggleState();
@@ -1348,15 +1305,7 @@ public:
             roomundo::performScalarChange(proc->getUndoManager(), TRANS("Mute Shared Reverb Return"),
                 [apply, newState] { apply(newState); }, [apply, oldState = !newState] { apply(oldState); });
         };
-        fx.setButtonText("FX");
-        fx.setClickingTogglesState(false);
-        fx.setTooltip(TRANS("Open shared reverb setup"));
-        fx.onClick = [this] {
-            if (openSharedReverb)
-                openSharedReverb();
-        };
         addAndMakeVisible(mute);
-        addAndMakeVisible(fx);
 
         panBar.setEnabled(false);
         fader.setRange(0.0, 1.0);
@@ -1391,7 +1340,9 @@ public:
     void layoutContent() override
     {
         insertHeaderLabel.setBounds(insertHeaderRect.getX() + 6, insertHeaderRect.getY(),
-                                    juce::jmax(0, insertHeaderRect.getWidth() - 34), bands::insertHeader);
+                                    juce::jmax(0, insertHeaderRect.getWidth() - 58), bands::insertHeader);
+        setupButton.setBounds(insertHeaderRect.getRight() - 51, insertHeaderRect.getY() + 1,
+                              24, 24);
         addButton.setBounds(insertHeaderRect.getRight() - 26, insertHeaderRect.getY() + 1,
                             24, 24);
 
@@ -1416,7 +1367,7 @@ public:
         preFaderButton.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(30).withHeight(24));
         listenerStatus.setBounds(sendsWellRect.reduced(6, 4));
 
-        auto buttonsArea = buttonsRect.reduced(6, 2);
+        auto buttonsArea = buttonsRect.reduced(6, 3);
         auto row1 = buttonsArea.removeFromTop(24);
         if (meterPreButton.isVisible()) {
             mute.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
@@ -1425,13 +1376,11 @@ public:
             mute.setBounds(row1.reduced(1, 0));
             meterPreButton.setBounds(0, 0, 0, 0);
         }
-        buttonsArea.removeFromTop(2);
-        fx.setBounds(buttonsArea.removeFromTop(24).reduced(1, 0));
     }
 
     void paintOverChildren(juce::Graphics& g) override
     {
-        detail::paintLatencyOverlay(g, fx.getBounds(), fxLatency);
+        juce::ignoreUnused(g);
     }
 
 public:
@@ -1441,6 +1390,8 @@ public:
         insertHeaderLabel.setText(TRANS("Reverb"), juce::dontSendNotification);
         routingLabel.setText(TRANS("Return"), juce::dontSendNotification);
         footerName = TRANS("Shared Reverb");
+        setupButton.setTooltip(TRANS("Open shared reverb setup"));
+        setupButton.setTitle(TRANS("Open shared reverb setup"));
         addButton.setTooltip(TRANS("Select or replace shared reverb plugin"));
         reverbSlot.emptyHint = TRANS("+ Select reverb...");
         reverbSlot.updateTooltip();
@@ -1451,8 +1402,6 @@ public:
         preFaderButton.setTooltip(TRANS("Default Pre-Fader send to shared reverb"));
         mute.setTooltip(TRANS("Mute local shared reverb return"));
         meterPreButton.setTooltip(TRANS("Pre-fader meter (show 100% wet send to room instead of local return)"));
-        fx.setTooltip(TRANS("Open shared reverb setup"));
-        updateFxLatencyBadge(0, 0.0, false);
         fader.setTitle(TRANS("Shared reverb wet level"));
         timerCallback();
         repaint();
@@ -1759,25 +1708,11 @@ private:
                                               : &processor.getSharedReverbReturnMeterSource(), 2);
     }
 
-    void updateFxLatencyBadge(int samples, double sampleRate, bool force)
-    {
-        const auto next = detail::latencyBadgeFor(samples, sampleRate);
-        const bool changed = force
-                          || next.samples != fxLatency.samples
-                          || next.warn != fxLatency.warn
-                          || next.high != fxLatency.high
-                          || next.sampleRate != fxLatency.sampleRate;
-        fxLatency = next;
-        const auto tip = detail::fxTooltipWithLatency(TRANS("Open shared reverb setup"), fxLatency);
-        if (fx.getTooltip() != tip)
-            fx.setTooltip(tip);
-        if (changed)
-            repaint(fx.getBounds());
-    }
+    void updateFxLatencyBadge(int, double, bool) {}
 
     SonobusAudioProcessor& processor;
     std::function<void()> openSharedReverb;
-    detail::LatencyBadgeInfo fxLatency;
+    PresetIcon setupButton;
     AddIcon addButton;
     InsertSlotRow reverbSlot;
     juce::Label status;
@@ -1787,7 +1722,6 @@ private:
     juce::Label listenerStatus;
     StudioButton mute { "M", console::redMute };
     StudioButton meterPreButton { "PRE", console::amberSolo };
-    StudioButton fx { "FX", console::blue };
     bool preFaderMeterActive = false;
     bool meterSourceBound = false;
 };
@@ -2111,6 +2045,11 @@ public:
         addAndMakeVisible(preLabel);
         addAndMakeVisible(postLabel);
 
+        panelMenuButton.setTooltip(TRANS("Channel presets & insert chain"));
+        panelMenuButton.setTitle(TRANS("Channel presets & insert chain"));
+        panelMenuButton.onClick = [this] { openInsertWindow(); };
+        addAndMakeVisible(panelMenuButton);
+
         preAddButton.setTooltip(TRANS("Add insert plugin"));
         preAddButton.setTitle(TRANS("Add insert plugin"));
         preAddButton.onClick = [this] { preRack.openAddPicker(preAddButton); };
@@ -2223,17 +2162,12 @@ public:
         addAndMakeVisible(monButton);
 
         mute.setButtonText("M");
+        mute.setIcon(StudioButton::Icon::mute);
         mute.setTooltip(TRANS("Main Receive Mute"));
         muteAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             p.getValueTreeState(), SonobusAudioProcessor::paramMainRecvMute, mute);
         mute.onClick = [this] { processor.getUndoManager().beginNewTransaction(TRANS("Main Receive Mute")); };
         addAndMakeVisible(mute);
-
-        fx.setButtonText("FX");
-        fx.setClickingTogglesState(false);
-        fx.setTooltip(TRANS("Channel presets & insert chain"));
-        fx.onClick = [this] { openInsertWindow(); };
-        addAndMakeVisible(fx);
 
         panBar.setEnabled(false);
         fader.setRange(0.0, 2.0);
@@ -2267,7 +2201,8 @@ public:
     void layoutContent() override
     {
         insertHeaderLabel.setBounds(insertHeaderRect.getX() + 8, insertHeaderRect.getY(),
-                                    juce::jmax(0, insertHeaderRect.getWidth() - 16), bands::insertHeader);
+                                    juce::jmax(0, insertHeaderRect.getWidth() - 36), bands::insertHeader);
+        panelMenuButton.setBounds(insertHeaderRect.getRight() - 26, insertHeaderRect.getY() + 1, 24, 24);
 
         // Full-width DAW racks: flush edge-to-edge with the insert header.
         auto well = insertWellRect.withTrimmedTop(2);
@@ -2309,15 +2244,13 @@ public:
         row2.removeFromLeft(4);
         monButton.setBounds(row2);
 
-        auto buttonsArea = buttonsRect.reduced(6, 2);
+        auto buttonsArea = buttonsRect.reduced(6, 3);
         mute.setBounds(buttonsArea.removeFromTop(24).reduced(1, 0));
-        buttonsArea.removeFromTop(2);
-        fx.setBounds(buttonsArea.removeFromTop(24).reduced(1, 0));
     }
 
     void paintOverChildren(juce::Graphics& g) override
     {
-        detail::paintLatencyOverlay(g, fx.getBounds(), fxLatency);
+        juce::ignoreUnused(g);
     }
 
 public:
@@ -2330,6 +2263,8 @@ public:
         footerName = TRANS("Master");
         preLabel.setText("PRE", juce::dontSendNotification);
         postLabel.setText("POST", juce::dontSendNotification);
+        panelMenuButton.setTooltip(TRANS("Channel presets & insert chain"));
+        panelMenuButton.setTitle(TRANS("Channel presets & insert chain"));
         preAddButton.setTooltip(TRANS("Add insert plugin"));
         postAddButton.setTooltip(TRANS("Add insert plugin"));
         limiterPower.setTooltip(TRANS("Enable Soft Limiter"));
@@ -2337,11 +2272,9 @@ public:
         targetButton.setTooltip(TRANS("Master Insert Target"));
         monButton.setTooltip(TRANS("Monitor Stream Master"));
         mute.setTooltip(TRANS("Main Receive Mute"));
-        fx.setTooltip(TRANS("Channel presets & insert chain"));
         fader.setTitle(TRANS("Output Level"));
         preRack.refreshLocalizedText();
         postRack.refreshLocalizedText();
-        updateFxLatencyBadge();
         syncMasterControls();
         updateRackHeaderLabels();
         if (insertWindow) {
@@ -2403,24 +2336,7 @@ private:
         apply(postLabel, "POST", postInfo);
     }
 
-    void updateFxLatencyBadge()
-    {
-        const int samples = juce::jmax(preRack.getMaxActiveLatencySamples(),
-                                       postRack.getMaxActiveLatencySamples());
-        const double sr = preRack.getLastSampleRate() > 0.0 ? preRack.getLastSampleRate()
-                                                            : postRack.getLastSampleRate();
-        const auto next = detail::latencyBadgeFor(samples, sr);
-        const bool changed = next.samples != fxLatency.samples
-                          || next.warn != fxLatency.warn
-                          || next.high != fxLatency.high
-                          || next.sampleRate != fxLatency.sampleRate;
-        fxLatency = next;
-        const auto tip = detail::fxTooltipWithLatency(TRANS("Channel presets & insert chain"), fxLatency);
-        if (fx.getTooltip() != tip)
-            fx.setTooltip(tip);
-        if (changed)
-            repaint(fx.getBounds());
-    }
+    void updateFxLatencyBadge() {}
 
     void openLimiterPanel()
     {
@@ -2489,14 +2405,13 @@ private:
     std::unique_ptr<roompeerreceive::Window> insertWindow;
     InsertRack preRack, postRack;
     juce::Label preLabel, postLabel;
+    PresetIcon panelMenuButton;
     AddIcon preAddButton, postAddButton;
     PowerIcon limiterPower;
     juce::TextButton limiterSummary;
     StudioButton targetButton { "Stream", console::blue };
     StudioButton monButton { "MON", console::amberSolo };
     StudioButton mute { "M", console::redMute };
-    StudioButton fx { "FX", console::blue };
-    detail::LatencyBadgeInfo fxLatency;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> wetAttach;
 };
@@ -2853,25 +2768,25 @@ public:
         };
         addAndMakeVisible(smoothDurationBox);
 
-        undoButton.setButtonText(TRANS("Undo"));
+        undoButton.setTitle(TRANS("Undo"));
+        undoButton.setTooltip(TRANS("Undo"));
         undoButton.onClick = [this] {
             processor.getUndoManager().undo();
             refresh();
         };
         addAndMakeVisible(undoButton);
-        redoButton.setButtonText(TRANS("Redo"));
+        redoButton.setTitle(TRANS("Redo"));
+        redoButton.setTooltip(TRANS("Redo"));
         redoButton.onClick = [this] {
             processor.getUndoManager().redo();
             refresh();
         };
         addAndMakeVisible(redoButton);
 
-        insertHeightDown.setButtonText("-");
         insertHeightDown.setTooltip(TRANS("Decrease Inserts Height"));
         insertHeightDown.setTitle(TRANS("Decrease Inserts Height"));
         insertHeightDown.onClick = [this] { setInsertWellHeight(currentInsertWellHeight() - 12); };
         addAndMakeVisible(insertHeightDown);
-        insertHeightUp.setButtonText("+");
         insertHeightUp.setTooltip(TRANS("Increase Inserts Height"));
         insertHeightUp.setTitle(TRANS("Increase Inserts Height"));
         insertHeightUp.onClick = [this] { setInsertWellHeight(currentInsertWellHeight() + 12); };
@@ -2910,8 +2825,8 @@ public:
         liveSmoothButton.setTooltip(TRANS("Live Smooth glides fader changes to prevent accidental jumps"));
         smoothDurationBox.setTitle(TRANS("Smooth Time"));
         smoothDurationBox.setTooltip(TRANS("Smooth Time"));
-        undoButton.setButtonText(TRANS("Undo"));
-        redoButton.setButtonText(TRANS("Redo"));
+        undoButton.setTitle(TRANS("Undo"));
+        redoButton.setTitle(TRANS("Redo"));
         insertHeightDown.setTooltip(TRANS("Decrease Inserts Height"));
         insertHeightDown.setTitle(TRANS("Decrease Inserts Height"));
         insertHeightUp.setTooltip(TRANS("Increase Inserts Height"));
@@ -3068,13 +2983,13 @@ private:
         x += 110;
         smoothDurationBox.setBounds(x, y, 74, h);
         x += 82;
-        undoButton.setBounds(x, y, 58, h);
-        x += 62;
-        redoButton.setBounds(x, y, 58, h);
-        x += 70;
-        insertHeightDown.setBounds(x, y, 24, h);
-        x += 26;
-        insertHeightUp.setBounds(x, y, 24, h);
+        undoButton.setBounds(x, y, 28, h);
+        x += 32;
+        redoButton.setBounds(x, y, 28, h);
+        x += 38;
+        insertHeightDown.setBounds(x, y, 26, h);
+        x += 30;
+        insertHeightUp.setBounds(x, y, 26, h);
     }
 
     void applyLiveSmoothSettings()
@@ -3244,7 +3159,10 @@ private:
     HorizontalInsertDivider insertDivider;
     StudioButton liveSmoothButton { "Live Smooth", console::ghostAccent };
     juce::ComboBox smoothDurationBox;
-    juce::TextButton undoButton, redoButton, insertHeightDown, insertHeightUp;
+    ToolbarIconButton undoButton { ToolbarIconButton::Icon::undo };
+    ToolbarIconButton redoButton { ToolbarIconButton::Icon::redo };
+    ToolbarIconButton insertHeightDown { ToolbarIconButton::Icon::minus };
+    ToolbarIconButton insertHeightUp { ToolbarIconButton::Icon::plus };
     std::vector<std::unique_ptr<PeerStrip>> strips;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
     std::function<juce::StringArray()> getInputChannelNamesFn;

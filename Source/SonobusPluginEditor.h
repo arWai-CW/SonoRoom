@@ -34,7 +34,9 @@ namespace SonoRoomCommandIDs
 enum : juce::CommandID
 {
     Undo = 0x2001,
-    Redo = 0x2002
+    Redo = 0x2002,
+    ToggleAdvancedView = 0x2103,
+    TogglePiP = 0x2104
 };
 }
 
@@ -180,6 +182,7 @@ public:
     std::function<String*()> getLastRecentsFolder; // = []() { return 0; };
 
     std::function<void()> saveSettingsIfNeeded; // = []() { return 0; };
+    std::function<void(bool enabled, int width, int height)> setStandalonePiPMode;
 
     void handleURL(const String & urlstr, const String & usernameOverride = {});
     
@@ -382,6 +385,12 @@ private:
     void cancelPendingRoomRebuild();
     std::function<void()> resumeAdvancedView;
     String roomCodeToCopy;
+    String pendingCreatedRoomTitle;
+    bool pipActive = false;
+    void setPiPMode(bool enabled);
+    bool isPiPModeActive() const { return pipActive; }
+    void toggleSimpleRoomChat();
+    void notifySimpleRoomChatEvents();
     void showSimpleRoom(bool show);
     void showAdvancedView(std::function<void(SonobusAudioProcessorEditor&)> after = {});
     Component::SafePointer<DialogWindow> micTestDialog;

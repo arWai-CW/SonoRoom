@@ -1241,10 +1241,12 @@ public:
        #if (! JUCE_IOS) && (! JUCE_ANDROID)
         if (auto* props = pluginHolder->settings.get())
         {
-            props->setValue ("windowX", getX());
-            props->setValue ("windowY", getY());
-            props->setValue ("windowW", getWidth());
-            props->setValue ("windowH", getHeight());
+            const auto boundsToSave = (pipModeActive && !savedBoundsBeforePiP.isEmpty())
+                ? savedBoundsBeforePiP : getBounds();
+            props->setValue ("windowX", boundsToSave.getX());
+            props->setValue ("windowY", boundsToSave.getY());
+            props->setValue ("windowW", boundsToSave.getWidth());
+            props->setValue ("windowH", boundsToSave.getHeight());
         }
        #endif
 
@@ -1365,7 +1367,31 @@ public:
 
     virtual StandalonePluginHolder* getPluginHolder()    { return pluginHolder.get(); }
 
+    void setPiPWindowMode(bool enabled, int /*pipWidth*/, int /*pipHeight*/)
+    {
+       #if JUCE_IOS || JUCE_ANDROID
+        juce::ignoreUnused(enabled);
+       #else
+        if (enabled == pipModeActive)
+            return;
+
+        if (enabled) {
+            savedBoundsBeforePiP = getBounds();
+            pipModeActive = true;
+            setVisible(false);
+        } else {
+            pipModeActive = false;
+            setVisible(true);
+            if (!savedBoundsBeforePiP.isEmpty())
+                setBoundsConstrained(savedBoundsBeforePiP);
+            toFront(true);
+        }
+       #endif
+    }
+
     std::unique_ptr<StandalonePluginHolder> pluginHolder;
+    bool pipModeActive = false;
+    Rectangle<int> savedBoundsBeforePiP;
 
     
 private:
@@ -1397,6 +1423,7 @@ private:
                     sonoeditor->reloadStandaloneEditor = [safeWindow = Component::SafePointer<StandaloneFilterWindow>(&owner)](auto after) {
                         MessageManager::callAsync([safeWindow, after = std::move(after)]() mutable {
                             if (auto* window = safeWindow.getComponent()) {
+                                window->setPiPWindowMode(false, 0, 0);
                                 window->clearContentComponent();
                                 auto* replacement = new MainContentComponent(*window);
                                 window->setContentOwned(replacement, true);
@@ -1404,6 +1431,10 @@ private:
                                     after(*editor);
                             }
                         });
+                    };
+                    sonoeditor->setStandalonePiPMode = [safeWindow = Component::SafePointer<StandaloneFilterWindow>(&owner)](bool enabled, int width, int height) {
+                        if (auto* window = safeWindow.getComponent())
+                            window->setPiPWindowMode(enabled, width, height);
                     };
                     sonoeditor->getInputChannelGroupsView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
                     sonoeditor->getPeersContainerView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };

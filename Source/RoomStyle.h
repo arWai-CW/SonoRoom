@@ -367,10 +367,17 @@ public:
             g.setColour(Colour(0x66e0585f).withMultipliedAlpha(alpha));
             g.drawRoundedRectangle(bounds, radius, 1.0f);
         } else if (style == Style::pill) {
-            g.setColour(surface.interpolatedWith(surfaceHigh, hover).withMultipliedAlpha(alpha));
-            g.fillRoundedRectangle(bounds, radius);
-            g.setColour(edgeControl.withMultipliedAlpha(alpha));
-            g.drawRoundedRectangle(bounds, radius, 1.0f);
+            if (activeDanger) {
+                g.setColour(Colour(0x30e0585f).withMultipliedAlpha(alpha * (1.0f + hover * 0.5f)));
+                g.fillRoundedRectangle(bounds, radius);
+                g.setColour(Colour(0x88e0585f).withMultipliedAlpha(alpha));
+                g.drawRoundedRectangle(bounds, radius, 1.0f);
+            } else {
+                g.setColour(surface.interpolatedWith(surfaceHigh, hover).withMultipliedAlpha(alpha));
+                g.fillRoundedRectangle(bounds, radius);
+                g.setColour(edgeControl.withMultipliedAlpha(alpha));
+                g.drawRoundedRectangle(bounds, radius, 1.0f);
+            }
         } else { // ghost
             if (hover > 0.02f) {
                 g.setColour(Colour(0x14ffffff).withMultipliedAlpha(hover * alpha));
@@ -384,17 +391,20 @@ public:
         }
 
         const Colour textColour = style == Style::ghost ? textSecondary.interpolatedWith(textPrimary, hover)
-                                : style == Style::danger ? redMutedText
+                                : (style == Style::danger || activeDanger) ? redMutedText
                                 : textPrimary;
         g.setColour(textColour.withMultipliedAlpha(alpha));
         g.setFont(roomFont(getHeight() >= 40 ? 15.5f : 14.0f, Font::bold));
 
         if (iconOnly) {
-            const float iconSize = 22.0f;
+            const float iconSize = jmin(19.0f, jmax(13.0f, jmin(bounds.getWidth(), bounds.getHeight()) * 0.56f));
             Graphics::ScopedSaveState rotateState(g);
             if (icon == Icon::gear || icon == Icon::refresh)
                 g.addTransform(AffineTransform::rotation(hoverSpin * 0.5f, bounds.getCentreX(), bounds.getCentreY()));
-            const auto iconColour = textSecondary.interpolatedWith(textPrimary, hover);
+            const auto iconColour = (style == Style::danger || activeDanger)
+                ? redMutedText.interpolatedWith(Colours::white, hover * 0.15f)
+                : (style == Style::ghost ? textSecondary.interpolatedWith(textPrimary, hover)
+                                         : textPrimary);
             drawIcon(g, icon, juce::Rectangle<float>(bounds.getCentreX() - iconSize * 0.5f,
                                                bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize),
                      iconColour.withMultipliedAlpha(alpha));
@@ -417,35 +427,43 @@ public:
         g.drawFittedText(getButtonText(), textArea.toNearestInt(), Justification::centred, 1);
     }
 
-    enum class Icon { none, mic, micMuted, gear, refresh };
+    enum class Icon {
+        none, mic, micMuted, gear, refresh,
+        link, copy, leave, pip, pipExit,
+        chat, send, chevronDown, speaker, speakerMuted,
+        pencil, close
+    };
     void setIcon(Icon i) { icon = i; repaint(); }
     void setIconOnly(bool only) { iconOnly = only; repaint(); }
+    void setActiveDanger(bool danger) { if (activeDanger != danger) { activeDanger = danger; repaint(); } }
 
     float hoverSpin = 0.0f;
 
     static void drawIcon(Graphics& g, Icon icon, juce::Rectangle<float> area, Colour colour)
     {
         g.setColour(colour);
+        const float x = area.getX(), y = area.getY(), w = area.getWidth(), h = area.getHeight();
+        const float cx = area.getCentreX(), cy = area.getCentreY();
         if (icon == Icon::mic || icon == Icon::micMuted) {
-            const float cx = area.getCentreX();
-            const float top = area.getY() + 1.0f;
+            const float top = y + h * 0.06f;
+            const float capW = w * 0.34f;
+            const float capH = h * 0.50f;
             Path capsule;
-            capsule.addRoundedRectangle(cx - 3.0f, top, 6.0f, 8.5f, 3.0f);
+            capsule.addRoundedRectangle(cx - capW * 0.5f, top, capW, capH, capW * 0.5f);
             g.fillPath(capsule);
             Path cradle;
-            cradle.startNewSubPath(cx - 5.0f, top + 6.0f);
-            cradle.cubicTo(cx - 5.0f, top + 12.0f, cx + 5.0f, top + 12.0f, cx + 5.0f, top + 6.0f);
-            g.strokePath(cradle, PathStrokeType(1.4f, PathStrokeType::curved, PathStrokeType::rounded));
-            g.fillRect(cx - 0.7f, top + 11.5f, 1.4f, 3.0f);
-            g.fillRect(cx - 3.2f, top + 14.5f, 6.4f, 1.4f);
+            cradle.startNewSubPath(cx - w * 0.30f, top + h * 0.35f);
+            cradle.cubicTo(cx - w * 0.30f, top + h * 0.72f, cx + w * 0.30f, top + h * 0.72f, cx + w * 0.30f, top + h * 0.35f);
+            g.strokePath(cradle, PathStrokeType(1.5f, PathStrokeType::curved, PathStrokeType::rounded));
+            g.fillRect(cx - 0.75f, top + h * 0.68f, 1.5f, h * 0.17f);
+            g.fillRect(cx - w * 0.19f, top + h * 0.84f, w * 0.38f, 1.5f);
             if (icon == Icon::micMuted) {
                 g.setColour(redMutedText);
-                g.drawLine(area.getX() + 1.0f, area.getBottom() - 1.0f, area.getRight() - 1.0f, area.getY() + 1.0f, 1.8f);
+                g.drawLine(x + w * 0.10f, y + h * 0.90f, x + w * 0.90f, y + h * 0.10f, 1.9f);
             }
         } else if (icon == Icon::gear) {
             // classic settings gear: thick squared teeth, chunky ring, large centre hole
-            const float cx = area.getCentreX(), cy = area.getCentreY();
-            const float R = area.getWidth() * 0.47f;   // tooth tip radius
+            const float R = w * 0.47f;   // tooth tip radius
             const float rHub = R * 0.64f;              // ring outer edge (teeth base)
             const float rHole = R * 0.38f;             // generous centre hole
             Path gear;
@@ -465,8 +483,7 @@ public:
             gear.setUsingNonZeroWinding(false);
             g.fillPath(gear);
         } else if (icon == Icon::refresh) {
-            const float cx = area.getCentreX(), cy = area.getCentreY();
-            const float R = area.getWidth() * 0.36f;
+            const float R = w * 0.36f;
             const float fromRadians = 0.55f;
             const float toRadians = fromRadians + MathConstants<float>::twoPi * (280.0f / 360.0f);
             Path arc;
@@ -489,6 +506,116 @@ public:
             head.lineTo(baseX - nxDir * halfW, baseY - nyDir * halfW);
             head.closeSubPath();
             g.fillPath(head);
+        } else if (icon == Icon::link) {
+            Graphics::ScopedSaveState ss(g);
+            g.addTransform(AffineTransform::rotation(-MathConstants<float>::pi * 0.25f, cx, cy));
+            const float lw = w * 0.44f, lh = h * 0.26f, r = lh * 0.5f;
+            g.drawRoundedRectangle(cx - lw * 0.82f, cy - lh * 0.5f, lw, lh, r, 1.55f);
+            g.drawRoundedRectangle(cx - lw * 0.18f, cy - lh * 0.5f, lw, lh, r, 1.55f);
+        } else if (icon == Icon::copy) {
+            const float bw = w * 0.52f, bh = h * 0.60f;
+            // back sheet
+            Path back;
+            back.startNewSubPath(x + w * 0.14f, y + h * 0.68f);
+            back.lineTo(x + w * 0.14f, y + h * 0.14f);
+            back.lineTo(x + w * 0.14f + bw, y + h * 0.14f);
+            g.strokePath(back, PathStrokeType(1.5f, PathStrokeType::curved, PathStrokeType::rounded));
+            // front sheet
+            g.drawRoundedRectangle(x + w * 0.34f, y + h * 0.30f, bw, bh, 2.0f, 1.5f);
+        } else if (icon == Icon::leave) {
+            // exit doorway + arrow pointing right
+            Path door;
+            door.startNewSubPath(x + w * 0.52f, y + h * 0.14f);
+            door.lineTo(x + w * 0.18f, y + h * 0.14f);
+            door.lineTo(x + w * 0.18f, y + h * 0.86f);
+            door.lineTo(x + w * 0.52f, y + h * 0.86f);
+            g.strokePath(door, PathStrokeType(1.6f, PathStrokeType::curved, PathStrokeType::rounded));
+            Path arrow;
+            arrow.startNewSubPath(x + w * 0.40f, cy);
+            arrow.lineTo(x + w * 0.86f, cy);
+            arrow.startNewSubPath(x + w * 0.66f, y + h * 0.28f);
+            arrow.lineTo(x + w * 0.86f, cy);
+            arrow.lineTo(x + w * 0.66f, y + h * 0.72f);
+            g.strokePath(arrow, PathStrokeType(1.6f, PathStrokeType::curved, PathStrokeType::rounded));
+        } else if (icon == Icon::pip) {
+            // outer frame + filled bottom-right mini window
+            g.drawRoundedRectangle(x + w * 0.08f, y + h * 0.16f, w * 0.84f, h * 0.68f, 2.2f, 1.5f);
+            g.fillRoundedRectangle(x + w * 0.48f, y + h * 0.48f, w * 0.36f, h * 0.28f, 1.4f);
+        } else if (icon == Icon::pipExit) {
+            // clean diagonal expand-to-window icon (⤢)
+            const float pad = w * 0.16f;
+            const float arm = w * 0.28f;
+            const float l = x + pad, r = x + w - pad;
+            const float t = y + pad, b = y + h - pad;
+            Path expand;
+            // top-right arrowhead + shaft
+            expand.startNewSubPath(r - arm, t);
+            expand.lineTo(r, t);
+            expand.lineTo(r, t + arm);
+            expand.startNewSubPath(r, t);
+            expand.lineTo(cx + w * 0.08f, cy - h * 0.08f);
+            // bottom-left arrowhead + shaft
+            expand.startNewSubPath(l + arm, b);
+            expand.lineTo(l, b);
+            expand.lineTo(l, b - arm);
+            expand.startNewSubPath(l, b);
+            expand.lineTo(cx - w * 0.08f, cy + h * 0.08f);
+            g.strokePath(expand, PathStrokeType(1.6f, PathStrokeType::curved, PathStrokeType::rounded));
+        } else if (icon == Icon::chat) {
+            Path bubble;
+            const auto rect = juce::Rectangle<float>(x + w * 0.10f, y + h * 0.14f, w * 0.80f, h * 0.58f);
+            bubble.addRoundedRectangle(rect, 3.2f);
+            g.strokePath(bubble, PathStrokeType(1.55f, PathStrokeType::curved, PathStrokeType::rounded));
+            Path tail;
+            tail.startNewSubPath(x + w * 0.30f, rect.getBottom());
+            tail.lineTo(x + w * 0.22f, y + h * 0.88f);
+            tail.lineTo(x + w * 0.48f, rect.getBottom());
+            g.strokePath(tail, PathStrokeType(1.5f, PathStrokeType::curved, PathStrokeType::rounded));
+        } else if (icon == Icon::send) {
+            Path plane;
+            plane.startNewSubPath(x + w * 0.12f, y + h * 0.20f);
+            plane.lineTo(x + w * 0.90f, cy);
+            plane.lineTo(x + w * 0.12f, y + h * 0.80f);
+            plane.lineTo(x + w * 0.28f, cy);
+            plane.closeSubPath();
+            g.fillPath(plane);
+        } else if (icon == Icon::chevronDown) {
+            Path chev;
+            chev.startNewSubPath(x + w * 0.20f, y + h * 0.36f);
+            chev.lineTo(cx, y + h * 0.66f);
+            chev.lineTo(x + w * 0.80f, y + h * 0.36f);
+            g.strokePath(chev, PathStrokeType(1.7f, PathStrokeType::curved, PathStrokeType::rounded));
+        } else if (icon == Icon::speaker || icon == Icon::speakerMuted) {
+            Path sp;
+            sp.startNewSubPath(x + w * 0.08f, y + h * 0.36f);
+            sp.lineTo(x + w * 0.28f, y + h * 0.36f);
+            sp.lineTo(x + w * 0.54f, y + h * 0.14f);
+            sp.lineTo(x + w * 0.54f, y + h * 0.86f);
+            sp.lineTo(x + w * 0.28f, y + h * 0.64f);
+            sp.lineTo(x + w * 0.08f, y + h * 0.64f);
+            sp.closeSubPath();
+            g.fillPath(sp);
+            if (icon == Icon::speakerMuted) {
+                g.drawLine(x + w * 0.64f, y + h * 0.32f, x + w * 0.92f, y + h * 0.68f, 1.6f);
+                g.drawLine(x + w * 0.92f, y + h * 0.32f, x + w * 0.64f, y + h * 0.68f, 1.6f);
+            } else {
+                Path wave;
+                wave.startNewSubPath(x + w * 0.68f, y + h * 0.30f);
+                wave.quadraticTo(x + w * 0.98f, cy, x + w * 0.68f, y + h * 0.70f);
+                g.strokePath(wave, PathStrokeType(1.5f, PathStrokeType::curved, PathStrokeType::rounded));
+            }
+        } else if (icon == Icon::pencil) {
+            Path pen;
+            pen.startNewSubPath(x + w * 0.18f, y + h * 0.82f);
+            pen.lineTo(x + w * 0.24f, y + h * 0.58f);
+            pen.lineTo(x + w * 0.68f, y + h * 0.14f);
+            pen.lineTo(x + w * 0.86f, y + h * 0.32f);
+            pen.lineTo(x + w * 0.42f, y + h * 0.76f);
+            pen.closeSubPath();
+            g.strokePath(pen, PathStrokeType(1.45f, PathStrokeType::mitered, PathStrokeType::rounded));
+        } else if (icon == Icon::close) {
+            g.drawLine(x + w * 0.22f, y + h * 0.22f, x + w * 0.78f, y + h * 0.78f, 1.7f);
+            g.drawLine(x + w * 0.78f, y + h * 0.22f, x + w * 0.22f, y + h * 0.78f, 1.7f);
         }
     }
 
@@ -504,6 +631,7 @@ private:
     Style style;
     Icon icon = Icon::none;
     bool iconOnly = false;
+    bool activeDanger = false;
     Colour accent;
     float hover = 0.0f, press = 0.0f;
 };

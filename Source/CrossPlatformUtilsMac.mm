@@ -38,4 +38,24 @@ void disableAppNap() {
     }
 }
 
+void configureMacFloatingOverlayWindow(void* nativeViewHandle)
+{
+    if (nativeViewHandle == nullptr)
+        return;
+#if __has_feature(objc_arc)
+    NSView* nsView = (__bridge NSView*) nativeViewHandle;
+#else
+    NSView* nsView = (NSView*) nativeViewHandle;
+#endif
+    NSWindow* nsWindow = [nsView window];
+    if (nsWindow == nil)
+        return;
+    [nsWindow setOpaque:NO];
+    [nsWindow setBackgroundColor:[NSColor clearColor]];
+    [nsWindow setHasShadow:YES];
+    [nsWindow setLevel:NSFloatingWindowLevel];
+    [nsWindow setCollectionBehavior:NSWindowCollectionBehaviorCanJoinAllSpaces
+                                  | NSWindowCollectionBehaviorFullScreenAuxiliary];
+}
+
 #endif

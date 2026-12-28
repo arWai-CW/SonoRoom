@@ -14,6 +14,7 @@ TESTS=(
     "test_room_device_buffer.cpp"
     "test_room_jitter_tuning.cpp"
     "test_room_session_mode.cpp"
+    "test_room_title.cpp"
     "test_room_safety_guard.cpp"
     "test_room_audio_watchdog.cpp"
     "test_room_codec_policy.cpp"
