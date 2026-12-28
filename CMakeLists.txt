@@ -697,6 +697,29 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(aoo_sink_detach_test PRIVATE Threads::Threads)
     add_test(NAME aoo_sink_detach COMMAND aoo_sink_detach_test)
 
+    if(NOT WIN32)
+        add_executable(aoo_transport_mode_test
+            scripts/test_aoo_transport_mode.cpp
+            deps/aoo/lib/src/client.cpp
+            deps/aoo/lib/src/server.cpp
+            deps/aoo/lib/src/net_utils.cpp
+            deps/aoo/lib/src/time.cpp
+            deps/aoo/lib/src/common.cpp
+            deps/aoo/lib/src/sync.cpp
+            deps/aoo/lib/src/codec_pcm.cpp
+            deps/aoo/deps/oscpack/osc/OscOutboundPacketStream.cpp
+            deps/aoo/deps/oscpack/osc/OscReceivedElements.cpp
+            deps/aoo/deps/oscpack/osc/OscTypes.cpp
+            deps/aoo/deps/oscpack/osc/OscPrintReceivedElements.cpp
+            deps/aoo/deps/md5/md5.c
+        )
+        target_include_directories(aoo_transport_mode_test PRIVATE deps/aoo/lib deps/aoo/deps)
+        target_compile_definitions(aoo_transport_mode_test PRIVATE USE_CODEC_OPUS=0 AOO_TIMEFILTER_CHECK=0 AOO_STATIC)
+        target_compile_features(aoo_transport_mode_test PRIVATE cxx_std_17)
+        target_link_libraries(aoo_transport_mode_test PRIVATE Threads::Threads)
+        add_test(NAME aoo_transport_mode COMMAND aoo_transport_mode_test)
+    endif()
+
     add_executable(room_opus_dred_test
         scripts/test_room_opus_dred.cpp
         deps/aoo/lib/src/codec_opus.cpp
@@ -744,4 +767,12 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_undo_and_ghost_test PRIVATE juce::juce_core juce::juce_data_structures juce::juce_audio_basics juce::juce_audio_processors)
     juce_generate_juce_header(room_undo_and_ghost_test)
     add_test(NAME room_undo_and_ghost COMMAND room_undo_and_ghost_test)
+
+    juce_add_console_app(room_render_cache_test PRODUCT_NAME "room_render_cache_test")
+    target_sources(room_render_cache_test PRIVATE scripts/test_room_render_cache.cpp)
+    target_compile_features(room_render_cache_test PRIVATE cxx_std_17)
+    target_compile_definitions(room_render_cache_test PRIVATE JUCE_USE_CURL=0)
+    target_link_libraries(room_render_cache_test PRIVATE juce::juce_core juce::juce_graphics)
+    juce_generate_juce_header(room_render_cache_test)
+    add_test(NAME room_render_cache COMMAND room_render_cache_test)
 endif()
