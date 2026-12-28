@@ -24,7 +24,12 @@ target_link_libraries(sonoroom_rt_test PRIVATE SonoBus)
 foreach(_rt_source
         Source/SonobusPluginProcessor.cpp
         Source/SonobusPluginProcessorAudio.cpp
-        Source/SonobusPluginProcessorNetwork.cpp)
+        Source/SonobusPluginProcessorMedia.cpp
+        Source/SonobusPluginProcessorNetwork.cpp
+        Source/SonobusPluginProcessorOscChat.cpp
+        Source/SonobusPluginProcessorPeerControls.cpp
+        Source/SonobusPluginProcessorPeers.cpp
+        Source/SonobusPluginProcessorState.cpp)
     set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/${_rt_source}"
         PROPERTIES COMPILE_DEFINITIONS SONOROOM_RTSAN
                    COMPILE_OPTIONS "-fsanitize=realtime;-fno-inline-functions;-fno-optimize-sibling-calls")
