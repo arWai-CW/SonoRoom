@@ -77,9 +77,16 @@ bool makePlaybackFile(const juce::File& file)
 }
 }
 
+#if JUCE_MAC
+namespace juce { extern void initialiseNSApplication(); }
+#endif
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
+#if JUCE_MAC
+    juce::initialiseNSApplication();
+#endif
     const juce::TemporaryFile playbackFile(".wav");
     auto ownedProcessor = std::make_unique<SonobusAudioProcessor>();
     auto& processor = *ownedProcessor;
@@ -140,7 +147,11 @@ int main()
     run(8192, 0.25f);
     if (audio.getMagnitude(4096, 4096) == 0.0f || processor.getActiveSendChannelCount() < 8
         || processor.getFilePlaybackMeterSource().getNumChannels() != 8) {
-        std::cerr << "Deferred preparation did not recover the oversized block and 8-channel send\n";
+        std::cerr << "Deferred preparation did not recover the oversized block and 8-channel send"
+                  << " (mag=" << audio.getMagnitude(4096, 4096)
+                  << " activeSend=" << processor.getActiveSendChannelCount()
+                  << " fileMeterChans=" << processor.getFilePlaybackMeterSource().getNumChannels()
+                  << ")\n";
         return 1;
     }
 
@@ -157,12 +168,15 @@ int main()
 
     sendChannels->setValueNotifyingHost(0.5f);
     sendFile->setValueNotifyingHost(0.0f);
+    run(128, 0.25f); // settle one-block pan gain ramp after inputPostBuffer grew
     processor.getSendMeterSource().clearMaxNum(0);
     run(128, 0.25f);
-    run(128, 0.25f);
+    const float monoPeakAfterGrowth = processor.getSendMeterSource().getMaxOverallLevel(0);
     if (monoPeakBeforeGrowth <= 0.0f
-        || std::abs(processor.getSendMeterSource().getMaxOverallLevel(0) - monoPeakBeforeGrowth) > 0.0001f) {
-        std::cerr << "Mono send gain changed after growing scratch capacity\n";
+        || std::abs(monoPeakAfterGrowth - monoPeakBeforeGrowth) > 0.0001f) {
+        std::cerr << "Mono send gain changed after growing scratch capacity"
+                  << " (before=" << monoPeakBeforeGrowth
+                  << " after=" << monoPeakAfterGrowth << ")\n";
         return 1;
     }
 
