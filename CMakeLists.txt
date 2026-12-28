@@ -100,37 +100,9 @@ juce_add_modules(deps/ff_meters)
 
 
 
-set (FormatsToBuild VST3 Standalone)
-
-# On Mac, a AU version will be built too
-if (APPLE)
-    list (APPEND FormatsToBuild AU)
-endif()
-
-# On Linux, LV2 will be built too
-if (UNIX)
-    list (APPEND FormatsToBuild LV2)
-endif()
-
-# If you are building a VST2 or AAX plugin, CMake needs to be told where to find these SDKs on your
-# system. This setup should be done before calling `juce_add_plugin`.
-
-#juce_set_vst2_sdk_path("../VST2_SDK")
-#juce_set_aax_sdk_path("../AAX_SDK_2p3p2")
-
-
-if (AAX_SDK_PATH)
-    juce_set_aax_sdk_path (${AAX_SDK_PATH})
-    
-    if (APPLE OR (NOT ("${CMAKE_VS_PLATFORM_NAME}" STREQUAL "Win32")))
-      list (APPEND FormatsToBuild AAX)
-    endif()
-endif()
-
-if (VST2_SDK_PATH)
-    juce_set_vst2_sdk_path (${VST2_SDK_PATH})
-    list (APPEND FormatsToBuild VST)
-endif()
+# SonoRoom is a Standalone desktop application (DAW plugin export formats are dropped;
+# VST3/AU/LV2 plugin *hosting* remains enabled for Shared Reverb and Mixer Inserts).
+set (FormatsToBuild Standalone)
 
 
 set (MacPList "<plist version=\"1.0\">
@@ -599,19 +571,13 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
             
 endfunction()
 
-# most of the targets
+# Primary Standalone target
 sono_add_custom_plugin_target(SonoBus SonoRoom "${FormatsToBuild}" FALSE  "NBus")
 
 option(SONOROOM_BUILD_RT_TEST "Build the RealtimeSanitizer audio callback test" OFF)
 if(SONOROOM_BUILD_RT_TEST)
     include(scripts/RealtimeSanitizer.cmake)
 endif()
-
-# Mobile targets
-#sono_add_custom_plugin_target(SonoBusMobile "AUv3 Standalone" FALSE "NBus")
-
-# add VSTi target
-sono_add_custom_plugin_target(SonoBusInst "SonoBusInstrument" "VST3" TRUE  "IBus")
 
 option(SONOROOM_BUILD_OBS_PLUGIN "Build SonoRoom OBS Direct source plugin" ON)
 if(SONOROOM_BUILD_OBS_PLUGIN AND (WIN32 OR APPLE OR UNIX))
