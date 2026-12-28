@@ -256,28 +256,17 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         ${PlatSourceFiles}
         Source/AutoUpdater.cpp
         Source/AutoUpdater.h
-        Source/BeatToggleGrid.cpp
-        Source/BeatToggleGrid.h
         Source/ChannelGroup.cpp
         Source/ChannelGroup.h
-        Source/ChannelGroupsView.cpp
-        Source/ChannelGroupsView.h
         Source/ChatView.cpp
         Source/ChatView.h
-        Source/CompressorView.h
         Source/ConnectView.cpp
         Source/ConnectView.h
         Source/DebugLogC.h
         Source/EffectParams.cpp
         Source/EffectParams.h
-        Source/EffectsBaseView.h
-        Source/ExpanderView.h
         Source/GenericItemChooser.cpp
         Source/GenericItemChooser.h
-        Source/JitterBufferMeter.cpp
-        Source/JitterBufferMeter.h
-        Source/LatencyMatchView.cpp
-        Source/LatencyMatchView.h
         Source/LatencyMeasurer.cpp
         Source/LatencyMeasurer.h
         Source/LevelMeterLookAndFeelMethods.h
@@ -285,34 +274,17 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/MVerb.h
         Source/Metronome.cpp
         Source/Metronome.h
-        Source/MonitorDelayView.h
-        Source/OptionsView.cpp
-        Source/OptionsView.h
-        Source/ParametricEqView.h
-        Source/PeersContainerView.cpp
-        Source/PeersContainerView.h
-        Source/PolarityInvertView.h
         Source/RandomSentenceGenerator.cpp
         Source/RandomSentenceGenerator.h
-        Source/ReverbSendView.h
-        Source/ReverbView.h
         Source/RunCumulantor.cpp
         Source/RunCumulantor.h
         Source/RunningCumulant.h
-        Source/SampleEditView.cpp
-        Source/SampleEditView.h
-        Source/SonoCallOutBox.cpp
-        Source/SonoCallOutBox.h
         Source/SonoChoiceButton.cpp
         Source/SonoChoiceButton.h
         Source/SonoDrawableButton.cpp
         Source/SonoDrawableButton.h
         Source/SonoLookAndFeel.cpp
         Source/SonoLookAndFeel.h
-        Source/SonoMultiStateDrawableButton.cpp
-        Source/SonoMultiStateDrawableButton.h
-        Source/SonoPlaybackProgressButton.cpp
-        Source/SonoPlaybackProgressButton.h
         Source/SonoStandaloneFilterApp.cpp
         Source/SonoStandaloneFilterWindow.h
         Source/SonoTextButton.cpp
@@ -323,26 +295,16 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/SoundboardButtonColors.h
         Source/SoundboardChannelProcessor.cpp
         Source/SoundboardChannelProcessor.h
-        Source/SoundboardEditView.cpp
-        Source/SoundboardEditView.h
         Source/SoundboardProcessor.cpp
         Source/SoundboardProcessor.h
-        Source/SoundboardView.cpp
-        Source/SoundboardView.h
-        Source/SoundSampleButtonColourPicker.cpp
-        Source/SoundSampleButtonColourPicker.h
         Source/SonoRoomEditor.cpp
         Source/SonobusPluginEditor.cpp
         Source/SonobusPluginEditor.h
         Source/SonobusPluginProcessor.cpp
         Source/SonobusPluginProcessor.h
         Source/SonobusTypes.h
-        Source/SuggestNewGroupView.cpp
-        Source/SuggestNewGroupView.h
-        Source/VDONinjaView.h
         Source/VersionInfo.cpp
         Source/VersionInfo.h
-        Source/WaveformTransportComponent.h
         Source/faustCompressor.h
         Source/faustExpander.h
         Source/faustLimiter.h
@@ -653,45 +615,6 @@ endif()
 
 # add VSTi target
 sono_add_custom_plugin_target(SonoBusInst "SonoBusInstrument" "VST3" TRUE  "IBus")
-
-option(SONOROOM_BUILD_UI_PREVIEW "Build headless UI preview renderer" ON)
-if(SONOROOM_BUILD_UI_PREVIEW)
-    juce_add_gui_app(render_ui_preview
-        PRODUCT_NAME "SonoRoom UI Preview"
-        COMPANY_NAME "Sonosaurus"
-        MICROPHONE_PERMISSION_ENABLED FALSE
-        CAMERA_PERMISSION_ENABLED FALSE
-        ICON_BIG "images/sonobus_icon_mac_1024.png"
-        ICON_SMALL "images/sonobus_icon_mac_256.png")
-    juce_generate_juce_header(render_ui_preview)
-    target_sources(render_ui_preview PRIVATE
-        scripts/render_ui_preview.cpp
-        Source/SampleEditView.cpp
-        Source/SoundboardEditView.cpp
-        Source/Soundboard.cpp
-        Source/SonoTextButton.cpp
-        Source/SonoDrawableButton.cpp
-        Source/SonoMultiStateDrawableButton.cpp
-        Source/SoundSampleButtonColourPicker.cpp
-        Source/SonoLookAndFeel.cpp
-        Source/SonoCallOutBox.cpp
-    )
-    target_include_directories(render_ui_preview PRIVATE deps/aoo/lib deps/aoo/deps)
-    target_compile_definitions(render_ui_preview PRIVATE
-        JUCE_WEB_BROWSER=0
-        JUCE_USE_CURL=0
-        JUCE_DISPLAY_SPLASH_SCREEN=0
-        JUCE_STANDALONE_APPLICATION=1)
-    target_compile_features(render_ui_preview PRIVATE cxx_std_17)
-    target_link_libraries(render_ui_preview PRIVATE
-        juce::juce_gui_basics
-        juce::juce_gui_extra
-        juce::juce_audio_basics
-        juce::juce_audio_processors
-        ff_meters
-        SonoBus_SBData
-        juce::juce_recommended_config_flags)
-endif()
 
 option(SONOROOM_BUILD_OBS_PLUGIN "Build SonoRoom OBS Direct source plugin" ON)
 if(SONOROOM_BUILD_OBS_PLUGIN AND (WIN32 OR APPLE OR UNIX))
