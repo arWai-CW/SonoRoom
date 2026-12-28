@@ -18,9 +18,6 @@ permissions:
 jobs:
   realtime-sanitizer:
     runs-on: ubuntu-24.04
-    env:
-      CCACHE_DIR: ${{ runner.temp }}/ccache
-      CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang and Linux audio dependencies
@@ -36,7 +33,7 @@ jobs:
       - name: Restore ccache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: ${{ env.CCACHE_DIR }}
+          path: ${{ runner.temp }}/ccache
           key: rtsan-ccache-${{ runner.os }}-clang-20-${{ hashFiles('CMakePresets.json', 'CMakeLists.txt', 'scripts/RealtimeSanitizer.cmake') }}-${{ github.sha }}
           restore-keys: |
             rtsan-ccache-${{ runner.os }}-clang-20-${{ hashFiles('CMakePresets.json', 'CMakeLists.txt', 'scripts/RealtimeSanitizer.cmake') }}-
@@ -45,6 +42,8 @@ jobs:
         env:
           CC: clang-20
           CXX: clang++-20
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+          CCACHE_MAXSIZE: 500M
           CMAKE_BUILD_PARALLEL_LEVEL: 3
         run: |
           ccache -z
