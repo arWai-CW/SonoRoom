@@ -366,6 +366,9 @@ struct SonobusAudioProcessor::RemotePeer {
     AudioCodecFormatInfo recvFormat;
     int reqRemoteSendFormatIndex = -1; // no pref
     int packetsize = 600;
+    int preRelayPacketsize = 600;
+    bool relayCappedPacketsize = false;
+    bool transportModeFailed = false;
     int sendChannels = 1; // actual current send channel count
     int nominalSendChannels = 1; // 0 matches input, 1 is 1, 2 is 2
     int sendChannelsOverride = -1; // -1 don't override
@@ -1433,6 +1436,7 @@ bool SonobusAudioProcessor::beginInPlaceRoomRebuild(const AooServerConnectionInf
     }
 
     const bool wasHostingSharedReverb = isSharedReverbHosting();
+    mInPlaceRoomRebuildActive.store(true, std::memory_order_release);
 
     RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>>::SnapshotMap discarded;
     {
@@ -1489,6 +1493,7 @@ bool SonobusAudioProcessor::beginInPlaceRoomRebuild(const AooServerConnectionInf
 
 void SonobusAudioProcessor::cancelInPlaceRoomRebuild()
 {
+    mInPlaceRoomRebuildActive.store(false, std::memory_order_release);
     RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>>::SnapshotMap discarded;
     {
         const ScopedWriteLock sl(mCoreLock);
@@ -1608,11 +1613,14 @@ bool SonobusAudioProcessor::sendServerGroupJoin(const String & group, const Stri
 
 bool SonobusAudioProcessor::leaveServerGroup(const String & group)
 {
+    const bool wasInPlaceRebuild = isInPlaceRoomRebuildActive();
     cancelInPlaceRoomRebuild();
 
     if (!mAooClient) return false;
 
     int32_t retval = mAooClient->group_leave(group.toRawUTF8());
+    if (retval >= 0 && !wasInPlaceRebuild)
+        setSessionMode(RoomSessionMode::Mode::LowLatency, false);
     
     if (retval < 0) {
         DBG("Error leaving group " << group << " : " << retval);
@@ -5720,6 +5728,7 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                     mSessionConnectionStamp = Time::getMillisecondCounterHiRes();
                     joinedGroupName = mCurrentJoinedGroup.toStdString();
                 }
+                mInPlaceRoomRebuildActive.store(false, std::memory_order_release);
 
                 RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>>::SnapshotMap discardedPreserved;
                 {
@@ -5748,8 +5757,10 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                 // assume they are all part of the group, XXX
                 removeAllRemotePeers();
 
-                // SonoRoom: leaving a group returns to LowLatency without broadcasting.
-                setSessionMode(RoomSessionMode::Mode::LowLatency, false);
+                // SonoRoom: leaving a group returns to LowLatency without broadcasting,
+                // unless this is an in-place room rebuild (which preserves SessionMode).
+                if (!isInPlaceRoomRebuildActive())
+                    setSessionMode(RoomSessionMode::Mode::LowLatency, false);
 
                 //aoo_node_remove_group(x->x_node, gensym(e->name));
                 
@@ -5879,8 +5890,20 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
             
             if (e->result > 0){
                 DBG("Peer failed to join group " <<  e->group << " - user " << e->user);
-                
-                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerJoinFailed, this, CharPointer_UTF8 (e->group), CharPointer_UTF8 (e->user));
+                const String failGroup = CharPointer_UTF8 (e->group);
+                const String failUser = CharPointer_UTF8 (e->user);
+                {
+                    const ScopedWriteLock peersLock (mCoreLock);
+                    for (auto* peer : mRemotePeers) {
+                        if (peer && peer->groupName == failGroup && peer->userName == failUser) {
+                            peer->transportModeFailed = true;
+                            peer->connected = false;
+                            peer->recvActive = false;
+                            peer->sendActive = false;
+                        }
+                    }
+                }
+                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerJoinFailed, this, failGroup, failUser);
                 
             } else {
                 DBG("bug bad result on join event");
@@ -5951,6 +5974,14 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
                 remote->remoteSinkId = AOO_ID_NONE;
                 remote->remoteSourceId = AOO_ID_NONE;
                 remote->haveSentFirstPeerInfo = false;
+                remote->transportModeFailed = false;
+                if (!relayId && remote->relayCappedPacketsize) {
+                    remote->packetsize = remote->preRelayPacketsize;
+                    remote->relayCappedPacketsize = false;
+                    if (remote->oursource) remote->oursource->set_packetsize(remote->packetsize);
+                    if (remote->echosource) remote->echosource->set_packetsize(remote->packetsize);
+                    if (remote->latencysource) remote->latencysource->set_packetsize(remote->packetsize);
+                }
             }
             break;
         }
@@ -5958,6 +5989,10 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
     if (remote == nullptr)
         remote = doAddRemotePeerIfNecessary(endpoint, AOO_ID_NONE, username, groupname);
     if (relayId && remote->packetsize > aoo::net::relay::max_payload) {
+        if (!remote->relayCappedPacketsize) {
+            remote->preRelayPacketsize = remote->packetsize;
+            remote->relayCappedPacketsize = true;
+        }
         remote->packetsize = aoo::net::relay::max_payload;
         remote->oursource->set_packetsize(remote->packetsize);
         remote->echosource->set_packetsize(remote->packetsize);
@@ -5971,6 +6006,7 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
         DBG("Successfully invited remote peer at " << endpoint->ipaddr << ":" << endpoint->port << " - ourId " << remote->ourId);
         remote->connected = true;
         remote->invitedPeer = reciprocate;
+        remote->transportModeFailed = false;
         //remote->recvActive = reciprocate;
         if (remote->sendAllow && !mMainSendMute.get()) {
             remote->sendActive = true;
@@ -5982,6 +6018,9 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
             remote->sendActive = false;
             remote->oursource->stop();
         }
+        const auto mode = getSessionMode();
+        applySessionModeProfileToPeer(remote, RoomSessionMode::profileFor(mode),
+                                      mode == RoomSessionMode::Mode::Chat, false, true);
         sendBlockedInfoMessage(remote->endpoint, false);
         
     } else {
@@ -6584,6 +6623,52 @@ bool SonobusAudioProcessor::getRemotePeerRelayed(int index) const
 {
     const ScopedReadLock sl (mCoreLock);
     return isPositiveAndBelow(index, mRemotePeers.size()) && mRemotePeers.getUnchecked(index)->endpoint->relayId != 0;
+}
+
+int32_t SonobusAudioProcessor::getRemotePeerTransportMode(int index) const
+{
+    const ScopedReadLock sl (mCoreLock);
+    if (!isPositiveAndBelow(index, mRemotePeers.size()) || !mAooClient)
+        return aoo::net::PEER_TRANSPORT_AUTO;
+    auto* peer = mRemotePeers.getUnchecked(index);
+    if (!peer || peer->groupName.isEmpty() || peer->userName.isEmpty())
+        return aoo::net::PEER_TRANSPORT_AUTO;
+    return mAooClient->get_peer_transport_mode(peer->groupName.toRawUTF8(), peer->userName.toRawUTF8());
+}
+
+bool SonobusAudioProcessor::setRemotePeerTransportMode(int index, int32_t mode)
+{
+    const ScopedWriteLock sl (mCoreLock);
+    if (!isPositiveAndBelow(index, mRemotePeers.size()) || !mAooClient)
+        return false;
+    if (mode != aoo::net::PEER_TRANSPORT_AUTO && mode != aoo::net::PEER_TRANSPORT_DIRECT
+        && mode != aoo::net::PEER_TRANSPORT_RELAY)
+        return false;
+    auto* peer = mRemotePeers.getUnchecked(index);
+    if (!peer || peer->groupName.isEmpty() || peer->userName.isEmpty())
+        return false;
+    const int32_t result = mAooClient->set_peer_transport_mode(peer->groupName.toRawUTF8(),
+                                                               peer->userName.toRawUTF8(), mode);
+    if (result > 0)
+        peer->transportModeFailed = false;
+    return result > 0;
+}
+
+bool SonobusAudioProcessor::isRemotePeerRelayAvailable(int index) const
+{
+    const ScopedReadLock sl (mCoreLock);
+    if (!isPositiveAndBelow(index, mRemotePeers.size()) || !mAooClient)
+        return false;
+    auto* peer = mRemotePeers.getUnchecked(index);
+    if (!peer || peer->groupName.isEmpty() || peer->userName.isEmpty())
+        return false;
+    return mAooClient->is_peer_relay_available(peer->groupName.toRawUTF8(), peer->userName.toRawUTF8()) != 0;
+}
+
+bool SonobusAudioProcessor::isRemotePeerTransportModeFailed(int index) const
+{
+    const ScopedReadLock sl (mCoreLock);
+    return isPositiveAndBelow(index, mRemotePeers.size()) && mRemotePeers.getUnchecked(index)->transportModeFailed;
 }
 
 std::weak_ptr<roompeerreceive::Insert> SonobusAudioProcessor::getRemotePeerReceiveInsert(int index, String& displayName) const

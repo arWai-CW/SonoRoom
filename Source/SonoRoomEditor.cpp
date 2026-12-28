@@ -201,6 +201,27 @@ public:
                     onReconnect();
             }
         };
+        connectionBadge.onClick = [this, &processor, index] {
+            if (!representsPeer(processor, index))
+                return;
+            const int current = processor.getRemotePeerTransportMode(index);
+            const bool relayAvailable = processor.isRemotePeerRelayAvailable(index);
+            PopupMenu menu;
+            menu.addItem(1, TRANS("Auto"), true, current == aoo::net::PEER_TRANSPORT_AUTO);
+            menu.addItem(2, TRANS("Direct"), true, current == aoo::net::PEER_TRANSPORT_DIRECT);
+            menu.addItem(3, TRANS("Relay") + (relayAvailable ? String() : " " + TRANS("(unavailable)")),
+                         relayAvailable, current == aoo::net::PEER_TRANSPORT_RELAY);
+            menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&connectionBadge)
+                                   .withMinimumWidth(jmax(150, connectionBadge.getWidth())),
+                [this, &processor, index](int result) {
+                    if (result <= 0 || !representsPeer(processor, index))
+                        return;
+                    const int32_t mode = result == 2 ? aoo::net::PEER_TRANSPORT_DIRECT
+                        : result == 3 ? aoo::net::PEER_TRANSPORT_RELAY
+                                      : aoo::net::PEER_TRANSPORT_AUTO;
+                    processor.setRemotePeerTransportMode(index, mode);
+                });
+        };
         meter.setInterceptsMouseClicks(false, false);
         for (auto* child : std::initializer_list<Component*> { &name, &connectionBadge, &networkStats, &meter, &volume, &peerReconnect, &peerMute })
             addAndMakeVisible(child);
@@ -250,12 +271,36 @@ public:
         static const float hues[] = { 0.74f, 0.55f, 0.94f, 0.45f, 0.63f, 0.85f, 0.36f, 0.70f, 0.50f, 0.90f };
         avatarHue = hues[h % 10];
 
+        String badgeText, badgeTip;
+        bool badgeFailed = false;
+        const bool transportFailed = processor.isRemotePeerTransportModeFailed(index);
+        const int transportMode = processor.getRemotePeerTransportMode(index);
         if (processor.isRemotePeerAwaitingRoomRoster(index) || processor.isRemotePeerRetrying(index)) {
-            connectionBadge.setText({}, dontSendNotification);
             networkStats.setStatus(TRANS("Reconnecting..."));
             quality = 2;
+        } else if (transportFailed && !processor.getRemotePeerConnected(index)) {
+            badgeFailed = true;
+            badgeText = transportMode == aoo::net::PEER_TRANSPORT_RELAY ? TRANS("Relay (Failed)") : TRANS("Direct (Failed)");
+            badgeTip = TRANS("Connection failed. Click to choose Auto, Direct, or Relay.");
+            networkStats.setStatus(TRANS("Connection failed"));
+            quality = 2;
         } else if (processor.getRemotePeerConnected(index)) {
-            connectionBadge.setText(processor.getRemotePeerRelayed(index) ? TRANS("Relayed") : TRANS("Direct"), dontSendNotification);
+            const bool relayed = processor.getRemotePeerRelayed(index);
+            const bool pendingSwitch = (transportMode == aoo::net::PEER_TRANSPORT_DIRECT && relayed)
+                || (transportMode == aoo::net::PEER_TRANSPORT_RELAY && !relayed);
+            if (pendingSwitch) {
+                badgeText = TRANS("Switching...");
+            } else {
+                badgeText = relayed ? TRANS("Relayed") : TRANS("Direct");
+                if (transportMode != aoo::net::PEER_TRANSPORT_AUTO)
+                    badgeText += "*";
+            }
+            const String path = relayed ? TRANS("Relayed") : TRANS("Direct");
+            badgeTip = transportMode == aoo::net::PEER_TRANSPORT_AUTO
+                ? TRANS("Auto transport") + ": " + path
+                : (transportMode == aoo::net::PEER_TRANSPORT_DIRECT ? TRANS("Manual transport: Direct")
+                                                                    : TRANS("Manual transport: Relay")) + " (" + path + ")";
+            badgeTip += "\n" + TRANS("Click to choose transport mode");
             SonobusAudioProcessor::LatencyInfo latency;
             processor.getRemotePeerLatencyInfo(index, latency);
             const bool haveLatency = RoomPeerNetworkStats::available(latency.pingMs)
@@ -264,12 +309,15 @@ public:
             quality = haveLatency && latency.incomingMs + bufferMs > 130.0f ? 1 : 0;
             networkStats.update(processor, index, latency, bufferMs);
         } else {
-            connectionBadge.setText({}, dontSendNotification);
             networkStats.setStatus(TRANS("Connecting..."));
             quality = 2;
         }
+        if (connectionBadge.getText() != badgeText)
+            connectionBadge.setText(badgeText, dontSendNotification);
+        connectionBadge.setTooltip(badgeTip);
+        connectionBadge.setFailedState(badgeFailed);
         setTooltip(quality == 1 ? TRANS("High latency") : String());
-        const bool showBadge = connectionBadge.getText().isNotEmpty();
+        const bool showBadge = badgeText.isNotEmpty();
         if (nameChanged || showBadge != connectionBadge.isVisible()) {
             connectionBadge.setVisible(showBadge);
             resized();
@@ -586,6 +634,135 @@ private:
     Label name, status;
 };
 
+// Two-state room-wide session mode selector for the top bar.
+class SessionModeToggle : public Component, public SettableTooltipClient
+{
+public:
+    SessionModeToggle()
+    {
+        setWantsKeyboardFocus(true);
+        setMouseClickGrabsKeyboardFocus(false);
+        setMouseCursor(MouseCursor::PointingHandCursor);
+        refreshLocalizedText();
+    }
+
+    std::function<void(bool chatMode)> onToggle;
+
+    bool isChatMode() const { return chatMode; }
+    void setChatMode(bool shouldBeChat)
+    {
+        if (chatMode != shouldBeChat) {
+            chatMode = shouldBeChat;
+            repaint();
+        }
+    }
+    void setCompact(bool shouldBeCompact)
+    {
+        if (compact != shouldBeCompact) {
+            compact = shouldBeCompact;
+            repaint();
+        }
+    }
+
+    void refreshLocalizedText()
+    {
+        setTitle(TRANS("Session mode"));
+        setTooltip(TRANS("Low Latency is best for music practice. Chat keeps conversation stable over unstable networks (up to 300 ms). The room shares one mode."));
+        repaint();
+    }
+
+    int preferredWidth() const
+    {
+        const auto font = roomFont(12.5f, Font::bold);
+        const int lowW = font.getStringWidth(TRANS("Low Latency"));
+        const int chatW = font.getStringWidth(TRANS("Chat"));
+        return compact ? jmax(lowW, chatW) + 28 : lowW + chatW + 38;
+    }
+
+    void mouseEnter(const MouseEvent&) override { hovered = true; repaint(); }
+    void mouseExit(const MouseEvent&) override { hovered = false; repaint(); }
+
+    void mouseDown(const MouseEvent& e) override
+    {
+        if (!isEnabled())
+            return;
+        if (compact) {
+            setChatModeAndNotify(!chatMode);
+            return;
+        }
+        const bool targetChat = e.x >= getWidth() / 2;
+        if (targetChat != chatMode)
+            setChatModeAndNotify(targetChat);
+    }
+
+    bool keyPressed(const KeyPress& key) override
+    {
+        if (key == KeyPress::spaceKey || key == KeyPress::returnKey) {
+            setChatModeAndNotify(!chatMode);
+            return true;
+        }
+        return false;
+    }
+
+    void paint(Graphics& g) override
+    {
+        auto bounds = getLocalBounds().toFloat().reduced(0.0f, 2.0f);
+        const float radius = bounds.getHeight() * 0.5f;
+        g.setColour(surfaceHigh);
+        g.fillRoundedRectangle(bounds, radius);
+        g.setColour(hovered ? edgeControl : edge);
+        g.drawRoundedRectangle(bounds.reduced(0.5f), radius, 1.0f);
+
+        const auto font = roomFont(12.5f, Font::bold);
+        g.setFont(font);
+        if (compact) {
+            g.setColour(chatMode ? violetDeepHover : violetDeep);
+            g.fillRoundedRectangle(bounds.reduced(2.0f), radius - 2.0f);
+            g.setColour(textPrimary);
+            g.drawFittedText(chatMode ? TRANS("Chat") : TRANS("Low Latency"),
+                             bounds.toNearestInt().reduced(10, 0), Justification::centred, 1, 0.75f);
+        } else {
+            const int split = getWidth() / 2;
+            auto low = bounds.withWidth((float)split).reduced(2.0f);
+            auto chat = bounds.withTrimmedLeft((float)split).reduced(2.0f);
+            if (!chatMode) {
+                g.setColour(violetDeep);
+                g.fillRoundedRectangle(low, radius - 2.0f);
+            } else {
+                g.setColour(violetDeep);
+                g.fillRoundedRectangle(chat, radius - 2.0f);
+            }
+            g.setColour(chatMode ? textSecondary : textPrimary);
+            g.drawFittedText(TRANS("Low Latency"), low.toNearestInt().reduced(6, 0), Justification::centred, 1, 0.7f);
+            g.setColour(chatMode ? textPrimary : textSecondary);
+            g.drawFittedText(TRANS("Chat"), chat.toNearestInt().reduced(6, 0), Justification::centred, 1, 0.7f);
+        }
+
+        auto* focus = FocusVisibleTracker::getOrCreate();
+        if (hasKeyboardFocus(true) && focus != nullptr && focus->isKeyboardFocusVisible()) {
+            g.setColour(focusRing);
+            g.drawRoundedRectangle(bounds.reduced(1.0f), radius - 1.0f, 2.0f);
+        }
+    }
+
+    std::unique_ptr<AccessibilityHandler> createAccessibilityHandler() override
+    {
+        return std::make_unique<AccessibilityHandler>(*this, AccessibilityRole::button);
+    }
+
+private:
+    void setChatModeAndNotify(bool shouldBeChat)
+    {
+        setChatMode(shouldBeChat);
+        if (onToggle)
+            onToggle(chatMode);
+    }
+
+    bool chatMode = false;
+    bool compact = false;
+    bool hovered = false;
+};
+
 } // namespace
 
 class SonobusAudioProcessorEditor::RoomSurface : public Component, private Timer
@@ -660,9 +837,14 @@ public:
         // shared-reverb strip tier. The Mixer toggle is intentionally NOT
         // inside the dock: it is an independent circular button anchored
         // bottom-left so it can never overlap the controls.
-        for (auto* item : std::initializer_list<Component*> { &inputLabel, &meter, &mute, &leave, &audioSettings, &rebuildRoom })
+        for (auto* item : std::initializer_list<Component*> { &inputLabel, &meter, &mute, &leave, &audioSettings })
             controls.addAndMakeVisible(item);
         controls.attachControls(meter, inputLabel);
+        sessionModeToggle.onToggle = [this](bool chatMode) {
+            processor.setSessionMode(chatMode ? RoomSessionMode::Mode::Chat : RoomSessionMode::Mode::LowLatency, true);
+        };
+        sessionModeToggle.setVisible(false);
+        rebuildRoom.setVisible(false);
 
         language.setTitle(TRANS("Language"));
         language.setTooltip(TRANS("Language"));
@@ -670,7 +852,7 @@ public:
         for (auto* item : std::initializer_list<Component*> { &intro, &title, &subtitle, &nameLabel,
                             &serverLabel, &codeLabel, &roomLink, &waiting, &name, &server, &code,
                             &advanced, &micTest, &join, &create, &lobby, &copy,
-                            &copyCode, &peers, &controls, &chip, &language, &uiScale, &mixer })
+                            &copyCode, &sessionModeToggle, &rebuildRoom, &peers, &controls, &chip, &language, &uiScale, &mixer })
             addAndMakeVisible(item);
 
         drawer.onClose = [this] { closeDrawer(); };
@@ -1127,6 +1309,9 @@ public:
                 resized();
             }
             controls.syncFromProcessor();
+            const bool chatMode = processor.getSessionMode() == RoomSessionMode::Mode::Chat;
+            if (chatMode != sessionModeToggle.isChatMode())
+                sessionModeToggle.setChatMode(chatMode);
         }
     }
 
@@ -1249,17 +1434,35 @@ public:
         topBar.removeFromRight(6);
         uiScale.setBounds(topBar.removeFromRight(76).reduced(0, 6));
 
+        rebuildRoom.setVisible(inRoom);
+        sessionModeToggle.setVisible(inRoom);
         if (inRoom) {
-            // Left half of the same header row: [title] [Copy link] [Copy code]
-            // vertically centred against the right-side controls.
+            // Left side of the header row, ordered so the title absorbs all
+            // spare width: [title] [Copy link] [Copy code] [Session mode] [Rebuild]
+            // Narrow windows use a compact single-pill mode button and an
+            // icon-only rebuild button so the left zone never collides with
+            // the right-side controls.
             title.setFont(roomFont(22.0f, Font::bold));
             title.setJustificationType(Justification::centredLeft);
-            const int titleW = title.getFont().getStringWidth(title.getText()) + 6;
-            auto titleZone = topBar.removeFromLeft(jmin(topBar.getWidth(), titleW + 190));
-            title.setBounds(titleZone.removeFromLeft(titleW));
-            copy.setBounds(titleZone.removeFromLeft(84).reduced(0, 8));
-            titleZone.removeFromLeft(6);
-            copyCode.setBounds(titleZone.removeFromLeft(84).reduced(0, 8));
+            title.setMinimumHorizontalScale(0.55f);
+            const bool compactHeader = topBar.getWidth() < 980;
+            sessionModeToggle.setCompact(compactHeader);
+            sessionModeToggle.setChatMode(processor.getSessionMode() == RoomSessionMode::Mode::Chat);
+            rebuildRoom.setIconOnly(compactHeader);
+            const int toggleW = sessionModeToggle.preferredWidth();
+            const int rebuildW = compactHeader
+                ? 34
+                : jlimit(104, 146, roomFont(14.0f, Font::bold).getStringWidth(rebuildRoom.getButtonText()) + 48);
+            auto leftZone = topBar;
+            rebuildRoom.setBounds(leftZone.removeFromRight(rebuildW).reduced(0, 6));
+            leftZone.removeFromRight(6);
+            sessionModeToggle.setBounds(leftZone.removeFromRight(toggleW).reduced(0, 6));
+            leftZone.removeFromRight(8);
+            copyCode.setBounds(leftZone.removeFromRight(84).reduced(0, 8));
+            leftZone.removeFromRight(6);
+            copy.setBounds(leftZone.removeFromRight(84).reduced(0, 8));
+            leftZone.removeFromRight(8);
+            title.setBounds(leftZone);
             // roomLink sits neatly directly below the title, left-aligned.
             auto linkRow = area.removeFromTop(20).reduced(24, 0);
             roomLink.setBounds(linkRow.removeFromTop(18));
@@ -2022,24 +2225,18 @@ public:
             // ---- lower tier: main controls --------------------------------
             auto bounds = Rectangle<int>(0, lowerY, getWidth(), lowerTierH).reduced(12, 0);
 
-            // right zone first: [rebuildRoom] [gear] [Leave]
-            const bool compact = bounds.getWidth() < 460;
-            owner.rebuildRoom.setIconOnly(compact);
-            const int rebuildW = compact ? 40 : jlimit(96, 132, roomFont(14.0f, Font::bold).getStringWidth(owner.rebuildRoom.getButtonText()) + 38);
+            // right zone first: [gear] [Leave]
             constexpr int gearW = 42;
             constexpr int gap = 6;
-            const int desiredRightW = 92 + gap + gearW + gap + rebuildW;
+            const int desiredRightW = 92 + gap + gearW;
             const int rightW = jmin(desiredRightW, jmin(bounds.getWidth(), jmax(120, bounds.getWidth() * 2 / 3)));
             auto rightZone = bounds.removeFromRight(rightW);
             divider2X = 0;
-            const int leaveW = jmax(0, rightZone.getWidth() - rebuildW - gearW - gap * 2);
+            const int leaveW = jmax(0, rightZone.getWidth() - gearW - gap);
             owner.leave.setBounds(rightZone.removeFromRight(leaveW).reduced(0, 13));
             if (!rightZone.isEmpty())
                 rightZone.removeFromRight(gap);
             owner.audioSettings.setBounds(rightZone.removeFromRight(jmin(gearW, rightZone.getWidth())).reduced(0, 11));
-            if (!rightZone.isEmpty())
-                rightZone.removeFromRight(gap);
-            owner.rebuildRoom.setBounds(rightZone.removeFromRight(jmin(rebuildW, rightZone.getWidth())).reduced(0, compact ? 11 : 13));
 
             bounds.removeFromRight(14); // divider gap
             divider1X = bounds.getRight() + 1;
@@ -2192,6 +2389,7 @@ public:
         mute.setButtonText(TRANS("Mute"));
         rebuildRoom.setButtonText(TRANS("Rebuild room"));
         rebuildRoom.setTooltip(TRANS("Rebuild room connection in place"));
+        sessionModeToggle.refreshLocalizedText();
         for (auto* tile : participantTiles)
             if (tile)
                 tile->refreshLocalizedText();
@@ -2270,6 +2468,7 @@ public:
     RoomButton leave { RoomButton::Style::danger };
     RoomButton mute { RoomButton::Style::pill };
     RoomButton rebuildRoom { RoomButton::Style::pill };
+    SessionModeToggle sessionModeToggle;
     MixerToggleButton mixer { *this };
     DrawerScrim drawerScrim;
     Component::SafePointer<Component> drawerReturnFocus;

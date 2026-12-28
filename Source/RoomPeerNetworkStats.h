@@ -17,21 +17,84 @@ public:
         setFont(roomstyle::roomFont(12.0f));
         setColour(juce::Label::textColourId, roomstyle::textPrimary);
         setJustificationType(juce::Justification::centred);
-        setInterceptsMouseClicks(false, false);
+        setInterceptsMouseClicks(true, false);
+        setWantsKeyboardFocus(true);
+        setMouseClickGrabsKeyboardFocus(false);
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
     }
+
+    std::function<void()> onClick;
+
+    void setFailedState(bool shouldShowFailed) { failed = shouldShowFailed; repaint(); }
 
     int preferredWidth() const
     {
-        return 14 + juce::jmax(getFont().getStringWidth(TRANS("Direct")),
-                               getFont().getStringWidth(TRANS("Relayed")));
+        const int textW = juce::jmax(getFont().getStringWidth(getText().isNotEmpty() ? getText() : TRANS("Relayed")),
+                                     getFont().getStringWidth(TRANS("Relayed")));
+        return juce::jmin(136, 12 + textW + 12);
+    }
+
+    void mouseEnter(const juce::MouseEvent&) override { hovered = true; repaint(); }
+    void mouseExit(const juce::MouseEvent&) override { hovered = false; repaint(); }
+    void mouseDown(const juce::MouseEvent&) override { activate(); }
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        if (key == juce::KeyPress::spaceKey || key == juce::KeyPress::returnKey) {
+            activate();
+            return true;
+        }
+        return false;
     }
 
     void paint(juce::Graphics& g) override
     {
-        g.setColour(roomstyle::violetAccent.withAlpha(0.15f));
-        g.fillRoundedRectangle(getLocalBounds().toFloat(), getHeight() * 0.5f);
-        juce::Label::paint(g);
+        auto bounds = getLocalBounds().toFloat();
+        const float radius = bounds.getHeight() * 0.5f;
+        const auto accent = failed ? roomstyle::redDestruct : roomstyle::violetAccent;
+        g.setColour(accent.withAlpha(hovered ? 0.28f : 0.15f));
+        g.fillRoundedRectangle(bounds, radius);
+        if (hovered || hasKeyboardFocus(true))
+        {
+            g.setColour(accent.withAlpha(hasKeyboardFocus(true) ? 0.85f : 0.5f));
+            g.drawRoundedRectangle(bounds.reduced(0.5f), radius, 1.0f);
+        }
+        auto* focus = roomstyle::FocusVisibleTracker::getOrCreate();
+        if (hasKeyboardFocus(true) && focus != nullptr && focus->isKeyboardFocusVisible())
+        {
+            g.setColour(roomstyle::focusRing);
+            g.drawRoundedRectangle(bounds.reduced(1.0f), radius - 1.0f, 2.0f);
+        }
+        g.setColour(findColour(juce::Label::textColourId));
+        g.setFont(getFont());
+        auto textArea = bounds.reduced(6.0f, 0.0f);
+        textArea.removeFromRight(9.0f);
+        g.drawFittedText(getText(), textArea.toNearestInt(), juce::Justification::centred, 1, 0.7f);
+        // subtle chevron: this pill is a transport-mode selector
+        const float cx = bounds.getRight() - 7.0f;
+        const float cy = bounds.getCentreY() + 0.5f;
+        juce::Path chevron;
+        chevron.startNewSubPath(cx - 3.0f, cy - 1.5f);
+        chevron.lineTo(cx, cy + 1.8f);
+        chevron.lineTo(cx + 3.0f, cy - 1.5f);
+        g.setColour(roomstyle::textSecondary.interpolatedWith(roomstyle::textPrimary, hovered ? 1.0f : 0.35f));
+        g.strokePath(chevron, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
+
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+    {
+        return std::make_unique<juce::AccessibilityHandler>(*this, juce::AccessibilityRole::button);
+    }
+
+private:
+    void activate()
+    {
+        if (isEnabled() && onClick)
+            onClick();
+    }
+
+    bool hovered = false;
+    bool failed = false;
 };
 
 class RoomPeerNetworkStats : public juce::Component

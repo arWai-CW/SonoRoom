@@ -331,6 +331,7 @@ public:
     bool getActiveRoomConnectionInfo(AooServerConnectionInfo& out) const;
     bool beginInPlaceRoomRebuild(const AooServerConnectionInfo& info);
     void cancelInPlaceRoomRebuild();
+    bool isInPlaceRoomRebuildActive() const noexcept { return mInPlaceRoomRebuildActive.load(std::memory_order_acquire); }
     double getElapsedConnectedTime() const { return mSessionConnectionStamp > 0 ? (Time::getMillisecondCounterHiRes() - mSessionConnectionStamp) * 1e-3 : 0.0; }
 
     void setAutoconnectToGroupPeers(bool flag);
@@ -413,6 +414,12 @@ public:
     bool disconnectRemotePeer(int index);
     bool removeRemotePeer(int index, bool sendblock=false);
     bool reconnectRemotePeer(int index);
+
+    // SonoRoom: manual peer transport override (Auto / Direct / Relay)
+    int32_t getRemotePeerTransportMode(int index) const;
+    bool setRemotePeerTransportMode(int index, int32_t mode);
+    bool isRemotePeerRelayAvailable(int index) const;
+    bool isRemotePeerTransportModeFailed(int index) const;
     
     bool removeAllRemotePeers();
     
@@ -1613,6 +1620,7 @@ private:
     // SonoRoom: session mode is runtime-only; never persisted, always starts LowLatency.
     std::atomic<int> mSessionMode { static_cast<int>(RoomSessionMode::Mode::LowLatency) };
     std::atomic<uint32_t> mSessionModeRevision { 0 };
+    std::atomic<bool> mInPlaceRoomRebuildActive { false };
     int getSafeCodecFormat(int formatIndex) const;
     // SonoRoom: RT heartbeat and safety telemetry
     std::atomic<std::int64_t> mLastProcessBlockMs { 0 };
