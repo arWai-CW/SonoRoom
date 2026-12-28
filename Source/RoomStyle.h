@@ -39,7 +39,7 @@ const Colour fieldBg(0xff1a1626);
 
 inline Font roomFont(float height, int style = Font::plain)
 {
-    return Font(height, style);
+    return Font(FontOptions(height, style));
 }
 
 // ---------------------------------------------------------------------------
@@ -318,7 +318,7 @@ public:
         g.strokePath(chevron, PathStrokeType(1.6f, PathStrokeType::curved, PathStrokeType::rounded));
     }
 
-    void positionComboBoxText(ComboBox& box, Label& label, Drawable*) override
+    void positionComboBoxText(ComboBox& box, Label& label) override
     {
         // inset the text off the pill caps: 13px left, 27px right for the arrow
         label.setBounds(13, 1, box.getWidth() - 13 - 27, box.getHeight() - 2);
@@ -415,12 +415,12 @@ public:
         if (icon != Icon::none) {
             const float iconSize = 16.0f;
             const float gap = 7.0f;
-            const float total = iconSize + gap + (float)g.getCurrentFont().getStringWidth(getButtonText());
+            const float total = iconSize + gap + GlyphArrangement::getStringWidth(g.getCurrentFont(), getButtonText());
             float ix = bounds.getCentreX() - total * 0.5f;
             drawIcon(g, icon, juce::Rectangle<float>(ix, bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize), textColour.withMultipliedAlpha(alpha));
             // text hugs the icon with a fixed gap so the icon+text pair stays
             // centred as one group instead of the text drifting right
-            const float stringWidth = (float)g.getCurrentFont().getStringWidth(getButtonText());
+            const float stringWidth = GlyphArrangement::getStringWidth(g.getCurrentFont(), getButtonText());
             textArea = juce::Rectangle<float>(ix + iconSize + gap, bounds.getY(), stringWidth + 2.0f, bounds.getHeight());
             textWidth = textArea.getWidth();
         }

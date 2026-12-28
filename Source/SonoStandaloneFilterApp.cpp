@@ -28,7 +28,9 @@
 */
 
 // needed for crappy windows
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 
 
 #include "JuceHeader.h"
@@ -537,7 +539,7 @@ public:
 
             if (auto * sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
                 if (sonoproc->hasEditor()) {
-                    if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->createEditorIfNeeded())) {
+                    if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->getActiveEditor())) {
                         sonoeditor->saveSettingsIfNeeded = [this]() {
                             mainWindow->pluginHolder->savePluginState();
                             mainWindow->pluginHolder->saveAudioDeviceState();
@@ -679,7 +681,7 @@ public:
 
         if (propfile.containsKey("filterStateXML")) {
             String filtxml = propfile.getValue ("filterStateXML");
-            data.replaceWith(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
+            data.replaceAll(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
             if (data.getSize() > 0) {
                 processor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), false, true, true, allowAutoReconnect);
             }
@@ -770,10 +772,6 @@ public:
 
     }
     
-    void urlOpened(const URL & url) override {
-        anotherInstanceStarted(url.toString(true));
-    }
-    
     void anotherInstanceStarted (const String& url) override    {
         
         if (mainWindow.get() != nullptr) {
@@ -781,7 +779,7 @@ public:
             
             if (auto * sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
                 if (sonoproc->hasEditor()) {
-                    if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->createEditorIfNeeded())) {
+                    if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->getActiveEditor())) {
                        #if JUCE_WINDOWS
                         StringArray tokens;
                         tokens.addTokens(url, true);

@@ -351,7 +351,7 @@ public:
         if (connectionBadge.isVisible()) {
             const int badgeWidth = connectionBadge.preferredWidth();
             auto nameArea = top.removeFromLeft(jlimit(0, jmax(0, top.getWidth() - badgeWidth - 4),
-                                                     name.getFont().getStringWidth(name.getText()) + 10));
+                                                     GlyphArrangement::getStringWidthInt(name.getFont(), name.getText()) + 10));
             name.setBounds(nameArea);
             top.removeFromLeft(4);
             connectionBadge.setBounds(top.removeFromLeft(badgeWidth).reduced(0, 2));
@@ -673,8 +673,8 @@ public:
     int preferredWidth() const
     {
         const auto font = roomFont(12.5f, Font::bold);
-        const int lowW = font.getStringWidth(TRANS("Low Latency"));
-        const int chatW = font.getStringWidth(TRANS("Chat"));
+        const int lowW = GlyphArrangement::getStringWidthInt(font, TRANS("Low Latency"));
+        const int chatW = GlyphArrangement::getStringWidthInt(font, TRANS("Chat"));
         return compact ? jmax(lowW, chatW) + 28 : lowW + chatW + 38;
     }
 
@@ -1271,7 +1271,7 @@ public:
                 g.fillRect(cx - formWidth * 0.5f, (float)y, (float)formWidth, 1.0f);
                 g.setColour(textMuted);
                 g.setFont(roomFont(10.5f, Font::bold).withExtraKerningFactor(0.14f));
-                const int labelW = g.getCurrentFont().getStringWidth(separatorLabel) + 20;
+                const int labelW = GlyphArrangement::getStringWidthInt(g.getCurrentFont(), separatorLabel) + 20;
                 const float lx = cx - labelW * 0.5f;
                 const float edgeL = cx - formWidth * 0.5f, edgeR = cx + formWidth * 0.5f;
                 g.setColour(Colour(0x14ffffff));
@@ -1492,7 +1492,7 @@ public:
             return;
         }
         chip.setText(text, dontSendNotification);
-        chip.setSize(chip.getFont().getStringWidth(text) + 4, 20);
+        chip.setSize(GlyphArrangement::getStringWidthInt(chip.getFont(), text) + 4, 20);
         // Anchor near the footer on home, or just above the control bar in-room.
         const int chipY = inRoom ? controls.getY() - 36 : footerLinksY - 38;
         chip.setTopLeftPosition(getWidth() / 2 - chip.getWidth() / 2, jmax(48, chipY));
@@ -1893,7 +1893,7 @@ public:
         g.fillEllipse(cx - 5.0f, cy - 11.0f, 10.0f, 10.0f);          // head
         Path body;
         body.addEllipse(cx - 9.0f, cy + 2.0f, 18.0f, 16.0f);
-        g.fillPath(body, AffineTransform::identity);
+        g.fillPath(body, AffineTransform());
         g.setColour(surface);
         g.fillRect(Rectangle<float>(cx - 12.0f, cy + 10.5f, 24.0f, 10.0f)); // crop bottom of the shoulders oval
     }
@@ -2104,7 +2104,7 @@ public:
 
         int preferredWidth() const
         {
-            const int textW = roomFont(21.0f, Font::bold).getStringWidth(titleText);
+            const int textW = GlyphArrangement::getStringWidthInt(roomFont(21.0f, Font::bold), titleText);
             return jlimit(72, 320, textW + 36);
         }
 
@@ -2201,7 +2201,7 @@ public:
             if (unreadCount > 0 && !active) {
                 const String badgeText = unreadCount > 9 ? "9+" : String(unreadCount);
                 const float badgeH = 18.0f;
-                const float badgeW = jmax(badgeH, (float)roomFont(10.5f, Font::bold).getStringWidth(badgeText) + 9.0f);
+                const float badgeW = jmax(badgeH, GlyphArrangement::getStringWidth(roomFont(10.5f, Font::bold), badgeText) + 9.0f);
                 const auto badgeRect = Rectangle<float>(b.getRight() - badgeW + 1.0f, b.getY() - 1.0f, badgeW, badgeH);
                 g.setColour(redDestruct);
                 g.fillRoundedRectangle(badgeRect, badgeH * 0.5f);
@@ -2561,16 +2561,16 @@ public:
                 Rectangle<int> workArea;
                 if (!anchorWindowBounds.isEmpty()) {
                     if (const auto* d = Desktop::getInstance().getDisplays().getDisplayForRect(anchorWindowBounds))
-                        workArea = d->userArea.reduced(20);
+                        workArea = d->userBounds.toNearestInt().reduced(20);
                 }
                 if (workArea.isEmpty()) {
                     if (const auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay())
-                        workArea = d->userArea.reduced(20);
+                        workArea = d->userBounds.toNearestInt().reduced(20);
                 }
                 target = { workArea.getRight() - overlayWidth, workArea.getBottom() - h, overlayWidth, h };
             }
             if (const auto* d = Desktop::getInstance().getDisplays().getDisplayForRect(target))
-                target = target.constrainedWithin(d->userArea.reduced(8));
+                target = target.constrainedWithin(d->userBounds.toNearestInt().reduced(8));
 
             setBounds(target);
             setVisible(true);
@@ -2830,7 +2830,7 @@ public:
             const int selfTextW = jmax(20, (int)card.getRight() - 11 - selfTextX);
             const auto selfLabel = selfName.isNotEmpty() ? selfName : TRANS("You");
             const auto statusText = selfMuted ? TRANS("Muted") : TRANS("Mic");
-            const int statusW = roomFont(10.5f, Font::bold).getStringWidth(statusText) + 4;
+            const int statusW = GlyphArrangement::getStringWidthInt(roomFont(10.5f, Font::bold), statusText) + 4;
 
             g.setFont(roomFont(11.5f, Font::bold));
             g.setColour(Colour(0x88000000));
@@ -2932,7 +2932,7 @@ public:
             const int oldBottom = getBottom();
             Rectangle<int> next(getX(), oldBottom - targetH, overlayWidth, targetH);
             if (const auto* d = Desktop::getInstance().getDisplays().getDisplayForRect(getBounds()))
-                next = next.constrainedWithin(d->userArea.reduced(8));
+                next = next.constrainedWithin(d->userBounds.toNearestInt().reduced(8));
             setBounds(next);
             savedPosition = getScreenPosition();
             hasSavedPosition = true;
@@ -3308,7 +3308,7 @@ public:
 
             if (metStripVisible) {
                 auto area = Rectangle<int>(0, 0, getWidth(), upperY).reduced(10, 0);
-                const int textW = roomFont(12.0f, Font::bold).getStringWidth(metStatusButton.text);
+                const int textW = GlyphArrangement::getStringWidthInt(roomFont(12.0f, Font::bold), metStatusButton.text);
                 const int statusW = jlimit(84, jmin(126, area.getWidth() / 3), 26 + textW + 10);
                 metStatusButton.setBounds(area.removeFromLeft(statusW).reduced(0, 4));
                 area.removeFromLeft(4);
@@ -3335,7 +3335,7 @@ public:
             if (stripVisible) {
                 // ---- upper tier: shared-reverb strip -----------------------
                 auto area = Rectangle<int>(0, upperY, getWidth(), upperTierH).reduced(10, 0);
-                const int textW = roomFont(12.0f, Font::bold).getStringWidth(statusButton.text);
+                const int textW = GlyphArrangement::getStringWidthInt(roomFont(12.0f, Font::bold), statusButton.text);
                 const int statusW = jlimit(84, jmin(140, area.getWidth() / 3), 26 + textW + 10);
                 statusButton.setBounds(area.removeFromLeft(statusW).reduced(0, 4));
                 area.removeFromLeft(4);
@@ -3428,7 +3428,7 @@ public:
                 // horizontally and vertically inside the pill
                 constexpr float dotSize = 7.0f;
                 constexpr float gap = 6.0f;
-                const float textW = (float)g.getCurrentFont().getStringWidth(text);
+                const float textW = GlyphArrangement::getStringWidth(g.getCurrentFont(), text);
                 const float availW = jmax(0.0f, b.getWidth() - dotSize - gap - 14.0f);
                 const float groupW = jmin(textW, availW) + dotSize + gap;
                 const float groupX = b.getCentreX() - groupW * 0.5f;
@@ -3721,8 +3721,8 @@ void SonobusAudioProcessorEditor::applyUiScaleLive(float scale)
 
         // keep the top-level window fully visible on screen
         if (auto* window = dynamic_cast<TopLevelWindow*>(getTopLevelComponent())) {
-            if (auto* display = Desktop::getInstance().getDisplays().getDisplayForPoint(window->getScreenBounds().getCentre()))
-                if (!display->userArea.contains(window->getScreenBounds()))
+            if (auto* display = Desktop::getInstance().getDisplays().getDisplayForPoint(window->getScreenBounds().getCentre().toFloat()))
+                if (!display->userBounds.toNearestInt().contains(window->getScreenBounds()))
                     window->centreWithSize(window->getWidth(), window->getHeight());
         }
     } else {

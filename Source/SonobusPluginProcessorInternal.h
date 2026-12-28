@@ -202,7 +202,6 @@ struct SonobusAudioProcessor::EndpointState {
     DatagramSocket *owner;
     //struct sockaddr_storage addr;
     //socklen_t addrlen;
-    std::unique_ptr<DatagramSocket::RemoteAddrInfo> peer;
     String ipaddr;
     int port = 0;
     int64_t relayId = 0;
@@ -423,6 +422,7 @@ struct SonobusAudioProcessor::RemotePeer {
     bool blockedUs = false;
 
     std::unique_ptr<AudioFormatWriter::ThreadedWriter> fileWriter;
+    int fileWriterChannels = 0;
 
     ReadWriteLock    sinkLock;
 };
@@ -435,8 +435,6 @@ inline int32_t endpoint_send(void *e, const char *data, int32_t size)
     int result = -1;
     if (endpoint->relayClient) {
         result = endpoint->relayClient->send_relay(endpoint->relayId, data, size);
-    } else if (endpoint->peer) {
-        result = endpoint->owner->write(*(endpoint->peer), data, size);
     } else {
         result = endpoint->owner->write(endpoint->ipaddr, endpoint->port, data, size);
     }

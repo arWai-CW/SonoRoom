@@ -1,21 +1,33 @@
 /*
   ==============================================================================
 
-   This file is part of the JUCE library.
-   Copyright (c) 2022 - Raw Material Software Limited
+   This file is part of the JUCE framework.
+   Copyright (c) Raw Material Software Limited
 
-   JUCE is an open source library subject to commercial or open-source
+   JUCE is an open source framework subject to commercial or open source
    licensing.
 
-   The code included in this file is provided under the terms of the ISC license
-   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
-   To use, copy, modify, and/or distribute this software for any purpose with or
-   without fee is hereby granted provided that the above copyright notice and
-   this permission notice appear in all copies.
+   By downloading, installing, or using the JUCE framework, or combining the
+   JUCE framework with any other source code, object code, content or any other
+   copyrightable work, you agree to the terms of the JUCE End User Licence
+   Agreement, and all incorporated terms including the JUCE Privacy Policy and
+   the JUCE Website Terms of Service, as applicable, which will bind you. If you
+   do not agree to the terms of these agreements, we will not license the JUCE
+   framework to you, and you must discontinue the installation or download
+   process and cease use of the JUCE framework.
 
-   JUCE IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
-   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
-   DISCLAIMED.
+   JUCE End User Licence Agreement: https://juce.com/legal/juce-8-licence/
+   JUCE Privacy Policy: https://juce.com/juce-privacy-policy
+   JUCE Website Terms of Service: https://juce.com/juce-website-terms-of-service/
+
+   Or:
+
+   You may also use this code under the terms of the AGPLv3:
+   https://www.gnu.org/licenses/agpl-3.0.en.html
+
+   THE JUCE FRAMEWORK IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL
+   WARRANTIES, WHETHER EXPRESSED OR IMPLIED, INCLUDING WARRANTY OF
+   MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE, ARE DISCLAIMED.
 
   ==============================================================================
 */
@@ -82,11 +94,38 @@ namespace SocketHelpers
         return setOption (handle, SOL_SOCKET, property, value);
     }
 
-    static bool resetSocketOptions (SocketHandle handle, bool isDatagram, bool allowBroadcast) noexcept
+    static std::optional<int> getBufferSize (SocketHandle handle, int property)
     {
+        int result;
+        auto outParamSize = (socklen_t) sizeof (result);
+
+        if (getsockopt (handle, SOL_SOCKET, property, reinterpret_cast<char*> (&result), &outParamSize) != 0
+            || outParamSize != (socklen_t) sizeof (result))
+        {
+            return std::nullopt;
+        }
+
+        return result;
+    }
+
+    static bool resetSocketOptions (SocketHandle handle, bool isDatagram, bool allowBroadcast, const SocketOptions& options) noexcept
+    {
+        auto getCurrentBufferSizeWithMinimum = [handle] (int property)
+        {
+            constexpr auto minBufferSize = 65536;
+
+            if (auto currentBufferSize = getBufferSize (handle, property))
+                return std::max (*currentBufferSize, minBufferSize);
+
+            return minBufferSize;
+        };
+
+        const auto receiveBufferSize = options.getReceiveBufferSize().value_or (getCurrentBufferSizeWithMinimum (SO_RCVBUF));
+        const auto sendBufferSize    = options.getSendBufferSize()   .value_or (getCurrentBufferSizeWithMinimum (SO_SNDBUF));
+
         return handle != invalidSocket
-                && setOption (handle, SO_RCVBUF, (int) 65536)
-                && setOption (handle, SO_SNDBUF, (int) 65536)
+                && setOption (handle, SO_RCVBUF, receiveBufferSize)
+                && setOption (handle, SO_SNDBUF, sendBufferSize)
                 && (isDatagram ? ((! allowBroadcast) || setOption (handle, SO_BROADCAST, (int) 1))
                                : setOption (handle, IPPROTO_TCP, TCP_NODELAY, (int) 1));
     }
@@ -114,7 +153,7 @@ namespace SocketHelpers
 
             if (isListener)
             {
-                // need to do this to interrupt the accept() function..
+                // need to do this to interrupt the accept() function
                 StreamingSocket temp;
                 temp.connect (IPAddress::local().toString(), portNumber, 1000);
             }
@@ -299,7 +338,7 @@ namespace SocketHelpers
 
         auto h = handle.load();
 
-       #if JUCE_WINDOWS || JUCE_MINGW
+       #if JUCE_WINDOWS
         struct timeval timeout;
         struct timeval* timeoutp;
 
@@ -370,7 +409,8 @@ namespace SocketHelpers
                                CriticalSection& readLock,
                                const String& hostName,
                                int portNumber,
-                               int timeOutMillisecs) noexcept
+                               int timeOutMillisecs,
+                               const SocketOptions& options) noexcept
     {
         bool success = false;
 
@@ -421,7 +461,7 @@ namespace SocketHelpers
             {
                 auto h = (SocketHandle) handle.load();
                 setSocketBlockingState (h, true);
-                resetSocketOptions (h, false, false);
+                resetSocketOptions (h, false, false, options);
             }
         }
 
@@ -458,8 +498,9 @@ StreamingSocket::StreamingSocket()
     SocketHelpers::initSockets();
 }
 
-StreamingSocket::StreamingSocket (const String& host, int portNum, int h)
-    : hostName (host),
+StreamingSocket::StreamingSocket (const String& host, int portNum, int h, const SocketOptions& optionsIn)
+    : options (optionsIn),
+      hostName (host),
       portNumber (portNum),
       handle (h),
       connected (true)
@@ -467,7 +508,7 @@ StreamingSocket::StreamingSocket (const String& host, int portNum, int h)
     jassert (SocketHelpers::isValidPortNumber (portNum));
 
     SocketHelpers::initSockets();
-    SocketHelpers::resetSocketOptions ((SocketHandle) h, false, false);
+    SocketHelpers::resetSocketOptions ((SocketHandle) h, false, false, options);
 }
 
 StreamingSocket::~StreamingSocket()
@@ -535,12 +576,12 @@ bool StreamingSocket::connect (const String& remoteHostName, int remotePortNumbe
     isListener = false;
 
     connected = SocketHelpers::connectSocket (handle, readLock, remoteHostName,
-                                              remotePortNumber, timeOutMillisecs);
+                                              remotePortNumber, timeOutMillisecs, options);
 
     if (! connected)
         return false;
 
-    if (! SocketHelpers::resetSocketOptions ((SocketHandle) handle.load(), false, false))
+    if (! SocketHelpers::resetSocketOptions ((SocketHandle) handle.load(), false, false, options))
     {
         close();
         return false;
@@ -606,7 +647,7 @@ StreamingSocket* StreamingSocket::waitForNextConnection() const
 
         if (newSocket >= 0 && connected)
             return new StreamingSocket (inet_ntoa (((struct sockaddr_in*) &address)->sin_addr),
-                                        portNumber, newSocket);
+                                        portNumber, newSocket, options);
     }
 
     return nullptr;
@@ -626,26 +667,11 @@ bool StreamingSocket::isLocal() const noexcept
     return hostName == "127.0.0.1";
 }
 
-bool StreamingSocket::setReceiveBufferSize (int bufsize)
-{
-    if (handle >= 0) {
-        return SocketHelpers::setOption (handle, SO_RCVBUF, bufsize);
-    }
-    return false;
-}
-
-bool StreamingSocket::setSendBufferSize (int bufsize)
-{
-    if (handle >= 0) {
-        return SocketHelpers::setOption (handle, SO_SNDBUF, bufsize);
-    }
-    return false;
-}
-
 
 //==============================================================================
 //==============================================================================
-DatagramSocket::DatagramSocket (bool canBroadcast)
+DatagramSocket::DatagramSocket (bool canBroadcast, const SocketOptions& optionsIn)
+    : options { optionsIn }
 {
     SocketHelpers::initSockets();
 
@@ -653,13 +679,16 @@ DatagramSocket::DatagramSocket (bool canBroadcast)
 
     if (handle >= 0)
     {
-        SocketHelpers::resetSocketOptions ((SocketHandle) handle.load(), true, canBroadcast);
+        SocketHelpers::resetSocketOptions ((SocketHandle) handle.load(), true, canBroadcast, options);
         SocketHelpers::makeReusable (handle);
     }
 }
 
 DatagramSocket::~DatagramSocket()
 {
+    if (lastServerAddress != nullptr)
+        freeaddrinfo (static_cast<struct addrinfo*> (lastServerAddress));
+
     shutdown();
 }
 
@@ -741,36 +770,25 @@ int DatagramSocket::write (const String& remoteHostname, int remotePortNumber,
     if (handle < 0)
         return -1;
 
-    if (!lastRemotePeer || lastRemotePeer->hostname != remoteHostname || lastRemotePeer->port != remotePortNumber) {
-        // getaddrinfo can be quite slow so cache the result of the address lookup for at least the most recent
-        // so create new cached last remote peer
-        lastRemotePeer = std::make_unique<RemoteAddrInfo>(remoteHostname, remotePortNumber);
-    }
+    struct addrinfo*& info = reinterpret_cast<struct addrinfo*&> (lastServerAddress);
 
-    struct addrinfo* info = reinterpret_cast<struct addrinfo*> (lastRemotePeer->getAddrInfo());        
+    // getaddrinfo can be quite slow so cache the result of the address lookup
+    if (info == nullptr || remoteHostname != lastServerHost || remotePortNumber != lastServerPort)
+    {
+        if (info != nullptr)
+            freeaddrinfo (info);
 
-    return (int) ::sendto (handle, (const char*) sourceBuffer,
-                           (juce_recvsend_size_t) numBytesToWrite, 0,
-                           info->ai_addr, (socklen_t) info->ai_addrlen);
-}
+        if ((info = SocketHelpers::getAddressInfo (true, remoteHostname, remotePortNumber)) == nullptr)
+            return -1;
 
-int DatagramSocket::write (DatagramSocket::RemoteAddrInfo & remotePeerToken,
-              const void* sourceBuffer, int numBytesToWrite)
-{
-    if (handle < 0)
-        return -1;
-
-    struct addrinfo* info = reinterpret_cast<struct addrinfo*> (remotePeerToken.getAddrInfo());
-
-    if (info == nullptr) {
-        return -1;
+        lastServerHost = remoteHostname;
+        lastServerPort = remotePortNumber;
     }
 
     return (int) ::sendto ((SocketHandle) handle.load(), (const char*) sourceBuffer,
                            (juce_recvsend_size_t) numBytesToWrite, 0,
                            info->ai_addr, (socklen_t) info->ai_addrlen);
 }
-
 
 bool DatagramSocket::joinMulticast (const String& multicastIPAddress)
 {
@@ -812,48 +830,7 @@ bool DatagramSocket::setEnablePortReuse ([[maybe_unused]] bool enabled)
     return false;
 }
 
-bool DatagramSocket::setReceiveBufferSize (int bufsize)
-{
-    if (handle >= 0) {
-        return SocketHelpers::setOption (handle, SO_RCVBUF, bufsize);
-    }
-    return false;
-}
-
-bool DatagramSocket::setSendBufferSize (int bufsize)
-{
-    if (handle >= 0) {
-        return SocketHelpers::setOption (handle, SO_SNDBUF, bufsize);
-    }
-    return false;
-}
-
-DatagramSocket::RemoteAddrInfo::RemoteAddrInfo(const String& remoteHostname, int remotePortNumber)
-{
-    jassert (SocketHelpers::isValidPortNumber (remotePortNumber));
-
-    struct addrinfo* info = 0;
-    if ((info = SocketHelpers::getAddressInfo (true, remoteHostname, remotePortNumber)) == nullptr) {
-        // error
-        addrInfo = 0;
-        return;
-    }
-    
-    hostname = remoteHostname;
-    port = remotePortNumber;
-    addrInfo = info;
-}
-
-DatagramSocket::RemoteAddrInfo::~RemoteAddrInfo()
-{
-    if (addrInfo) {
-        freeaddrinfo (static_cast<struct addrinfo*> (addrInfo));
-    }
-}
-
-
 JUCE_END_IGNORE_WARNINGS_MSVC
-
 
 //==============================================================================
 //==============================================================================
@@ -923,6 +900,5 @@ static SocketTests socketTests;
 
 #endif
 #endif
-
 
 } // namespace juce

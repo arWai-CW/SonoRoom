@@ -1,24 +1,33 @@
 /*
   ==============================================================================
 
-   This file is part of the JUCE library.
-   Copyright (c) 2022 - Raw Material Software Limited
+   This file is part of the JUCE framework.
+   Copyright (c) Raw Material Software Limited
 
-   JUCE is an open source library subject to commercial or open-source
+   JUCE is an open source framework subject to commercial or open source
    licensing.
 
-   By using JUCE, you agree to the terms of both the JUCE 7 End-User License
-   Agreement and JUCE Privacy Policy.
+   By downloading, installing, or using the JUCE framework, or combining the
+   JUCE framework with any other source code, object code, content or any other
+   copyrightable work, you agree to the terms of the JUCE End User Licence
+   Agreement, and all incorporated terms including the JUCE Privacy Policy and
+   the JUCE Website Terms of Service, as applicable, which will bind you. If you
+   do not agree to the terms of these agreements, we will not license the JUCE
+   framework to you, and you must discontinue the installation or download
+   process and cease use of the JUCE framework.
 
-   End User License Agreement: www.juce.com/juce-7-licence
-   Privacy Policy: www.juce.com/juce-privacy-policy
+   JUCE End User Licence Agreement: https://juce.com/legal/juce-8-licence/
+   JUCE Privacy Policy: https://juce.com/juce-privacy-policy
+   JUCE Website Terms of Service: https://juce.com/juce-website-terms-of-service/
 
-   Or: You may also use this code under the terms of the GPL v3 (see
-   www.gnu.org/licenses).
+   Or:
 
-   JUCE IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
-   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
-   DISCLAIMED.
+   You may also use this code under the terms of the AGPLv3:
+   https://www.gnu.org/licenses/agpl-3.0.en.html
+
+   THE JUCE FRAMEWORK IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL
+   WARRANTIES, WHETHER EXPRESSED OR IMPLIED, INCLUDING WARRANTY OF
+   MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE, ARE DISCLAIMED.
 
   ==============================================================================
 */
@@ -44,7 +53,7 @@ struct TextureInfo
 struct CachedImageList final : public ReferenceCountedObject,
                                private ImagePixelData::Listener
 {
-    CachedImageList (OpenGLContext& c) noexcept
+    explicit CachedImageList (OpenGLContext& c) noexcept
         : context (c), maxCacheSize (c.getImageCacheSize()) {}
 
     static CachedImageList* get (OpenGLContext& c)
@@ -64,7 +73,7 @@ struct CachedImageList final : public ReferenceCountedObject,
     TextureInfo getTextureFor (const Image& image)
     {
         auto pixelData = image.getPixelData();
-        auto* c = findCachedImage (pixelData);
+        auto* c = findCachedImage (pixelData.get());
 
         if (c == nullptr)
         {
@@ -80,7 +89,7 @@ struct CachedImageList final : public ReferenceCountedObject,
                 return t;
             }
 
-            c = images.add (new CachedImage (*this, pixelData));
+            c = images.add (new CachedImage (*this, pixelData.get()));
             totalSize += c->imageSize;
 
             while (totalSize > maxCacheSize && images.size() > 1 && totalSize > 0)
@@ -160,24 +169,22 @@ private:
 
     void imageDataBeingDeleted (ImagePixelData* im) override
     {
-        for (int i = images.size(); --i >= 0;)
+        const auto iter = std::find_if (images.begin(), images.end(), [&] (auto image)
         {
-            auto& ci = *images.getUnchecked (i);
+            return image->pixelData == im;
+        });
 
-            if (ci.pixelData == im)
-            {
-                if (canUseContext())
-                {
-                    totalSize -= ci.imageSize;
-                    images.remove (i);
-                }
-                else
-                {
-                    ci.pixelData = nullptr;
-                }
+        if (iter == images.end())
+            return;
 
-                break;
-            }
+        if (canUseContext())
+        {
+            totalSize -= (*iter)->imageSize;
+            images.remove ((int) std::distance (images.begin(), iter));
+        }
+        else
+        {
+            (*iter)->pixelData = nullptr;
         }
     }
 
@@ -192,22 +199,20 @@ private:
 
     void removeOldestItem()
     {
-        CachedImage* oldest = nullptr;
-
-        for (auto& i : images)
-            if (oldest == nullptr || i->lastUsed < oldest->lastUsed)
-                oldest = i;
-
-        if (oldest != nullptr)
+        const auto iter = std::min_element (images.begin(), images.end(), [&] (auto a, auto b)
         {
-            totalSize -= oldest->imageSize;
-            images.removeObject (oldest);
-        }
+            return a->lastUsed < b->lastUsed;
+        });
+
+        if (iter == images.end())
+            return;
+
+        totalSize -= (*iter)->imageSize;
+        images.remove ((int) std::distance (images.begin(), iter));
     }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CachedImageList)
 };
-
 
 //==============================================================================
 struct Target
@@ -220,7 +225,7 @@ struct Target
         : context (c), frameBufferID (fb.getFrameBufferID()),
           bounds (origin.x, origin.y, fb.getWidth(), fb.getHeight())
     {
-        jassert (frameBufferID != 0); // trying to render into an uninitialised framebuffer object.
+        jassert (frameBufferID != 0); // trying to render into an uninitialised framebuffer object
     }
 
     Target (const Target& other) noexcept
@@ -350,7 +355,7 @@ private:
 //==============================================================================
 struct ShaderPrograms final : public ReferenceCountedObject
 {
-    ShaderPrograms (OpenGLContext& context)
+    explicit ShaderPrograms (OpenGLContext& context)
         : solidColourProgram (context),
           solidColourMasked (context),
           radialGradient (context),
@@ -419,6 +424,13 @@ struct ShaderPrograms final : public ReferenceCountedObject
               screenBounds (program, "screenBounds")
         {}
 
+        Rectangle<float> get2DBounds() const
+        {
+            GLfloat params[4]{};
+            glGetUniformfv (program.getProgramID(), screenBounds.uniformID, params);
+            return { params[0], params[1], 2 * params[2], 2 * params[3] };
+        }
+
         void set2DBounds (Rectangle<float> bounds)
         {
             screenBounds.set (bounds.getX(), bounds.getY(), 0.5f * bounds.getWidth(), 0.5f * bounds.getHeight());
@@ -442,6 +454,35 @@ struct ShaderPrograms final : public ReferenceCountedObject
         OpenGLShaderProgram::Uniform screenBounds;
         std::function<void (OpenGLShaderProgram&)> onShaderActivated;
     };
+
+    /*  If the shader currently bound to the active context is owned by ShaderPrograms, this returns
+        the specific shader that is currently bound, or nullptr if none of the shaders match.
+    */
+    ShaderBase* findActiveShader()
+    {
+        GLint program{};
+        glGetIntegerv (GL_CURRENT_PROGRAM, &program);
+
+        ShaderBase* ptrs[] { &solidColourProgram,
+                             &solidColourMasked,
+                             &radialGradient,
+                             &radialGradientMasked,
+                             &linearGradient1,
+                             &linearGradient1Masked,
+                             &linearGradient2,
+                             &linearGradient2Masked,
+                             &image,
+                             &imageMasked,
+                             &tiledImage,
+                             &tiledImageMasked,
+                             &copyTexture,
+                             &maskTexture };
+
+        const auto iter = std::find_if (std::begin (ptrs),
+                                        std::end (ptrs),
+                                        [&] (auto* x) { return (GLint) x->program.getProgramID() == program; });
+        return iter != std::end (ptrs) ? *iter : nullptr;
+    }
 
     struct MaskedShaderParams
     {
@@ -911,7 +952,7 @@ private:
         GLuint current{};
     };
 
-    Values values = []
+    static Values getInitialValues()
     {
         if (! Traits::predicate())
             return Values{};
@@ -924,7 +965,9 @@ private:
         Traits::bind (current);
 
         return Values { previous, current };
-    }();
+    }
+
+    Values values = getInitialValues();
 };
 
 //==============================================================================
@@ -933,6 +976,20 @@ struct StateHelpers
     struct BlendingMode
     {
         BlendingMode() noexcept {}
+
+        ~BlendingMode()
+        {
+            glBlendFuncSeparate (prevSrcRGB, prevDstRGB, prevSrcAlpha, prevDstAlpha);
+
+            if ((bool) glIsEnabled (GL_BLEND) == prevBlendEnabled)
+                return;
+
+            if (prevBlendEnabled)
+                glEnable (GL_BLEND);
+            else
+                glDisable (GL_BLEND);
+
+        }
 
         void resync() noexcept
         {
@@ -986,8 +1043,20 @@ struct StateHelpers
         }
 
     private:
-        bool blendingEnabled = false;
+        static GLenum getBlendEnum (GLenum kind)
+        {
+            GLint result{};
+            glGetIntegerv (kind, &result);
+            return static_cast<GLenum> (result);
+        }
+
         GLenum srcFunction = 0, dstFunction = 0;
+        GLenum prevSrcAlpha = getBlendEnum (GL_BLEND_SRC_ALPHA);
+        GLenum prevSrcRGB   = getBlendEnum (GL_BLEND_SRC_RGB);
+        GLenum prevDstAlpha = getBlendEnum (GL_BLEND_DST_ALPHA);
+        GLenum prevDstRGB   = getBlendEnum (GL_BLEND_DST_RGB);
+        bool blendingEnabled = false;
+        bool prevBlendEnabled = glIsEnabled (GL_BLEND);
     };
 
     //==============================================================================
@@ -1075,7 +1144,7 @@ struct StateHelpers
     struct ActiveTextures
     {
         explicit ActiveTextures (const OpenGLContext& c) noexcept
-            : context (c)
+            : needsToEnableTexture (! c.isCoreProfile())
         {
         }
 
@@ -1162,7 +1231,7 @@ struct StateHelpers
             if (currentActiveTexture != index)
             {
                 currentActiveTexture = index;
-                context.extensions.glActiveTexture (GL_TEXTURE0 + (GLenum) index);
+                glActiveTexture (GL_TEXTURE0 + (GLenum) index);
                 JUCE_CHECK_OPENGL_ERROR
             }
         }
@@ -1181,30 +1250,30 @@ struct StateHelpers
                 glBindTexture (GL_TEXTURE_2D, textureID);
                 JUCE_CHECK_OPENGL_ERROR
             }
+           #if JUCE_DEBUG
             else
             {
-               #if JUCE_DEBUG
                 GLint t = 0;
                 glGetIntegerv (GL_TEXTURE_BINDING_2D, &t);
                 jassert (t == (GLint) textureID);
-               #endif
             }
+           #endif
         }
 
     private:
         static constexpr auto numTextures = 3;
         GLuint currentTextureID[numTextures];
         int texturesEnabled = 0, currentActiveTexture = -1;
-        const OpenGLContext& context;
-        const bool needsToEnableTexture = ! context.isCoreProfile();
+        bool needsToEnableTexture;
 
-        ActiveTextures& operator= (const ActiveTextures&);
+        JUCE_DECLARE_NON_COPYABLE (ActiveTextures)
+        JUCE_DECLARE_NON_MOVEABLE (ActiveTextures)
     };
 
     //==============================================================================
     struct TextureCache
     {
-        TextureCache() noexcept {}
+        TextureCache() = default;
 
         OpenGLTexture* getTexture (ActiveTextures& activeTextures, int w, int h)
         {
@@ -1330,18 +1399,8 @@ struct StateHelpers
 
             numVertices += 4;
 
-            if (context.getMobileBufferBugMitigation()) {
-                if (numVertices >= maxVertices) {
-                    //DBG("Shader quad queue: " << ((uint64)this) << " numbverts: " << numVertices << "   " << numQuads);
-                    draw();
-                }
-            }
-            else {
-                if (numVertices > maxVertices) {
-                    //DBG("Shader quad queue: " << ((uint64)this) << " numbverts: " << numVertices << "   " << numQuads);
-                    draw();
-                }
-            }
+            if (numVertices > maxVertices)
+                draw();
         }
 
         void add (Rectangle<int> r, PixelARGB colour) noexcept
@@ -1411,7 +1470,7 @@ struct StateHelpers
         {
             context.extensions.glBufferSubData (GL_ARRAY_BUFFER, 0, (GLsizeiptr) ((size_t) numVertices * sizeof (VertexInfo)), vertexData);
             // NB: If you get a random crash in here and are running in a Parallels VM, it seems to be a bug in
-            // their driver.. Can't find a workaround unfortunately.
+            // their driver. Can't find a workaround unfortunately.
             glDrawElements (GL_TRIANGLES, (numVertices * 3) / 2, GL_UNSIGNED_SHORT, nullptr);
             JUCE_CHECK_OPENGL_ERROR
             numVertices = 0;
@@ -1423,21 +1482,30 @@ struct StateHelpers
     //==============================================================================
     struct CurrentShader
     {
-        CurrentShader (OpenGLContext& c) noexcept  : context (c)
+        explicit CurrentShader (OpenGLContext& c)
+            : context (c)
         {
-            auto programValueID = "GraphicsContextPrograms";
-            programs = static_cast<ShaderPrograms*> (context.getAssociatedObject (programValueID));
-
-            if (programs == nullptr)
-            {
-                programs = new ShaderPrograms (context);
-                context.setAssociatedObject (programValueID, programs.get());
-            }
         }
 
         ~CurrentShader()
         {
             jassert (activeShader == nullptr);
+
+            if (initialShader == nullptr)
+                return;
+
+            initialShader->program.use();
+
+            // If there are multiple VAOs, then normally binding the previous VAO would also restore
+            // the shader attributes that were last used with that VAO. If there's just a single
+            // global VAO, we need to reset the attributes manually.
+            if (! TraitsVAO::shouldUseCustomVAO())
+                initialShader->bindAttributes();
+
+            if (initialShader->onShaderActivated)
+                initialShader->onShaderActivated (initialShader->program);
+
+            initialShader->set2DBounds (initialBounds);
         }
 
         void setShader (Rectangle<int> bounds, ShaderQuadQueue& quadQueue, ShaderPrograms::ShaderBase& shader)
@@ -1481,11 +1549,32 @@ struct StateHelpers
             }
         }
 
+        static constexpr auto programValueID = "GraphicsContextPrograms";
+
         OpenGLContext& context;
-        ShaderPrograms::Ptr programs;
+        ShaderPrograms::Ptr programs = std::invoke ([&]
+        {
+            if (ShaderPrograms::Ptr result { static_cast<ShaderPrograms*> (context.getAssociatedObject (programValueID)) })
+                return result;
+
+            ShaderPrograms::Ptr newPrograms = new ShaderPrograms (context);
+            context.setAssociatedObject (programValueID, newPrograms.get());
+            return newPrograms;
+        });
 
     private:
+        // We store the original shader and bounds so that we can restore the previous
+        // when the CurrentShader is destroyed.
+        // Note that we do *not* set the active shader and bounds to their previous values.
+        // If a CurrentShader has been constructed, there's a good chance that a new VAO has
+        // also been constructed, in which case we'll need to call bindAttributes() the first
+        // time that a shader is used in this new VAO.
+
+        ShaderPrograms::ShaderBase* initialShader = programs->findActiveShader();
         ShaderPrograms::ShaderBase* activeShader = nullptr;
+        Rectangle<float> initialBounds = initialShader != nullptr
+                                       ? initialShader->get2DBounds()
+                                       : Rectangle<float>{};
         Rectangle<int> currentBounds;
 
         CurrentShader& operator= (const CurrentShader&);
@@ -1493,9 +1582,27 @@ struct StateHelpers
 };
 
 //==============================================================================
-struct GLState
+class ViewportRestorer
 {
-    GLState (const Target& t) noexcept
+public:
+    ViewportRestorer()
+    {
+        glGetIntegerv (GL_VIEWPORT, bounds);
+    }
+
+    ~ViewportRestorer()
+    {
+        glViewport (bounds[0], bounds[1], bounds[2], bounds[3]);
+    }
+
+private:
+    GLint bounds[4];
+};
+
+//==============================================================================
+struct GLState : private ImagePixelData::Listener
+{
+    explicit GLState (const Target& t) noexcept
         : target (t),
           activeTextures (t.context),
           currentShader (t.context),
@@ -1515,9 +1622,15 @@ struct GLState
         JUCE_CHECK_OPENGL_ERROR
     }
 
-    ~GLState()
+    ~GLState() override
     {
         flush();
+
+        for (auto* pixelData : observedPixelData)
+        {
+            pixelData->listeners.remove (this);
+        }
+
         target.context.extensions.glBindFramebuffer (GL_FRAMEBUFFER, previousFrameBufferTarget);
     }
 
@@ -1635,9 +1748,20 @@ struct GLState
         JUCE_CHECK_OPENGL_ERROR
     }
 
-    void setShaderForTiledImageFill (const TextureInfo& textureInfo, const AffineTransform& transform,
-                                     int maskTextureID, const Rectangle<int>* maskArea, bool isTiledFill)
+    void setShaderForTiledImageFill (const Image& image,
+                                     const AffineTransform& transform,
+                                     int maskTextureID,
+                                     const Rectangle<int>* maskArea,
+                                     bool isTiledFill)
     {
+        if (auto pd = image.getPixelData())
+        {
+            observedPixelData.insert (pd.get());
+            pd->listeners.add (this);
+        }
+
+        const auto textureInfo = cachedImageList->getTextureFor (image);
+
         blendMode.setPremultipliedBlendingMode (shaderQuadQueue);
 
         auto programs = currentShader.programs;
@@ -1698,12 +1822,25 @@ struct GLState
 private:
     GLuint previousFrameBufferTarget;
     SavedBinding<TraitsVAO> savedVAOBinding;
+    ViewportRestorer viewportRestorer;
+    std::set<ImagePixelData*> observedPixelData;
+
+    void imageDataBeingDeleted (ImagePixelData* ipd) override
+    {
+        observedPixelData.erase (ipd);
+        activeTextures.bindTexture (0);
+    }
+
+    void imageDataChanged (ImagePixelData*) override {}
+
+    JUCE_DECLARE_NON_COPYABLE (GLState)
+    JUCE_DECLARE_NON_MOVEABLE (GLState)
 };
 
 //==============================================================================
 struct SavedState final : public RenderingHelpers::SavedStateBase<SavedState>
 {
-    using BaseClass = RenderingHelpers::SavedStateBase<SavedState>;
+    using BaseClass = SavedStateBase;
 
     SavedState (GLState* s)  : BaseClass (s->target.bounds), state (s)
     {}
@@ -1714,9 +1851,9 @@ struct SavedState final : public RenderingHelpers::SavedStateBase<SavedState>
           previousTarget (createCopyIfNotNull (other.previousTarget.get()))
     {}
 
-    SavedState* beginTransparencyLayer (float opacity)
+    std::unique_ptr<SavedState> beginTransparencyLayer (float opacity)
     {
-        auto* s = new SavedState (*this);
+        auto s = std::make_unique<SavedState> (*this);
 
         if (clip != nullptr)
         {
@@ -1751,51 +1888,8 @@ struct SavedState final : public RenderingHelpers::SavedStateBase<SavedState>
             clip->renderImageUntransformed (*this, finishedLayerState.transparencyLayer,
                                             (int) (finishedLayerState.transparencyLayerAlpha * 255.0f),
                                             clipBounds.getX(), clipBounds.getY(), false);
-        }
-    }
 
-    using GlyphCacheType = RenderingHelpers::GlyphCache<RenderingHelpers::CachedGlyphEdgeTable<SavedState>, SavedState>;
-
-    void drawGlyph (int glyphNumber, const AffineTransform& trans)
-    {
-        if (clip != nullptr)
-        {
-            if (trans.isOnlyTranslation() && ! transform.isRotated)
-            {
-                auto& cache = GlyphCacheType::getInstance();
-                Point<float> pos (trans.getTranslationX(), trans.getTranslationY());
-
-                if (transform.isOnlyTranslated)
-                {
-                    cache.drawGlyph (*this, font, glyphNumber, pos + transform.offset.toFloat());
-                }
-                else
-                {
-                    pos = transform.transformed (pos);
-
-                    Font f (font);
-                    f.setHeight (font.getHeight() * transform.complexTransform.mat11);
-
-                    auto xScale = transform.complexTransform.mat00 / transform.complexTransform.mat11;
-
-                    if (std::abs (xScale - 1.0f) > 0.01f)
-                        f.setHorizontalScale (xScale);
-
-                    cache.drawGlyph (*this, f, glyphNumber, pos);
-                }
-            }
-            else
-            {
-                auto fontHeight = font.getHeight();
-
-                auto t = transform.getTransformWith (AffineTransform::scale (fontHeight * font.getHorizontalScale(), fontHeight)
-                                                                     .followedBy (trans));
-
-                const std::unique_ptr<EdgeTable> et (font.getTypefacePtr()->getEdgeTableForGlyph (glyphNumber, t, fontHeight));
-
-                if (et != nullptr)
-                    fillShape (*new EdgeTableRegionType (*et), false);
-            }
+            state->activeTextures.bindTexture (0);
         }
     }
 
@@ -1813,7 +1907,7 @@ struct SavedState final : public RenderingHelpers::SavedStateBase<SavedState>
                                  const AffineTransform& trans, Graphics::ResamplingQuality, bool tiledFill) const
     {
         state->shaderQuadQueue.flush();
-        state->setShaderForTiledImageFill (state->cachedImageList->getTextureFor (src), trans, 0, nullptr, tiledFill);
+        state->setShaderForTiledImageFill (src, trans, 0, nullptr, tiledFill);
 
         state->shaderQuadQueue.add (iter, PixelARGB ((uint8) alpha, (uint8) alpha, (uint8) alpha, (uint8) alpha));
         state->shaderQuadQueue.flush();
@@ -1860,7 +1954,7 @@ struct SavedState final : public RenderingHelpers::SavedStateBase<SavedState>
     }
 
     //==============================================================================
-    Font font;
+    Font font { FontOptions{} };
     GLState* state;
     bool isUsingCustomShader = false;
 
@@ -1875,7 +1969,7 @@ private:
 //==============================================================================
 struct ShaderContext final : public RenderingHelpers::StackBasedLowLevelGraphicsContext<SavedState>
 {
-    ShaderContext (const Target& target)  : glState (target)
+    explicit ShaderContext (const Target& target)  : glState (target)
     {
         stack.initialise (new SavedState (&glState));
     }
@@ -1883,6 +1977,11 @@ struct ShaderContext final : public RenderingHelpers::StackBasedLowLevelGraphics
     void fillRectWithCustomShader (ShaderPrograms::ShaderBase& shader, Rectangle<int> area)
     {
         static_cast<SavedState&> (*stack).fillRectWithCustomShader (shader, area);
+    }
+
+    std::unique_ptr<ImageType> getPreferredImageTypeForTemporaryImages() const override
+    {
+        return std::make_unique<OpenGLImageType>();
     }
 
     GLState glState;
@@ -1896,7 +1995,7 @@ struct NonShaderContext final : public LowLevelGraphicsSoftwareRenderer
         : LowLevelGraphicsSoftwareRenderer (im), target (t), image (im)
     {}
 
-    ~NonShaderContext()
+    ~NonShaderContext() override
     {
         JUCE_CHECK_OPENGL_ERROR
         auto previousFrameBufferTarget = OpenGLFrameBuffer::getCurrentFrameBufferTarget();
@@ -1910,14 +2009,17 @@ struct NonShaderContext final : public LowLevelGraphicsSoftwareRenderer
         clearGLError();
        #endif
 
+        ViewportRestorer viewportRestorer;
+
         OpenGLTexture texture;
         texture.loadImage (image);
         texture.bind();
 
         target.makeActive();
-        target.context.copyTexture (target.bounds, Rectangle<int> (texture.getWidth(),
-                                                                   texture.getHeight()),
-                                    target.bounds.getWidth(), target.bounds.getHeight(),
+        target.context.copyTexture (target.bounds,
+                                    Rectangle { texture.getWidth(), texture.getHeight() },
+                                    target.bounds.getWidth(),
+                                    target.bounds.getHeight(),
                                     false);
         glBindTexture (GL_TEXTURE_2D, 0);
 
@@ -1929,6 +2031,11 @@ struct NonShaderContext final : public LowLevelGraphicsSoftwareRenderer
         JUCE_CHECK_OPENGL_ERROR
     }
 
+    std::unique_ptr<ImageType> getPreferredImageTypeForTemporaryImages() const noexcept override
+    {
+        return std::make_unique<OpenGLImageType>();
+    }
+
 private:
     Target target;
     Image image;
@@ -1938,7 +2045,7 @@ private:
 
 static void clearOpenGLGlyphCacheCallback()
 {
-    SavedState::GlyphCacheType::getInstance().reset();
+    RenderingHelpers::GlyphCache::getInstance().reset();
 }
 
 static std::unique_ptr<LowLevelGraphicsContext> createOpenGLContext (const Target& target)

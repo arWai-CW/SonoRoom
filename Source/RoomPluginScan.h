@@ -102,7 +102,7 @@ inline int runWorker(const juce::File& directory)
         return 1;
 
     juce::AudioPluginFormatManager formats;
-    formats.addDefaultFormats();
+    juce::addDefaultFormatsToManager(formats);
     juce::KnownPluginList plugins;
     plugins.recreateFromXml(*input);
     Scan scan(plugins, formats, directory.getChildFile("scan.txt"));

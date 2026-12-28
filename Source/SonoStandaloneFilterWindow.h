@@ -32,6 +32,10 @@
 //#endif
 
 
+#if JUCE_MODULE_AVAILABLE_juce_audio_plugin_client
+#include <juce_audio_plugin_client/detail/juce_CreatePluginFilter.h>
+#endif
+
 #include "CrossPlatformUtils.h"
 
 // HACK
@@ -161,7 +165,7 @@ public:
     virtual void createPlugin()
     {
       #if JUCE_MODULE_AVAILABLE_juce_audio_plugin_client
-        auto newProcessor = ::createPluginFilterOfType (AudioProcessor::wrapperType_Standalone);
+        auto newProcessor = juce::createPluginFilterOfType (AudioProcessor::wrapperType_Standalone);
       #else
         AudioProcessor::setTypeOfNextNewPlugin (AudioProcessor::wrapperType_Standalone);
         std::unique_ptr<AudioProcessor> newProcessor (createPluginFilter());
@@ -587,7 +591,7 @@ public:
 
             if (sonobusprocessor != nullptr && settings->containsKey("filterStateXML")) {
                 String filtxml = settings->getValue ("filterStateXML");
-                data.replaceWith(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
+                data.replaceAll(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
                 if (data.getSize() > 0) {
                     sonobusprocessor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), true, true, true, allowAutoReconnectOnLoad);
                     return;
@@ -662,7 +666,7 @@ public:
     String  lastRecentsSetupFolder;
 
     std::unique_ptr<AudioDeviceManager::AudioDeviceSetup> options;
-    StringArray lastMidiDevices;
+    Array<MidiDeviceInfo> lastMidiDevices;
 
 private:
 #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
@@ -1089,7 +1093,7 @@ private:
                             const AudioDeviceManager::AudioDeviceSetup* preferredSetupOptions)
     {
         deviceManager.addAudioCallback (&maxSizeEnforcer);
-        deviceManager.addMidiInputCallback ({}, &player);
+        deviceManager.addMidiInputDeviceCallback ({}, &player);
 
         reloadAudioDeviceState (enableAudioInput, preferredDefaultDeviceName, preferredSetupOptions);
     }
@@ -1098,7 +1102,7 @@ private:
     {
         saveAudioDeviceState();
 
-        deviceManager.removeMidiInputCallback ({}, &player);
+        deviceManager.removeMidiInputDeviceCallback ({}, &player);
         deviceManager.removeAudioCallback (&maxSizeEnforcer);
 
     }
@@ -1120,17 +1124,19 @@ private:
 
         if (!autoOpenMidiDevices)
             return;
-        auto newMidiDevices = MidiInput::getDevices();
+        auto newMidiDevices = MidiInput::getAvailableDevices();
 
         if (newMidiDevices != lastMidiDevices)
         {
             for (auto& oldDevice : lastMidiDevices)
                 if (! newMidiDevices.contains (oldDevice))
-                    deviceManager.setMidiInputEnabled (oldDevice, false);
+                    deviceManager.setMidiInputDeviceEnabled (oldDevice.identifier, false);
 
             for (auto& newDevice : newMidiDevices)
                 if (! lastMidiDevices.contains (newDevice))
-                    deviceManager.setMidiInputEnabled (newDevice, true);
+                    deviceManager.setMidiInputDeviceEnabled (newDevice.identifier, true);
+
+            lastMidiDevices = newMidiDevices;
         }
     }
 
@@ -1404,7 +1410,7 @@ private:
     public:
         MainContentComponent (StandaloneFilterWindow& filterWindow)
             : owner (filterWindow), notification (this),
-              editor (owner.getAudioProcessor()->createEditorIfNeeded())
+              editor (owner.getAudioProcessor()->hasEditor() ? owner.getAudioProcessor()->createEditorAndMakeActive() : nullptr)
         {
             Value& inputMutedValue = owner.pluginHolder->getMuteInputValue();
 

@@ -1,24 +1,33 @@
 /*
   ==============================================================================
 
-   This file is part of the JUCE library.
-   Copyright (c) 2022 - Raw Material Software Limited
+   This file is part of the JUCE framework.
+   Copyright (c) Raw Material Software Limited
 
-   JUCE is an open source library subject to commercial or open-source
+   JUCE is an open source framework subject to commercial or open source
    licensing.
 
-   By using JUCE, you agree to the terms of both the JUCE 7 End-User License
-   Agreement and JUCE Privacy Policy.
+   By downloading, installing, or using the JUCE framework, or combining the
+   JUCE framework with any other source code, object code, content or any other
+   copyrightable work, you agree to the terms of the JUCE End User Licence
+   Agreement, and all incorporated terms including the JUCE Privacy Policy and
+   the JUCE Website Terms of Service, as applicable, which will bind you. If you
+   do not agree to the terms of these agreements, we will not license the JUCE
+   framework to you, and you must discontinue the installation or download
+   process and cease use of the JUCE framework.
 
-   End User License Agreement: www.juce.com/juce-7-licence
-   Privacy Policy: www.juce.com/juce-privacy-policy
+   JUCE End User Licence Agreement: https://juce.com/legal/juce-8-licence/
+   JUCE Privacy Policy: https://juce.com/juce-privacy-policy
+   JUCE Website Terms of Service: https://juce.com/juce-website-terms-of-service/
 
-   Or: You may also use this code under the terms of the GPL v3 (see
-   www.gnu.org/licenses).
+   Or:
 
-   JUCE IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
-   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
-   DISCLAIMED.
+   You may also use this code under the terms of the AGPLv3:
+   https://www.gnu.org/licenses/agpl-3.0.en.html
+
+   THE JUCE FRAMEWORK IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL
+   WARRANTIES, WHETHER EXPRESSED OR IMPLIED, INCLUDING WARRANTY OF
+   MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE, ARE DISCLAIMED.
 
   ==============================================================================
 */
@@ -42,6 +51,8 @@ const char* const AiffAudioFormat::appleKey             = "apple key";
 namespace AiffFileHelpers
 {
     inline int chunkName (const char* name) noexcept    { return (int) ByteOrder::littleEndianInt (name); }
+
+    constexpr uint32 maxMetadataChunkSize = 16 * 1024 * 1024;
 
    #if JUCE_MSVC
     #pragma pack (push, 1)
@@ -234,6 +245,9 @@ namespace AiffFileHelpers
 
         static String read (InputStream& input, const uint32 length)
         {
+            if (length < 4)
+                return {};
+
             MemoryBlock mb;
             input.skipNextBytes (4);
             input.readIntoMemoryBlock (mb, (ssize_t) length - 4);
@@ -431,9 +445,9 @@ public:
                     {
                         hasGotType = true;
 
-                        numChannels = (unsigned int) input->readShortBigEndian();
+                        numChannels = (uint16) input->readShortBigEndian();
                         lengthInSamples = input->readIntBigEndian();
-                        bitsPerSample = (unsigned int) input->readShortBigEndian();
+                        bitsPerSample = (uint16) input->readShortBigEndian();
                         bytesPerFrame = (int) ((numChannels * bitsPerSample) >> 3);
 
                         unsigned char sampleRateBytes[10];
@@ -487,78 +501,81 @@ public:
                         dataChunkStart = input->getPosition() + 4 + offset;
                         lengthInSamples = (bytesPerFrame > 0) ? jmin (lengthInSamples, ((int64) length) / (int64) bytesPerFrame) : 0;
                     }
-                    else if (type == chunkName ("MARK"))
+                    else if (length <= maxMetadataChunkSize)
                     {
-                        auto numCues = (uint16) input->readShortBigEndian();
-
-                        // these two are always the same for AIFF-read files
-                        metadataValuesMap.emplace ("NumCuePoints", String (numCues));
-                        metadataValuesMap.emplace ("NumCueLabels", String (numCues));
-
-                        for (uint16 i = 0; i < numCues; ++i)
+                        if (type == chunkName ("MARK"))
                         {
-                            auto identifier = (uint16) input->readShortBigEndian();
-                            auto offset = (uint32) input->readIntBigEndian();
-                            auto stringLength = (uint8) input->readByte();
-                            MemoryBlock textBlock;
-                            input->readIntoMemoryBlock (textBlock, stringLength);
+                            auto numCues = (uint16) input->readShortBigEndian();
 
-                            // if the stringLength is even then read one more byte as the
-                            // string needs to be an even number of bytes INCLUDING the
-                            // leading length character in the pascal string
-                            if ((stringLength & 1) == 0)
-                                input->readByte();
+                            // these two are always the same for AIFF-read files
+                            metadataValuesMap.emplace ("NumCuePoints", String (numCues));
+                            metadataValuesMap.emplace ("NumCueLabels", String (numCues));
 
-                            auto prefixCue = "Cue" + String (i);
-                            metadataValuesMap.emplace (prefixCue + "Identifier", String (identifier));
-                            metadataValuesMap.emplace (prefixCue + "Offset", String (offset));
+                            for (uint16 i = 0; i < numCues; ++i)
+                            {
+                                auto identifier = (uint16) input->readShortBigEndian();
+                                auto offset = (uint32) input->readIntBigEndian();
+                                auto stringLength = (uint8) input->readByte();
+                                MemoryBlock textBlock;
+                                input->readIntoMemoryBlock (textBlock, stringLength);
 
-                            auto prefixLabel = "CueLabel" + String (i);
-                            metadataValuesMap.emplace (prefixLabel + "Identifier", String (identifier));
-                            metadataValuesMap.emplace (prefixLabel + "Text", textBlock.toString());
+                                // if the stringLength is even then read one more byte as the
+                                // string needs to be an even number of bytes INCLUDING the
+                                // leading length character in the pascal string
+                                if ((stringLength & 1) == 0)
+                                    input->readByte();
+
+                                auto prefixCue = "Cue" + String (i);
+                                metadataValuesMap.emplace (prefixCue + "Identifier", String (identifier));
+                                metadataValuesMap.emplace (prefixCue + "Offset", String (offset));
+
+                                auto prefixLabel = "CueLabel" + String (i);
+                                metadataValuesMap.emplace (prefixLabel + "Identifier", String (identifier));
+                                metadataValuesMap.emplace (prefixLabel + "Text", textBlock.toString());
+                            }
                         }
-                    }
-                    else if (type == chunkName ("COMT"))
-                    {
-                        auto numNotes = (uint16) input->readShortBigEndian();
-                        metadataValuesMap.emplace ("NumCueNotes", String (numNotes));
-
-                        for (uint16 i = 0; i < numNotes; ++i)
+                        else if (type == chunkName ("COMT"))
                         {
-                            auto timestamp = (uint32) input->readIntBigEndian();
-                            auto identifier = (uint16) input->readShortBigEndian(); // may be zero in this case
-                            auto stringLength = (uint16) input->readShortBigEndian();
+                            auto numNotes = (uint16) input->readShortBigEndian();
+                            metadataValuesMap.emplace ("NumCueNotes", String (numNotes));
 
-                            MemoryBlock textBlock;
-                            input->readIntoMemoryBlock (textBlock, stringLength + (stringLength & 1));
+                            for (uint16 i = 0; i < numNotes; ++i)
+                            {
+                                auto timestamp = (uint32) input->readIntBigEndian();
+                                auto identifier = (uint16) input->readShortBigEndian(); // may be zero in this case
+                                auto stringLength = (uint16) input->readShortBigEndian();
 
-                            auto prefix = "CueNote" + String (i);
-                            metadataValuesMap.emplace (prefix + "TimeStamp", String (timestamp));
-                            metadataValuesMap.emplace (prefix + "Identifier", String (identifier));
-                            metadataValuesMap.emplace (prefix + "Text", textBlock.toString());
+                                MemoryBlock textBlock;
+                                input->readIntoMemoryBlock (textBlock, stringLength + (stringLength & 1));
+
+                                auto prefix = "CueNote" + String (i);
+                                metadataValuesMap.emplace (prefix + "TimeStamp", String (timestamp));
+                                metadataValuesMap.emplace (prefix + "Identifier", String (identifier));
+                                metadataValuesMap.emplace (prefix + "Text", textBlock.toString());
+                            }
                         }
-                    }
-                    else if (type == chunkName ("INST"))
-                    {
-                        HeapBlock<InstChunk> inst;
-                        inst.calloc (jmax ((size_t) length + 1, sizeof (InstChunk)), 1);
-                        input->read (inst, (int) length);
-                        inst->copyTo (metadataValuesMap);
-                    }
-                    else if (type == chunkName ("basc"))
-                    {
-                        AiffFileHelpers::BASCChunk (*input).addToMetadata (metadataValuesMap);
-                    }
-                    else if (type == chunkName ("cate"))
-                    {
-                        metadataValuesMap.emplace (AiffAudioFormat::appleTag,
-                                                  AiffFileHelpers::CATEChunk::read (*input, length));
-                    }
-                    else if ((hasGotVer && hasGotData && hasGotType)
-                              || chunkEnd < input->getPosition()
-                              || input->isExhausted())
-                    {
-                        break;
+                        else if (type == chunkName ("INST"))
+                        {
+                            HeapBlock<InstChunk> inst;
+                            inst.calloc (jmax ((size_t) length + 1, sizeof (InstChunk)), 1);
+                            input->read (inst, (int) length);
+                            inst->copyTo (metadataValuesMap);
+                        }
+                        else if (type == chunkName ("basc"))
+                        {
+                            AiffFileHelpers::BASCChunk (*input).addToMetadata (metadataValuesMap);
+                        }
+                        else if (type == chunkName ("cate"))
+                        {
+                            metadataValuesMap.emplace (AiffAudioFormat::appleTag,
+                                                      AiffFileHelpers::CATEChunk::read (*input, length));
+                        }
+                        else if ((hasGotVer && hasGotData && hasGotType)
+                                  || chunkEnd < input->getPosition()
+                                  || input->isExhausted())
+                        {
+                            break;
+                        }
                     }
 
                     input->setPosition (chunkEnd + (chunkEnd & 1)); // (chunks should be aligned to an even byte address)
@@ -584,11 +601,18 @@ public:
 
         input->setPosition (dataChunkStart + startSampleInFile * bytesPerFrame);
 
+        constexpr int stackBufferSize = 480 * 3 * 4; // (keep this a multiple of 3)
+        char stackBuffer[stackBufferSize];
+        HeapBlock<char> heapBuffer;
+
+        if (stackBufferSize < bytesPerFrame)
+            heapBuffer.malloc ((size_t) bytesPerFrame);
+
+        auto* tempBuffer = heapBuffer != nullptr ? heapBuffer.getData() : stackBuffer;
+        const auto tempBufSize = jmax (stackBufferSize, bytesPerFrame);
+
         while (numSamples > 0)
         {
-            const int tempBufSize = 480 * 3 * 4; // (keep this a multiple of 3)
-            char tempBuffer [tempBufSize];
-
             const int numThisTime = jmin (tempBufSize / bytesPerFrame, numSamples);
             const int bytesRead = input->read (tempBuffer, numThisTime * bytesPerFrame);
 
@@ -629,6 +653,15 @@ public:
                         break;
             default:    jassertfalse; break;
         }
+    }
+
+    bool hasValidFormat() const
+    {
+        const auto hasSupportedBitDepth = bitsPerSample == 8 || bitsPerSample == 16
+                                       || bitsPerSample == 24 || bitsPerSample == 32;
+
+        return sampleRate > 0 && numChannels > 0 && hasSupportedBitDepth
+            && bytesPerFrame == (int) (numChannels * bitsPerSample / 8);
     }
 
     int bytesPerFrame;
@@ -698,9 +731,9 @@ public:
         if (bytesWritten + bytes >= (size_t) 0xfff00000
              || ! output->write (tempBlock.getData(), bytes))
         {
-            // failed to write to disk, so let's try writing the header.
+            // Failed to write to disk, so let's try writing the header.
             // If it's just run out of disk space, then if it does manage
-            // to write the header, we'll still have a useable file..
+            // to write the header, we'll still have a useable file.
             writeHeader();
             writeFailed = true;
             return false;
@@ -839,7 +872,7 @@ public:
 
         if (map == nullptr || ! mappedSection.contains (Range<int64> (startSampleInFile, startSampleInFile + numSamples)))
         {
-            jassertfalse; // you must make sure that the window contains all the samples you're going to attempt to read.
+            jassertfalse; // you must make sure that the window contains all the samples you're going to attempt to read
             return false;
         }
 
@@ -861,7 +894,7 @@ public:
 
         if (map == nullptr || ! mappedSection.contains (sample))
         {
-            jassertfalse; // you must make sure that the window contains all the samples you're going to attempt to read.
+            jassertfalse; // you must make sure that the window contains all the samples you're going to attempt to read
 
             zeromem (result, (size_t) num * sizeof (float));
             return;
@@ -904,7 +937,7 @@ public:
 
         if (map == nullptr || numSamples <= 0 || ! mappedSection.contains (Range<int64> (startSampleInFile, startSampleInFile + numSamples)))
         {
-            jassert (numSamples <= 0); // you must make sure that the window contains all the samples you're going to attempt to read.
+            jassert (numSamples <= 0); // you must make sure that the window contains all the samples you're going to attempt to read
 
             for (int i = 0; i < numChannelsToRead; ++i)
                 results[i] = Range<float>();
@@ -981,7 +1014,7 @@ AudioFormatReader* AiffAudioFormat::createReaderFor (InputStream* sourceStream, 
 {
     std::unique_ptr<AiffAudioFormatReader> w (new AiffAudioFormatReader (sourceStream));
 
-    if (w->sampleRate > 0 && w->numChannels > 0)
+    if (w->hasValidFormat())
         return w.release();
 
     if (! deleteStreamIfOpeningFails)
@@ -1001,25 +1034,32 @@ MemoryMappedAudioFormatReader* AiffAudioFormat::createMemoryMappedReader (FileIn
     {
         AiffAudioFormatReader reader (fin);
 
-        if (reader.lengthInSamples > 0)
+        if (reader.hasValidFormat() && reader.lengthInSamples > 0)
             return new MemoryMappedAiffReader (fin->getFile(), reader);
     }
 
     return nullptr;
 }
 
-AudioFormatWriter* AiffAudioFormat::createWriterFor (OutputStream* out,
-                                                     double sampleRate,
-                                                     unsigned int numberOfChannels,
-                                                     int bitsPerSample,
-                                                     const StringPairArray& metadataValues,
-                                                     int /*qualityOptionIndex*/)
+std::unique_ptr<AudioFormatWriter> AiffAudioFormat::createWriterFor (std::unique_ptr<OutputStream>& streamToWriteTo,
+                                                                     const AudioFormatWriterOptions& options)
 {
-    if (out != nullptr && getPossibleBitDepths().contains (bitsPerSample))
-        return new AiffAudioFormatWriter (out, sampleRate, numberOfChannels,
-                                          (unsigned int) bitsPerSample, metadataValues);
+    if (streamToWriteTo == nullptr || ! getPossibleBitDepths().contains (options.getBitsPerSample()))
+        return nullptr;
 
-    return nullptr;
+    const auto numChannels = options.getNumChannels();
+
+    if (numChannels <= 0 || std::numeric_limits<uint16>::max() < numChannels)
+        return nullptr;
+
+    StringPairArray metadata;
+    metadata.addUnorderedMap (options.getMetadataValues());
+
+    return std::make_unique<AiffAudioFormatWriter> (std::exchange (streamToWriteTo, {}).release(),
+                                                    options.getSampleRate(),
+                                                    (unsigned int) numChannels,
+                                                    (unsigned int) options.getBitsPerSample(),
+                                                    metadata);
 }
 
 } // namespace juce

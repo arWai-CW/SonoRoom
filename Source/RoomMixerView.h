@@ -170,7 +170,7 @@ inline void applyInsertChainSnapshots(std::weak_ptr<roompeerreceive::Insert> wea
     batch->onChanged = std::move(onChanged);
     batch->generation = generation;
     batch->formats = std::make_shared<juce::AudioPluginFormatManager>();
-    batch->formats->addDefaultFormats();
+    juce::addDefaultFormatsToManager(*batch->formats);
     batch->loadNext(0);
 }
 
@@ -1429,7 +1429,9 @@ private:
     void openSharedReverbPluginEditor()
     {
         processor.showSharedReverbPluginEditor([](auto& plugin) {
-            auto* content = plugin.hasEditor() ? plugin.createEditorIfNeeded() : nullptr;
+            auto* content = plugin.getActiveEditor();
+            if (content == nullptr && plugin.hasEditor())
+                content = plugin.createEditorAndMakeActive();
             if (!content)
                 content = new juce::GenericAudioProcessorEditor(plugin);
             auto editor = std::make_unique<ReverbEditorWindow>(plugin.getName());
@@ -1467,7 +1469,7 @@ private:
                 }
                 if (!formats) {
                     formats = std::make_shared<juce::AudioPluginFormatManager>();
-                    formats->addDefaultFormats();
+                    juce::addDefaultFormatsToManager(*formats);
                 }
                 formats->createPluginInstanceAsync(
                     desc, sampleRate, blockSize,

@@ -1,24 +1,33 @@
 /*
   ==============================================================================
 
-   This file is part of the JUCE library.
-   Copyright (c) 2022 - Raw Material Software Limited
+   This file is part of the JUCE framework.
+   Copyright (c) Raw Material Software Limited
 
-   JUCE is an open source library subject to commercial or open-source
+   JUCE is an open source framework subject to commercial or open source
    licensing.
 
-   By using JUCE, you agree to the terms of both the JUCE 7 End-User License
-   Agreement and JUCE Privacy Policy.
+   By downloading, installing, or using the JUCE framework, or combining the
+   JUCE framework with any other source code, object code, content or any other
+   copyrightable work, you agree to the terms of the JUCE End User Licence
+   Agreement, and all incorporated terms including the JUCE Privacy Policy and
+   the JUCE Website Terms of Service, as applicable, which will bind you. If you
+   do not agree to the terms of these agreements, we will not license the JUCE
+   framework to you, and you must discontinue the installation or download
+   process and cease use of the JUCE framework.
 
-   End User License Agreement: www.juce.com/juce-7-licence
-   Privacy Policy: www.juce.com/juce-privacy-policy
+   JUCE End User Licence Agreement: https://juce.com/legal/juce-8-licence/
+   JUCE Privacy Policy: https://juce.com/juce-privacy-policy
+   JUCE Website Terms of Service: https://juce.com/juce-website-terms-of-service/
 
-   Or: You may also use this code under the terms of the GPL v3 (see
-   www.gnu.org/licenses).
+   Or:
 
-   JUCE IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
-   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
-   DISCLAIMED.
+   You may also use this code under the terms of the AGPLv3:
+   https://www.gnu.org/licenses/agpl-3.0.en.html
+
+   THE JUCE FRAMEWORK IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL
+   WARRANTIES, WHETHER EXPRESSED OR IMPLIED, INCLUDING WARRANTY OF
+   MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE, ARE DISCLAIMED.
 
   ==============================================================================
 */
@@ -40,13 +49,14 @@
 #include <juce_audio_plugin_client/juce_audio_plugin_client.h>
 #include <juce_audio_plugin_client/detail/juce_CheckSettingMacros.h>
 #include <juce_audio_plugin_client/detail/juce_PluginUtilities.h>
+#include <juce_audio_plugin_client/detail/juce_PluginScaleFactorUtilities.h>
 #include <juce_audio_plugin_client/detail/juce_LinuxMessageThread.h>
 
-#include <juce_audio_processors/utilities/juce_FlagCache.h>
-#include <juce_audio_processors/format_types/juce_LegacyAudioParameter.cpp>
+#include <juce_audio_processors_headless/utilities/juce_FlagCache.h>
+#include <juce_audio_processors_headless/format_types/juce_LegacyAudioParameter.h>
 
 #include "JuceLV2Defines.h"
-#include <juce_audio_processors/format_types/juce_LV2Common.h>
+#include <juce_audio_processors_headless/format_types/juce_LV2Common.h>
 
 #include <fstream>
 
@@ -112,6 +122,24 @@ static const LV2_Options_Option* findMatchingOption (const LV2_Options_Option* o
             return option;
 
     return nullptr;
+}
+
+static uint32_t getEventSize (size_t bodySize)
+{
+    return lv2_atom_pad_size ((uint32_t) (sizeof (LV2_Atom_Event) + bodySize));
+}
+
+// The size of the patch:Set event that reports a parameter change to the host
+static uint32_t getPatchSetEventSize()
+{
+    const auto getPropertySize = [] (size_t valueSize)
+    {
+        return lv2_atom_pad_size ((uint32_t) (sizeof (LV2_Atom_Property_Body) + valueSize));
+    };
+
+    return getEventSize (sizeof (LV2_Atom_Object_Body)
+                         + getPropertySize (sizeof (LV2_URID))
+                         + getPropertySize (sizeof (float)));
 }
 
 class ParameterStorage final : private AudioProcessorListener
@@ -189,6 +217,9 @@ public:
                           gestureBegan   = 1 << 1,
                           gestureEnded   = 1 << 2;
 
+    /*  The callback returns false if it couldn't handle a change. That change is kept, and is
+        passed to the callback again on the next call.
+    */
     template <typename Callback>
     void forEachChangedParameter (Callback&& callback)
     {
@@ -198,9 +229,12 @@ public:
                                     (bits & gestureBegan)   != 0,
                                     (bits & gestureEnded)   != 0 };
 
-            callback (*legacyParameters.getParamForIndex ((int) parameterIndex),
-                      indexToUridMap[parameterIndex],
-                      options);
+            if (! callback (*legacyParameters.getParamForIndex ((int) parameterIndex),
+                            indexToUridMap[parameterIndex],
+                            options))
+            {
+                stateCache.setBits (parameterIndex, bits);
+            }
         });
     }
 
@@ -297,7 +331,55 @@ public:
     {
     }
 
-    void invalidate() { info = nullopt; }
+    void invalidate()
+    {
+        info.reset();
+        barBeat.reset();
+    }
+
+    /*  Returns true if the playhead was moved by the requested number of samples.
+        Returns false on failure, e.g. if there's no existing playhead to move.
+    */
+    bool incrementByNumSamples (int numSamples)
+    {
+        if (! info.has_value())
+        {
+            return false;
+        }
+
+        if (const auto oldSampleTime = info->getTimeInSamples())
+        {
+            const auto newSampleTime = *oldSampleTime + numSamples;
+            info->setTimeInSamples (newSampleTime);
+            info->setTimeInSeconds ((double) newSampleTime / sampleRate);
+        }
+
+        const auto bpm = info->getBpm();
+        const auto sig = info->getTimeSignature();
+
+        if (bpm.hasValue() && sig.hasValue())
+        {
+            const auto timeDeltaS = (double) numSamples / sampleRate;
+            const auto bps = (double) *bpm / 60.0;
+            const auto beatDelta = bps * timeDeltaS;
+
+            if (barBeat.has_value())
+            {
+                barBeat = (float) ((double) *barBeat + beatDelta);
+
+                const auto numBarsElapsed = (int64_t) std::floor (*barBeat / (double) sig->numerator);
+                barBeat = (float) ((double) *barBeat - (double) numBarsElapsed * (double) sig->numerator);
+
+                if (const auto oldBarCount = info->getBarCount())
+                {
+                    const auto newBarCount = *oldBarCount + numBarsElapsed;
+                    info->setBarCount (newBarCount);
+                }
+            }
+        }
+
+        return true;
+    }
 
     void readNewInfo (const LV2_Atom_Event* event)
     {
@@ -306,13 +388,14 @@ public:
 
         const auto* object = reinterpret_cast<const LV2_Atom_Object*> (&event->body);
 
-        if (object->body.otype != mLV2_TIME__Position)
+        if (! lv2_shared::arePropertiesWithinObject (object) || object->body.otype != mLV2_TIME__Position)
             return;
 
         const LV2_Atom* atomFrame          = nullptr;
         const LV2_Atom* atomSpeed          = nullptr;
         const LV2_Atom* atomBar            = nullptr;
         const LV2_Atom* atomBeat           = nullptr;
+        const LV2_Atom* atomBarBeat        = nullptr;
         const LV2_Atom* atomBeatUnit       = nullptr;
         const LV2_Atom* atomBeatsPerBar    = nullptr;
         const LV2_Atom* atomBeatsPerMinute = nullptr;
@@ -321,6 +404,7 @@ public:
                                         { mLV2_TIME__speed,             &atomSpeed },
                                         { mLV2_TIME__bar,               &atomBar },
                                         { mLV2_TIME__beat,              &atomBeat },
+                                        { mLV2_TIME__barBeat,           &atomBarBeat },
                                         { mLV2_TIME__beatUnit,          &atomBeatUnit },
                                         { mLV2_TIME__beatsPerBar,       &atomBeatsPerBar },
                                         { mLV2_TIME__beatsPerMinute,    &atomBeatsPerMinute },
@@ -336,13 +420,13 @@ public:
         const auto numerator   = parser.parseNumericAtom<float>   (atomBeatsPerBar);
         const auto denominator = parser.parseNumericAtom<int32_t> (atomBeatUnit);
 
-        if (numerator.hasValue() && denominator.hasValue())
+        if (numerator.has_value() && denominator.has_value())
             info->setTimeSignature (TimeSignature { (int) *numerator, (int) *denominator });
 
         info->setBpm (parser.parseNumericAtom<float> (atomBeatsPerMinute));
-        info->setPpqPosition (parser.parseNumericAtom<double> (atomBeat));
-        info->setIsPlaying (! approximatelyEqual (parser.parseNumericAtom<float> (atomSpeed).orFallback (0.0f), 0.0f));
+        info->setIsPlaying (! approximatelyEqual (parser.parseNumericAtom<float> (atomSpeed).value_or (0.0f), 0.0f));
         info->setBarCount (parser.parseNumericAtom<int64_t> (atomBar));
+        barBeat = parser.parseNumericAtom<float> (atomBarBeat);
 
         if (const auto parsed = parser.parseNumericAtom<int64_t> (atomFrame))
         {
@@ -358,20 +442,22 @@ public:
 
 private:
     lv2_shared::NumericAtomParser parser;
-    Optional<PositionInfo> info;
+    std::optional<PositionInfo> info;
+    std::optional<float> barBeat;
     double sampleRate;
 
    #define X(str) const LV2_URID m##str = parser.map (str);
     X (LV2_ATOM__Blank)
     X (LV2_ATOM__Object)
     X (LV2_TIME__Position)
+    X (LV2_TIME__bar)
+    X (LV2_TIME__barBeat)
     X (LV2_TIME__beat)
     X (LV2_TIME__beatUnit)
     X (LV2_TIME__beatsPerBar)
     X (LV2_TIME__beatsPerMinute)
     X (LV2_TIME__frame)
     X (LV2_TIME__speed)
-    X (LV2_TIME__bar)
    #undef X
 
     JUCE_LEAK_DETECTOR (PlayHead)
@@ -436,7 +522,7 @@ public:
     {
         // Note: Carla seems to have a bug (verified with the eg-fifths plugin) where
         // the output buffer size is incorrect on alternate calls.
-        forge.setBuffer (reinterpret_cast<char*> (outputData), outputData->atom.size);
+        forge.setBuffer (outputData, outputData != nullptr ? outputData->atom.size : 0);
     }
 
     void writeLatency (int value)
@@ -507,7 +593,10 @@ public:
         ports.connect ((int) port, data);
     }
 
-    void activate() {}
+    void activate()
+    {
+        playHead.invalidate();
+    }
 
     template<typename UnaryFunction>
     static void iterateAudioBuffer (AudioBuffer<float>& ab, UnaryFunction fn)
@@ -533,11 +622,20 @@ public:
 
     void run (uint32_t numSteps)
     {
-        // If this is hit, the host is trying to process more samples than it told us to prepare
+        if ((uint32_t) std::numeric_limits<int>::max() < numSteps)
+        {
+            jassertfalse;
+            return;
+        }
+
         jassert (static_cast<int> (numSteps) <= processor->getBlockSize());
 
         midi.clear();
-        playHead.invalidate();
+
+        // At the end of this render cycle, attempt to estimate the next playhead position, just in
+        // case the host decides not to send a new one.
+        const ScopeGuard incrementPlayHead { [&] { playHead.incrementByNumSamples ((int) numSteps); } };
+
         audio.setSize (audio.getNumChannels(), static_cast<int> (numSteps), true, false, true);
 
         ports.forEachInputEvent ([&] (const LV2_Atom_Event* event)
@@ -616,6 +714,9 @@ public:
         auto* forge = ports.forge.get();
         lv2_shared::SequenceFrame sequence { forge, (uint32_t) 0 };
 
+        // Only whole events are written, so that the sequence never ends with part of an event
+        const auto hasSpaceFor = [&] (uint32_t eventSize) { return eventSize <= forge->size - forge->offset; };
+
         parameters.forEachChangedParameter ([&] (const AudioProcessorParameter& param,
                                                  LV2_URID paramUrid,
                                                  const ParameterStorage::Options& options)
@@ -631,6 +732,9 @@ public:
 
             if (options.parameterValue)
             {
+                if (! hasSpaceFor (getPatchSetEventSize()))
+                    return false;
+
                 lv2_atom_forge_frame_time (forge, 0);
 
                 lv2_shared::ObjectFrame object { forge, (uint32_t) 0, patchSetHelper.mLV2_PATCH__Set };
@@ -650,9 +754,12 @@ public:
 
             if (options.gestureEnd)
                 sendTouched (false);
+
+            return true;
         });
 
-        if (shouldSendStateChange.exchange (false))
+        // The flag is only cleared once there's room, so that the message is sent in a later block otherwise
+        if (hasSpaceFor (getEventSize (sizeof (LV2_Atom_Object_Body))) && shouldSendStateChange.exchange (false))
         {
             lv2_atom_forge_frame_time (forge, 0);
             lv2_shared::ObjectFrame { forge, (uint32_t) 0, mLV2_STATE__StateChanged };
@@ -661,6 +768,10 @@ public:
         for (const auto meta : midi)
         {
             const auto bytes = static_cast<uint32_t> (meta.numBytes);
+
+            if (! hasSpaceFor (getEventSize (bytes)))
+                continue;
+
             lv2_atom_forge_frame_time (forge, meta.samplePosition);
             lv2_atom_forge_atom (forge, bytes, mLV2_MIDI__MidiEvent);
             lv2_atom_forge_write (forge, meta.data, bytes);
@@ -669,7 +780,10 @@ public:
         ports.writeLatency (processor->getLatencySamples());
     }
 
-    void deactivate() {}
+    void deactivate()
+    {
+        playHead.invalidate();
+    }
 
     LV2_State_Status store (LV2_State_Store_Function storeFn,
                             LV2_State_Handle handle,
@@ -719,7 +833,10 @@ public:
 
         String text (static_cast<const char*> (data), (size_t) size);
         MemoryBlock block;
-        block.fromBase64Encoding (text);
+
+        if (! block.fromBase64Encoding (text))
+            return LV2_STATE_ERR_UNKNOWN;
+
         processor->setStateInformation (block.getData(), (int) block.getSize());
 
         return LV2_STATE_SUCCESS;
@@ -727,7 +844,7 @@ public:
 
     std::unique_ptr<AudioProcessorEditor> createEditor()
     {
-        return std::unique_ptr<AudioProcessorEditor> (processor->createEditorIfNeeded());
+        return std::unique_ptr<AudioProcessorEditor> (processor->createEditorAndMakeActive());
     }
 
     void editorBeingDeleted (AudioProcessorEditor* editor)
@@ -760,6 +877,8 @@ public:
         return result;
     }
 
+    detail::PluginScaleFactorManager& getScaleManager() { return scaleManager; }
+
 private:
     void audioProcessorParameterChanged (AudioProcessor*, int, float) override {}
 
@@ -790,6 +909,8 @@ private:
     LV2_URID map (StringRef uri) const { return mapFeature.map (mapFeature.handle, uri); }
 
     ScopedJuceInitialiser_GUI scopedJuceInitialiser;
+
+    detail::PluginScaleFactorManager scaleManager;
 
    #if JUCE_LINUX || JUCE_BSD
     SharedResourcePointer<detail::MessageThread> messageThread;
@@ -1080,7 +1201,7 @@ private:
 
                 const auto strings = param.getAllValueStrings();
 
-                for (const auto& [counter, string] : enumerate (strings))
+                for (const auto [counter, string] : enumerate (strings))
                 {
                     const auto value = jmap ((float) counter, 0.0f, (float) numSteps - 1.0f, min, max);
 
@@ -1156,11 +1277,7 @@ private:
         const auto microVersion = getVersionOrZero (1);
 
         os << "\ta "
-             #if JucePlugin_IsSynth
-              "lv2:InstrumentPlugin"
-             #else
-              "lv2:Plugin"
-             #endif
+              "lv2:" JUCE_STRINGIFY (JucePlugin_LV2PluginClass)
               " ;\n"
               "\tdoap:name \"" JucePlugin_Name "\" ;\n"
               "\tdoap:description \"" JucePlugin_Desc "\" ;\n"
@@ -1272,8 +1389,8 @@ private:
 
         // In the event that the plugin decides to send all of its parameters in one go,
         // we should ensure that the output buffer is large enough to accommodate, with some
-        // extra room for the sequence header, MIDI messages etc..
-        const auto patchSetSizeBytes = 72;
+        // extra room for the sequence header, MIDI messages etc.
+        const auto patchSetSizeBytes = (int) getPatchSetEventSize();
         const auto additionalSize = 8192;
         const auto atomPortMinSize = proc.getParameters().size() * patchSetSizeBytes + additionalSize;
 
@@ -1282,8 +1399,8 @@ private:
               "\t\tatom:bufferType atom:Sequence ;\n"
               "\t\tatom:supports\n";
 
-       #if ! JucePlugin_IsSynth && ! JucePlugin_IsMidiEffect
-        if (proc.acceptsMidi())
+       #if ! JucePlugin_IsSynth
+        if (proc.acceptsMidi() || proc.isMidiEffect())
        #endif
             os << "\t\t\tmidi:MidiEvent ,\n";
 
@@ -1299,9 +1416,7 @@ private:
               "\t\tatom:bufferType atom:Sequence ;\n"
               "\t\tatom:supports\n";
 
-       #if ! JucePlugin_IsMidiEffect
-        if (proc.producesMidi())
-       #endif
+        if (proc.producesMidi() || proc.isMidiEffect())
             os << "\t\t\tmidi:MidiEvent ,\n";
 
         os << "\t\t\tpatch:Message ;\n"
@@ -1354,7 +1469,8 @@ private:
         if (const auto result = prepareStream (os); ! result)
             return result;
 
-        const auto editorInstance = rawToUniquePtr (proc.createEditor());
+        const auto editorInstance = rawToUniquePtr (proc.createEditorAndMakeActive());
+        const ScopeGuard scope { [&] { proc.editorBeingDeleted (editorInstance.get()); } };
         const auto resizeFeatureString = editorInstance->isResizable() ? "ui:resize" : "ui:noUserResize";
 
         os << "@prefix lv2:  <http://lv2plug.in/ns/lv2core#> .\n"
@@ -1369,7 +1485,6 @@ private:
               "\t\tui:idleInterface ,\n"
              #endif
               "\t\topts:interface ,\n"
-              "\t\tui:noUserResize ,\n" // resize and noUserResize are always present in the extension data array
               "\t\tui:resize ;\n"
               "\n"
               "\tlv2:requiredFeature\n"
@@ -1437,16 +1552,17 @@ LV2_SYMBOL_EXPORT const LV2_Descriptor* lv2_descriptor (uint32_t index)
 
             const lv2_shared::NumericAtomParser parser { *mapFeature };
             const auto blockLengthUrid = mapFeature->map (mapFeature->handle, LV2_BUF_SIZE__maxBlockLength);
-            const auto blockSize = parser.parseNumericOption<int64_t> (findMatchingOption (options, blockLengthUrid));
+            const auto blockSize = parser.parseNumericOption<double> (findMatchingOption (options, blockLengthUrid));
 
-            if (! blockSize.hasValue())
+            // The comparisons are made before converting, as the option may hold any floating point value
+            if (! blockSize.has_value() || ! (1.0 <= *blockSize && *blockSize <= (double) std::numeric_limits<int>::max()))
             {
-                // The host doesn't specify a maximum block size
+                // The host doesn't specify a valid maximum block size
                 jassertfalse;
                 return nullptr;
             }
 
-            return new LV2PluginInstance { sampleRate, *blockSize, pathToBundle, *mapFeature };
+            return new LV2PluginInstance { sampleRate, (int64_t) *blockSize, pathToBundle, *mapFeature };
         },
         [] (LV2_Handle instance, uint32_t port, void* data)
         {
@@ -1502,19 +1618,19 @@ LV2_SYMBOL_EXPORT const LV2_Descriptor* lv2_descriptor (uint32_t index)
     return &descriptor;
 }
 
-static Optional<float> findScaleFactor (const LV2_URID_Map* symap, const LV2_Options_Option* options)
+static std::optional<float> findScaleFactor (const LV2_URID_Map& symap, const LV2_Options_Option* options)
 {
-    if (options == nullptr || symap == nullptr)
+    if (options == nullptr)
         return {};
 
-    const lv2_shared::NumericAtomParser parser { *symap };
-    const auto scaleFactorUrid = symap->map (symap->handle, LV2_UI__scaleFactor);
+    const lv2_shared::NumericAtomParser parser { symap };
+    const auto scaleFactorUrid = symap.map (symap.handle, LV2_UI__scaleFactor);
     const auto* scaleFactorOption = findMatchingOption (options, scaleFactorUrid);
     return parser.parseNumericOption<float> (scaleFactorOption);
 }
 
 class LV2UIInstance final : private Component,
-                            private ComponentListener
+                            private detail::PluginScaleFactorManagerListener
 {
 public:
     LV2UIInstance (const char*,
@@ -1526,14 +1642,13 @@ public:
                    LV2UI_Widget parentIn,
                    const LV2_URID_Map* symapIn,
                    const LV2UI_Resize* resizeFeatureIn,
-                   Optional<float> scaleFactorIn)
+                   std::optional<float> scaleFactorIn)
         : writeFunction (writeFunctionIn),
           controller (controllerIn),
           plugin (pluginIn),
           parent (parentIn),
           symap (symapIn),
           resizeFeature (resizeFeatureIn),
-          scaleFactor (scaleFactorIn),
           editor (plugin->createEditor())
     {
         jassert (plugin != nullptr);
@@ -1542,6 +1657,9 @@ public:
 
         if (editor == nullptr)
             return;
+
+        plugin->getScaleManager().addListener (*this);
+        plugin->getScaleManager().startObserving (*this);
 
         const auto bounds = getSizeToContainChild();
         setSize (bounds.getWidth(), bounds.getHeight());
@@ -1553,18 +1671,22 @@ public:
         setVisible (false);
         removeFromDesktop();
         addToDesktop (detail::PluginUtilities::getDesktopFlags (editor.get()), parent);
-        editor->addComponentListener (this);
 
         *widget = getWindowHandle();
 
         setVisible (true);
 
-        editor->setScaleFactor (getScaleFactor());
+        if (scaleFactorIn.has_value())
+            plugin->getScaleManager().setHostScale (*scaleFactorIn);
+
         requestResize();
     }
 
     ~LV2UIInstance() override
     {
+        plugin->getScaleManager().stopObserving (*this);
+        plugin->getScaleManager().removeListener (*this);
+
         plugin->editorBeingDeleted (editor.get());
     }
 
@@ -1575,8 +1697,17 @@ public:
     // Called when the host requests a resize
     int resize (int width, int height)
     {
-        const ScopedValueSetter<bool> scope (hostRequestedResize, true);
-        setSize (width, height);
+        const ScopedValueSetter scope (resizingChild, true);
+
+        if (editor == nullptr)
+            return 0;
+
+        const auto logicalBounds = plugin->getScaleManager().convertFromHostBounds ({ width, height }).toNearestIntEdges();
+        editor->setBoundsConstrained (logicalBounds.withZeroOrigin());
+
+        const auto bounds = getSizeToContainChild();
+        setSize (bounds.getWidth(), bounds.getHeight());
+
         return 0;
     }
 
@@ -1588,34 +1719,34 @@ public:
        #endif
     }
 
-    void resized() override
-    {
-        const ScopedValueSetter<bool> scope (hostRequestedResize, true);
-
-        if (editor != nullptr)
-        {
-            const auto localArea = editor->getLocalArea (this, getLocalBounds());
-            editor->setBoundsConstrained ({ localArea.getWidth(), localArea.getHeight() });
-        }
-    }
-
     void paint (Graphics& g) override { g.fillAll (Colours::black); }
+
+    void parentSizeChanged() override
+    {
+        if (editor == nullptr)
+            return;
+
+        requestResize();
+        editor->repaint();
+    }
 
     uint32_t getOptions (LV2_Options_Option* options)
     {
         const auto scaleFactorUrid = symap->map (symap->handle, LV2_UI__scaleFactor);
-        const auto floatUrid = symap->map (symap->handle, LV2_ATOM__Float);;
+        const auto floatUrid = symap->map (symap->handle, LV2_ATOM__Float);
 
         for (auto* opt = options; opt->key != 0; ++opt)
         {
             if (opt->context != LV2_OPTIONS_INSTANCE || opt->subject != 0 || opt->key != scaleFactorUrid)
                 continue;
 
-            if (scaleFactor.hasValue())
+            if (const auto optionalHostScale = plugin->getScaleManager().getHostScale())
             {
+                hostScale = *optionalHostScale;
+
                 opt->type = floatUrid;
                 opt->size = sizeof (float);
-                opt->value = &(*scaleFactor);
+                opt->value = &hostScale;
             }
         }
 
@@ -1625,7 +1756,7 @@ public:
     uint32_t setOptions (const LV2_Options_Option* options)
     {
         const auto scaleFactorUrid = symap->map (symap->handle, LV2_UI__scaleFactor);
-        const auto floatUrid = symap->map (symap->handle, LV2_ATOM__Float);;
+        const auto floatUrid = symap->map (symap->handle, LV2_ATOM__Float);
 
         for (auto* opt = options; opt->key != 0; ++opt)
         {
@@ -1638,20 +1769,13 @@ public:
                 continue;
             }
 
-            scaleFactor = *static_cast<const float*> (opt->value);
-            updateScale();
+            plugin->getScaleManager().setHostScale (*static_cast<const float*> (opt->value));
         }
 
         return LV2_OPTIONS_SUCCESS;
     }
 
 private:
-    void updateScale()
-    {
-        editor->setScaleFactor (getScaleFactor());
-        requestResize();
-    }
-
     Rectangle<int> getSizeToContainChild() const
     {
         if (editor != nullptr)
@@ -1660,15 +1784,17 @@ private:
         return {};
     }
 
-    float getScaleFactor() const noexcept
+    void peerBoundsDidUpdate() override
     {
-        return scaleFactor.hasValue() ? *scaleFactor : 1.0f;
+        requestResize();
     }
 
-    void componentMovedOrResized (Component&, bool, bool wasResized) override
+    void childBoundsChanged (Component*) override
     {
-        if (! hostRequestedResize && wasResized)
-            requestResize();
+        if (resizingChild)
+            return;
+
+        requestResize();
     }
 
     void write (uint32_t portIndex, uint32_t bufferSize, uint32_t portProtocol, const void* data)
@@ -1681,16 +1807,19 @@ private:
         if (editor == nullptr)
             return;
 
-        const auto bounds = getSizeToContainChild();
-
         if (resizeFeature == nullptr)
             return;
 
-        if (auto* fn = resizeFeature->ui_resize)
-            fn (resizeFeature->handle, bounds.getWidth(), bounds.getHeight());
+        const auto logicalBounds = getSizeToContainChild();
+        const auto physicalBounds = plugin->getScaleManager().convertToHostBounds (logicalBounds.toFloat());
 
-        setSize (bounds.getWidth(), bounds.getHeight());
-        repaint();
+        if (auto* fn = resizeFeature->ui_resize)
+            fn (resizeFeature->handle, physicalBounds.getWidth(), physicalBounds.getHeight());
+
+        setBounds (logicalBounds.withZeroOrigin());
+
+        if (auto* peer = getPeer())
+            peer->updateBounds();
     }
 
    #if JUCE_LINUX || JUCE_BSD
@@ -1703,9 +1832,9 @@ private:
     LV2UI_Widget parent;
     const LV2_URID_Map* symap = nullptr;
     const LV2UI_Resize* resizeFeature = nullptr;
-    Optional<float> scaleFactor;
     std::unique_ptr<AudioProcessorEditor> editor;
-    bool hostRequestedResize = false;
+    float hostScale = 0.0f;
+    bool resizingChild = false;
 
     JUCE_LEAK_DETECTOR (LV2UIInstance)
 };
@@ -1750,8 +1879,21 @@ LV2_SYMBOL_EXPORT const LV2UI_Descriptor* lv2ui_descriptor (uint32_t index)
 
             auto* resizeFeature = findMatchingFeatureData<const LV2UI_Resize*> (features, LV2_UI__resize);
 
-            const auto* symap = findMatchingFeatureData<const LV2_URID_Map*>       (features, LV2_URID__map);
-            const auto scaleFactor = findScaleFactor (symap, findMatchingFeatureData<const LV2_Options_Option*> (features, LV2_OPTIONS__options));
+            const auto* symap = findMatchingFeatureData<const LV2_URID_Map*> (features, LV2_URID__map);
+
+            if (symap == nullptr)
+            {
+                jassertfalse;
+                return nullptr;
+            }
+
+            if (widget == nullptr)
+            {
+                jassertfalse;
+                return nullptr;
+            }
+
+            const auto scaleFactor = findScaleFactor (*symap, findMatchingFeatureData<const LV2_Options_Option*> (features, LV2_OPTIONS__options));
 
             return new LV2UIInstance { pluginUri,
                                        bundlePath,
@@ -1808,13 +1950,11 @@ LV2_SYMBOL_EXPORT const LV2UI_Descriptor* lv2ui_descriptor (uint32_t index)
                 }
             };
 
-            // We'll always define noUserResize and idle in the extension data array, but we'll
-            // only declare them in the ui.ttl if the UI is actually non-resizable, or requires
-            // idle callbacks.
+            // We'll always define idle in the extension data array, but we'll
+            // only declare it in the ui.ttl if the UI requires idle callbacks.
             // Well-behaved hosts should check the ttl before trying to search the
             // extension-data array.
             static const LV2_Feature features[] { { LV2_UI__resize, &resize },
-                                                  { LV2_UI__noUserResize, nullptr },
                                                   { LV2_UI__idleInterface, &idle },
                                                   { LV2_OPTIONS__interface, &options } };
 

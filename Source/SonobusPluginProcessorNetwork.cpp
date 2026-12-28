@@ -38,9 +38,9 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
     
 
     
-    mUdpSocket = std::make_unique<DatagramSocket>();
-    mUdpSocket->setSendBufferSize(1048576);
-    mUdpSocket->setReceiveBufferSize(1048576);
+    mUdpSocket = std::make_unique<DatagramSocket> (false, SocketOptions{}
+                                                          .withSendBufferSize (1048576)
+                                                          .withReceiveBufferSize (1048576));
 
     /*
     int tos_local = 0x38; // QOS realtime DSCP
@@ -316,7 +316,6 @@ bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, con
 
         mServerEndpoint->ipaddr = host;
         mServerEndpoint->port = port;
-        mServerEndpoint->peer.reset();
     }
 
     {
@@ -930,8 +929,6 @@ SonobusAudioProcessor::EndpointState * SonobusAudioProcessor::findOrAddEndpoint(
         endpoint->relayId = relayId;
         if (relayId)
             endpoint->relayClient = mAooClient.get();
-        else
-            endpoint->peer = std::make_unique<DatagramSocket::RemoteAddrInfo>(host, port);
         DBG("Added new endpoint for " << host << ":" << port);
     }
     return endpoint;

@@ -6,7 +6,7 @@
 # CMake's behaviour is compatible with the named version. This is a standard CMake command, so more
 # information can be found in the CMake docs.
 
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.22)
 
 
 if (WIN32)
@@ -428,14 +428,13 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         $<$<OR:$<PLATFORM_ID:Linux>,$<PLATFORM_ID:Darwin>,$<PLATFORM_ID:Windows>>:JUCE_PLUGINHOST_VST3=1>
         $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
         $<$<PLATFORM_ID:Linux>:JUCE_PLUGINHOST_LV2=1>
-        JUCE_DISPLAY_SPLASH_SCREEN=0
         JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1
 	JUCE_USE_WINDOWS_MEDIA_FORMAT=1
         JUCE_LOAD_CURL_SYMBOLS_LAZILY=1
         JUCE_ASIO=1
         JUCE_WASAPI=1
         JUCE_DIRECTSOUND=0
-        JUCE_JACK=1
+        $<$<PLATFORM_ID:Linux>:JUCE_JACK=1>
         NOMINMAX
         JUCE_ALSA=1
         JUCE_USE_ANDROID_OBOE=1
