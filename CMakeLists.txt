@@ -40,6 +40,24 @@ project(SonoBus VERSION 1.17.0)
 
 set(BUILDVERSION 80)
 
+# Opus 1.6.1 source build (DRED + Deep PLC). Pinned archive with SHA-256 so
+# macOS, Windows and Linux all compile the same modern codec. For offline
+# builds, pass -DFETCHCONTENT_SOURCE_DIR_OPUS=/path/to/opus-1.6.1.
+include(FetchContent)
+set(OPUS_DRED ON CACHE BOOL "Enable Opus DRED and Deep PLC" FORCE)
+set(OPUS_OSCE OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_SHARED_LIBRARY OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(opus
+    URL https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
+    URL_HASH SHA256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_MakeAvailable(opus)
+
 
 # If you've installed JUCE somehow (via a package manager, or directly using the CMake install
 # target), you'll need to tell this project that it depends on the installed copy of JUCE. If you've
@@ -200,8 +218,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         deps/aoo/deps
     )
 
-    set (LIB_PATHS  "")
-
     set (PLAT_COMPILE_DEFS
         $<$<CONFIG:Debug>:LOGLEVEL=2>
         USE_CODEC_OPUS=1
@@ -215,30 +231,16 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
 
     # platform specific stuff
     if (APPLE)
-        list (APPEND HEADER_INCLUDES deps/mac/include)
-        list (APPEND LIB_PATHS ${CMAKE_CURRENT_SOURCE_DIR}/deps/mac/lib)
         list (APPEND PlatSourceFiles  Source/CrossPlatformUtilsMac.mm)
     elseif (WIN32)
         set(ASIO_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../asiosdk" CACHE PATH "Path to the Steinberg ASIO SDK")
         if (NOT EXISTS "${ASIO_SDK_DIR}/common/iasiodrv.h")
             message(FATAL_ERROR "Set ASIO_SDK_DIR to the extracted Steinberg ASIO SDK directory.")
         endif()
-        list (APPEND HEADER_INCLUDES deps/windows "${ASIO_SDK_DIR}/common")
+        list (APPEND HEADER_INCLUDES "${ASIO_SDK_DIR}/common")
         list (APPEND PlatSourceFiles  Source/CrossPlatformUtilsWindows.cpp)
 
 	message (STATUS "Win generator platform is: ${CMAKE_VS_PLATFORM_NAME}" )
-        if ("${CMAKE_VS_PLATFORM_NAME}" STREQUAL "Win32")
-            list (APPEND LIB_PATHS
-                $<$<CONFIG:Debug>:${CMAKE_CURRENT_SOURCE_DIR}/deps/windows/Debug32>
-                $<$<CONFIG:Release>:${CMAKE_CURRENT_SOURCE_DIR}/deps/windows/Release32>
-            )
-        else()
-            list (APPEND LIB_PATHS
-                $<$<CONFIG:Debug>:${CMAKE_CURRENT_SOURCE_DIR}/deps/windows/Debug>
-                $<$<CONFIG:Release>:${CMAKE_CURRENT_SOURCE_DIR}/deps/windows/Release>
-            )
-        endif()
-
         list (APPEND PLAT_COMPILE_DEFS
             _USE_MATH_DEFINES
             WINVER=0x0601
@@ -591,11 +593,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
          -fPIC
        )
 
-       find_library(OPUS_LIB opus)
-       if (NOT OPUS_LIB)
-	 message(FATAL_ERROR "opus library not found, please install libopus develop package")
-       endif()
-
        if (JUCE_LINUX_TARGET_ARCHITECTURE MATCHES "arm" )
           message(STATUS "ARM platform, adding -march=native")
           target_compile_options(${target_name} PUBLIC
@@ -615,10 +612,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
 
    endif()
 
-
-    target_link_directories("${target_name}" INTERFACE
-        ${LIB_PATHS}
-    )
 
     target_link_libraries("${target_name}" 
         PRIVATE
@@ -775,6 +768,20 @@ if(SONOROOM_BUILD_TESTS)
     target_compile_features(aoo_sink_detach_test PRIVATE cxx_std_17)
     target_link_libraries(aoo_sink_detach_test PRIVATE Threads::Threads)
     add_test(NAME aoo_sink_detach COMMAND aoo_sink_detach_test)
+
+    add_executable(room_opus_dred_test
+        scripts/test_room_opus_dred.cpp
+        deps/aoo/lib/src/codec_opus.cpp
+        deps/aoo/lib/src/codec_pcm.cpp
+        deps/aoo/lib/src/common.cpp
+        deps/aoo/lib/src/sync.cpp
+        deps/aoo/lib/src/time.cpp
+    )
+    target_include_directories(room_opus_dred_test PRIVATE deps/aoo/lib deps/aoo/lib/src deps/aoo/deps deps/aoo/lib/aoo)
+    target_compile_definitions(room_opus_dred_test PRIVATE USE_CODEC_OPUS=1 AOO_STATIC)
+    target_compile_features(room_opus_dred_test PRIVATE cxx_std_17)
+    target_link_libraries(room_opus_dred_test PRIVATE opus Threads::Threads)
+    add_test(NAME room_opus_dred COMMAND room_opus_dred_test)
 
     add_executable(release_update_test scripts/test_release_update.cpp)
     target_compile_definitions(release_update_test PRIVATE JUCE_USE_CURL=0)

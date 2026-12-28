@@ -107,6 +107,8 @@ public:
 
 #if USE_CODEC_OPUS
     bool copy_opus_state_to(decoder& target) const;
+    int32_t decode_opus_dred(const char *buf, int32_t size, int32_t blocks_back,
+                             aoo_sample *s, int32_t n);
 #endif
 };
 

@@ -233,6 +233,8 @@ private:
     bool check_packet(const data_packet& d);
     int32_t decode_block(const char* data, int32_t size, aoo_sample* output, int32_t samples);
 #if USE_CODEC_OPUS
+    int32_t decode_dred_block(const char* data, int32_t size, int32_t blocks_back,
+                              aoo_sample* output, int32_t samples);
     const aoo_sample* render_playout_plc(int32_t samples);
 #endif
 
