@@ -882,9 +882,12 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     DBG("  numinbuses: " << getBusCount(true) << "  numoutbuses: " << getBusCount(false));
 
     prepareSharedReverbPlugin(sampleRate, samplesPerBlock);
+    int peerLoudnessSlot = 5;
     for (auto* peer : mRemotePeers) {
         peer->receiveInsert->prepare(sampleRate, samplesPerBlock);
-        peer->mixerLoudnessMeter.prepare(sampleRate);
+        peer->mixerLoudnessMeter.prepare(
+            sampleRate,
+            roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, peerLoudnessSlot++));
     }
     selfStreamInsert->prepare(sampleRate, samplesPerBlock);
     restoreSelfStreamInsertIfReady();
@@ -893,11 +896,11 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     masterInsert->prepare(sampleRate, samplesPerBlock);
     masterPostInsert->prepare(sampleRate, samplesPerBlock);
     restoreSavedMasterInsertsIfReady();
-    selfStreamLoudnessMeter.prepare(sampleRate);
-    metLoudnessMeter.prepare(sampleRate);
-    sharedReverbHostLoudnessMeter.prepare(sampleRate);
-    sharedReverbReturnLoudnessMeter.prepare(sampleRate);
-    outputLoudnessMeter.prepare(sampleRate);
+    selfStreamLoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 0));
+    metLoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 1));
+    sharedReverbHostLoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 2));
+    sharedReverbReturnLoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 3));
+    outputLoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 4));
     mLastSelfStreamGain = 1.0f;
     mLastSelfStreamPanL = 1.0f;
     mLastSelfStreamPanR = 1.0f;

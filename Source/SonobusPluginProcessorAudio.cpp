@@ -2115,8 +2115,12 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 metMixBuffer.applyGain(0, 0, numSamples, effectiveMetGain);
         }
         metMeterSource.measureBlock(metMixBuffer, 0, numSamples);
-        const float* const* metChannels = metMixBuffer.getArrayOfReadPointers();
-        metLoudnessMeter.processBlock(metChannels, 1, numSamples);
+        if (hasAnyMet && (effectiveMetGain != 0.0f || mLastMetGain != 0.0f)) {
+            const float* const* metChannels = metMixBuffer.getArrayOfReadPointers();
+            metLoudnessMeter.processBlock(metChannels, 1, numSamples);
+        } else {
+            metLoudnessMeter.processSilence(numSamples);
+        }
     }
 
     const auto applyOutputGain = [&](auto& mix, int channels) {
