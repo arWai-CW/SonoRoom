@@ -74,6 +74,7 @@ jobs:
             -B build
             -DCMAKE_BUILD_TYPE=Release
             -DUniversalBinary=ON
+            -DSONOROOM_BUILD_TESTS=ON
             "-DFETCHCONTENT_SOURCE_DIR_OPUS=$RUNNER_TEMP/opus-src/opus-1.6.1"
           )
           if command -v ccache >/dev/null 2>&1; then
@@ -93,6 +94,12 @@ jobs:
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats --verbose || true
           fi
+      - name: Build and run CTest suite
+        run: |
+          cmake --build build --parallel 3
+          ctest --test-dir build --output-on-failure
+      - name: Run plugin scan worker test
+        run: python3 scripts/test_room_plugin_scan.py build/SonoBus_artefacts/Release/Standalone/SonoRoom.app/Contents/MacOS/SonoRoom
       - name: Sign and package
         run: |
           app=build/SonoBus_artefacts/Release/Standalone/SonoRoom.app
@@ -228,6 +235,7 @@ jobs:
             "-G", "Ninja Multi-Config",
             "-DASIO_SDK_DIR=$sdk",
             "-DFETCHCONTENT_SOURCE_DIR_OPUS=$opusDir",
+            "-DSONOROOM_BUILD_TESTS=ON",
             "-DCMAKE_C_COMPILER=cl",
             "-DCMAKE_CXX_COMPILER=cl",
             "-DCMAKE_POLICY_DEFAULT_CMP0141=NEW",
@@ -250,6 +258,15 @@ jobs:
           $version = (Select-String -Path build/CMakeCache.txt -Pattern "^CMAKE_PROJECT_VERSION:STATIC=(.+)$").Matches[0].Groups[1].Value
           if (-not $version) { throw "Missing built app version" }
           "project_version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build and run CTest suite
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          SCCACHE_GHA_VERSION: "windows-2022-msvc-x64-release"
+        run: |
+          cmake --build build --config Release --parallel 3
+          if ($LASTEXITCODE -ne 0) { throw "Windows CTest build failed" }
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw "Windows CTest suite failed" }
       - name: Upload unsigned SonoRoom.exe for SignPath
         id: upload-unsigned-app
         if: steps.signing.outputs.enabled == 'true'

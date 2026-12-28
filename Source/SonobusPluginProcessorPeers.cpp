@@ -1274,7 +1274,10 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
         
         retpeer->recvMeterSource.resize (outchannels, meterRmsWindow);
         retpeer->sendMeterSource.resize (retpeer->sendChannels, meterRmsWindow);
-        retpeer->mixerLoudnessMeter.prepare(getSampleRate() > 0.0 ? getSampleRate() : 48000.0);
+        const double meterSampleRate = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
+        retpeer->mixerLoudnessMeter.prepare(
+            meterSampleRate,
+            roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(meterSampleRate, 5 + mRemotePeers.size()));
 
         retpeer->recvAllow = preserved ? preserved->recvAllow : !mMainRecvMute.get();
         retpeer->recvAllowCache = true;
