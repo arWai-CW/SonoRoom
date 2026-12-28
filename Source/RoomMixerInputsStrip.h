@@ -870,7 +870,7 @@ private:
         const int numInputs = processor.getMixerInputChannelCount();
         float peak = 0.0f;
         for (int ch = 0; ch < numInputs; ++ch)
-            peak = juce::jmax(peak, processor.getInputMeterSource().getMaxLevel(ch));
+            peak = juce::jmax(peak, processor.getInputMeterSource().getRecentPeak(ch));
 
         const float frames30 = (float)(juce::jlimit(0.001, 0.1, dtSec) * 30.0);
         bool repaintNeeded = false;
@@ -911,7 +911,7 @@ private:
             : (1.0 / 60.0);
         lastVBlankSec = timestampSec;
         for (int ch = 0; ch < (int) channels.size(); ++ch)
-            channels[(size_t) ch]->pushLevel(processor.getInputMeterSource().getMaxLevel(ch), dtSec);
+            channels[(size_t) ch]->pushLevel(processor.getInputMeterSource().getRecentPeak(ch), dtSec);
         updateCombinedLevel(dtSec);
     }
 

@@ -1082,7 +1082,7 @@ namespace roommixer
             if (source && ch < channels) {
                 const int srcCh = sourceStartChannel + ch;
                 if (srcCh < source->getNumChannels())
-                    target = juce::jmax(source->getMaxLevel(srcCh), source->getRMSLevel(srcCh));
+                    target = juce::jmax(source->getRecentPeak(srcCh), source->getRMSLevel(srcCh));
             }
             else if (!source) {
                 if (ch == 0) {

@@ -59,9 +59,11 @@ private:
         ChannelData (const size_t rmsWindow = 8) :
         max (),
         maxOverall (),
+        recentPeak (0.0f),
         clip (false),
         reduction (1.0f),
         hold (0),
+        recentHold (0),
         rmsHistory ((size_t) rmsWindow, 0.0),
         rmsSum (0.0),
         rmsPtr (0)
@@ -70,9 +72,11 @@ private:
         ChannelData (const ChannelData& other) :
         max       (other.max.load() ),
         maxOverall(other.maxOverall.load() ),
+        recentPeak(other.recentPeak.load() ),
         clip      (other.clip.load() ),
         reduction (other.reduction.load()),
         hold      (other.hold.load()),
+        recentHold(other.recentHold.load()),
         rmsHistory (8, 0.0),
         rmsSum    (0.0),
         rmsPtr    (0)
@@ -82,9 +86,11 @@ private:
         {
             max.store         (other.max.load());
             maxOverall.store  (other.maxOverall.load());
+            recentPeak.store  (other.recentPeak.load());
             clip.store        (other.clip.load());
             reduction.store   (other.reduction.load());
             hold.store        (other.hold.load());
+            recentHold.store  (other.recentHold.load());
             rmsHistory.resize (other.rmsHistory.size(), 0.0);
             rmsSum = 0.0;
             rmsPtr = 0;
@@ -93,6 +99,7 @@ private:
 
         std::atomic<float>       max;
         std::atomic<float>       maxOverall;
+        std::atomic<float>       recentPeak;
         std::atomic<bool>        clip;
         std::atomic<float>       reduction;
 
@@ -111,14 +118,25 @@ private:
                 clip = true;
 
             maxOverall = fmaxf (maxOverall, newMax);
+            const float clampedMax = std::min (1.0f, newMax);
             if (newMax >= max)
             {
-                max = std::min (1.0f, newMax);
+                max = clampedMax;
                 hold = time + newHoldMSecs;
             }
             else if (time > hold)
             {
-                max = std::min (1.0f, newMax);
+                max = clampedMax;
+            }
+            constexpr juce::int64 recentHoldMSecs = 20;
+            if (clampedMax >= recentPeak.load (std::memory_order_relaxed))
+            {
+                recentPeak.store (clampedMax, std::memory_order_relaxed);
+                recentHold.store (time + recentHoldMSecs, std::memory_order_relaxed);
+            }
+            else if (time > recentHold.load (std::memory_order_relaxed))
+            {
+                recentPeak.store (clampedMax, std::memory_order_relaxed);
             }
             pushNextRMS (std::min (1.0f, newRms));
         }
@@ -149,6 +167,7 @@ private:
         }
 
         std::atomic<juce::int64> hold;
+        std::atomic<juce::int64> recentHold;
         std::vector<double>      rmsHistory;
         std::atomic<double>      rmsSum;
         size_t                   rmsPtr;
@@ -290,6 +309,19 @@ JUCE_COMPILER_WARNING("The use of levels.resize() is not realtime safe. Please c
     float getMaxLevel (const int channel) const
     {
         return levels.at (size_t (channel)).max;
+    }
+
+    /**
+     Short-window (20 ms) peak suitable for smooth 60 fps UI ballistics without
+     the 500 ms hold plateau of getMaxLevel().
+     */
+    float getRecentPeak (const int channel) const
+    {
+        if (! juce::isPositiveAndBelow (channel, static_cast<int> (levels.size ())))
+            return 0.0f;
+        if (juce::Time::currentTimeMillis() - lastMeasurement.load (std::memory_order_relaxed) > 100)
+            return 0.0f;
+        return levels.at (size_t (channel)).recentPeak.load (std::memory_order_relaxed);
     }
 
     /**
