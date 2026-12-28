@@ -45,6 +45,11 @@ int main()
     check(ll.resendBufferSizeMs == 1000, "LowLatency resend buffer is 1000 ms");
     check(ll.opusMinPreferredBlockSize == 0, "LowLatency leaves Opus blocksize at format default");
     check(ll.opusApplicationType == 0, "LowLatency uses restricted low-delay Opus");
+    check(!ll.opusDredEnabled, "LowLatency keeps Opus DRED/Deep PLC disabled");
+    check(ll.opusDredDuration == 0, "LowLatency DRED duration is 0");
+    check(ll.opusPacketLossPerc == 0, "LowLatency packet loss hint is 0");
+    check(ll.opusInbandFec == 0, "LowLatency in-band FEC is off");
+    check(ll.opusDecoderComplexity == 0, "LowLatency decoder complexity stays default (Deep PLC off)");
     check(ll.allowPcmUpgrade, "LowLatency allows PCM upgrade");
     check(ll.preferredChatCodecIndex == 5, "Preferred chat codec index is Opus 128");
 
@@ -62,6 +67,12 @@ int main()
     check(chat.resendBufferSizeMs == 1000, "Chat resend buffer is 1000 ms");
     check(chat.opusMinPreferredBlockSize == 960, "Chat forces 20 ms Opus frames (960 samples)");
     check(chat.opusApplicationType == 1, "Chat uses OPUS_APPLICATION_AUDIO");
+    check(chat.opusDredEnabled, "Chat enables Opus DRED/Deep PLC");
+    check(chat.opusDredDuration == 100, "Chat DRED history is 100 x 10 ms frames (1 s)");
+    check(chat.opusPacketLossPerc == 10, "Chat encoder packet loss hint is 10 percent");
+    check(chat.opusInbandFec == 1, "Chat enables in-band FEC");
+    check(chat.opusDecoderComplexity == 10, "Chat decoder complexity is 10 (Deep PLC enabled)");
+    check(chat.opusDecoderComplexity >= 5, "Chat decoder complexity meets Opus Deep PLC threshold");
     check(!chat.allowPcmUpgrade, "Chat disallows PCM upgrade");
     check(chat.preferredChatCodecIndex == 5, "Chat prefers Opus 128");
 
