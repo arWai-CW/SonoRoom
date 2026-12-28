@@ -28,6 +28,7 @@
 #include "RoomSharedReverbHost.h"
 #include "RoomEffectPresets.h"
 #include "RoomStreamMix.h"
+#include "RoomSessionMode.h"
 
 typedef MVerb<float> MVerbFloat;
 
@@ -692,6 +693,17 @@ public:
 
     void setDefaultAutoresizeBufferMode(AutoNetBufferMode flag);
     AutoNetBufferMode getDefaultAutoresizeBufferMode() const { return (AutoNetBufferMode) defaultAutoNetbufMode; }
+
+    // SonoRoom: session mode (LowLatency / Chat). Always starts in LowLatency.
+    RoomSessionMode::Mode getSessionMode() const noexcept
+    {
+        return RoomSessionMode::modeFromInt(mSessionMode.load(std::memory_order_relaxed));
+    }
+    void setSessionMode(RoomSessionMode::Mode mode, bool broadcastToPeers = true);
+    uint32_t getSessionModeRevision() const noexcept
+    {
+        return mSessionModeRevision.load(std::memory_order_relaxed);
+    }
     
     bool getSendingFilePlaybackAudio() const { return mSendPlaybackAudio.get(); }
 
@@ -748,6 +760,12 @@ public:
 
     // select by index or by peer, or don't specify for all
     void updateRemotePeerUserFormat(int index=-1, RemotePeer * onlypeer=nullptr);
+
+    // SonoRoom: session mode helpers (caller must hold mCoreLock when touching peers)
+    void applySessionModeProfileToPeer(RemotePeer* peer, const RoomSessionMode::Profile& profile,
+                                       bool enteringChat, bool forceLowLatencyReset, bool reapplySourceFormat);
+    void sendSessionModeToPeer(RemotePeer* peer, RoomSessionMode::Mode mode);
+    void broadcastSessionMode(RoomSessionMode::Mode mode);
 
 
     // danger
@@ -1356,6 +1374,9 @@ private:
     Array<AudioCodecFormatInfo> mAudioFormats;
     int mDefaultAudioFormatIndex = 5; // Opus 128 kbps/ch
     Atomic<bool> automaticSafeCodec { false };
+    // SonoRoom: session mode is runtime-only; never persisted, always starts LowLatency.
+    std::atomic<int> mSessionMode { static_cast<int>(RoomSessionMode::Mode::LowLatency) };
+    std::atomic<uint32_t> mSessionModeRevision { 0 };
     int getSafeCodecFormat(int formatIndex) const;
     // SonoRoom: RT heartbeat and safety telemetry
     std::atomic<std::int64_t> mLastProcessBlockMs { 0 };

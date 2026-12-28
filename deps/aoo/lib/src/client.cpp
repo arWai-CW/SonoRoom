@@ -523,6 +523,58 @@ int64_t aoo::net::client::unwrap_relay(char *data, int32_t& size, void *addr){
     return 0;
 }
 
+int32_t aoo::net::client::set_peer_transport_mode(const char *group, const char *user, int32_t mode){
+    if (!group || !user){
+        return 0;
+    }
+    if (mode != PEER_TRANSPORT_AUTO && mode != PEER_TRANSPORT_DIRECT
+        && mode != PEER_TRANSPORT_RELAY){
+        return 0;
+    }
+    unique_lock lock(peerlock_);
+    for (auto& p : peers_){
+        if (p->match(group, user)){
+            if (mode == PEER_TRANSPORT_RELAY && p->relay_id() == 0){
+                // peer or server does not support relay
+                return 0;
+            }
+            p->set_transport_mode(mode, time_tag::now());
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int32_t aoo::net::client::get_peer_transport_mode(const char *group, const char *user){
+    if (!group || !user){
+        return PEER_TRANSPORT_AUTO;
+    }
+    shared_lock lock(peerlock_);
+    for (auto& p : peers_){
+        if (p->match(group, user)){
+            return p->transport_mode();
+        }
+    }
+    return PEER_TRANSPORT_AUTO;
+}
+
+int32_t aoo::net::client::is_peer_relay_available(const char *group, const char *user){
+    if (!group || !user){
+        return 0;
+    }
+    shared_lock lock(peerlock_);
+    std::lock_guard<std::mutex> rlock(relay_mutex_);
+    if (!relay_ready_ || relay_id_ == 0){
+        return 0;
+    }
+    for (auto& p : peers_){
+        if (p->match(group, user)){
+            return p->relay_id() != 0 ? 1 : 0;
+        }
+    }
+    return 0;
+}
+
 int32_t aoonet_client_send(aoonet_client *client){
     return client->send();
 }
@@ -1461,6 +1513,63 @@ std::ostream& operator << (std::ostream& os, const peer& p)
     return os;
 }
 
+void peer::set_transport_mode(int32_t mode, time_tag now){
+    if (mode == PEER_TRANSPORT_RELAY && relay_id_ == 0){
+        return;
+    }
+    if (mode == PEER_TRANSPORT_AUTO){
+        if (relayed_ || address_.load()
+            || (transport_mode_ == PEER_TRANSPORT_AUTO && !timeout_)){
+            // keep an already working connection
+            transport_mode_ = mode;
+            if (relayed_ || address_.load()){
+                auto_switch_pending_ = false;
+            }
+            return;
+        }
+        // restart handshake from forced/timeout state
+        transport_mode_ = mode;
+        relayed_ = false;
+        address_.store(nullptr);
+        timeout_ = false;
+        start_time_ = now;
+        last_pingtime_ = 0;
+        direct_switch_acked_ = false;
+        // tell a remote peer stuck in DIRECT/RELAY timeout to also reset to AUTO
+        auto_switch_pending_ = relay_id_ != 0;
+        return;
+    }
+    if (mode == PEER_TRANSPORT_RELAY){
+        transport_mode_ = mode;
+        auto_switch_pending_ = false;
+        if (relayed_){
+            return;
+        }
+        // drop direct state and immediately request a relay switch
+        address_.store(nullptr);
+        timeout_ = false;
+        start_time_ = now;
+        last_pingtime_ = 0;
+        direct_switch_acked_ = false;
+        return;
+    }
+    // PEER_TRANSPORT_DIRECT
+    transport_mode_ = mode;
+    auto_switch_pending_ = false;
+    if (address_.load() && !relayed_ && !timeout_){
+        // already connected directly; keep the working connection
+        direct_switch_acked_ = true;
+        return;
+    }
+    // (re)enter the direct UDP hole-punching handshake
+    relayed_ = false;
+    address_.store(nullptr);
+    timeout_ = false;
+    start_time_ = now;
+    last_pingtime_ = 0;
+    direct_switch_acked_ = false;
+}
+
 void peer::send(time_tag now){
     auto elapsed_time = time_tag::duration(start_time_, now);
     auto delta = elapsed_time - last_pingtime_;
@@ -1481,36 +1590,54 @@ void peer::send(time_tag now){
 
             last_pingtime_ = elapsed_time;
         }
-    } else if (!timeout_) {
-        // try to establish UDP connection with peer
-        if (relay_id_ && elapsed_time > client_->request_timeout()
-            && elapsed_time < client_->request_timeout() + 8.0){
-            if (delta >= client_->request_interval()){
-                constexpr char hello = 1;
-                client_->send_relay(relay_id_, &hello, 1);
-                last_pingtime_ = elapsed_time;
-            }
-            return;
-        }
-        if (elapsed_time > client_->request_timeout()){
-            // couldn't establish peer connection!
-            LOG_ERROR("aoo_client: couldn't establish UDP connection to "
-                      << *this << "; timed out after "
-                      << client_->request_timeout() << " seconds");
+        return;
+    }
+    if (timeout_){
+        return;
+    }
+
+    if (transport_mode_ == PEER_TRANSPORT_RELAY){
+        // Forced relay: never send direct pings and never wait for the
+        // direct timeout. Request relay immediately; after request_timeout
+        // fall back to the legacy value 1 hello for older peers.
+        if (elapsed_time > client_->request_timeout() + 8.0){
             timeout_ = true;
-
-
-            // this at least lets us present to the user that a particular user@group failed to establish
+            LOG_ERROR("aoo_client: couldn't establish relay connection to "
+                      << *this << "; timed out after "
+                      << client_->request_timeout() + 8.0 << " seconds");
             auto e = std::make_unique<client::peer_event>(
                         AOONET_CLIENT_PEER_JOINFAIL_EVENT,
                         group().c_str(), user().c_str(), nullptr, 0);
             client_->push_event(std::move(e));
-           
             return;
         }
-        // send handshakes in fast succession to *both* addresses
-        // until we get a reply from one of them (see handle_message())
         if (delta >= client_->request_interval()){
+            char value = elapsed_time <= client_->request_timeout() ? 3 : 1;
+            client_->send_relay(relay_id_, &value, 1);
+            last_pingtime_ = elapsed_time;
+        }
+        return;
+    }
+
+    if (transport_mode_ == PEER_TRANSPORT_DIRECT){
+        // Forced direct: only direct hole punching, never relay fallback.
+        if (elapsed_time > client_->request_timeout()){
+            timeout_ = true;
+            LOG_ERROR("aoo_client: couldn't establish direct UDP connection to "
+                      << *this << "; timed out after "
+                      << client_->request_timeout() << " seconds");
+            auto e = std::make_unique<client::peer_event>(
+                        AOONET_CLIENT_PEER_JOINFAIL_EVENT,
+                        group().c_str(), user().c_str(), nullptr, 0);
+            client_->push_event(std::move(e));
+            return;
+        }
+        if (delta >= client_->request_interval()){
+            if (relay_id_ && !direct_switch_acked_){
+                // tell a relayed remote peer to leave relay and start punching
+                constexpr char request = 5;
+                client_->send_relay(relay_id_, &request, 1);
+            }
             char buf[80];
             osc::OutboundPacketStream msg(buf, sizeof(buf));
             msg << osc::BeginMessage(AOONET_MSG_PEER_PING) << client_->get_token() << osc::EndMessage;
@@ -1522,30 +1649,193 @@ void peer::send(time_tag now){
 
             last_pingtime_ = elapsed_time;
         }
+        return;
+    }
+
+    // PEER_TRANSPORT_AUTO: original behavior (direct, then relay fallback)
+    if (relay_id_ && elapsed_time > client_->request_timeout()
+        && elapsed_time < client_->request_timeout() + 8.0){
+        if (delta >= client_->request_interval()){
+            if (auto_switch_pending_){
+                constexpr char auto_req = 7;
+                client_->send_relay(relay_id_, &auto_req, 1);
+            }
+            constexpr char hello = 1;
+            client_->send_relay(relay_id_, &hello, 1);
+            last_pingtime_ = elapsed_time;
+        }
+        return;
+    }
+    if (elapsed_time > client_->request_timeout()){
+        // couldn't establish peer connection!
+        LOG_ERROR("aoo_client: couldn't establish UDP connection to "
+                  << *this << "; timed out after "
+                  << client_->request_timeout() << " seconds");
+        timeout_ = true;
+
+
+        // this at least lets us present to the user that a particular user@group failed to establish
+        auto e = std::make_unique<client::peer_event>(
+                    AOONET_CLIENT_PEER_JOINFAIL_EVENT,
+                    group().c_str(), user().c_str(), nullptr, 0);
+        client_->push_event(std::move(e));
+       
+        return;
+    }
+    // send handshakes in fast succession to *both* addresses
+    // until we get a reply from one of them (see handle_message())
+    if (delta >= client_->request_interval()){
+        if (auto_switch_pending_ && relay_id_){
+            constexpr char auto_req = 7;
+            client_->send_relay(relay_id_, &auto_req, 1);
+        }
+        char buf[80];
+        osc::OutboundPacketStream msg(buf, sizeof(buf));
+        msg << osc::BeginMessage(AOONET_MSG_PEER_PING) << client_->get_token() << osc::EndMessage;
+
+        client_->send_message_udp(msg.Data(), (int32_t) msg.Size(), local_address_);
+        client_->send_message_udp(msg.Data(), (int32_t) msg.Size(), public_address_);
+
+        LOG_DEBUG("send ping to " << *this);
+
+        last_pingtime_ = elapsed_time;
     }
 }
 
 void peer::handle_relay_ping(char value){
-    if ((value != 1 && value != 2) || address_.load() || timeout_
-        || time_tag::duration(start_time_, time_tag::now()) <= client_->request_timeout()){
+    if (relay_id_ == 0){
         return;
     }
-    if (value == 1){
-        constexpr char confirmation = 2;
-        client_->send_relay(relay_id_, &confirmation, 1);
+    auto now = time_tag::now();
+    auto elapsed = time_tag::duration(start_time_, now);
+
+    auto accept_relay = [&](){
+        auto_switch_pending_ = false;
+        if (!relayed_){
+            relayed_ = true;
+            address_.store(nullptr);
+            timeout_ = false;
+            direct_switch_acked_ = false;
+            client_->push_event(std::make_unique<client::peer_event>(
+                AOONET_CLIENT_PEER_JOIN_EVENT, group().c_str(), user().c_str(),
+                &public_address_.address, public_address_.length, relay_id_));
+        }
+    };
+
+    switch (value){
+    case 1: { // legacy relay hello
+        if (transport_mode_ == PEER_TRANSPORT_RELAY){
+            constexpr char confirmation = 2;
+            client_->send_relay(relay_id_, &confirmation, 1);
+            accept_relay();
+        } else if (transport_mode_ == PEER_TRANSPORT_AUTO
+                   && !address_.load() && !timeout_
+                   && elapsed > client_->request_timeout()){
+            constexpr char confirmation = 2;
+            client_->send_relay(relay_id_, &confirmation, 1);
+            accept_relay();
+        }
+        return;
     }
-    if (!relayed_){
-        relayed_ = true;
-        client_->push_event(std::make_unique<client::peer_event>(
-            AOONET_CLIENT_PEER_JOIN_EVENT, group().c_str(), user().c_str(),
-            &public_address_.address, public_address_.length, relay_id_));
+    case 2: { // relay confirmation
+        if (transport_mode_ == PEER_TRANSPORT_DIRECT){
+            return;
+        }
+        if (transport_mode_ == PEER_TRANSPORT_AUTO
+            && (address_.load() || timeout_
+                || elapsed <= client_->request_timeout())){
+            return;
+        }
+        accept_relay();
+        return;
+    }
+    case 3: { // relay_force_req: explicit remote switch to relay
+        constexpr char ack = 4;
+        client_->send_relay(relay_id_, &ack, 1);
+        // Explicit remote request wins and is reflected in local mode.
+        // Relay has priority over a concurrent local direct request to avoid
+        // split-brain (see case 5 tie-break).
+        transport_mode_ = PEER_TRANSPORT_RELAY;
+        accept_relay();
+        return;
+    }
+    case 4: { // relay_force_ack
+        if (transport_mode_ == PEER_TRANSPORT_DIRECT){
+            return;
+        }
+        if (transport_mode_ == PEER_TRANSPORT_AUTO
+            && !relayed_ && (address_.load() || timeout_
+                || elapsed <= client_->request_timeout())){
+            return;
+        }
+        accept_relay();
+        return;
+    }
+    case 5: { // direct_switch_req: explicit remote switch to direct
+        if (transport_mode_ == PEER_TRANSPORT_RELAY && !relayed_){
+            // Tie-break: while our own relay request is pending, relay wins.
+            return;
+        }
+        constexpr char ack = 6;
+        client_->send_relay(relay_id_, &ack, 1);
+        bool need_reset = relayed_ || timeout_
+            || (transport_mode_ == PEER_TRANSPORT_AUTO && !address_.load()
+                && elapsed > client_->request_timeout());
+        transport_mode_ = PEER_TRANSPORT_DIRECT;
+        direct_switch_acked_ = true;
+        if (need_reset){
+            relayed_ = false;
+            address_.store(nullptr);
+            timeout_ = false;
+            start_time_ = now;
+            last_pingtime_ = 0;
+        } else if (address_.load()){
+            relayed_ = false;
+        }
+        return;
+    }
+    case 6: { // direct_switch_ack
+        if (transport_mode_ == PEER_TRANSPORT_DIRECT){
+            direct_switch_acked_ = true;
+            return;
+        }
+        if (transport_mode_ == PEER_TRANSPORT_RELAY && relayed_){
+            // A stale direct request was accepted by the remote peer after we
+            // already settled on relay. Re-assert relay to converge.
+            constexpr char request = 3;
+            client_->send_relay(relay_id_, &request, 1);
+        }
+        return;
+    }
+    case 7: { // auto_switch_req: remote restarted in AUTO and asks us to reset too
+        constexpr char ack = 8;
+        client_->send_relay(relay_id_, &ack, 1);
+        // Guard against resetting a peer that is already freshly in AUTO.
+        if (transport_mode_ != PEER_TRANSPORT_AUTO || timeout_ || relayed_){
+            transport_mode_ = PEER_TRANSPORT_AUTO;
+            relayed_ = false;
+            address_.store(nullptr);
+            timeout_ = false;
+            start_time_ = now;
+            last_pingtime_ = 0;
+            direct_switch_acked_ = false;
+            auto_switch_pending_ = false;
+        }
+        return;
+    }
+    case 8: { // auto_switch_ack
+        auto_switch_pending_ = false;
+        return;
+    }
+    default:
+        return;
     }
 }
 
 void peer::handle_message(const osc::ReceivedMessage &msg, int onset,
                           const ip_address& addr)
 {
-    if (relayed_){
+    if (relayed_ || transport_mode_ == PEER_TRANSPORT_RELAY){
         return;
     }
     auto pattern = msg.AddressPattern() + onset;
@@ -1570,6 +1860,7 @@ void peer::handle_message(const osc::ReceivedMessage &msg, int onset,
                     LOG_ERROR("aoo_client: bug in peer::handle_message");
                     return;
                 }
+                auto_switch_pending_ = false;
 
                 // push event
                 auto e = std::make_unique<client::peer_event>(

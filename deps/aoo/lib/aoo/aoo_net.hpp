@@ -84,6 +84,12 @@ inline void iserver::destroy(iserver *server){
 
 /*//////////////////////// AoO client ///////////////////////*/
 
+enum peer_transport_mode : int32_t {
+    PEER_TRANSPORT_AUTO = 0,
+    PEER_TRANSPORT_DIRECT = 1,
+    PEER_TRANSPORT_RELAY = 2
+};
+
 class iclient {
 public:
     class deleter {
@@ -133,6 +139,10 @@ public:
 
     virtual int32_t send_relay(int64_t, const char *, int32_t) { return 0; }
     virtual int64_t unwrap_relay(char *, int32_t&, void *) { return 0; }
+
+    virtual int32_t set_peer_transport_mode(const char * /*group*/, const char * /*user*/, int32_t /*mode*/) { return 0; }
+    virtual int32_t get_peer_transport_mode(const char * /*group*/, const char * /*user*/) { return PEER_TRANSPORT_AUTO; }
+    virtual int32_t is_peer_relay_available(const char * /*group*/, const char * /*user*/) { return 0; }
 
     // get number of pending events (always thread safe)
     virtual int32_t events_available() = 0;
