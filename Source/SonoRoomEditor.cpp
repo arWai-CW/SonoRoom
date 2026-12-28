@@ -8,8 +8,8 @@
 #include "RoomMixerView.h"
 #include "SharedReverbView.h"
 
-#include "PeersContainerView.h"
 #include "RoomInvite.h"
+#include "RoomPendingPeers.h"
 #include "RoomLocalization.h"
 #include "RoomPeerNetworkStats.h"
 #include "RoomStyle.h"
@@ -597,22 +597,19 @@ public:
         status.setColour(Label::textColourId, textSecondary);
         addAndMakeVisible(name);
         addAndMakeVisible(status);
-        addAndMakeVisible(advanced);
     }
 
-    void update(const PeersContainerView::PendingPeerStatus& peer)
+    void update(const RoomPendingPeers::PendingPeerStatus& peer)
     {
-        using State = PeersContainerView::PendingPeerStatus;
+        using State = RoomPendingPeers::PendingPeerStatus;
         name.setText(peer.name, dontSendNotification);
         status.setText(peer.state == State::blocked ? TRANS("Blocked") : peer.state == State::failed
             ? TRANS("Couldn't connect") : TRANS("Connecting..."), dontSendNotification);
-        advanced.setVisible(peer.state != State::connecting);
     }
 
     void resized() override
     {
         auto area = getLocalBounds().reduced(14, 12);
-        advanced.setBounds(area.removeFromRight(92).reduced(0, 20));
         name.setBounds(area.removeFromTop(18).withTrimmedLeft(16));
         status.setBounds(area.removeFromTop(15).withTrimmedLeft(16));
     }
@@ -631,8 +628,6 @@ public:
         g.setColour(textMuted);
         g.drawEllipse(15.5f, 17.0f, 7.0f, 7.0f, 1.4f);
     }
-
-    RoomButton advanced { RoomButton::Style::pill };
 
 private:
     Label name, status;
@@ -893,9 +888,6 @@ public:
                             &copyCode, &sessionModeToggle, &rebuildRoom, &pipButton, &peers,
                             &controls, &chip, &language, &uiScale, &mixer, &chatButton })
             addAndMakeVisible(item);
-        // Advanced entry moved to View menu; keep hidden button for PendingTile / menu callback.
-        addChildComponent(advanced);
-        advanced.setVisible(false);
 
         chatButton.setVisible(false);
         addChildComponent(chatBubble);
@@ -1546,7 +1538,7 @@ public:
     }
 
     void updateParticipants(SonobusAudioProcessor& processor, int count,
-                            const Array<PeersContainerView::PendingPeerStatus>& pending)
+                            const Array<RoomPendingPeers::PendingPeerStatus>& pending)
     {
         while (participantTiles.size() > count)
             participantTiles.removeLast();
@@ -1564,7 +1556,6 @@ public:
             pendingTiles.removeLast();
         while (pendingTiles.size() < pending.size()) {
             auto* tile = pendingTiles.add(new PendingTile());
-            tile->advanced.onClick = advanced.onClick;
             participantList.addAndMakeVisible(tile);
         }
         for (int i = 0; i < pending.size(); ++i)
@@ -1656,11 +1647,9 @@ public:
         }
 
         // Single unified top header row: 40px tall, 16px top margin, 24px
-        // side padding. Right side hosts [PiP] [uiScale] [language]; Advanced
-        // lives in the View menu.
+        // side padding. Right side hosts [PiP] [uiScale] [language].
         area.removeFromTop(16);
         auto topBar = area.removeFromTop(40).reduced(24, 0);
-        advanced.setBounds({});
         language.setBounds(topBar.removeFromRight(112).reduced(0, 6));
         topBar.removeFromRight(6);
         uiScale.setBounds(topBar.removeFromRight(76).reduced(0, 6));
@@ -3534,7 +3523,6 @@ public:
         roomTitleButton.setTitle(TRANS("Rename room"));
         roomTitleButton.setTooltip(TRANS("Click to rename room"));
 
-        advanced.setButtonText(TRANS("Advanced"));
         audioSettings.setButtonText(TRANS("Audio settings"));
         audioSettings.setTitle(TRANS("Audio settings"));
         audioSettings.setTooltip(TRANS("Audio settings"));
@@ -3634,7 +3622,6 @@ public:
     TextEditor name, server, code, roomNameInput, roomTitleEditor;
     RoomTitleButton roomTitleButton;
 
-    RoomButton advanced { RoomButton::Style::ghost };
     RoomButton audioSettings { RoomButton::Style::ghost };
     RoomButton micTest { RoomButton::Style::ghost };
     RoomButton join { RoomButton::Style::primary };
@@ -3705,17 +3692,12 @@ void SonobusAudioProcessorEditor::applyLanguageLive(const String & langCode)
         return;
     // persist the override; empty means follow the system default
     processor.setLanguageOverrideCode(langCode);
-    advancedLanguageNeedsReload = true;
 
     // swap the active translations right away
     setupLocalisation(langCode);
 
     // update fonts / CJK typeface selection everywhere
     sonoLookAndFeel.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
-    sonoSliderLNF.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
-    smallLNF.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
-    teensyLNF.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
-    panSliderLNF.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
 
     if (roomHome) {
         roomHome->look.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
@@ -3756,7 +3738,6 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome.reset(new RoomSurface(processor, [this]() -> AudioDeviceManager* {
         return getAudioDeviceManager ? getAudioDeviceManager() : nullptr;
     }));
-    roomHome->advanced.setButtonText(TRANS("Advanced"));
     roomHome->audioSettings.setButtonText(TRANS("Audio settings"));
     roomHome->micTest.setButtonText(TRANS("Mic test"));
     roomHome->join.setButtonText(TRANS("Join"));
@@ -3790,8 +3771,7 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         processor.sendChatEvent(event);
         event.type = SBChatEvent::SelfType;
         processor.getAllChatEvents().add(event);
-        if (mChatView)
-            mChatView->refreshMessages();
+        notifySimpleRoomChatEvents();
     };
 
     // Compact top-right language selector: switches the whole UI immediately.
@@ -3855,7 +3835,7 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         if (processor.isRetryingServerConnection()) {
             processor.disconnectFromServer();
             roomHome->showChip({});
-            updatePeerState(true);
+            updateState(true);
         } else {
             pendingCreatedRoomTitle = roomHome->roomNameInput.getText().trim();
             joinFromInvite(RoomInvite::createCode(), {}, true);
@@ -3863,12 +3843,10 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     };
     roomHome->lobby.onClick = [this] {
         AooServerConnectionInfo info;
-        if (readSimpleRoomServer(info)) {
-            showAdvancedView([](auto& editor) {
-                editor.showConnectPopup(true);
-                editor.mConnectView->setUsernameFields(editor.processor.getCurrentUsername());
-                editor.mConnectView->showPublicGroupTab();
-            });
+        if (readSimpleRoomServer(info) && mConnectView) {
+            mConnectView->setUsernameFields(processor.getCurrentUsername());
+            mConnectView->showPublicGroupTab();
+            showConnectPopup(true);
         }
     };
     roomHome->copy.onClick = [this] {
@@ -3883,28 +3861,16 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         cancelPendingRoomRebuild();
         processor.disconnectFromServer();
         roomHome->showChip({});
-        updatePeerState(true);
+        updateState(true);
     };
     roomHome->mixer.onClick = [this] { showMixer(); };
     roomHome->rebuildRoom.onClick = [this] { rebuildCurrentRoomInPlace(); };
-    roomHome->advanced.onClick = [this] { showAdvancedView(); };
-    roomHome->audioSettings.onClick = [this] {
-        if (createStandaloneAudioSettingsComponent) {
-            if (auto selector = createStandaloneAudioSettingsComponent())
-                roomHome->openAudioSettingsDrawer(std::move(selector));
-        } else if (showStandaloneAudioSettings) {
-            showStandaloneAudioSettings();
-        }
-    };
+    roomHome->audioSettings.onClick = [this] { showAudioSettings(); };
     roomHome->micTest.onClick = [this] {
         roomHome->openMicTestDrawer();
     };
-    simpleViewButton.setButtonText(TRANS("Simple view"));
-    simpleViewButton.onClick = [this] { showSimpleRoom(true); };
-    mTopLevelContainer->addAndMakeVisible(simpleViewButton);
     addAndMakeVisible(roomHome.get());
     showSimpleRoom(true);
-
 }
 
 bool SonobusAudioProcessorEditor::isSimpleRoomVisible() const
@@ -3941,7 +3907,7 @@ void SonobusAudioProcessorEditor::refreshSimpleRoomParticipants()
         : TRANS("Your input"));
     roomHome->updateSelfIdentity(processor.getCurrentUsername());
     roomHome->updateParticipants(processor, processor.getNumberRemotePeers(),
-                                 mPeerContainer->getPendingPeers(currGroup));
+                                 pendingPeers.getPendingPeers(currGroup));
     roomHome->layoutTiles();
 }
 
@@ -4068,39 +4034,6 @@ void SonobusAudioProcessorEditor::finishInviteJoin(const String& status)
     roomHome->create.setEnabled(true);
     roomHome->lobby.setEnabled(true);
     roomHome->showChip(copyStatus);
-    if (auto resume = std::exchange(resumeAdvancedView, {}))
-        resume();
-}
-
-void SonobusAudioProcessorEditor::showAdvancedView(std::function<void(SonobusAudioProcessorEditor&)> after)
-{
-    if (advancedLanguageNeedsReload && reloadStandaloneEditor && roomHome) {
-        MessageManager::callAsync([safe = Component::SafePointer<SonobusAudioProcessorEditor>(this),
-                                   after = std::move(after)] {
-            if (auto* current = safe.getComponent()) {
-                if (current->roomJoinPending) {
-                    current->resumeAdvancedView = [safe, after] {
-                        if (auto* editor = safe.getComponent())
-                            editor->showAdvancedView(after);
-                    };
-                    return;
-                }
-                auto reload = current->reloadStandaloneEditor;
-                reload([after,
-                        draft = current->roomHome->code.getText()](auto& editor) {
-                    editor.roomHome->code.setText(draft, false);
-                    editor.showSimpleRoom(false);
-                    if (after)
-                        after(editor);
-                });
-            }
-        });
-        return;
-    }
-    if (isSimpleRoomVisible())
-        showSimpleRoom(false);
-    if (after)
-        after(*this);
 }
 
 void SonobusAudioProcessorEditor::setPiPMode(bool enabled)
@@ -4160,13 +4093,7 @@ void SonobusAudioProcessorEditor::showSimpleRoom(bool show)
     if (show)
         showConnectPopup(false);
     roomHome->setVisible(show);
-    mTopLevelContainer->setVisible(!show);
-    if (mMenuBar)
-        mMenuBar->setLookAndFeel(show ? &roomHome->look : nullptr);
-    if (tooltipWindow)
-        tooltipWindow->enableDarkMode(show);
     updateSimpleRoom();
-    updateLayout();
     if (menuBarModel)
         menuBarModel->menuItemsChanged();
     commandManager.commandStatusChanged();
@@ -4265,7 +4192,7 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
     const auto server = RoomServerAddress::Address { activeInfo.serverHost, activeInfo.serverPort };
     roomHome->shareableRoomCode = shortInvite ? RoomInvite::shareableCode(code, server) : String();
     roomHome->shareableRoomLink = shortInvite ? RoomInvite::link(code, server) : String();
-    roomHome->roomLink.setText(shortInvite ? roomHome->shareableRoomCode : TRANS("Use View > Advanced View to share this room."), dontSendNotification);
+    roomHome->roomLink.setText(shortInvite ? roomHome->shareableRoomCode : TRANS("This room cannot be shared by code."), dontSendNotification);
     const bool muted = processor.getValueTreeState().getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0;
     const auto muteText = muted ? TRANS("Unmute") : TRANS("Mute");
     roomHome->mute.setButtonText(muteText);
@@ -4277,4 +4204,36 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
 
     if (roomHome->isVisible())
         resized();
+}
+
+void SonobusAudioProcessorEditor::setRoomHomeEnabled(bool enabled)
+{
+    if (roomHome)
+        roomHome->setEnabled(enabled);
+}
+
+void SonobusAudioProcessorEditor::openRoomAudioSettingsDrawer(std::unique_ptr<Component> selector)
+{
+    if (roomHome)
+        roomHome->openAudioSettingsDrawer(std::move(selector));
+}
+
+void SonobusAudioProcessorEditor::setRoomHomeBounds(juce::Rectangle<int> bounds)
+{
+    if (roomHome)
+        roomHome->setBounds(bounds);
+}
+
+void SonobusAudioProcessorEditor::showRoomChip(const String& text)
+{
+    if (roomHome)
+        roomHome->showChip(text);
+}
+
+String SonobusAudioProcessorEditor::roomShareText() const
+{
+    if (!roomHome)
+        return {};
+    return roomHome->shareableRoomLink.isNotEmpty() ? roomHome->shareableRoomLink
+                                                    : roomHome->shareableRoomCode;
 }
