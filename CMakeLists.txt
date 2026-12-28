@@ -271,6 +271,9 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/SoundboardChannelProcessor.h
         Source/SoundboardProcessor.cpp
         Source/SoundboardProcessor.h
+        Source/RoomMixerControls.cpp
+        Source/RoomMixerInsertRack.cpp
+        Source/RoomMixerView.cpp
         Source/SonoRoomEditor.cpp
         Source/SonobusPluginEditor.cpp
         Source/SonobusPluginEditor.h
@@ -432,94 +435,20 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         localization/localized_ru.txt
         localization/localized_zh-hans.txt
         localization/localized_zh-hant.txt
-        images/arrow-up-narrow.svg
-        images/arrow-down-narrow.svg
         images/dots.svg
         images/bar_click.wav
         images/beat_click.wav
-        images/chat.svg
-        images/chat_dots.svg
-        images/checkmark.svg
-        images/chevron_forward.svg
-        images/continue.svg
         images/copy_icon.svg
         images/dice_icon_128.png
-        images/dispfull.svg
-        images/dispminimal.svg
-        images/dots.svg
-        images/dots_icon.png
-        images/dots_menu.png
-        images/expand_arrow_active.svg
-        images/expand_arrow_inactive.svg
-        images/eyedropper.svg
         images/eye.svg
         images/eye-off.svg
-        images/folder_icon.svg
-        images/hear-others.svg
-        images/hold.svg
-        images/incoming_allowed.svg
-        images/incoming_allowed_active.svg
-        images/incoming_disallowed.svg
-        images/keyboard.svg
-        images/keyboard_disabled.svg
-        images/keypad-num-disabled.svg
-        images/keypad-num.svg
         images/lgc_bar.wav
-        images/link.svg
-        images/link_all.svg
-        images/link_up.svg
-        images/list_icon1.png
-        images/loop_icon.svg
-        images/loop_off_icon.png
-        images/met.svg
-        images/mic.svg
-        images/mic_disabled.svg
-        images/mic_pointing.svg
         images/mesg-unread.svg
-        images/move_updown.svg
-        images/mute-others.svg
-        images/network.svg
-        images/oneshot.svg
-        images/outgoing_allowed.svg
-        images/outgoing_allowed_active.svg
-        images/outgoing_disallowed.svg
         images/paste_icon.svg
-        images/pause_icon.svg
         images/people.png
-        images/people.svg
         images/person.png
-        images/person.svg
-        images/play_back_to_back.svg
-        images/play_icon.svg
-        images/play_simultaneous.svg
-        images/play_background.svg
-        images/plus_icon.svg
-        images/power.svg
-        images/power_sel.svg
-        images/record.svg
-        images/record_active.svg
-        images/record_active_alt.svg
-        images/rectape.svg
-        images/reset_buffer_icon.svg
         images/send.svg
-        images/send_group.svg
-        images/send_group_small.svg
-        images/replay_icon.svg
-        images/settings_icon.svg
-        images/skipback_icon.svg
-        images/skipforward_icon.svg
-        images/sonobus_logo_96.png
-        images/sonobus_title_small.png
-        images/soundboard.svg
-        images/speaker.svg
-        images/speaker_disabled.svg
-        images/speaker_disabled_grey.svg
-        images/stop.svg
-        images/toggle.svg
-        images/triangle_disclosure.svg
-        images/triangle_disclosure_right.svg
         images/urei_main.wav
-        images/videocam-outline.svg
         images/x_icon.svg
     )
 
