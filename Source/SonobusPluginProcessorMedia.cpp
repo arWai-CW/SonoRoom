@@ -4,6 +4,8 @@
 
 #include "SonobusPluginProcessorInternal.h"
 
+using namespace SonoAudio;
+
 
 void SonobusAudioProcessor::setMetronomeMonitorDelayParams(SonoAudio::DelayParams & params)
 {

@@ -280,6 +280,9 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/SonobusPluginProcessorAudio.cpp
         Source/SonobusPluginProcessorMedia.cpp
         Source/SonobusPluginProcessorNetwork.cpp
+        Source/SonobusPluginProcessorOscChat.cpp
+        Source/SonobusPluginProcessorPeerControls.cpp
+        Source/SonobusPluginProcessorPeers.cpp
         Source/SonobusPluginProcessorState.cpp
         Source/SonobusTypes.h
         Source/VersionInfo.cpp
