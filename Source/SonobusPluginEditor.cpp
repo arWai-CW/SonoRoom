@@ -819,12 +819,15 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
         }
         else if (ev.type == ClientEvent::PeerPendingJoinEvent) {
             pendingPeers.peerPendingJoin(ev.group, ev.user);
+            updateState(false);
         }
         else if (ev.type == ClientEvent::PeerFailedJoinEvent) {
             pendingPeers.peerFailedJoin(ev.group, ev.user);
+            updateState(false);
         }
         else if (ev.type == ClientEvent::PeerBlockedJoinEvent) {
             pendingPeers.peerBlockedJoin(ev.group, ev.user, ev.message, (int) lrint(ev.floatVal));
+            updateState(false);
         }
         else if (ev.type == ClientEvent::PeerBlockedInfoChangedEvent) {
             updateState(false);
