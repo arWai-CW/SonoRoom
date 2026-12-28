@@ -336,6 +336,11 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/SonobusPluginEditor.h
         Source/SonobusPluginProcessor.cpp
         Source/SonobusPluginProcessor.h
+        Source/SonobusPluginProcessorInternal.h
+        Source/SonobusPluginProcessorAudio.cpp
+        Source/SonobusPluginProcessorMedia.cpp
+        Source/SonobusPluginProcessorNetwork.cpp
+        Source/SonobusPluginProcessorState.cpp
         Source/SonobusTypes.h
         Source/SuggestNewGroupView.cpp
         Source/SuggestNewGroupView.h
