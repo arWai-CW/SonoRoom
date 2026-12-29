@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -104,7 +105,8 @@ private:
 			return;
 
 		const size_t bytes = requiredSharedMemoryBytes(kCapacityFrames, kChannels);
-		SharedMemory opened = SharedMemory::openOrCreate(kSharedMemoryName, bytes);
+		const std::string shmName = defaultSharedMemoryName();
+		SharedMemory opened = SharedMemory::openOrCreate(shmName.c_str(), bytes);
 		if (!opened.isOpen())
 			return;
 
