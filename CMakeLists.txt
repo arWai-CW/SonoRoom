@@ -6,7 +6,7 @@
 # CMake's behaviour is compatible with the named version. This is a standard CMake command, so more
 # information can be found in the CMake docs.
 
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.22)
 
 
 if (WIN32)
@@ -36,9 +36,133 @@ endif()
 # `project()` command. `project()` sets up some helpful variables that describe source/binary
 # directories, and the current project version. This is a standard CMake command.
 
-project(SonoBus VERSION 1.17.0)
+project(SonoBus VERSION 2.0.0)
 
-set(BUILDVERSION 80)
+set(BUILDVERSION 81)
+
+# Opus 1.6.1 source build (DRED + Deep PLC). Pinned archive with SHA-256 so
+# macOS, Windows and Linux all compile the same modern codec. For offline
+# builds, pass -DFETCHCONTENT_SOURCE_DIR_OPUS=/path/to/opus-1.6.1.
+include(FetchContent)
+set(OPUS_DRED ON CACHE BOOL "Enable Opus DRED and Deep PLC" FORCE)
+set(OPUS_OSCE OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_SHARED_LIBRARY OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+# Match CMAKE_MSVC_RUNTIME_LIBRARY (/MT, /MTd) so Opus does not trigger
+# LNK2038 runtime-library mismatch errors when linking the Windows executable.
+set(OPUS_STATIC_RUNTIME ON CACHE BOOL "Build Opus with the static MSVC runtime" FORCE)
+if(APPLE)
+    # Opus only presumes NEON for CMAKE_SYSTEM_PROCESSOR=aarch64, while macOS
+    # reports arm64. Force the presumption so ARM slices use NEON intrinsics
+    # instead of falling back to scalar C code.
+    set(OPUS_MAY_HAVE_NEON ON CACHE BOOL "" FORCE)
+    if(CMAKE_OSX_ARCHITECTURES MATCHES "arm64" OR CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+        set(OPUS_PRESUME_NEON ON CACHE BOOL "" FORCE)
+    endif()
+endif()
+FetchContent_Declare(opus
+    URL https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
+    URL_HASH SHA256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+set(_sonoroom_opus_universal FALSE)
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    list(LENGTH CMAKE_OSX_ARCHITECTURES _sonoroom_osx_arch_count)
+    if(_sonoroom_osx_arch_count GREATER 1)
+        set(_sonoroom_opus_universal TRUE)
+    endif()
+endif()
+if(_sonoroom_opus_universal)
+    # Opus selects SSE/AVX2 vs NEON sources from CMAKE_SYSTEM_PROCESSOR and
+    # cannot enable both in one multi-arch build. Build one static libopus.a
+    # per architecture so every slice keeps its native SIMD, then lipo them.
+    if(POLICY CMP0169)
+        cmake_policy(PUSH)
+        cmake_policy(SET CMP0169 OLD)
+        FetchContent_Populate(opus)
+        cmake_policy(POP)
+    else()
+        FetchContent_Populate(opus)
+    endif()
+    include(ExternalProject)
+    find_program(SONOROOM_LIPO NAMES lipo)
+    if(NOT SONOROOM_LIPO)
+        message(FATAL_ERROR "Universal Opus build requires lipo")
+    endif()
+    set(_opus_universal_root "${CMAKE_BINARY_DIR}/opus-universal")
+    set(_opus_universal_stamp_dir "${_opus_universal_root}/stamps")
+    set(_opus_universal_lib "${_opus_universal_root}/libopus.a")
+    set(_opus_arch_libs)
+    set(_opus_build_stamps)
+    set(_opus_arch_targets)
+    foreach(_arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+        set(_opus_arch_name "sonoroom_opus_${_arch}")
+        set(_opus_arch_dir "${_opus_universal_root}/${_arch}")
+        set(_opus_arch_lib "${_opus_arch_dir}/libopus.a")
+        set(_opus_preset_neon OFF)
+        if(_arch MATCHES "arm64|aarch64")
+            set(_opus_preset_neon ON)
+        endif()
+        list(APPEND _opus_arch_libs "${_opus_arch_lib}")
+        list(APPEND _opus_build_stamps "${_opus_universal_stamp_dir}/${_opus_arch_name}-build")
+        set(_opus_cmake_args
+            -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+            -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+            -DCMAKE_SYSTEM_NAME=Darwin
+            -DCMAKE_SYSTEM_PROCESSOR=${_arch}
+            -DCMAKE_OSX_ARCHITECTURES=${_arch}
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
+            -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY=${_opus_arch_dir}
+            -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_DEBUG=${_opus_arch_dir}
+            -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELEASE=${_opus_arch_dir}
+            -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELWITHDEBINFO=${_opus_arch_dir}
+            -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_MINSIZEREL=${_opus_arch_dir}
+            -DOPUS_DRED=ON
+            -DOPUS_OSCE=OFF
+            -DOPUS_BUILD_SHARED_LIBRARY=OFF
+            -DOPUS_BUILD_TESTING=OFF
+            -DOPUS_BUILD_PROGRAMS=OFF
+            -DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF
+            -DOPUS_INSTALL_CMAKE_CONFIG_MODULE=OFF
+            -DOPUS_STATIC_RUNTIME=ON
+            -DOPUS_PRESUME_NEON=${_opus_preset_neon}
+        )
+        if(CMAKE_C_COMPILER_LAUNCHER)
+            list(APPEND _opus_cmake_args -DCMAKE_C_COMPILER_LAUNCHER=${CMAKE_C_COMPILER_LAUNCHER})
+        endif()
+        ExternalProject_Add(${_opus_arch_name}
+            SOURCE_DIR "${opus_SOURCE_DIR}"
+            BINARY_DIR "${_opus_arch_dir}"
+            STAMP_DIR "${_opus_universal_stamp_dir}"
+            DOWNLOAD_COMMAND ""
+            UPDATE_COMMAND ""
+            PATCH_COMMAND ""
+            BUILD_BYPRODUCTS "${_opus_arch_lib}"
+            INSTALL_COMMAND ""
+            CMAKE_ARGS ${_opus_cmake_args}
+        )
+        list(APPEND _opus_arch_targets ${_opus_arch_name})
+    endforeach()
+    add_custom_command(
+        OUTPUT "${_opus_universal_lib}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_opus_universal_root}"
+        COMMAND "${SONOROOM_LIPO}" -create ${_opus_arch_libs} -output "${_opus_universal_lib}"
+        DEPENDS ${_opus_build_stamps}
+        COMMENT "Creating universal libopus.a (${CMAKE_OSX_ARCHITECTURES})"
+        VERBATIM
+    )
+    add_custom_target(opus_universal DEPENDS "${_opus_universal_lib}")
+    add_dependencies(opus_universal ${_opus_arch_targets})
+    add_library(opus INTERFACE)
+    target_link_libraries(opus INTERFACE "${_opus_universal_lib}")
+    target_include_directories(opus INTERFACE "${opus_SOURCE_DIR}/include")
+    add_dependencies(opus opus_universal)
+else()
+    FetchContent_MakeAvailable(opus)
+endif()
 
 
 # If you've installed JUCE somehow (via a package manager, or directly using the CMake install
@@ -82,37 +206,9 @@ juce_add_modules(deps/ff_meters)
 
 
 
-set (FormatsToBuild VST3 Standalone)
-
-# On Mac, a AU version will be built too
-if (APPLE)
-    list (APPEND FormatsToBuild AU)
-endif()
-
-# On Linux, LV2 will be built too
-if (UNIX)
-    list (APPEND FormatsToBuild LV2)
-endif()
-
-# If you are building a VST2 or AAX plugin, CMake needs to be told where to find these SDKs on your
-# system. This setup should be done before calling `juce_add_plugin`.
-
-#juce_set_vst2_sdk_path("../VST2_SDK")
-#juce_set_aax_sdk_path("../AAX_SDK_2p3p2")
-
-
-if (AAX_SDK_PATH)
-    juce_set_aax_sdk_path (${AAX_SDK_PATH})
-    
-    if (APPLE OR (NOT ("${CMAKE_VS_PLATFORM_NAME}" STREQUAL "Win32")))
-      list (APPEND FormatsToBuild AAX)
-    endif()
-endif()
-
-if (VST2_SDK_PATH)
-    juce_set_vst2_sdk_path (${VST2_SDK_PATH})
-    list (APPEND FormatsToBuild VST)
-endif()
+# SonoRoom is a Standalone desktop application (DAW plugin export formats are dropped;
+# VST3/AU/LV2 plugin *hosting* remains enabled for Shared Reverb and Mixer Inserts).
+set (FormatsToBuild Standalone)
 
 
 set (MacPList "<plist version=\"1.0\">
@@ -200,8 +296,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         deps/aoo/deps
     )
 
-    set (LIB_PATHS  "")
-
     set (PLAT_COMPILE_DEFS
         $<$<CONFIG:Debug>:LOGLEVEL=2>
         USE_CODEC_OPUS=1
@@ -215,30 +309,16 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
 
     # platform specific stuff
     if (APPLE)
-        list (APPEND HEADER_INCLUDES deps/mac/include)
-        list (APPEND LIB_PATHS ${CMAKE_CURRENT_SOURCE_DIR}/deps/mac/lib)
         list (APPEND PlatSourceFiles  Source/CrossPlatformUtilsMac.mm)
     elseif (WIN32)
         set(ASIO_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../asiosdk" CACHE PATH "Path to the Steinberg ASIO SDK")
         if (NOT EXISTS "${ASIO_SDK_DIR}/common/iasiodrv.h")
             message(FATAL_ERROR "Set ASIO_SDK_DIR to the extracted Steinberg ASIO SDK directory.")
         endif()
-        list (APPEND HEADER_INCLUDES deps/windows "${ASIO_SDK_DIR}/common")
+        list (APPEND HEADER_INCLUDES "${ASIO_SDK_DIR}/common")
         list (APPEND PlatSourceFiles  Source/CrossPlatformUtilsWindows.cpp)
 
 	message (STATUS "Win generator platform is: ${CMAKE_VS_PLATFORM_NAME}" )
-        if ("${CMAKE_VS_PLATFORM_NAME}" STREQUAL "Win32")
-            list (APPEND LIB_PATHS
-                $<$<CONFIG:Debug>:${CMAKE_CURRENT_SOURCE_DIR}/deps/windows/Debug32>
-                $<$<CONFIG:Release>:${CMAKE_CURRENT_SOURCE_DIR}/deps/windows/Release32>
-            )
-        else()
-            list (APPEND LIB_PATHS
-                $<$<CONFIG:Debug>:${CMAKE_CURRENT_SOURCE_DIR}/deps/windows/Debug>
-                $<$<CONFIG:Release>:${CMAKE_CURRENT_SOURCE_DIR}/deps/windows/Release>
-            )
-        endif()
-
         list (APPEND PLAT_COMPILE_DEFS
             _USE_MATH_DEFINES
             WINVER=0x0601
@@ -256,28 +336,17 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         ${PlatSourceFiles}
         Source/AutoUpdater.cpp
         Source/AutoUpdater.h
-        Source/BeatToggleGrid.cpp
-        Source/BeatToggleGrid.h
         Source/ChannelGroup.cpp
         Source/ChannelGroup.h
-        Source/ChannelGroupsView.cpp
-        Source/ChannelGroupsView.h
         Source/ChatView.cpp
         Source/ChatView.h
-        Source/CompressorView.h
         Source/ConnectView.cpp
         Source/ConnectView.h
         Source/DebugLogC.h
         Source/EffectParams.cpp
         Source/EffectParams.h
-        Source/EffectsBaseView.h
-        Source/ExpanderView.h
         Source/GenericItemChooser.cpp
         Source/GenericItemChooser.h
-        Source/JitterBufferMeter.cpp
-        Source/JitterBufferMeter.h
-        Source/LatencyMatchView.cpp
-        Source/LatencyMatchView.h
         Source/LatencyMeasurer.cpp
         Source/LatencyMeasurer.h
         Source/LevelMeterLookAndFeelMethods.h
@@ -285,34 +354,17 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/MVerb.h
         Source/Metronome.cpp
         Source/Metronome.h
-        Source/MonitorDelayView.h
-        Source/OptionsView.cpp
-        Source/OptionsView.h
-        Source/ParametricEqView.h
-        Source/PeersContainerView.cpp
-        Source/PeersContainerView.h
-        Source/PolarityInvertView.h
         Source/RandomSentenceGenerator.cpp
         Source/RandomSentenceGenerator.h
-        Source/ReverbSendView.h
-        Source/ReverbView.h
         Source/RunCumulantor.cpp
         Source/RunCumulantor.h
         Source/RunningCumulant.h
-        Source/SampleEditView.cpp
-        Source/SampleEditView.h
-        Source/SonoCallOutBox.cpp
-        Source/SonoCallOutBox.h
         Source/SonoChoiceButton.cpp
         Source/SonoChoiceButton.h
         Source/SonoDrawableButton.cpp
         Source/SonoDrawableButton.h
         Source/SonoLookAndFeel.cpp
         Source/SonoLookAndFeel.h
-        Source/SonoMultiStateDrawableButton.cpp
-        Source/SonoMultiStateDrawableButton.h
-        Source/SonoPlaybackProgressButton.cpp
-        Source/SonoPlaybackProgressButton.h
         Source/SonoStandaloneFilterApp.cpp
         Source/SonoStandaloneFilterWindow.h
         Source/SonoTextButton.cpp
@@ -323,26 +375,27 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/SoundboardButtonColors.h
         Source/SoundboardChannelProcessor.cpp
         Source/SoundboardChannelProcessor.h
-        Source/SoundboardEditView.cpp
-        Source/SoundboardEditView.h
         Source/SoundboardProcessor.cpp
         Source/SoundboardProcessor.h
-        Source/SoundboardView.cpp
-        Source/SoundboardView.h
-        Source/SoundSampleButtonColourPicker.cpp
-        Source/SoundSampleButtonColourPicker.h
+        Source/RoomMixerControls.cpp
+        Source/RoomMixerInsertRack.cpp
+        Source/RoomMixerView.cpp
         Source/SonoRoomEditor.cpp
         Source/SonobusPluginEditor.cpp
         Source/SonobusPluginEditor.h
         Source/SonobusPluginProcessor.cpp
         Source/SonobusPluginProcessor.h
+        Source/SonobusPluginProcessorInternal.h
+        Source/SonobusPluginProcessorAudio.cpp
+        Source/SonobusPluginProcessorMedia.cpp
+        Source/SonobusPluginProcessorNetwork.cpp
+        Source/SonobusPluginProcessorOscChat.cpp
+        Source/SonobusPluginProcessorPeerControls.cpp
+        Source/SonobusPluginProcessorPeers.cpp
+        Source/SonobusPluginProcessorState.cpp
         Source/SonobusTypes.h
-        Source/SuggestNewGroupView.cpp
-        Source/SuggestNewGroupView.h
-        Source/VDONinjaView.h
         Source/VersionInfo.cpp
         Source/VersionInfo.h
-        Source/WaveformTransportComponent.h
         Source/faustCompressor.h
         Source/faustExpander.h
         Source/faustLimiter.h
@@ -459,14 +512,13 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         $<$<OR:$<PLATFORM_ID:Linux>,$<PLATFORM_ID:Darwin>,$<PLATFORM_ID:Windows>>:JUCE_PLUGINHOST_VST3=1>
         $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
         $<$<PLATFORM_ID:Linux>:JUCE_PLUGINHOST_LV2=1>
-        JUCE_DISPLAY_SPLASH_SCREEN=0
         JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1
 	JUCE_USE_WINDOWS_MEDIA_FORMAT=1
         JUCE_LOAD_CURL_SYMBOLS_LAZILY=1
         JUCE_ASIO=1
         JUCE_WASAPI=1
         JUCE_DIRECTSOUND=0
-        JUCE_JACK=1
+        $<$<PLATFORM_ID:Linux>:JUCE_JACK=1>
         NOMINMAX
         JUCE_ALSA=1
         JUCE_USE_ANDROID_OBOE=1
@@ -492,94 +544,20 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         localization/localized_ru.txt
         localization/localized_zh-hans.txt
         localization/localized_zh-hant.txt
-        images/arrow-up-narrow.svg
-        images/arrow-down-narrow.svg
         images/dots.svg
         images/bar_click.wav
         images/beat_click.wav
-        images/chat.svg
-        images/chat_dots.svg
-        images/checkmark.svg
-        images/chevron_forward.svg
-        images/continue.svg
         images/copy_icon.svg
         images/dice_icon_128.png
-        images/dispfull.svg
-        images/dispminimal.svg
-        images/dots.svg
-        images/dots_icon.png
-        images/dots_menu.png
-        images/expand_arrow_active.svg
-        images/expand_arrow_inactive.svg
-        images/eyedropper.svg
         images/eye.svg
         images/eye-off.svg
-        images/folder_icon.svg
-        images/hear-others.svg
-        images/hold.svg
-        images/incoming_allowed.svg
-        images/incoming_allowed_active.svg
-        images/incoming_disallowed.svg
-        images/keyboard.svg
-        images/keyboard_disabled.svg
-        images/keypad-num-disabled.svg
-        images/keypad-num.svg
         images/lgc_bar.wav
-        images/link.svg
-        images/link_all.svg
-        images/link_up.svg
-        images/list_icon1.png
-        images/loop_icon.svg
-        images/loop_off_icon.png
-        images/met.svg
-        images/mic.svg
-        images/mic_disabled.svg
-        images/mic_pointing.svg
         images/mesg-unread.svg
-        images/move_updown.svg
-        images/mute-others.svg
-        images/network.svg
-        images/oneshot.svg
-        images/outgoing_allowed.svg
-        images/outgoing_allowed_active.svg
-        images/outgoing_disallowed.svg
         images/paste_icon.svg
-        images/pause_icon.svg
         images/people.png
-        images/people.svg
         images/person.png
-        images/person.svg
-        images/play_back_to_back.svg
-        images/play_icon.svg
-        images/play_simultaneous.svg
-        images/play_background.svg
-        images/plus_icon.svg
-        images/power.svg
-        images/power_sel.svg
-        images/record.svg
-        images/record_active.svg
-        images/record_active_alt.svg
-        images/rectape.svg
-        images/reset_buffer_icon.svg
         images/send.svg
-        images/send_group.svg
-        images/send_group_small.svg
-        images/replay_icon.svg
-        images/settings_icon.svg
-        images/skipback_icon.svg
-        images/skipforward_icon.svg
-        images/sonobus_logo_96.png
-        images/sonobus_title_small.png
-        images/soundboard.svg
-        images/speaker.svg
-        images/speaker_disabled.svg
-        images/speaker_disabled_grey.svg
-        images/stop.svg
-        images/toggle.svg
-        images/triangle_disclosure.svg
-        images/triangle_disclosure_right.svg
         images/urei_main.wav
-        images/videocam-outline.svg
         images/x_icon.svg
     )
 
@@ -590,11 +568,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
          PRIVATE
          -fPIC
        )
-
-       find_library(OPUS_LIB opus)
-       if (NOT OPUS_LIB)
-	 message(FATAL_ERROR "opus library not found, please install libopus develop package")
-       endif()
 
        if (JUCE_LINUX_TARGET_ARCHITECTURE MATCHES "arm" )
           message(STATUS "ARM platform, adding -march=native")
@@ -616,10 +589,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
    endif()
 
 
-    target_link_directories("${target_name}" INTERFACE
-        ${LIB_PATHS}
-    )
-
     target_link_libraries("${target_name}" 
         PRIVATE
             juce::juce_audio_utils
@@ -640,57 +609,12 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
             
 endfunction()
 
-# most of the targets
+# Primary Standalone target
 sono_add_custom_plugin_target(SonoBus SonoRoom "${FormatsToBuild}" FALSE  "NBus")
 
 option(SONOROOM_BUILD_RT_TEST "Build the RealtimeSanitizer audio callback test" OFF)
 if(SONOROOM_BUILD_RT_TEST)
     include(scripts/RealtimeSanitizer.cmake)
-endif()
-
-# Mobile targets
-#sono_add_custom_plugin_target(SonoBusMobile "AUv3 Standalone" FALSE "NBus")
-
-# add VSTi target
-sono_add_custom_plugin_target(SonoBusInst "SonoBusInstrument" "VST3" TRUE  "IBus")
-
-option(SONOROOM_BUILD_UI_PREVIEW "Build headless UI preview renderer" ON)
-if(SONOROOM_BUILD_UI_PREVIEW)
-    juce_add_gui_app(render_ui_preview
-        PRODUCT_NAME "SonoRoom UI Preview"
-        COMPANY_NAME "Sonosaurus"
-        MICROPHONE_PERMISSION_ENABLED FALSE
-        CAMERA_PERMISSION_ENABLED FALSE
-        ICON_BIG "images/sonobus_icon_mac_1024.png"
-        ICON_SMALL "images/sonobus_icon_mac_256.png")
-    juce_generate_juce_header(render_ui_preview)
-    target_sources(render_ui_preview PRIVATE
-        scripts/render_ui_preview.cpp
-        Source/SampleEditView.cpp
-        Source/SoundboardEditView.cpp
-        Source/Soundboard.cpp
-        Source/SonoTextButton.cpp
-        Source/SonoDrawableButton.cpp
-        Source/SonoMultiStateDrawableButton.cpp
-        Source/SoundSampleButtonColourPicker.cpp
-        Source/SonoLookAndFeel.cpp
-        Source/SonoCallOutBox.cpp
-    )
-    target_include_directories(render_ui_preview PRIVATE deps/aoo/lib deps/aoo/deps)
-    target_compile_definitions(render_ui_preview PRIVATE
-        JUCE_WEB_BROWSER=0
-        JUCE_USE_CURL=0
-        JUCE_DISPLAY_SPLASH_SCREEN=0
-        JUCE_STANDALONE_APPLICATION=1)
-    target_compile_features(render_ui_preview PRIVATE cxx_std_17)
-    target_link_libraries(render_ui_preview PRIVATE
-        juce::juce_gui_basics
-        juce::juce_gui_extra
-        juce::juce_audio_basics
-        juce::juce_audio_processors
-        ff_meters
-        SonoBus_SBData
-        juce::juce_recommended_config_flags)
 endif()
 
 option(SONOROOM_BUILD_OBS_PLUGIN "Build SonoRoom OBS Direct source plugin" ON)
@@ -729,8 +653,11 @@ if(SONOROOM_BUILD_TESTS)
     foreach(_room_test_name IN ITEMS
         room_audio_gate
         room_shared_reverb_send
+        room_shared_reverb_sync
         room_device_buffer
         room_jitter_tuning
+        room_session_mode
+        room_title
         room_safety_guard
         room_audio_watchdog
         room_codec_policy
@@ -745,11 +672,21 @@ if(SONOROOM_BUILD_TESTS)
         room_input_mute
         room_loudness_meter
         room_reconnect_state
+        room_fx_chain_preset
+        room_vca_group
+        room_shared_aux_bus
+        room_multitrack_recorder
+        room_lock_state
+        room_mix_snapshot
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
         add_test(NAME ${_room_test_name} COMMAND ${_room_test_name}_test)
     endforeach()
+
+    if(WIN32)
+        target_link_libraries(room_net_qos_test PRIVATE ws2_32)
+    endif()
 
     add_executable(room_invite_test scripts/test_room_invite.cpp)
     target_compile_definitions(room_invite_test PRIVATE JUCE_USE_CURL=0)
@@ -757,6 +694,8 @@ if(SONOROOM_BUILD_TESTS)
     add_test(NAME room_invite COMMAND room_invite_test)
 
     find_package(Threads REQUIRED)
+    target_link_libraries(room_shared_reverb_sync_test PRIVATE Threads::Threads)
+    target_link_libraries(room_multitrack_recorder_test PRIVATE Threads::Threads)
     add_executable(aoo_sink_detach_test
         scripts/test_aoo_sink_detach.cpp
         deps/aoo/lib/src/sink.cpp
@@ -775,6 +714,62 @@ if(SONOROOM_BUILD_TESTS)
     target_compile_features(aoo_sink_detach_test PRIVATE cxx_std_17)
     target_link_libraries(aoo_sink_detach_test PRIVATE Threads::Threads)
     add_test(NAME aoo_sink_detach COMMAND aoo_sink_detach_test)
+
+    add_executable(aoo_sink_needs_send_test
+        scripts/test_aoo_sink_needs_send.cpp
+        deps/aoo/lib/src/sink.cpp
+        deps/aoo/lib/src/source.cpp
+        deps/aoo/lib/src/common.cpp
+        deps/aoo/lib/src/codec_pcm.cpp
+        deps/aoo/lib/src/sync.cpp
+        deps/aoo/lib/src/time.cpp
+        deps/aoo/deps/oscpack/osc/OscOutboundPacketStream.cpp
+        deps/aoo/deps/oscpack/osc/OscPrintReceivedElements.cpp
+        deps/aoo/deps/oscpack/osc/OscReceivedElements.cpp
+        deps/aoo/deps/oscpack/osc/OscTypes.cpp
+    )
+    target_include_directories(aoo_sink_needs_send_test PRIVATE deps/aoo/lib deps/aoo/deps)
+    target_compile_definitions(aoo_sink_needs_send_test PRIVATE USE_CODEC_OPUS=0 AOO_TIMEFILTER_CHECK=0 AOO_STATIC)
+    target_compile_features(aoo_sink_needs_send_test PRIVATE cxx_std_17)
+    target_link_libraries(aoo_sink_needs_send_test PRIVATE Threads::Threads)
+    add_test(NAME aoo_sink_needs_send COMMAND aoo_sink_needs_send_test)
+
+    if(NOT WIN32)
+        add_executable(aoo_transport_mode_test
+            scripts/test_aoo_transport_mode.cpp
+            deps/aoo/lib/src/client.cpp
+            deps/aoo/lib/src/server.cpp
+            deps/aoo/lib/src/net_utils.cpp
+            deps/aoo/lib/src/time.cpp
+            deps/aoo/lib/src/common.cpp
+            deps/aoo/lib/src/sync.cpp
+            deps/aoo/lib/src/codec_pcm.cpp
+            deps/aoo/deps/oscpack/osc/OscOutboundPacketStream.cpp
+            deps/aoo/deps/oscpack/osc/OscReceivedElements.cpp
+            deps/aoo/deps/oscpack/osc/OscTypes.cpp
+            deps/aoo/deps/oscpack/osc/OscPrintReceivedElements.cpp
+            deps/aoo/deps/md5/md5.c
+        )
+        target_include_directories(aoo_transport_mode_test PRIVATE deps/aoo/lib deps/aoo/deps)
+        target_compile_definitions(aoo_transport_mode_test PRIVATE USE_CODEC_OPUS=0 AOO_TIMEFILTER_CHECK=0 AOO_STATIC)
+        target_compile_features(aoo_transport_mode_test PRIVATE cxx_std_17)
+        target_link_libraries(aoo_transport_mode_test PRIVATE Threads::Threads)
+        add_test(NAME aoo_transport_mode COMMAND aoo_transport_mode_test)
+    endif()
+
+    add_executable(room_opus_dred_test
+        scripts/test_room_opus_dred.cpp
+        deps/aoo/lib/src/codec_opus.cpp
+        deps/aoo/lib/src/codec_pcm.cpp
+        deps/aoo/lib/src/common.cpp
+        deps/aoo/lib/src/sync.cpp
+        deps/aoo/lib/src/time.cpp
+    )
+    target_include_directories(room_opus_dred_test PRIVATE deps/aoo/lib deps/aoo/lib/src deps/aoo/deps deps/aoo/lib/aoo)
+    target_compile_definitions(room_opus_dred_test PRIVATE USE_CODEC_OPUS=1 AOO_STATIC)
+    target_compile_features(room_opus_dred_test PRIVATE cxx_std_17)
+    target_link_libraries(room_opus_dred_test PRIVATE opus Threads::Threads)
+    add_test(NAME room_opus_dred COMMAND room_opus_dred_test)
 
     add_executable(release_update_test scripts/test_release_update.cpp)
     target_compile_definitions(release_update_test PRIVATE JUCE_USE_CURL=0)
@@ -809,4 +804,18 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_undo_and_ghost_test PRIVATE juce::juce_core juce::juce_data_structures juce::juce_audio_basics juce::juce_audio_processors)
     juce_generate_juce_header(room_undo_and_ghost_test)
     add_test(NAME room_undo_and_ghost COMMAND room_undo_and_ghost_test)
+
+    juce_add_console_app(room_render_cache_test PRODUCT_NAME "room_render_cache_test")
+    target_sources(room_render_cache_test PRIVATE scripts/test_room_render_cache.cpp)
+    target_compile_features(room_render_cache_test PRIVATE cxx_std_17)
+    target_compile_definitions(room_render_cache_test PRIVATE JUCE_USE_CURL=0)
+    target_link_libraries(room_render_cache_test PRIVATE juce::juce_core juce::juce_graphics)
+    juce_generate_juce_header(room_render_cache_test)
+    add_test(NAME room_render_cache COMMAND room_render_cache_test)
+
+    add_executable(room_mixer_polling_test scripts/test_room_mixer_polling.cpp)
+    target_compile_features(room_mixer_polling_test PRIVATE cxx_std_17)
+    target_include_directories(room_mixer_polling_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_mixer_polling_test PRIVATE SonoBus)
+    add_test(NAME room_mixer_polling COMMAND room_mixer_polling_test)
 endif()

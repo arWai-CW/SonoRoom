@@ -6,9 +6,11 @@
 #include "aoo/aoo_utils.hpp"
 #include "common.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <memory>
+#include <vector>
 
 namespace {
 
@@ -49,6 +51,13 @@ void print_settings(const aoo_format_opus& f){
                 << ", complexity = " << f.complexity
                 << ", application = " << apptype
                 << ", signal type = " << type);
+    if (f.dred_duration > 0 || f.packet_loss_perc > 0 || f.inband_fec || f.decoder_complexity > 0){
+        LOG_VERBOSE("Opus recovery settings: "
+                    << "dred_duration = " << f.dred_duration
+                    << ", packet_loss_perc = " << f.packet_loss_perc
+                    << ", inband_fec = " << f.inband_fec
+                    << ", decoder_complexity = " << f.decoder_complexity);
+    }
 }
 
 /*/////////////////////// codec base ////////////////////////*/
@@ -102,6 +111,15 @@ void validate_format(aoo_format_opus& f)
         f.application_type = OPUS_APPLICATION_AUDIO;
     }
     // bitrate, complexity and signal type should be validated by opus
+    // validate speech recovery settings (Opus 1.5+ DRED / Deep PLC)
+    if (f.dred_duration < 0) f.dred_duration = 0;
+    if (f.dred_duration > 104) f.dred_duration = 104;
+    if (f.packet_loss_perc < 0) f.packet_loss_perc = 0;
+    if (f.packet_loss_perc > 100) f.packet_loss_perc = 100;
+    if (f.inband_fec < 0) f.inband_fec = 0;
+    if (f.inband_fec > 1) f.inband_fec = 1;
+    if (f.decoder_complexity < 0) f.decoder_complexity = 0;
+    if (f.decoder_complexity > 10) f.decoder_complexity = 10;
 }
 
 int32_t codec_getformat(void *x, aoo_format_storage *f)
@@ -202,6 +220,36 @@ int32_t encoder_setformat(void *enc, aoo_format *f){
         // SonoRoom: disable DTX to avoid silence-suppression dropouts on
         // quiet musical passages.
         opus_multistream_encoder_ctl(c->state, OPUS_SET_DTX(0));
+#ifdef OPUS_SET_DRED_DURATION
+        // SonoRoom Chat mode: Deep REDundancy (DRED), packet loss hint and
+        // in-band FEC. All fields are zero on the music/low-latency path.
+        if (fmt->dred_duration > 0 || fmt->packet_loss_perc > 0 || fmt->inband_fec > 0){
+            opus_multistream_encoder_ctl(c->state,
+                OPUS_SET_PACKET_LOSS_PERC(fmt->packet_loss_perc));
+            opus_multistream_encoder_ctl(c->state,
+                OPUS_SET_INBAND_FEC(fmt->inband_fec ? 1 : 0));
+            if (fmt->dred_duration > 0){
+                // Multistream ctl does not forward DRED; configure each stream encoder.
+                for (int s = 0; s < streams; ++s){
+                    OpusEncoder *stream_enc = nullptr;
+                    if (opus_multistream_encoder_ctl(c->state,
+                            OPUS_MULTISTREAM_GET_ENCODER_STATE(s, &stream_enc)) == OPUS_OK
+                        && stream_enc){
+                        if (opus_encoder_ctl(stream_enc,
+                                OPUS_SET_DRED_DURATION(fmt->dred_duration)) != OPUS_OK){
+                            LOG_WARNING("Opus: failed to enable DRED on stream " << s);
+                        }
+                    }
+                }
+            }
+        }
+#else
+        // Older system libopus (pre-1.5): DRED/Deep PLC unavailable.
+        fmt->dred_duration = 0;
+        fmt->packet_loss_perc = 0;
+        fmt->inband_fec = 0;
+        fmt->decoder_complexity = 0;
+#endif
     } else {
         LOG_ERROR("Opus: opus_encoder_create() failed with error code " << error);
         return 0;
@@ -236,7 +284,15 @@ int32_t encoder_writeformat(void *enc, aoo_format *fmt,
         aoo::to_bytes<int32_t>(ofmt->complexity, buf + 4);
         aoo::to_bytes<int32_t>(ofmt->signal_type, buf + 8);
         aoo::to_bytes<int32_t>(ofmt->application_type, buf + 12);
-        return 16;
+        int32_t written = 16;
+        if (size >= 32){
+            aoo::to_bytes<int32_t>(ofmt->dred_duration, buf + 16);
+            aoo::to_bytes<int32_t>(ofmt->packet_loss_perc, buf + 20);
+            aoo::to_bytes<int32_t>(ofmt->inband_fec, buf + 24);
+            aoo::to_bytes<int32_t>(ofmt->decoder_complexity, buf + 28);
+            written = 32;
+        }
+        return written;
     } else {
         LOG_WARNING("Opus: couldn't write settings");
         return -1;
@@ -263,6 +319,17 @@ int32_t encoder_readformat(void *enc, aoo_format *fmt,
             retsize = 16;
         } else {
             f.application_type = OPUS_APPLICATION_AUDIO;
+        }
+        f.dred_duration = 0;
+        f.packet_loss_perc = 0;
+        f.inband_fec = 0;
+        f.decoder_complexity = 0;
+        if (size >= 32) {
+            f.dred_duration = aoo::from_bytes<int32_t>(buf + 16);
+            f.packet_loss_perc = aoo::from_bytes<int32_t>(buf + 20);
+            f.inband_fec = aoo::from_bytes<int32_t>(buf + 24);
+            f.decoder_complexity = aoo::from_bytes<int32_t>(buf + 28);
+            retsize = 32;
         }
         
         if (encoder_setformat(c, reinterpret_cast<aoo_format *>(&f))){
@@ -292,14 +359,147 @@ int32_t encoder_reset(void *enc) {
 
 /*/////////////////////// decoder ///////////////////////////*/
 
+#ifdef OPUS_SET_DRED_DURATION
+// Parse one subpacket from a multistream packet and, for self-delimited
+// streams, produce an equivalent plain Opus packet in `plain` by removing
+// the extra self-delimited frame size field. Returns the subpacket size in
+// the multistream packet, or a negative Opus error code.
+static int32_t parse_opus_subpacket(const unsigned char *data, int32_t len,
+                                    bool self_delimited,
+                                    std::vector<unsigned char> &plain)
+{
+    if (len < 1) return OPUS_INVALID_PACKET;
+    const unsigned char *d = data;
+    int32_t l = len;
+    unsigned char toc = *d++; l--;
+    int code = toc & 3;
+    int count = 0;
+    bool cbr = false;
+    int32_t pad = 0;
+    int32_t sizes[48] = {};
+
+    auto read_size = [](const unsigned char *p, int32_t avail,
+                        int32_t &size, int32_t &bytes) -> bool {
+        if (avail < 1) return false;
+        if (p[0] < 252){
+            size = p[0];
+            bytes = 1;
+        } else if (avail >= 2){
+            size = 4 * p[1] + p[0];
+            bytes = 2;
+        } else {
+            return false;
+        }
+        return true;
+    };
+
+    if (code == 0){
+        count = 1;
+    } else if (code == 1){
+        count = 2;
+        cbr = true;
+    } else if (code == 2){
+        count = 2;
+        int32_t sz = 0, b = 0;
+        if (!read_size(d, l, sz, b) || sz > l - b) return OPUS_INVALID_PACKET;
+        d += b; l -= b;
+        sizes[0] = sz;
+    } else {
+        if (l < 1) return OPUS_INVALID_PACKET;
+        unsigned char ch = *d++; l--;
+        count = ch & 0x3F;
+        if (count <= 0 || count > 48) return OPUS_INVALID_PACKET;
+        if (ch & 0x40){
+            int32_t p = 0;
+            do {
+                if (l <= 0) return OPUS_INVALID_PACKET;
+                p = *d++; l--;
+                int32_t tmp = p == 255 ? 254 : p;
+                l -= tmp;
+                pad += tmp;
+            } while (p == 255);
+            if (l < 0) return OPUS_INVALID_PACKET;
+        }
+        cbr = !(ch & 0x80);
+        if (!cbr){
+            for (int i = 0; i < count - 1; ++i){
+                int32_t sz = 0, b = 0;
+                if (!read_size(d, l, sz, b) || sz > l - b) return OPUS_INVALID_PACKET;
+                d += b; l -= b;
+                sizes[i] = sz;
+            }
+        }
+    }
+
+    int32_t pre_sd = int32_t(d - data);
+    int32_t sd_len = 0;
+    if (self_delimited){
+        int32_t sz = 0, b = 0;
+        if (!read_size(d, l, sz, b) || sz > l - b) return OPUS_INVALID_PACKET;
+        d += b; l -= b;
+        sizes[count - 1] = sz;
+        sd_len = b;
+        if (cbr){
+            for (int i = 0; i < count - 1; ++i) sizes[i] = sz;
+        }
+    } else {
+        if (code == 0){
+            sizes[0] = l;
+        } else if (code == 1){
+            if (l & 1) return OPUS_INVALID_PACKET;
+            sizes[0] = sizes[1] = l / 2;
+        } else if (cbr){
+            if (l % count != 0) return OPUS_INVALID_PACKET;
+            for (int i = 0; i < count; ++i) sizes[i] = l / count;
+        } else {
+            int32_t remaining = l;
+            for (int i = 0; i < count - 1; ++i) remaining -= sizes[i];
+            if (remaining < 0) return OPUS_INVALID_PACKET;
+            sizes[count - 1] = remaining;
+        }
+    }
+
+    int32_t total = 0;
+    for (int i = 0; i < count; ++i) total += sizes[i];
+    if (total > l) return OPUS_INVALID_PACKET;
+    int32_t packet_offset = int32_t(d - data) + total + pad;
+    if (packet_offset > len) return OPUS_INVALID_PACKET;
+
+    if (self_delimited){
+        plain.clear();
+        const size_t needed = size_t(packet_offset - sd_len);
+        if (plain.capacity() < needed){
+            plain.reserve(needed);
+        }
+        plain.insert(plain.end(), data, data + pre_sd);
+        plain.insert(plain.end(), data + pre_sd + sd_len, data + packet_offset);
+    }
+    return packet_offset;
+}
+#endif
+
 struct decoder : codec {
     ~decoder(){
+#ifdef OPUS_SET_DRED_DURATION
+        if (dred){
+            opus_dred_free(dred);
+        }
+        if (dred_decoder){
+            opus_dred_decoder_destroy(dred_decoder);
+        }
+#endif
         if (state){
             opus_multistream_decoder_destroy(state);
         }
     }
     OpusMSDecoder * state = nullptr;
     int32_t state_size = 0;
+#ifdef OPUS_SET_DRED_DURATION
+    OpusDREDDecoder *dred_decoder = nullptr;
+    OpusDRED *dred = nullptr;
+    std::vector<unsigned char> dred_scratch;
+    std::vector<float> dred_tmp;
+#endif
 };
 
 void *decoder_new(){
@@ -333,6 +533,16 @@ bool decoder_dosetformat(decoder *c, aoo_format_opus& f){
     if (c->state){
         opus_multistream_decoder_destroy(c->state);
     }
+#ifdef OPUS_SET_DRED_DURATION
+    if (c->dred){
+        opus_dred_free(c->dred);
+        c->dred = nullptr;
+    }
+    if (c->dred_decoder){
+        opus_dred_decoder_destroy(c->dred_decoder);
+        c->dred_decoder = nullptr;
+    }
+#endif
     int error = 0;
     // setup channel mapping
 
@@ -359,6 +569,46 @@ bool decoder_dosetformat(decoder *c, aoo_format_opus& f){
     if (error == OPUS_OK){
         assert(c->state != nullptr);
         c->state_size = opus_multistream_decoder_get_size(streams, coupled_streams);
+#ifdef OPUS_SET_DRED_DURATION
+        // Chat mode: decoder complexity >= 5 enables Opus Deep PLC.
+        if (f.decoder_complexity > 0){
+            opus_multistream_decoder_ctl(c->state, OPUS_SET_COMPLEXITY(f.decoder_complexity));
+            opus_multistream_decoder_ctl(c->state, OPUS_GET_COMPLEXITY(&f.decoder_complexity));
+        }
+        // Chat mode: prepare DRED decoder state for loss recovery.
+        c->dred_scratch.clear();
+        c->dred_tmp.clear();
+        if (f.dred_duration > 0){
+            int dred_error = OPUS_OK;
+            c->dred_decoder = opus_dred_decoder_create(&dred_error);
+            if (!c->dred_decoder || dred_error != OPUS_OK){
+                LOG_WARNING("Opus: failed to create DRED decoder (" << dred_error << ")");
+                c->dred_decoder = nullptr;
+            } else {
+                dred_error = OPUS_OK;
+                c->dred = opus_dred_alloc(&dred_error);
+                if (!c->dred || dred_error != OPUS_OK){
+                    LOG_WARNING("Opus: failed to allocate DRED state (" << dred_error << ")");
+                    if (c->dred){
+                        opus_dred_free(c->dred);
+                        c->dred = nullptr;
+                    }
+                    opus_dred_decoder_destroy(c->dred_decoder);
+                    c->dred_decoder = nullptr;
+                } else {
+                    // Preallocate loss-recovery scratch buffers so the packet
+                    // loss path does not allocate on the audio thread.
+                    c->dred_scratch.reserve(4096);
+                    const int32_t max_frames = std::max<int32_t>(
+                        f.header.blocksize, (f.header.samplerate * 120) / 1000);
+                    c->dred_tmp.assign(size_t(std::max<int32_t>(max_frames, 960)), 0.0f);
+                }
+            }
+        }
+#else
+        // Older system libopus (pre-1.5): Deep PLC unavailable.
+        f.decoder_complexity = 0;
+#endif
         // these are actually encoder settings and do anything on the decoder
     #if 0
         // complexity
@@ -419,6 +669,17 @@ int32_t decoder_readformat(void *dec, aoo_format *fmt,
         } else {
             f.application_type = OPUS_APPLICATION_AUDIO;
         }
+        f.dred_duration = 0;
+        f.packet_loss_perc = 0;
+        f.inband_fec = 0;
+        f.decoder_complexity = 0;
+        if (size >= 32) {
+            f.dred_duration = aoo::from_bytes<int32_t>(buf + 16);
+            f.packet_loss_perc = aoo::from_bytes<int32_t>(buf + 20);
+            f.inband_fec = aoo::from_bytes<int32_t>(buf + 24);
+            f.decoder_complexity = aoo::from_bytes<int32_t>(buf + 28);
+            retsize = 32;
+        }
         
         if (decoder_dosetformat(c, f)){
             return retsize; // number of bytes
@@ -466,6 +727,19 @@ void aoo_codec_opus_setup(aoo_codec_registerfn fn){
     fn(AOO_CODEC_OPUS, &codec_class);
 }
 
+bool aoo::decoder::has_opus_dred() const {
+#ifdef OPUS_SET_DRED_DURATION
+    if (codec_ != &codec_class || !obj_){
+        return false;
+    }
+    auto c = static_cast<::decoder*>(obj_);
+    return c->state && c->dred_decoder && c->dred &&
+           c->format.dred_duration > 0;
+#else
+    return false;
+#endif
+}
+
 bool aoo::decoder::copy_opus_state_to(aoo::decoder& target) const {
     if (codec_ != &codec_class || target.codec_ != codec_ ||
         target.nchannels() != nchannels() || target.samplerate() != samplerate()){
@@ -480,4 +754,83 @@ bool aoo::decoder::copy_opus_state_to(aoo::decoder& target) const {
     // Opus multistream decoder state is contiguous and can be copied.
     std::memcpy(destination->state, source->state, source->state_size);
     return true;
+}
+
+int32_t aoo::decoder::decode_opus_dred(const char *buf, int32_t size,
+                                       int32_t blocks_back,
+                                       aoo_sample *out, int32_t n) {
+#ifdef OPUS_SET_DRED_DURATION
+    if (codec_ != &codec_class || !buf || size <= 0 || blocks_back <= 0 ||
+        !out || n <= 0){
+        return -1;
+    }
+    auto c = static_cast<::decoder*>(obj_);
+    if (!c->state || !c->dred_decoder || !c->dred ||
+        c->format.dred_duration <= 0){
+        return -1;
+    }
+    const int32_t nchannels = c->format.header.nchannels;
+    const int32_t samplerate = c->format.header.samplerate;
+    if (nchannels <= 0 || nchannels > 255 || samplerate <= 0 ||
+        (n % nchannels) != 0){
+        return -1;
+    }
+    const int32_t framesize = n / nchannels;
+    if (framesize <= 0 || size_t(framesize) > c->dred_tmp.size()){
+        return -1;
+    }
+    const int32_t blocks_samples = blocks_back * framesize;
+    if (blocks_samples > samplerate){
+        // DRED history is at most one second.
+        return -1;
+    }
+    const int32_t max_dred_samples = std::min(samplerate, blocks_samples);
+    const int32_t dred_offset = blocks_samples;
+    const unsigned char *data = reinterpret_cast<const unsigned char *>(buf);
+    int32_t pos = 0;
+    float *tmp = c->dred_tmp.data();
+    for (int32_t stream = 0; stream < nchannels; ++stream){
+        if (pos >= size) return -1;
+        const unsigned char *dred_data = nullptr;
+        int32_t dred_len = 0;
+        int32_t sub_len = 0;
+        if (stream < nchannels - 1){
+            int32_t consumed = parse_opus_subpacket(data + pos, size - pos, true,
+                                                    c->dred_scratch);
+            if (consumed <= 0 || c->dred_scratch.empty()) return -1;
+            sub_len = consumed;
+            dred_data = c->dred_scratch.data();
+            dred_len = int32_t(c->dred_scratch.size());
+        } else {
+            sub_len = size - pos;
+            dred_data = data + pos;
+            dred_len = sub_len;
+        }
+        if (sub_len <= 0 || pos + sub_len > size) return -1;
+        pos += sub_len;
+        int32_t dred_end = 0;
+        int32_t parsed = opus_dred_parse(c->dred_decoder, c->dred, dred_data,
+                                         dred_len, max_dred_samples,
+                                         samplerate, &dred_end, 0);
+        if (parsed <= 0) return -1;
+        OpusDecoder *stream_dec = nullptr;
+        if (opus_multistream_decoder_ctl(c->state,
+                OPUS_MULTISTREAM_GET_DECODER_STATE(stream, &stream_dec)) != OPUS_OK
+            || !stream_dec){
+            return -1;
+        }
+        int32_t ret = opus_decoder_dred_decode_float(stream_dec, c->dred,
+                                                     dred_offset, tmp,
+                                                     framesize);
+        if (ret != framesize) return -1;
+        for (int32_t i = 0; i < framesize; ++i){
+            out[i * nchannels + stream] = tmp[i];
+        }
+    }
+    if (pos != size) return -1;
+    return framesize;
+#else
+    (void)buf; (void)size; (void)blocks_back; (void)out; (void)n;
+    return -1;
+#endif
 }

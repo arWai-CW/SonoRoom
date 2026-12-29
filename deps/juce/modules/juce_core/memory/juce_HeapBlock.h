@@ -1,21 +1,33 @@
 /*
   ==============================================================================
 
-   This file is part of the JUCE library.
-   Copyright (c) 2022 - Raw Material Software Limited
+   This file is part of the JUCE framework.
+   Copyright (c) Raw Material Software Limited
 
-   JUCE is an open source library subject to commercial or open-source
+   JUCE is an open source framework subject to commercial or open source
    licensing.
 
-   The code included in this file is provided under the terms of the ISC license
-   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
-   To use, copy, modify, and/or distribute this software for any purpose with or
-   without fee is hereby granted provided that the above copyright notice and
-   this permission notice appear in all copies.
+   By downloading, installing, or using the JUCE framework, or combining the
+   JUCE framework with any other source code, object code, content or any other
+   copyrightable work, you agree to the terms of the JUCE End User Licence
+   Agreement, and all incorporated terms including the JUCE Privacy Policy and
+   the JUCE Website Terms of Service, as applicable, which will bind you. If you
+   do not agree to the terms of these agreements, we will not license the JUCE
+   framework to you, and you must discontinue the installation or download
+   process and cease use of the JUCE framework.
 
-   JUCE IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
-   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
-   DISCLAIMED.
+   JUCE End User Licence Agreement: https://juce.com/legal/juce-8-licence/
+   JUCE Privacy Policy: https://juce.com/juce-privacy-policy
+   JUCE Website Terms of Service: https://juce.com/juce-website-terms-of-service/
+
+   Or:
+
+   You may also use this code under the terms of the AGPLv3:
+   https://www.gnu.org/licenses/agpl-3.0.en.html
+
+   THE JUCE FRAMEWORK IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL
+   WARRANTIES, WHETHER EXPRESSED OR IMPLIED, INCLUDING WARRANTY OF
+   MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE, ARE DISCLAIMED.
 
   ==============================================================================
 */
@@ -23,7 +35,22 @@
 namespace juce
 {
 
-#if ! (DOXYGEN || JUCE_EXCEPTIONS_DISABLED)
+/** @cond */
+namespace detail
+{
+    [[noreturn]] inline void failToAllocate()
+    {
+       #if JUCE_EXCEPTIONS_DISABLED
+        std::terminate();
+       #else
+        throw std::bad_alloc();
+       #endif
+    }
+}
+/** @endcond */
+
+#if ! JUCE_EXCEPTIONS_DISABLED
+/** @cond */
 namespace HeapBlockHelper
 {
     template <bool shouldThrow>
@@ -32,6 +59,7 @@ namespace HeapBlockHelper
     template <>
     struct ThrowOnFail<true>    { static void checkPointer (void* data) { if (data == nullptr) throw std::bad_alloc(); } };
 }
+/** @endcond */
 #endif
 
 //==============================================================================
@@ -59,7 +87,7 @@ namespace HeapBlockHelper
         free (temp);
     @endcode
 
-    ..you could just write this:
+    ...you could just write this:
     @code
         HeapBlock<int> temp (1024);
         memcpy (temp, xyz, 1024 * sizeof (int));
@@ -97,7 +125,7 @@ public:
         After creation, you can resize the array using the malloc(), calloc(),
         or realloc() methods.
     */
-    HeapBlock() = default;
+    HeapBlock() noexcept = default;
 
     /** Creates a HeapBlock containing a number of elements.
 
@@ -109,7 +137,7 @@ public:
     */
     template <typename SizeType, std::enable_if_t<std::is_convertible_v<SizeType, int>, int> = 0>
     explicit HeapBlock (SizeType numElements)
-        : data (mallocWrapper (static_cast<size_t> (numElements) * sizeof (ElementType)))
+        : data (mallocWrapper (getNumBytes (static_cast<size_t> (numElements), sizeof (ElementType))))
     {
     }
 
@@ -121,7 +149,7 @@ public:
     template <typename SizeType, std::enable_if_t<std::is_convertible_v<SizeType, int>, int> = 0>
     HeapBlock (SizeType numElements, bool initialiseToZero)
         : data (initialiseToZero ? callocWrapper (static_cast<size_t> (numElements), sizeof (ElementType))
-                                 : mallocWrapper (static_cast<size_t> (numElements) * sizeof (ElementType)))
+                                 : mallocWrapper (getNumBytes (static_cast<size_t> (numElements), sizeof (ElementType))))
     {
     }
 
@@ -248,8 +276,8 @@ public:
     template <typename SizeType>
     void malloc (SizeType newNumElements, size_t elementSize = sizeof (ElementType))
     {
-        std::free (data);
-        data = mallocWrapper (static_cast<size_t> (newNumElements) * elementSize);
+        std::free (std::exchange (data, nullptr));
+        data = mallocWrapper (getNumBytes (static_cast<size_t> (newNumElements), elementSize));
     }
 
     /** Allocates a specified amount of memory and clears it.
@@ -258,7 +286,7 @@ public:
     template <typename SizeType>
     void calloc (SizeType newNumElements, const size_t elementSize = sizeof (ElementType))
     {
-        std::free (data);
+        std::free (std::exchange (data, nullptr));
         data = callocWrapper (static_cast<size_t> (newNumElements), elementSize);
     }
 
@@ -269,9 +297,9 @@ public:
     template <typename SizeType>
     void allocate (SizeType newNumElements, bool initialiseToZero)
     {
-        std::free (data);
+        std::free (std::exchange (data, nullptr));
         data = initialiseToZero ? callocWrapper (static_cast<size_t> (newNumElements), sizeof (ElementType))
-                                : mallocWrapper (static_cast<size_t> (newNumElements) * sizeof (ElementType));
+                                : mallocWrapper (getNumBytes (static_cast<size_t> (newNumElements), sizeof (ElementType)));
     }
 
     /** Re-allocates a specified amount of memory.
@@ -282,7 +310,7 @@ public:
     template <typename SizeType>
     void realloc (SizeType newNumElements, size_t elementSize = sizeof (ElementType))
     {
-        data = reallocWrapper (data, static_cast<size_t> (newNumElements) * elementSize);
+        data = reallocWrapper (data, getNumBytes (static_cast<size_t> (newNumElements), elementSize));
     }
 
     /** Frees any currently-allocated data.
@@ -318,6 +346,8 @@ public:
 
 private:
     //==============================================================================
+    static constexpr auto unallocatableSize = std::numeric_limits<size_t>::max();
+
     // Calls to malloc, calloc and realloc with zero size have implementation-defined
     // behaviour where either nullptr or a non-null pointer is returned.
     template <typename Functor>
@@ -326,15 +356,22 @@ private:
         if (size == 0)
             return nullptr;
 
-        auto* memory = static_cast<ElementType*> (f());
+        // A number of bytes that doesn't fit in a size_t fails in the same way as an allocation
+        auto* memory = size == unallocatableSize ? nullptr : static_cast<ElementType*> (f());
 
        #if JUCE_EXCEPTIONS_DISABLED
-        jassert (memory != nullptr); // without exceptions, you'll need to find a better way to handle this failure case.
+        jassert (memory != nullptr); // without exceptions, you'll need to find a better way to handle this failure case
        #else
         HeapBlockHelper::ThrowOnFail<throwOnFailure>::checkPointer (memory);
        #endif
 
         return memory;
+    }
+
+    static size_t getNumBytes (size_t numElements, size_t elementSize) noexcept
+    {
+        return elementSize != 0 && unallocatableSize / elementSize < numElements ? unallocatableSize
+                                                                                 : numElements * elementSize;
     }
 
     static ElementType* mallocWrapper (size_t size)
@@ -344,7 +381,7 @@ private:
 
     static ElementType* callocWrapper (size_t num, size_t size)
     {
-        return wrapper (num * size, [num, size] { return std::calloc (num, size); });
+        return wrapper (getNumBytes (num, size), [num, size] { return std::calloc (num, size); });
     }
 
     static ElementType* reallocWrapper (void* ptr, size_t newSize)

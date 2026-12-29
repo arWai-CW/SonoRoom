@@ -1,0 +1,79 @@
+name: Lint
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - arWai-CW/sonobus-overhaul-assessment
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  clang-format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Install clang-format
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format
+          clang-format --version
+
+      - name: Check C/C++ formatting on modified lines
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base_sha="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            base_sha="$PUSH_BEFORE_SHA"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            base_sha="$(git rev-parse HEAD~1)"
+          else
+            base_sha="$(git hash-object -t tree /dev/null)"
+          fi
+
+          mapfile -t changed_files < <(
+            git diff --name-only --diff-filter=ACMR "${base_sha}...HEAD" -- \
+              Source/ scripts/ plugins/obs-source/ \
+              ':!Source/faust*.h' ':!Source/zitaRev.h' \
+            | grep -E '\.(c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm)$' || true
+          )
+
+          if [ "${#changed_files[@]}" -eq 0 ]; then
+            echo "No C/C++ files changed under Source/, scripts/, or plugins/obs-source/ since ${base_sha}."
+            exit 0
+          fi
+
+          echo "Checking formatting on modified lines in ${#changed_files[@]} file(s):"
+          printf '  %s\n' "${changed_files[@]}"
+
+          set +e
+          diff_output="$(git-clang-format --style=file --diff "$base_sha" HEAD -- "${changed_files[@]}")"
+          status=$?
+          set -e
+
+          if [ "$status" -ne 0 ] || printf '%s\n' "$diff_output" | grep -q '^diff --git '; then
+            echo "clang-format found formatting violations on modified lines:"
+            printf '%s\n' "$diff_output"
+            echo ""
+            echo "Run: git-clang-format --style=file ${base_sha} -- Source/ scripts/ plugins/obs-source/"
+            exit 1
+          fi
+
+          echo "clang-format check passed."

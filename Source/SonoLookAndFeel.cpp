@@ -37,7 +37,7 @@ static TextLayout sonoLayoutTooltipText (const String& text, Colour colour) noex
 
     AttributedString s;
     s.setJustification (Justification::centred);
-    s.append (text, Font (tooltipFontSize, Font::bold), colour);
+    s.append(text, Font(FontOptions(tooltipFontSize, Font::bold)), colour);
 
     TextLayout tl;
     tl.createLayoutWithBalancedLineLengths (s, (float) maxToolTipWidth);
@@ -148,8 +148,8 @@ SonoLookAndFeel::SonoLookAndFeel(bool useUniversalFont) : mUseUniversalFont(useU
     //setDefaultSansSerifTypefaceName(myFont.getTypefaceName());
 
     //myFont = Typeface::createSystemTypefaceFor (BinaryData::GillSans_ttc, BinaryData::GillSans_ttcSize);
-    myFont = Font(16 * fontScale);
-    
+    myFont = Font(FontOptions(16 * fontScale));
+
     setupDefaultMeterColours();
 
     if (auto * deflnf = dynamic_cast<SonoLookAndFeel*>(&LookAndFeel::getDefaultLookAndFeel())) {
@@ -297,7 +297,7 @@ void SonoLookAndFeel::drawTooltip (Graphics& g, const String& text, int width, i
 
 Font SonoLookAndFeel::getMenuBarFont (MenuBarComponent& menuBar, int /*itemIndex*/, const String& /*itemText*/)
 {
-    return Font (menuBar.getHeight() * 0.7f * fontScale);
+    return Font(FontOptions(menuBar.getHeight() * 0.7f * fontScale));
 }
 
 //==============================================================================
@@ -373,34 +373,6 @@ Rectangle<int> SonoLookAndFeel::getTabButtonExtraComponentBounds (const TabBarBu
             default:                             jassertfalse; break;
         }
     }
-    else if (button.getExtraComponentPlacement() == TabBarButton::aboveText)
-    {
-        switch (orientation)
-        {
-            case TabbedButtonBar::TabsAtBottom:
-            case TabbedButtonBar::TabsAtTop:     extraComp = textArea.removeFromTop  (comp.getHeight()); break;
-            case TabbedButtonBar::TabsAtLeft:    extraComp = textArea.removeFromTop    (comp.getHeight()); break;
-            case TabbedButtonBar::TabsAtRight:   extraComp = textArea.removeFromTop (comp.getHeight()); break;
-            default:                             jassertfalse; break;
-        }
-
-        // DBG("Extra comp bounds: " << extraComp.toString())
-        extraComp.translate(0, 3);
-        //DBG("After Extra comp bounds: " << extraComp.toString())
-
-    }
-    else if (button.getExtraComponentPlacement() == TabBarButton::belowText)
-    {
-        switch (orientation)
-        {
-            case TabbedButtonBar::TabsAtBottom:
-            case TabbedButtonBar::TabsAtTop:     extraComp = textArea.removeFromBottom  (comp.getHeight()); break;
-            case TabbedButtonBar::TabsAtLeft:    extraComp = textArea.removeFromBottom    (comp.getHeight()); break;
-            case TabbedButtonBar::TabsAtRight:   extraComp = textArea.removeFromBottom (comp.getHeight()); break;
-            default:                             jassertfalse; break;
-        }
-    }
-    
     return extraComp;
 }
 
@@ -743,7 +715,7 @@ Label* SonoLookAndFeel::createSliderTextBox (Slider& slider)
 
 Font SonoLookAndFeel::getSliderPopupFont (Slider&)
 {
-    return Font (18.0f, Font::bold);
+    return Font(FontOptions(18.0f, Font::bold));
 }
 
 int SonoLookAndFeel::getSliderPopupPlacement (Slider&)
@@ -917,12 +889,12 @@ void SonoLookAndFeel::layoutFileBrowserComponent (FileBrowserComponent& browserC
 
 Font SonoLookAndFeel::getComboBoxFont (ComboBox& box)
 {
-    return { jmin (16.0f, (float) box.getHeight() * 0.9f) };
+    return Font(FontOptions(jmin(16.0f, (float)box.getHeight() * 0.9f)));
 }
 
 Font SonoLookAndFeel::getPopupMenuFont()
 {
-    return Font (17.0f * fontScale);
+    return Font(FontOptions(17.0f * fontScale));
 }
 
 void SonoLookAndFeel::drawPopupMenuBackground (Graphics& g, [[maybe_unused]] int width, [[maybe_unused]] int height)
@@ -1344,25 +1316,15 @@ void SonoLookAndFeel::drawDrawableButton (Graphics& g, DrawableButton& button,
         //g.fillAll();
         g.fillRoundedRectangle(bounds, cornerSize);
     }
-    
-    //g.fillAll (button.findColour (toggleState ? DrawableButton::backgroundOnColourId
-    //                              : DrawableButton::backgroundColourId));
-    
+
+    // g.fillAll (button.findColour (toggleState ? DrawableButton::backgroundOnColourId
+    //                               : DrawableButton::backgroundColourId));
+
     int textH = 0;
-    int textW = 0;
-    float imageratio = 0.75f;
 
-    if (SonoDrawableButton* const sonobutt = dynamic_cast<SonoDrawableButton*> (&button)) {
-        imageratio = sonobutt->getForegroundImageRatio();
+    if (button.getStyle() == DrawableButton::ImageAboveTextLabel) {
+        textH = jmin(14, button.proportionOfHeight(0.2f));
     }
-
-    if (button.getStyle() == DrawableButton::ImageAboveTextLabel || button.getStyle() == DrawableButton::ImageBelowTextLabel) {
-        textH = jmin (14, button.proportionOfHeight (0.2f));
-    } else if (button.getStyle() == DrawableButton::ImageLeftOfTextLabel || button.getStyle() == DrawableButton::ImageRightOfTextLabel) {
-        textH = jmin (14, button.proportionOfHeight (0.8f));
-        textW = jmax (20, button.proportionOfWidth (1.0f - imageratio));
-    }
-
 
     if (textH > 0)
     {
@@ -1378,24 +1340,6 @@ void SonoLookAndFeel::drawDrawableButton (Graphics& g, DrawableButton& button,
                               2, button.getHeight() - textH - 1,
                               button.getWidth() - 4, textH,
                               Justification::centred, 1);
-        }
-        else if (button.getStyle() == DrawableButton::ImageBelowTextLabel) {
-            g.drawFittedText (button.getButtonText(),
-                              2, 1,
-                              button.getWidth() - 4, textH,
-                              Justification::centred, 1);
-        }
-        else if (button.getStyle() == DrawableButton::ImageRightOfTextLabel) {
-            g.drawFittedText (button.getButtonText(),
-                              2, 1,
-                              textW , button.getHeight() - 2,
-                              Justification::centred, 2, 0.6f);
-        }
-        else if (button.getStyle() == DrawableButton::ImageLeftOfTextLabel) {
-            g.drawFittedText (button.getButtonText(),
-                              button.getWidth() - textW - 4 , 1,
-                              textW , button.getHeight() - 2,
-                              Justification::centred, 2, 0.6f);
         }
     }
 }
@@ -1530,7 +1474,7 @@ int SonoPanSliderLookAndFeel::getSliderThumbRadius (Slider& slider)
 
 Font SonoPanSliderLookAndFeel::getSliderPopupFont (Slider&)
 {
-    return Font (maxSize * fontScale, Font::bold);
+    return Font(FontOptions(maxSize * fontScale, Font::bold));
 }
 
 int SonoPanSliderLookAndFeel::getSliderPopupPlacement (Slider&)

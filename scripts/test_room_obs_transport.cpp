@@ -2,11 +2,14 @@
 #include "../Source/RoomObsTransport.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <new>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifndef _WIN32
@@ -227,7 +230,146 @@ static void testHeartbeats()
     require (ring2.isProducerActive(), "default producer heartbeat active");
 }
 
+static void testChannelMutationAndZeroCapacity()
+{
+    const size_t bytes = requiredSharedMemoryBytes();
+    AlignedBuffer buffer(bytes);
+    std::memset(buffer.ptr, 0, buffer.size);
+
+    // A RingBuffer constructed before initialization has capacityFrames_ == 0
+    // and must remain incompatible even after the backing memory is initialized.
+    RingBuffer staleRing(buffer.ptr, buffer.size);
+    require(RingBuffer::initialize(buffer.ptr, buffer.size), "initialize after stale RingBuffer");
+    require(!staleRing.isCompatible(), "zero-capacity RingBuffer stays incompatible");
+
+    std::vector<float> dummy(size_t(16) * kChannels, 1.0f);
+    require(staleRing.write(dummy.data(), 16) == 0, "zero-capacity RingBuffer rejects write");
+    require(staleRing.read(dummy.data(), 16) == 0, "zero-capacity RingBuffer rejects read");
+
+    RingBuffer ring(buffer.ptr, buffer.size);
+    require(ring.isCompatible(), "fresh RingBuffer is compatible");
+
+    constexpr uint32_t kTestFrames = 64u;
+    constexpr size_t kGuardFloats = 32u;
+    constexpr float kGuardSentinel = -9999.5f;
+
+    std::vector<float> src(size_t(kTestFrames) * kChannels + kGuardFloats, kGuardSentinel);
+    for (uint32_t f = 0; f < kTestFrames; ++f)
+        for (uint32_t ch = 0; ch < kChannels; ++ch)
+            src[f * kChannels + ch] = pattern(f, ch);
+
+    std::vector<float> dst(size_t(kTestFrames) * kChannels + kGuardFloats, kGuardSentinel);
+
+    // Deterministic mutation: mutating header->channels must be rejected by isCompatible().
+    auto* header = reinterpret_cast<RingHeader*>(buffer.ptr);
+    header->channels = 1024u;
+    require(!ring.isCompatible(), "mutated header->channels rejected");
+    require(ring.write(src.data(), kTestFrames) == 0, "write rejected when header->channels mutated");
+    require(ring.read(dst.data(), kTestFrames) == 0, "read rejected when header->channels mutated");
+    for (size_t i = size_t(kTestFrames) * kChannels; i < dst.size(); ++i)
+        require(dst[i] == kGuardSentinel, "read guard sentinel untouched after rejected read");
+
+    // Restore valid channels and exercise concurrent mutation of header->channels
+    // while write() and read() run repeatedly. Even if header->channels flips
+    // between isCompatible() and copyIntoRing/copyOutOfRing, transfer stride must
+    // remain kChannels so guard sentinels are never overwritten.
+    header->channels = kChannels;
+    require(ring.isCompatible(), "restored header->channels compatible");
+
+    std::atomic<bool> stopMutating{false};
+    std::thread mutator([header, &stopMutating] {
+        uint32_t iter = 0;
+        while (!stopMutating.load(std::memory_order_relaxed)) {
+            header->channels = (iter++ & 1u) ? 4096u : kChannels;
+        }
+    });
+
+    for (int i = 0; i < 2000; ++i) {
+        const uint32_t written = ring.write(src.data(), kTestFrames);
+        require(written == 0 || written == kTestFrames, "concurrent write returns 0 or full block");
+
+        const uint32_t readCount = ring.read(dst.data(), kTestFrames);
+        require(readCount == 0 || readCount == kTestFrames, "concurrent read returns 0 or full block");
+
+        for (size_t g = size_t(kTestFrames) * kChannels; g < dst.size(); ++g)
+            require(dst[g] == kGuardSentinel, "concurrent read never overflows past kChannels stride");
+    }
+
+    stopMutating.store(true, std::memory_order_relaxed);
+    mutator.join();
+    header->channels = kChannels;
+}
+
 #ifndef _WIN32
+static void testPosixSharedMemoryHardening()
+{
+    const std::string defaultName = roomstream::obs::defaultSharedMemoryName();
+    const std::string uidSuffix = std::to_string(static_cast<unsigned long long>(::geteuid()));
+    require(defaultName.size() <= 30, "default POSIX shared memory name fits within macOS PSHMNAMLEN");
+    require(defaultName.rfind(uidSuffix) == defaultName.size() - uidSuffix.size(),
+            "default POSIX shared memory name is scoped to effective UID");
+
+    const std::string badModeName = "/sonoroom_obs_perm_" + std::to_string(static_cast<long long>(::getpid()));
+    const size_t bytes = requiredSharedMemoryBytes();
+
+    SharedMemory::unlink(badModeName.c_str());
+
+    // Pre-create a segment with overly permissive 0666 mode.
+    const mode_t prevPermUmask = ::umask(0);
+    const int fd = ::shm_open(badModeName.c_str(), O_RDWR | O_CREAT | O_EXCL, 0666);
+    ::umask(prevPermUmask);
+    require(fd >= 0, "pre-create permissive shm object");
+    (void)::fchmod(fd, 0666);
+    require(::ftruncate(fd, static_cast<off_t>(bytes)) == 0, "ftruncate permissive shm object");
+    ::close(fd);
+
+    {
+        SharedMemory rejected = SharedMemory::openOrCreate(badModeName.c_str(), bytes);
+        require(!rejected.isOpen(), "openOrCreate rejects existing 0666 segment");
+    }
+
+    // Verify openOrCreate did not unlink the rejected existing segment.
+    const int stillThere = ::shm_open(badModeName.c_str(), O_RDWR, 0600);
+    require(stillThere >= 0, "rejected existing segment was not unlinked");
+    if (stillThere >= 0)
+        ::close(stillThere);
+
+    SharedMemory::unlink(badModeName.c_str());
+
+    // Verify creating a new segment succeeds under a restrictive umask and enforces 0600.
+    const std::string umaskName = "/sonoroom_obs_umask_" + std::to_string(static_cast<long long>(::getpid()));
+    SharedMemory::unlink(umaskName.c_str());
+
+#ifdef __linux__
+    const mode_t testUmask = 0277;
+#else
+    const mode_t testUmask = 0077;
+#endif
+    const mode_t previousUmask = ::umask(testUmask);
+    SharedMemory created = SharedMemory::openOrCreate(umaskName.c_str(), bytes);
+    ::umask(previousUmask);
+
+    require(created.isOpen(), "openOrCreate succeeds under restrictive umask");
+    require(!created.alreadyExisted(), "umask test created new segment");
+
+    const int checkFd = ::shm_open(umaskName.c_str(), O_RDWR, 0600);
+    require(checkFd >= 0, "re-open newly created segment to inspect mode");
+    struct stat st {
+    };
+    require(::fstat(checkFd, &st) == 0, "fstat newly created segment");
+#ifdef __APPLE__
+    require((st.st_mode & S_IFMT) == 0 || S_ISREG(st.st_mode), "segment is regular file or macOS shm");
+#else
+    require(S_ISREG(st.st_mode), "segment is regular file");
+#endif
+    require(st.st_uid == ::geteuid(), "segment owned by effective UID");
+    require((st.st_mode & 0777) == 0600, "segment has exact 0600 permissions");
+    ::close(checkFd);
+
+    created.close();
+    SharedMemory::unlink(umaskName.c_str());
+}
+
 static void testPosixSharedMemory()
 {
     const std::string name = "/sonoroom_obs_test_"
@@ -286,8 +428,10 @@ int main()
     testWraparound();
     testFullBufferAndDiscard();
     testHeartbeats();
+    testChannelMutationAndZeroCapacity();
 #ifndef _WIN32
     testPosixSharedMemory();
+    testPosixSharedMemoryHardening();
 #endif
 
     std::cout << "RoomObsTransport tests passed\n";

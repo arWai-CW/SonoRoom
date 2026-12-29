@@ -11,7 +11,7 @@
 namespace roommixer
 {
 
-class LocalInputsStrip final : public juce::Component, private juce::Timer
+class LocalInputsStrip final : public juce::Component
 {
 public:
     static constexpr int channelWidth = 66;
@@ -65,14 +65,10 @@ public:
         addAndMakeVisible(laneViewport);
 
         syncCollapsedUi();
-        startTimerHz(30);
         refreshNow();
     }
 
-    ~LocalInputsStrip() override
-    {
-        stopTimer();
-    }
+    ~LocalInputsStrip() override = default;
 
     std::function<void(bool)> onCollapsedChanged;
 
@@ -204,6 +200,38 @@ public:
         g.drawRect(getLocalBounds());
     }
 
+    void tickMeters(double timestampSec)
+    {
+        const double dtSec = (lastVBlankSec >= 0.0 && timestampSec > lastVBlankSec)
+                                 ? juce::jlimit(0.001, 0.1, timestampSec - lastVBlankSec)
+                                 : (1.0 / 60.0);
+        lastVBlankSec = timestampSec;
+        for (int ch = 0; ch < (int)channels.size(); ++ch)
+            channels[(size_t)ch]->pushLevel(processor.getInputMeterSource().getRecentPeak(ch), dtSec);
+        updateCombinedLevel(dtSec);
+    }
+
+    void resetMeterTimestamp() { lastVBlankSec = -1.0; }
+
+    void refreshNow()
+    {
+        const int numInputs = processor.getMixerInputChannelCount();
+        if (numInputs != rowCount) {
+            rowCount = numInputs;
+            lastNumInputs = juce::jmax(1, numInputs);
+            rebuildChannels(numInputs);
+            resized();
+            inputNames = getInputChannelNamesFn ? getInputChannelNamesFn() : juce::StringArray{};
+            refreshLabels();
+            nameRefreshTick = 0;
+        } else if (++nameRefreshTick >= 5) {
+            nameRefreshTick = 0;
+            inputNames = getInputChannelNamesFn ? getInputChannelNamesFn() : juce::StringArray{};
+            refreshLabels();
+        }
+        refreshStateOnly();
+    }
+
 private:
     static juce::String collapseGlyph(bool isCollapsed)
     {
@@ -306,41 +334,47 @@ private:
             setTooltip(labelText);
         }
 
-        void pushLevel(float peak)
+        void pushLevel(float peak, double dtSec = (1.0 / 30.0))
         {
-            const float decayed = level * 0.86f - 0.004f;
+            const float frames30 = (float)(juce::jlimit(0.001, 0.1, dtSec) * 30.0);
+            const float decayed = level * std::pow(0.86f, frames30) - 0.004f * frames30;
             float next = juce::jmax(peak, decayed);
             if (next < 0.001f)
                 next = 0.0f;
 
-            bool changed = false;
-            if (std::abs(next - level) > 0.0005f) {
+            bool meterChanged = false;
+            bool dbBoxChanged = false;
+            if (std::abs(next - level) > 0.0005f || (next == 0.0f && level != 0.0f)) {
                 level = next;
-                changed = true;
+                meterChanged = true;
             }
             // latched peak hold for the dB box
             if (peak > peakHold) {
                 peakHold = peak;
-                changed = true;
+                dbBoxChanged = true;
             }
             // decaying floating peak-hold line for the meter
             if (level >= holdLevel) {
                 if (std::abs(level - holdLevel) > 0.0005f) {
                     holdLevel = level;
-                    changed = true;
+                    meterChanged = true;
                 }
-                holdTicks = 30;
-            } else if (holdTicks > 0) {
-                --holdTicks;
+                holdSec = 1.0;
+            } else if (holdSec > 0.0) {
+                holdSec = juce::jmax(0.0, holdSec - juce::jlimit(0.001, 0.1, dtSec));
             } else {
-                const float nextHold = juce::jmax(0.0f, holdLevel * 0.94f - 0.003f);
-                if (std::abs(nextHold - holdLevel) > 0.0005f) {
+                float nextHold = juce::jmax(0.0f, holdLevel * std::pow(0.94f, frames30) - 0.003f * frames30);
+                if (nextHold < 0.001f)
+                    nextHold = 0.0f;
+                if (std::abs(nextHold - holdLevel) > 0.0005f || (nextHold == 0.0f && holdLevel != 0.0f)) {
                     holdLevel = nextHold;
-                    changed = true;
+                    meterChanged = true;
                 }
             }
-            if (changed)
-                repaint();
+            if (meterChanged)
+                repaint(meterRect().expanded(1));
+            if (dbBoxChanged)
+                repaint(dbBoxRect().expanded(1));
         }
 
         void syncFromProcessor()
@@ -615,7 +649,7 @@ private:
         float level = 0.0f;
         float peakHold = 0.0f;
         float holdLevel = 0.0f;
-        int holdTicks = 0;
+        double holdSec = 0.0;
         StudioButton solo { "S", console::amberSolo };
         StudioButton mute { "M", console::redMute };
     };
@@ -855,15 +889,16 @@ private:
         allOn.setEnabled(processor.hasAnyInputChannelMuted());
     }
 
-    void updateCombinedLevel()
+    void updateCombinedLevel(double dtSec = (1.0 / 30.0))
     {
         const int numInputs = processor.getMixerInputChannelCount();
         float peak = 0.0f;
         for (int ch = 0; ch < numInputs; ++ch)
-            peak = juce::jmax(peak, processor.getInputMeterSource().getMaxLevel(ch));
+            peak = juce::jmax(peak, processor.getInputMeterSource().getRecentPeak(ch));
 
+        const float frames30 = (float)(juce::jlimit(0.001, 0.1, dtSec) * 30.0);
         bool repaintNeeded = false;
-        const float decayed = juce::jmax(0.0f, combinedLevel * 0.86f - 0.004f);
+        const float decayed = juce::jmax(0.0f, combinedLevel * std::pow(0.86f, frames30) - 0.004f * frames30);
         const float next = juce::jmax(peak, decayed);
         if (std::abs(next - combinedLevel) > 0.0005f || (next < 0.001f && combinedLevel != 0.0f)) {
             combinedLevel = next < 0.001f ? 0.0f : next;
@@ -873,47 +908,20 @@ private:
             if (std::abs(combinedLevel - combinedHoldLevel) > 0.0005f)
                 repaintNeeded = true;
             combinedHoldLevel = combinedLevel;
-            combinedHoldTicks = 30;
-        } else if (combinedHoldTicks > 0) {
-            --combinedHoldTicks;
+            combinedHoldSec = 1.0;
+        } else if (combinedHoldSec > 0.0) {
+            combinedHoldSec = juce::jmax(0.0, combinedHoldSec - juce::jlimit(0.001, 0.1, dtSec));
         } else {
-            const float nextHold = juce::jmax(0.0f, combinedHoldLevel * 0.94f - 0.003f);
-            if (std::abs(nextHold - combinedHoldLevel) > 0.0005f) {
+            float nextHold = juce::jmax(0.0f, combinedHoldLevel * std::pow(0.94f, frames30) - 0.003f * frames30);
+            if (nextHold < 0.001f)
+                nextHold = 0.0f;
+            if (std::abs(nextHold - combinedHoldLevel) > 0.0005f || (nextHold == 0.0f && combinedHoldLevel != 0.0f)) {
                 combinedHoldLevel = nextHold;
                 repaintNeeded = true;
             }
         }
         if (collapsed && repaintNeeded)
             repaint();
-    }
-
-    void refreshNow()
-    {
-        const int numInputs = processor.getMixerInputChannelCount();
-        if (numInputs != rowCount) {
-            rowCount = numInputs;
-            lastNumInputs = juce::jmax(1, numInputs);
-            rebuildChannels(numInputs);
-            resized();
-            inputNames = getInputChannelNamesFn ? getInputChannelNamesFn() : juce::StringArray {};
-            refreshLabels();
-            nameRefreshTick = 0;
-        } else if (++nameRefreshTick >= 15) {
-            nameRefreshTick = 0;
-            inputNames = getInputChannelNamesFn ? getInputChannelNamesFn() : juce::StringArray {};
-            refreshLabels();
-        }
-        for (int ch = 0; ch < (int) channels.size(); ++ch)
-            channels[(size_t) ch]->pushLevel(processor.getInputMeterSource().getMaxLevel(ch));
-        updateCombinedLevel();
-        refreshStateOnly();
-    }
-
-    void timerCallback() override
-    {
-        if (!isShowing())
-            return;
-        refreshNow();
     }
 
     SonobusAudioProcessor& processor;
@@ -926,7 +934,8 @@ private:
     bool collapsed = false;
     float combinedLevel = 0.0f;
     float combinedHoldLevel = 0.0f;
-    int combinedHoldTicks = 0;
+    double combinedHoldSec = 0.0;
+    double lastVBlankSec = -1.0;
     juce::Label headerLabel;
     StudioButton muteSend { "M", console::redMute };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteSendAttach;

@@ -31,6 +31,9 @@
 //extern juce::AudioProcessor* JUCE_API JUCE_CALLTYPE createPluginFilterOfType (juce::AudioProcessor::WrapperType type);
 //#endif
 
+#if JUCE_MODULE_AVAILABLE_juce_audio_plugin_client
+#include <juce_audio_plugin_client/detail/juce_CreatePluginFilter.h>
+#endif
 
 #include "CrossPlatformUtils.h"
 
@@ -161,12 +164,12 @@ public:
     virtual void createPlugin()
     {
       #if JUCE_MODULE_AVAILABLE_juce_audio_plugin_client
-        auto newProcessor = ::createPluginFilterOfType (AudioProcessor::wrapperType_Standalone);
-      #else
+        auto newProcessor = juce::createPluginFilterOfType(AudioProcessor::wrapperType_Standalone);
+#else
         AudioProcessor::setTypeOfNextNewPlugin (AudioProcessor::wrapperType_Standalone);
         std::unique_ptr<AudioProcessor> newProcessor (createPluginFilter());
         AudioProcessor::setTypeOfNextNewPlugin (AudioProcessor::wrapperType_Undefined);
-      #endif
+#endif
         jassert (newProcessor != nullptr); // Your createPluginFilter() function must return a valid object!
 
         newProcessor->disableNonMainBuses();
@@ -587,7 +590,7 @@ public:
 
             if (sonobusprocessor != nullptr && settings->containsKey("filterStateXML")) {
                 String filtxml = settings->getValue ("filterStateXML");
-                data.replaceWith(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
+                data.replaceAll(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
                 if (data.getSize() > 0) {
                     sonobusprocessor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), true, true, true, allowAutoReconnectOnLoad);
                     return;
@@ -662,7 +665,7 @@ public:
     String  lastRecentsSetupFolder;
 
     std::unique_ptr<AudioDeviceManager::AudioDeviceSetup> options;
-    StringArray lastMidiDevices;
+    Array<MidiDeviceInfo> lastMidiDevices;
 
 private:
 #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
@@ -1089,7 +1092,7 @@ private:
                             const AudioDeviceManager::AudioDeviceSetup* preferredSetupOptions)
     {
         deviceManager.addAudioCallback (&maxSizeEnforcer);
-        deviceManager.addMidiInputCallback ({}, &player);
+        deviceManager.addMidiInputDeviceCallback({}, &player);
 
         reloadAudioDeviceState (enableAudioInput, preferredDefaultDeviceName, preferredSetupOptions);
     }
@@ -1098,7 +1101,7 @@ private:
     {
         saveAudioDeviceState();
 
-        deviceManager.removeMidiInputCallback ({}, &player);
+        deviceManager.removeMidiInputDeviceCallback({}, &player);
         deviceManager.removeAudioCallback (&maxSizeEnforcer);
 
     }
@@ -1120,17 +1123,19 @@ private:
 
         if (!autoOpenMidiDevices)
             return;
-        auto newMidiDevices = MidiInput::getDevices();
+        auto newMidiDevices = MidiInput::getAvailableDevices();
 
         if (newMidiDevices != lastMidiDevices)
         {
             for (auto& oldDevice : lastMidiDevices)
                 if (! newMidiDevices.contains (oldDevice))
-                    deviceManager.setMidiInputEnabled (oldDevice, false);
+                    deviceManager.setMidiInputDeviceEnabled(oldDevice.identifier, false);
 
             for (auto& newDevice : newMidiDevices)
                 if (! lastMidiDevices.contains (newDevice))
-                    deviceManager.setMidiInputEnabled (newDevice, true);
+                    deviceManager.setMidiInputDeviceEnabled(newDevice.identifier, true);
+
+            lastMidiDevices = newMidiDevices;
         }
     }
 
@@ -1402,9 +1407,10 @@ private:
                                   private ComponentListener
     {
     public:
-        MainContentComponent (StandaloneFilterWindow& filterWindow)
-            : owner (filterWindow), notification (this),
-              editor (owner.getAudioProcessor()->createEditorIfNeeded())
+        MainContentComponent(StandaloneFilterWindow& filterWindow)
+            : owner(filterWindow), notification(this),
+              editor(owner.getAudioProcessor()->hasEditor() ? owner.getAudioProcessor()->createEditorAndMakeActive()
+                                                            : nullptr)
         {
             Value& inputMutedValue = owner.pluginHolder->getMuteInputValue();
 
@@ -1420,24 +1426,11 @@ private:
                         // and the feedback-loop mute.
                         return owner.getPluginHolder()->createSettingsComponent();
                     };
-                    sonoeditor->reloadStandaloneEditor = [safeWindow = Component::SafePointer<StandaloneFilterWindow>(&owner)](auto after) {
-                        MessageManager::callAsync([safeWindow, after = std::move(after)]() mutable {
-                            if (auto* window = safeWindow.getComponent()) {
-                                window->setPiPWindowMode(false, 0, 0);
-                                window->clearContentComponent();
-                                auto* replacement = new MainContentComponent(*window);
-                                window->setContentOwned(replacement, true);
-                                if (auto* editor = dynamic_cast<SonobusAudioProcessorEditor*>(replacement->editor.get()))
-                                    after(*editor);
-                            }
-                        });
-                    };
-                    sonoeditor->setStandalonePiPMode = [safeWindow = Component::SafePointer<StandaloneFilterWindow>(&owner)](bool enabled, int width, int height) {
+                    sonoeditor->setStandalonePiPMode = [safeWindow = Component::SafePointer<StandaloneFilterWindow>(
+                                                            &owner)](bool enabled, int width, int height) {
                         if (auto* window = safeWindow.getComponent())
                             window->setPiPWindowMode(enabled, width, height);
                     };
-                    sonoeditor->getInputChannelGroupsView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
-                    sonoeditor->getPeersContainerView()->getAudioDeviceManager = [this]() { return &owner.getDeviceManager();  };
                     sonoeditor->isInterAppAudioConnected = [this]() { return owner.pluginHolder->isInterAppAudioConnected();  };
                     sonoeditor->getIAAHostIcon = [this](int size) { return owner.pluginHolder->getIAAHostIcon(size);  };
                     sonoeditor->switchToHostApplication = [this]() { return owner.pluginHolder->switchToHostApplication(); };

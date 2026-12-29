@@ -61,7 +61,7 @@ ChatView::ChatView(SonobusAudioProcessor& proc, AooServerConnectionInfo & connec
     
     mTitleLabel = std::make_unique<Label>("title", TRANS("Chat"));
     mTitleLabel->setJustificationType(Justification::centred);
-    mTitleLabel->setFont(Font(18, Font::bold));
+    mTitleLabel->setFont(Font(FontOptions(18, Font::bold)));
     mTitleLabel->setColour(Label::textColourId, Colour(0xeeffffff));
 
     mChatTabs = std::make_unique<SonobusChatTabbedButtonBar>(TabbedButtonBar::Orientation::TabsAtBottom, *this);
@@ -235,8 +235,8 @@ void ChatView::resized()
         }
 #elif JUCE_ANDROID
         auto * display = Desktop::getInstance().getDisplays().getPrimaryDisplay();
-        int maxheight = display ? display->userArea.getHeight() : 500;
-        int maxwidth = display ? display->userArea.getWidth() : 300;
+        int maxheight = display ? display->userBounds.toNearestInt().getHeight() : 500;
+        int maxwidth = display ? display->userBounds.toNearestInt().getWidth() : 300;
         //keybh = display ? display->keyboardInsets.getBottom() : 0;
         keybh = maxwidth > 700 ? (maxheight * 0.35f) : (maxheight * 0.45f);
         //keybh = jmin(maxheight > 700 ?  400 : 190, keybh);
@@ -283,12 +283,12 @@ void ChatView::updateFontSizes()
 {
     auto offset = processor.getChatFontSizeOffset();
 
-    mChatNameFont = Font((13 + offset) * SonoLookAndFeel::getFontScale());
-    mChatMesgFont = Font((16 + offset) * SonoLookAndFeel::getFontScale());
-    mChatMesgFixedFont = Font(Font::getDefaultMonospacedFontName(), 15+offset, Font::plain);
-    mChatEditFont = Font((14 + offset) * SonoLookAndFeel::getFontScale());
-    mChatEditFixedFont = Font(Font::getDefaultMonospacedFontName(), 15+offset, Font::plain);
-    mChatSpacerFont = Font(6+offset);
+    mChatNameFont = Font(FontOptions((13 + offset) * SonoLookAndFeel::getFontScale()));
+    mChatMesgFont = Font(FontOptions((16 + offset) * SonoLookAndFeel::getFontScale()));
+    mChatMesgFixedFont = Font(FontOptions(Font::getDefaultMonospacedFontName(), 15 + offset, Font::plain));
+    mChatEditFont = Font(FontOptions((14 + offset) * SonoLookAndFeel::getFontScale()));
+    mChatEditFixedFont = Font(FontOptions(Font::getDefaultMonospacedFontName(), 15 + offset, Font::plain));
+    mChatSpacerFont = Font(FontOptions(6 + offset));
 
     if (mChatSendTextEditor) {
         mChatSendTextEditor->setFont(processor.getChatUseFixedWidthFont() ? mChatEditFixedFont : mChatEditFont);

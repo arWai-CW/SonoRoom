@@ -134,13 +134,12 @@ protected:
     
     std::unique_ptr<FileChooser> mFileChooser;
 
-
-    Font mChatNameFont;
-    Font mChatMesgFont;
-    Font mChatMesgFixedFont;
-    Font mChatEditFont;
-    Font mChatEditFixedFont;
-    Font mChatSpacerFont;
+    Font mChatNameFont{FontOptions{}};
+    Font mChatMesgFont{FontOptions{}};
+    Font mChatMesgFixedFont{FontOptions{}};
+    Font mChatEditFont{FontOptions{}};
+    Font mChatEditFixedFont{FontOptions{}};
+    Font mChatSpacerFont{FontOptions{}};
     String mLastChatEventFrom;
     std::map<String,Colour> mChatUserColors;
 

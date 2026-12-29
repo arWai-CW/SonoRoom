@@ -39,7 +39,7 @@ const Colour fieldBg(0xff1a1626);
 
 inline Font roomFont(float height, int style = Font::plain)
 {
-    return Font(height, style);
+    return Font(FontOptions(height, style));
 }
 
 // ---------------------------------------------------------------------------
@@ -318,7 +318,7 @@ public:
         g.strokePath(chevron, PathStrokeType(1.6f, PathStrokeType::curved, PathStrokeType::rounded));
     }
 
-    void positionComboBoxText(ComboBox& box, Label& label, Drawable*) override
+    void positionComboBoxText(ComboBox& box, Label& label) override
     {
         // inset the text off the pill caps: 13px left, 27px right for the arrow
         label.setBounds(13, 1, box.getWidth() - 13 - 27, box.getHeight() - 2);
@@ -372,6 +372,11 @@ public:
                 g.fillRoundedRectangle(bounds, radius);
                 g.setColour(Colour(0x88e0585f).withMultipliedAlpha(alpha));
                 g.drawRoundedRectangle(bounds, radius, 1.0f);
+            } else if (activeWarning) {
+                g.setColour(latencyWarn.withAlpha(0.20f + hover * 0.10f).withMultipliedAlpha(alpha));
+                g.fillRoundedRectangle(bounds, radius);
+                g.setColour(latencyWarn.withAlpha(0.78f * alpha));
+                g.drawRoundedRectangle(bounds, radius, 1.0f);
             } else {
                 g.setColour(surface.interpolatedWith(surfaceHigh, hover).withMultipliedAlpha(alpha));
                 g.fillRoundedRectangle(bounds, radius);
@@ -391,8 +396,9 @@ public:
         }
 
         const Colour textColour = style == Style::ghost ? textSecondary.interpolatedWith(textPrimary, hover)
-                                : (style == Style::danger || activeDanger) ? redMutedText
-                                : textPrimary;
+                                  : (style == Style::danger || activeDanger) ? redMutedText
+                                  : activeWarning                            ? latencyWarn.brighter(0.25f)
+                                                                             : textPrimary;
         g.setColour(textColour.withMultipliedAlpha(alpha));
         g.setFont(roomFont(getHeight() >= 40 ? 15.5f : 14.0f, Font::bold));
 
@@ -401,10 +407,11 @@ public:
             Graphics::ScopedSaveState rotateState(g);
             if (icon == Icon::gear || icon == Icon::refresh)
                 g.addTransform(AffineTransform::rotation(hoverSpin * 0.5f, bounds.getCentreX(), bounds.getCentreY()));
-            const auto iconColour = (style == Style::danger || activeDanger)
-                ? redMutedText.interpolatedWith(Colours::white, hover * 0.15f)
-                : (style == Style::ghost ? textSecondary.interpolatedWith(textPrimary, hover)
-                                         : textPrimary);
+            const auto iconColour =
+                (style == Style::danger || activeDanger) ? redMutedText.interpolatedWith(Colours::white, hover * 0.15f)
+                : activeWarning
+                    ? latencyWarn.brighter(0.25f).interpolatedWith(Colours::white, hover * 0.15f)
+                    : (style == Style::ghost ? textSecondary.interpolatedWith(textPrimary, hover) : textPrimary);
             drawIcon(g, icon, juce::Rectangle<float>(bounds.getCentreX() - iconSize * 0.5f,
                                                bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize),
                      iconColour.withMultipliedAlpha(alpha));
@@ -415,12 +422,12 @@ public:
         if (icon != Icon::none) {
             const float iconSize = 16.0f;
             const float gap = 7.0f;
-            const float total = iconSize + gap + (float)g.getCurrentFont().getStringWidth(getButtonText());
+            const float total = iconSize + gap + GlyphArrangement::getStringWidth(g.getCurrentFont(), getButtonText());
             float ix = bounds.getCentreX() - total * 0.5f;
             drawIcon(g, icon, juce::Rectangle<float>(ix, bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize), textColour.withMultipliedAlpha(alpha));
             // text hugs the icon with a fixed gap so the icon+text pair stays
             // centred as one group instead of the text drifting right
-            const float stringWidth = (float)g.getCurrentFont().getStringWidth(getButtonText());
+            const float stringWidth = GlyphArrangement::getStringWidth(g.getCurrentFont(), getButtonText());
             textArea = juce::Rectangle<float>(ix + iconSize + gap, bounds.getY(), stringWidth + 2.0f, bounds.getHeight());
             textWidth = textArea.getWidth();
         }
@@ -428,14 +435,36 @@ public:
     }
 
     enum class Icon {
-        none, mic, micMuted, gear, refresh,
-        link, copy, leave, pip, pipExit,
-        chat, send, chevronDown, speaker, speakerMuted,
-        pencil, close
+        none,
+        mic,
+        micMuted,
+        gear,
+        refresh,
+        link,
+        copy,
+        leave,
+        pip,
+        pipExit,
+        chat,
+        send,
+        chevronDown,
+        speaker,
+        speakerMuted,
+        pencil,
+        close,
+        lock,
+        unlock
     };
     void setIcon(Icon i) { icon = i; repaint(); }
     void setIconOnly(bool only) { iconOnly = only; repaint(); }
     void setActiveDanger(bool danger) { if (activeDanger != danger) { activeDanger = danger; repaint(); } }
+    void setActiveWarning(bool warning)
+    {
+        if (activeWarning != warning) {
+            activeWarning = warning;
+            repaint();
+        }
+    }
 
     float hoverSpin = 0.0f;
 
@@ -616,6 +645,34 @@ public:
         } else if (icon == Icon::close) {
             g.drawLine(x + w * 0.22f, y + h * 0.22f, x + w * 0.78f, y + h * 0.78f, 1.7f);
             g.drawLine(x + w * 0.78f, y + h * 0.22f, x + w * 0.22f, y + h * 0.78f, 1.7f);
+        } else if (icon == Icon::lock || icon == Icon::unlock) {
+            const float bodyW = w * 0.68f;
+            const float bodyH = h * 0.44f;
+            const float bodyX = cx - bodyW * 0.5f;
+            const float bodyY = y + h * 0.44f;
+            g.fillRoundedRectangle(bodyX, bodyY, bodyW, bodyH, 2.0f);
+            const float sr = w * 0.20f;
+            const float scy = bodyY - h * 0.14f;
+            Path shackle;
+            if (icon == Icon::lock) {
+                shackle.startNewSubPath(cx - sr, bodyY + 1.0f);
+                shackle.lineTo(cx - sr, scy);
+                shackle.addCentredArc(cx, scy, sr, sr, 0.0f, -MathConstants<float>::halfPi,
+                                      MathConstants<float>::halfPi, false);
+                shackle.lineTo(cx + sr, bodyY + 1.0f);
+            } else {
+                const float openOffsetX = -w * 0.04f;
+                const float openCenterX = cx + openOffsetX;
+                shackle.startNewSubPath(openCenterX - sr, bodyY + 1.0f);
+                shackle.lineTo(openCenterX - sr, scy - h * 0.06f);
+                shackle.addCentredArc(openCenterX, scy - h * 0.06f, sr, sr, 0.0f, -MathConstants<float>::halfPi,
+                                      MathConstants<float>::halfPi * 0.85f, false);
+            }
+            g.strokePath(shackle, PathStrokeType(1.6f, PathStrokeType::curved, PathStrokeType::rounded));
+            // subtle keyhole cutout on the lock body
+            g.setColour(inkBg.withAlpha(0.75f));
+            g.fillEllipse(cx - 1.3f, bodyY + bodyH * 0.34f, 2.6f, 2.6f);
+            g.fillRect(cx - 0.7f, bodyY + bodyH * 0.50f, 1.4f, bodyH * 0.26f);
         }
     }
 
@@ -632,6 +689,7 @@ private:
     Icon icon = Icon::none;
     bool iconOnly = false;
     bool activeDanger = false;
+    bool activeWarning = false;
     Colour accent;
     float hover = 0.0f, press = 0.0f;
 };

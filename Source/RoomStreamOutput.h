@@ -386,7 +386,8 @@ private:
         }
 
         const auto bytes = obs::requiredSharedMemoryBytes (obs::kCapacityFrames, obs::kChannels);
-        auto shm = obs::SharedMemory::openOrCreate (obs::kSharedMemoryName, bytes);
+        const auto shmName = obs::defaultSharedMemoryName();
+        auto shm = obs::SharedMemory::openOrCreate(shmName.c_str(), bytes);
         stopObsDirect();
 
         if (! shm.isOpen())

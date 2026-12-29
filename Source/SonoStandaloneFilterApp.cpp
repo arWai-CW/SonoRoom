@@ -28,8 +28,9 @@
 */
 
 // needed for crappy windows
+#ifndef NOMINMAX
 #define NOMINMAX
-
+#endif
 
 #include "JuceHeader.h"
 
@@ -537,7 +538,7 @@ public:
 
             if (auto * sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
                 if (sonoproc->hasEditor()) {
-                    if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->createEditorIfNeeded())) {
+                    if (auto* sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->getActiveEditor())) {
                         sonoeditor->saveSettingsIfNeeded = [this]() {
                             mainWindow->pluginHolder->savePluginState();
                             mainWindow->pluginHolder->saveAudioDeviceState();
@@ -557,10 +558,7 @@ public:
                             sonoeditor->handleURL(cmdlineArgUrl, cmdlineUsername);
 #endif
 
-                        if (pendingOpenUrl.isNotEmpty()) {
-                            sonoeditor->handleURL(pendingOpenUrl);
-                            pendingOpenUrl.clear();
-                        }
+                        drainPendingOpenUrl();
                     }
                 }
             }
@@ -679,7 +677,7 @@ public:
 
         if (propfile.containsKey("filterStateXML")) {
             String filtxml = propfile.getValue ("filterStateXML");
-            data.replaceWith(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
+            data.replaceAll(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
             if (data.getSize() > 0) {
                 processor->setStateInformationWithOptions (data.getData(), (int) data.getSize(), false, true, true, allowAutoReconnect);
             }
@@ -769,39 +767,66 @@ public:
         appProperties.saveIfNeeded();
 
     }
-    
-    void urlOpened(const URL & url) override {
-        anotherInstanceStarted(url.toString(true));
+
+    bool deliverOpenUrl(SonobusAudioProcessorEditor& sonoeditor, const String& url)
+    {
+#if JUCE_WINDOWS
+        StringArray tokens;
+        tokens.addTokens(url, true);
+        tokens.removeEmptyStrings();
+        if (tokens.size() == 1) {
+            const auto invite = tokens[0].unquoted();
+            if (invite.startsWithIgnoreCase("sonoroom:")) {
+                const auto base =
+                    invite.upToFirstOccurrenceOf("?", false, false).upToFirstOccurrenceOf("#", false, false);
+                sonoeditor.handleURL(URL::removeEscapeChars(base) + invite.substring(base.length()));
+                return true;
+            }
+        }
+        return false;
+#else
+        sonoeditor.handleURL(url);
+        return true;
+#endif
     }
-    
+
+    void drainPendingOpenUrl()
+    {
+        if (pendingOpenUrl.isEmpty() || mainWindow.get() == nullptr)
+            return;
+
+        if (auto* sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
+            if (sonoproc->hasEditor()) {
+                if (auto* sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->getActiveEditor())) {
+                    const auto urlToOpen = pendingOpenUrl;
+                    pendingOpenUrl.clear();
+                    deliverOpenUrl(*sonoeditor, urlToOpen);
+                }
+            }
+        }
+    }
+
     void anotherInstanceStarted (const String& url) override    {
-        
+        bool delivered = false;
+
         if (mainWindow.get() != nullptr) {
             mainWindow->toFront(true);
-            
+
             if (auto * sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
                 if (sonoproc->hasEditor()) {
-                    if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->createEditorIfNeeded())) {
-                       #if JUCE_WINDOWS
-                        StringArray tokens;
-                        tokens.addTokens(url, true);
-                        tokens.removeEmptyStrings();
-                        if (tokens.size() == 1) {
-                            const auto invite = tokens[0].unquoted();
-                            if (invite.startsWithIgnoreCase("sonoroom:")) {
-                                const auto base = invite.upToFirstOccurrenceOf("?", false, false)
-                                                        .upToFirstOccurrenceOf("#", false, false);
-                                sonoeditor->handleURL(URL::removeEscapeChars(base) + invite.substring(base.length()));
-                            }
-                        }
-                       #else
-                        sonoeditor->handleURL(url);
-                       #endif
+                    if (auto* sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->getActiveEditor())) {
+                        delivered = deliverOpenUrl(*sonoeditor, url);
                     }
                 }
             }
-        } else if (url.contains("://")) {
+        }
+
+        if (!delivered && url.contains("://")) {
             pendingOpenUrl = url;
+            MessageManager::callAsync([] {
+                if (auto* app = dynamic_cast<SonobusStandaloneFilterApp*>(JUCEApplicationBase::getInstance()))
+                    app->drainPendingOpenUrl();
+            });
         }
     }
         

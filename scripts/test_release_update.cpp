@@ -1,5 +1,9 @@
 #include "../Source/ReleaseUpdate.h"
+#include <fstream>
 #include <iostream>
+#if !JUCE_WINDOWS
+#include <sys/stat.h>
+#endif
 
 int main()
 {
@@ -409,6 +413,183 @@ int main()
         ok &= check (! isNewerVersionThan ("", "1.17.0"), "empty candidate version is not newer");
         ok &= check (! isNewerVersionThan ("1.0.0", ""), "empty current version is not newer");
         ok &= check (! isNewerVersionThan ("", ""), "two empty versions are not newer");
+    }
+
+    //==============================================================================
+    // ZIP entry validation (symlinks, Unix special files, unsafe paths)
+    {
+        constexpr juce::uint32 unixRegularFile = 0x81ed0000u; // S_IFREG | 0755
+        constexpr juce::uint32 unixDirectory = 0x41ed0000u;   // S_IFDIR | 0755
+        constexpr juce::uint32 unixSymlink = 0xa1ff0000u;     // S_IFLNK | 0777
+        constexpr juce::uint32 unixFifo = 0x11a40000u;        // S_IFIFO | 0644
+        constexpr juce::uint32 unixCharDevice = 0x21800000u;  // S_IFCHR | 0600
+        constexpr juce::uint32 unixBlockDevice = 0x61800000u; // S_IFBLK | 0600
+        constexpr juce::uint32 unixSocket = 0xc1ed0000u;      // S_IFSOCK | 0755
+        constexpr juce::uint32 unixUnknownType = 0xf0000000u;
+
+        ok &= check(!isSafeZipEntry(nullptr), "null zip entry is rejected");
+
+        // Safe regular files, directories, and DOS-attributed entries
+        ok &= check(isSafeZipEntry("SonoRoom.app/Contents/MacOS/SonoRoom", false, unixRegularFile),
+                    "regular unix zip entry is accepted");
+        ok &= check(isSafeZipEntry("SonoRoom.app/Contents/", false, unixDirectory),
+                    "directory unix zip entry is accepted");
+        ok &= check(isSafeZipEntry("SonoRoom.exe", false, 0x00000020u), "DOS regular zip entry is accepted");
+        ok &= check(isSafeZipEntry("obs-plugin/", false, 0x00000010u), "DOS directory zip entry is accepted");
+        ok &= check(isSafeZipEntry("SonoRoom.app/Contents/Info.plist", false, 0u),
+                    "zero-attribute regular zip entry is accepted");
+
+        // Rejected symbolic links
+        ok &= check(!isSafeZipEntry("SonoRoom.app/Contents/link", true, unixSymlink),
+                    "symlink zip entry with flag and S_IFLNK is rejected");
+        ok &= check(!isSafeZipEntry("SonoRoom.app/Contents/link", true, 0u),
+                    "symlink zip entry with flag only is rejected");
+        ok &= check(!isSafeZipEntry("SonoRoom.app/Contents/link", false, unixSymlink),
+                    "symlink zip entry with S_IFLNK attributes only is rejected");
+
+        // Rejected special Unix file types
+        ok &= check(!isSafeZipEntry("SonoRoom.app/Contents/pipe", false, unixFifo), "FIFO zip entry is rejected");
+        ok &= check(!isSafeZipEntry("SonoRoom.app/Contents/chr", false, unixCharDevice),
+                    "character device zip entry is rejected");
+        ok &= check(!isSafeZipEntry("SonoRoom.app/Contents/blk", false, unixBlockDevice),
+                    "block device zip entry is rejected");
+        ok &= check(!isSafeZipEntry("SonoRoom.app/Contents/sock", false, unixSocket), "socket zip entry is rejected");
+        ok &= check(!isSafeZipEntry("SonoRoom.app/Contents/weird", false, unixUnknownType),
+                    "unknown unix file type zip entry is rejected");
+
+        // Rejected unsafe relative paths
+        ok &= check(!isSafeZipEntry("../evil", false, unixRegularFile), "parent traversal zip entry is rejected");
+        ok &= check(!isSafeZipEntry("/etc/passwd", false, unixRegularFile), "absolute path zip entry is rejected");
+        ok &= check(!isSafeZipEntry("SonoRoom.app/../../evil", false, unixRegularFile),
+                    "nested traversal zip entry is rejected");
+        ok &= check(!isSafeZipEntry("", false, unixRegularFile), "empty filename zip entry is rejected");
+
+        // ZipFile::ZipEntry overload
+        juce::ZipFile::ZipEntry safeEntry{};
+        safeEntry.filename = "SonoRoom.app/Contents/MacOS/SonoRoom";
+        safeEntry.isSymbolicLink = false;
+        safeEntry.externalFileAttributes = unixRegularFile;
+        ok &= check(isSafeZipEntry(&safeEntry), "safe ZipEntry struct is accepted");
+
+        juce::ZipFile::ZipEntry symlinkEntry = safeEntry;
+        symlinkEntry.isSymbolicLink = true;
+        symlinkEntry.externalFileAttributes = unixSymlink;
+        ok &= check(!isSafeZipEntry(&symlinkEntry), "symlink ZipEntry struct is rejected");
+
+        // Real ZipFile central-directory parsing: benign archive vs symlink-flagged archive
+        juce::MemoryBlock zipData;
+        {
+            juce::ZipFile::Builder builder;
+            const char payload[] = "benign";
+            builder.addEntry(std::make_unique<juce::MemoryInputStream>(payload, sizeof(payload) - 1, true), 0,
+                             "SonoRoom.app/Contents/Info.plist", juce::Time::getCurrentTime());
+            juce::MemoryOutputStream out(zipData, false);
+            ok &= check(builder.writeToStream(out, nullptr), "build in-memory benign zip");
+        }
+        {
+            juce::MemoryInputStream in(zipData, false);
+            juce::ZipFile benignZip(in);
+            ok &= check(benignZip.getNumEntries() == 1 && isSafeZipEntry(benignZip.getEntry(0)),
+                        "parsed benign ZipFile entry is accepted");
+        }
+        {
+            // Patch externalFileAttributes in the central directory header (signature 0x02014b50, offset +38)
+            // to S_IFLNK (0xa1ff0000) and verify JUCE's ZipFile + isSafeZipEntry rejects it.
+            juce::MemoryBlock symlinkZipData(zipData);
+            auto* bytes = static_cast<unsigned char*>(symlinkZipData.getData());
+            bool patched = false;
+            for (size_t i = 0; i + 42 <= symlinkZipData.getSize(); ++i) {
+                if (bytes[i] == 0x50 && bytes[i + 1] == 0x4b && bytes[i + 2] == 0x01 && bytes[i + 3] == 0x02) {
+                    bytes[i + 38] = 0x00;
+                    bytes[i + 39] = 0x00;
+                    bytes[i + 40] = 0xff;
+                    bytes[i + 41] = 0xa1;
+                    patched = true;
+                    break;
+                }
+            }
+            ok &= check(patched, "patched central directory external attributes to S_IFLNK");
+            juce::MemoryInputStream in(symlinkZipData, false);
+            juce::ZipFile symlinkZip(in);
+            const auto* entry = symlinkZip.getEntry(0);
+            ok &= check(entry != nullptr && entry->isSymbolicLink && !isSafeZipEntry(entry),
+                        "parsed symlink ZipFile entry is rejected");
+        }
+    }
+
+    //==============================================================================
+    // Post-extraction directory audit (no symlinks, no special files, no escapes)
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const auto baseTemp =
+            fs::temp_directory_path(ec) / ("sonoroom-audit-test-" + juce::Uuid().toString().toStdString());
+        fs::create_directories(baseTemp, ec);
+        ok &= check(!ec, "created temp directory for extraction audit tests");
+
+        const auto cleanup = [&] {
+            std::error_code rmEc;
+            fs::remove_all(baseTemp, rmEc);
+        };
+
+        const auto cleanDir = baseTemp / "clean";
+        const auto macosDir = cleanDir / "SonoRoom.app" / "Contents" / "MacOS";
+        fs::create_directories(macosDir, ec);
+        {
+            std::ofstream(macosDir / "SonoRoom") << "binary";
+            std::ofstream(cleanDir / "SonoRoom.app" / "Contents" / "Info.plist") << "<plist/>";
+        }
+
+        ok &= check(auditExtractedDirectory(cleanDir), "clean extracted bundle passes audit");
+        ok &= check(auditExtractedDirectory(juce::File(cleanDir.string())),
+                    "clean extracted bundle passes juce::File audit overload");
+        ok &= check(!auditExtractedDirectory(baseTemp / "does-not-exist"), "missing directory fails audit");
+        ok &= check(!auditExtractedDirectory(macosDir / "SonoRoom"), "regular file fails directory audit");
+
+#if !JUCE_WINDOWS
+        // Symlink pointing outside extractDir
+        {
+            const auto dir = baseTemp / "ext-symlink";
+            fs::create_directories(dir / "SonoRoom.app", ec);
+            fs::create_symlink("/tmp", dir / "SonoRoom.app" / "escape", ec);
+            ok &= check(!ec && !auditExtractedDirectory(dir), "directory containing external symlink fails audit");
+        }
+
+        // Symlink pointing to an internal file inside extractDir
+        {
+            const auto dir = baseTemp / "int-symlink";
+            fs::create_directories(dir / "SonoRoom.app", ec);
+            std::ofstream(dir / "SonoRoom.app" / "target.txt") << "hello";
+            fs::create_symlink("target.txt", dir / "SonoRoom.app" / "link.txt", ec);
+            ok &= check(!ec && !auditExtractedDirectory(dir), "directory containing internal symlink fails audit");
+        }
+
+        // Dangling symlink inside extractDir
+        {
+            const auto dir = baseTemp / "dangling-symlink";
+            fs::create_directories(dir / "SonoRoom.app", ec);
+            fs::create_symlink("nonexistent-target", dir / "SonoRoom.app" / "dangling", ec);
+            ok &= check(!ec && !auditExtractedDirectory(dir), "directory containing dangling symlink fails audit");
+        }
+
+        // Special file (FIFO) inside extractDir
+        {
+            const auto dir = baseTemp / "fifo-entry";
+            fs::create_directories(dir / "SonoRoom.app", ec);
+            const auto fifoPath = dir / "SonoRoom.app" / "named_pipe";
+            const bool created = (::mkfifo(fifoPath.c_str(), 0600) == 0);
+            ok &= check(created && !auditExtractedDirectory(dir), "directory containing FIFO special file fails audit");
+        }
+
+        // Symlinked extractDir root itself
+        {
+            const auto rootLink = baseTemp / "root-link";
+            fs::create_symlink(cleanDir, rootLink, ec);
+            ok &= check(!ec && !auditExtractedDirectory(rootLink), "symlinked extractDir root fails audit");
+        }
+#endif
+
+        cleanup();
     }
 
     return ok ? 0 : 1;

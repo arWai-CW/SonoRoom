@@ -11,6 +11,7 @@ CXXFLAGS="-std=c++17 -Wall -Wextra -Werror"
 TESTS=(
     "test_room_audio_gate.cpp"
     "test_room_shared_reverb_send.cpp"
+    "test_room_shared_reverb_sync.cpp"
     "test_room_device_buffer.cpp"
     "test_room_jitter_tuning.cpp"
     "test_room_session_mode.cpp"
@@ -29,6 +30,12 @@ TESTS=(
     "test_room_input_mute.cpp"
     "test_room_loudness_meter.cpp"
     "test_room_reconnect_state.cpp"
+    "test_room_fx_chain_preset.cpp"
+    "test_room_vca_group.cpp"
+    "test_room_shared_aux_bus.cpp"
+    "test_room_multitrack_recorder.cpp"
+    "test_room_lock_state.cpp"
+    "test_room_mix_snapshot.cpp"
 )
 
 for test_file in "${TESTS[@]}"; do

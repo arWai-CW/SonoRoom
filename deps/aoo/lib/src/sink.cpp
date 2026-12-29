@@ -460,6 +460,15 @@ int32_t aoo::sink::send(){
     return didsomething;
 }
 
+int32_t aoo::sink::needs_send(){
+    for (auto& s : sources_){
+        if (s.needs_send()){
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int32_t aoo_sink_process(aoo_sink *sink, aoo_sample **data,
                          int32_t nsamples, uint64_t t) {
     return sink->process(data, nsamples, t);
@@ -1478,6 +1487,20 @@ int32_t source_desc::decode_block(const char* data, int32_t size, aoo_sample* ou
 }
 
 #if USE_CODEC_OPUS
+int32_t source_desc::decode_dred_block(const char* data, int32_t size, int32_t blocks_back,
+                                       aoo_sample* output, int32_t samples){
+    if (!decoder_->has_opus_dred()){
+        return -1;
+    }
+    if (playout_decoder_){
+        scoped_lock<spinlock> lock(decoder_lock_);
+        return decoder_->decode_opus_dred(data, size, blocks_back, output, samples);
+    }
+    return decoder_->decode_opus_dred(data, size, blocks_back, output, samples);
+}
+#endif
+
+#if USE_CODEC_OPUS
 const aoo_sample* source_desc::render_playout_plc(int32_t samples){
     if (!playout_decoder_ || samples > static_cast<int32_t>(plc_output_.size())){
         return nullptr;
@@ -1676,6 +1699,8 @@ void source_desc::process_blocks(const sink& s, int32_t before){
         const char *data;
         int32_t size;
         block_info i;
+        const block* dred_source = nullptr;
+        int32_t dred_blocks_back = 0;
         const bool dofadein = b->sequence == nextneedsfadein_;
         
         if (b->sequence == next && b->complete()){
@@ -1703,6 +1728,20 @@ void source_desc::process_blocks(const sink& s, int32_t before){
             if (b->sequence == next){
                 b++;
             }
+#if USE_CODEC_OPUS
+            // SonoRoom Chat mode: if a later complete packet is already queued,
+            // recover this missing block from its Opus DRED history. Music and
+            // low-latency modes have no DRED state, so skip the linear scan.
+            if (decoder_->has_opus_dred()){
+                for (auto it = b; it != blockqueue_.end(); ++it){
+                    if (it->sequence > next && it->complete()){
+                        dred_source = &*it;
+                        dred_blocks_back = it->sequence - next;
+                        break;
+                    }
+                }
+            }
+#endif
 
             LOG_VERBOSE("dropped block " << next);
             ack_list_.remove(next);
@@ -1718,7 +1757,18 @@ void source_desc::process_blocks(const sink& s, int32_t before){
         auto ptr = audioqueue_.write_data();
         auto nsamples = audioqueue_.blocksize();
         // decode audio data
-        if (decode_block(data, size, ptr, nsamples) < 0){
+        int32_t dred_result = -1;
+#if USE_CODEC_OPUS
+        if (data == nullptr && dred_source){
+            dred_result = decode_dred_block(dred_source->data(), dred_source->size(),
+                                            dred_blocks_back, ptr, nsamples);
+        }
+#endif
+        if (dred_result > 0){
+            // SonoRoom: recovered via Opus DRED; fade in the next valid block.
+            nextneedsfadein_ = next;
+        }
+        else if (decode_block(data, size, ptr, nsamples) < 0){
             LOG_WARNING("aoo_sink: couldn't decode block!");
             // decoder failed - fill with zeros and fade in next valid block
             std::fill(ptr, ptr + nsamples, 0);

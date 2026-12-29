@@ -28,6 +28,8 @@
 #include "RoomServerAddress.h"
 #include "RoomPeerReceiveInsert.h"
 #include "RoomSharedReverbHost.h"
+#include "RoomSharedReverbSync.h"
+#include "RoomSharedAuxBus.h"
 #include "RoomEffectPresets.h"
 #include "RoomInputMute.h"
 #include "RoomStreamMix.h"
@@ -36,6 +38,10 @@
 #include "RoomLoudnessMeter.h"
 #include "RoomReconnectState.h"
 #include "RoomSafetyGuard.h"
+#include "RoomVcaGroup.h"
+#include "RoomMultitrackRecorder.h"
+#include "RoomLockState.h"
+#include "RoomMixSnapshot.h"
 
 typedef MVerb<float> MVerbFloat;
 
@@ -160,9 +166,11 @@ public:
         RecordMix = 1,
         RecordSelf = 2,
         RecordMixMinusSelf = 4,
-        RecordIndividualUsers = 8
+        RecordIndividualUsers = 8,
+        RecordSharedAux1 = 16,
+        RecordSharedAux2 = 32
     };
-    
+
     enum RecordFileFormat {
         FileFormatDefault = 0,
         FileFormatAuto,
@@ -371,6 +379,74 @@ public:
     foleys::LevelMeterSource& getSharedReverbReturnMeterSource() { return sharedReverbReturnMeter; }
     Atomic<float> sharedReverbLevel { 0.5f };
     Atomic<bool> sharedReverbHearEnabled { true };
+
+    // SonoRoom P4-2: Aux 2 (Shared Delay / Glue Bus) controls.
+    std::weak_ptr<roompeerreceive::Insert> getSharedAux2Insert() const { return mSharedAux2Rack; }
+    void setSharedAux2ReturnGain(float g)
+    {
+        sharedAux2ReturnGain.store(roomsharedaux::clampReturnGain(g), std::memory_order_release);
+        markPersistentStateDirty();
+    }
+    float getSharedAux2ReturnGain() const noexcept { return sharedAux2ReturnGain.load(std::memory_order_acquire); }
+    void setSharedAux2Muted(bool m)
+    {
+        sharedAux2Muted.store(m, std::memory_order_release);
+        markPersistentStateDirty();
+    }
+    bool isSharedAux2Muted() const noexcept { return sharedAux2Muted.load(std::memory_order_acquire); }
+    void setSharedAux2Soloed(bool s)
+    {
+        sharedAux2Soloed.store(s, std::memory_order_release);
+        markPersistentStateDirty();
+    }
+    bool isSharedAux2Soloed() const noexcept { return sharedAux2Soloed.load(std::memory_order_acquire); }
+    void setSharedAux2Bypassed(bool b)
+    {
+        sharedAux2Bypassed.store(b, std::memory_order_release);
+        markPersistentStateDirty();
+    }
+    bool isSharedAux2Bypassed() const noexcept { return sharedAux2Bypassed.load(std::memory_order_acquire); }
+    void setSharedAux2ToMonitor(bool e)
+    {
+        sharedAux2ToMonitor.store(e, std::memory_order_release);
+        markPersistentStateDirty();
+    }
+    bool isSharedAux2ToMonitor() const noexcept { return sharedAux2ToMonitor.load(std::memory_order_acquire); }
+    void setSharedAux2ToStream(bool e)
+    {
+        sharedAux2ToStream.store(e, std::memory_order_release);
+        markPersistentStateDirty();
+    }
+    bool isSharedAux2ToStream() const noexcept { return sharedAux2ToStream.load(std::memory_order_acquire); }
+    void setSelfSharedAux2SendGain(float g)
+    {
+        selfSharedAux2SendGain.store(roomsharedaux::clampSendGain(g), std::memory_order_release);
+        markPersistentStateDirty();
+    }
+    float getSelfSharedAux2SendGain() const noexcept { return selfSharedAux2SendGain.load(std::memory_order_acquire); }
+    void setSharedAux2Name(const String& rawName)
+    {
+        const auto clean = roomsharedaux::sanitizeLabel(rawName.toStdString(), roomsharedaux::kDefaultAux2Label);
+        {
+            std::lock_guard<std::mutex> guard(sharedAux2MetaMutex);
+            sharedAux2Name = String(clean);
+        }
+        markPersistentStateDirty();
+    }
+    String getSharedAux2Name() const
+    {
+        std::lock_guard<std::mutex> guard(sharedAux2MetaMutex);
+        return sharedAux2Name;
+    }
+    void getSharedAux2Peaks(float& left, float& right) const noexcept
+    {
+        left = sharedAux2PeakL.exchange(0.0f, std::memory_order_relaxed);
+        right = sharedAux2PeakR.exchange(0.0f, std::memory_order_relaxed);
+    }
+    float getSharedAux2IntegratedLufs() const { return sharedAux2LoudnessMeter.getIntegratedLufs(); }
+    void resetSharedAux2Loudness() { sharedAux2LoudnessMeter.requestReset(); }
+    foleys::LevelMeterSource& getSharedAux2ReturnMeterSource() { return sharedAux2ReturnMeter; }
+    void restoreSharedAux2InsertIfReady(bool forceReplace = false);
     bool setWatchPublicGroups(bool flag);
     bool getWatchPublicGroups() const { return mWatchPublicGroups; }
     bool hasPublicGroupSnapshot() const { return mPublicGroupSnapshotReady.load(); }
@@ -466,9 +542,13 @@ public:
         float peakR = 0.0f;
         int numChannels = 0;
         float integratedLufs = -std::numeric_limits<float>::infinity();
+        int vcaGroup = roomvca::kUnassigned;
+        float sharedAux2SendGain = 0.0f;
     };
-    enum class MixerControl { gain, pan, mute, solo, reverbPreFader };
+    enum class MixerControl { gain, pan, mute, solo, reverbPreFader, vcaGroup, sharedAux2Send };
     std::vector<MixerPeer> getMixerPeers() const;
+    void forEachMixerPeerPeak(const std::function<void(const std::weak_ptr<roompeerreceive::Insert>&, float peakL,
+                                                       float peakR, int numChannels)>& fn) const;
     void setMixerPeerControl(const std::weak_ptr<roompeerreceive::Insert>& target, MixerControl control, double value);
     void resetMixerPeerLoudness(const std::weak_ptr<roompeerreceive::Insert>& target);
 
@@ -553,6 +633,40 @@ public:
     void setMasterMonitorStreamMixEnabled(bool enabled)
     {
         masterMonitorStreamMix.store(enabled, std::memory_order_release);
+        notifyPersistentStateChanged();
+    }
+
+    // SonoRoom: P4-1 VCA group faders (A/B/C/D) — lock-free & RT-safe.
+    float getVcaGroupGain(int groupIndex) const noexcept { return vcaBank.getGain(groupIndex); }
+    void setVcaGroupGain(int groupIndex, float linearGain)
+    {
+        vcaBank.setGain(groupIndex, linearGain);
+        notifyPersistentStateChanged();
+    }
+    bool isVcaGroupMuted(int groupIndex) const noexcept { return vcaBank.isMuted(groupIndex); }
+    void setVcaGroupMuted(int groupIndex, bool muted)
+    {
+        vcaBank.setMuted(groupIndex, muted);
+        notifyPersistentStateChanged();
+    }
+    int getSelfStreamVcaGroup() const noexcept { return selfStreamVcaGroup.load(std::memory_order_acquire); }
+    void setSelfStreamVcaGroup(int groupIndex)
+    {
+        selfStreamVcaGroup.store(roomvca::clampGroupIndex(groupIndex), std::memory_order_release);
+        notifyPersistentStateChanged();
+    }
+
+    // SonoRoom: P4-1 Independent Cue Mix (personal headphone monitor trim independent of stream mix).
+    bool isCueMixModeEnabled() const noexcept { return cueMixModeEnabled.load(std::memory_order_acquire); }
+    void setCueMixModeEnabled(bool enabled)
+    {
+        cueMixModeEnabled.store(enabled, std::memory_order_release);
+        notifyPersistentStateChanged();
+    }
+    float getCueMasterOffsetGain() const noexcept { return cueMasterOffsetGain.load(std::memory_order_acquire); }
+    void setCueMasterOffsetGain(float gain)
+    {
+        cueMasterOffsetGain.store(juce::jlimit(0.0f, 2.0f, gain), std::memory_order_release);
         notifyPersistentStateChanged();
     }
     float getMasterPrePeakDb() const { return masterPrePeakDb.load(std::memory_order_acquire); }
@@ -802,7 +916,22 @@ public:
     {
         return mRoomTitleRevision.load(std::memory_order_acquire);
     }
-    
+
+    // SonoRoom P3-1: Room Lock (host-controlled admission lock).
+    bool setRoomLocked(bool locked);
+    bool isRoomLocked() const;
+    String getRoomLockHost() const;
+    bool canToggleRoomLock() const;
+    bool allowUserIntoLockedRoom(const String& userName);
+
+    // SonoRoom P3-1: Member Mix Ratio Snapshots.
+    roommixsnapshot::MixSnapshotData captureMixSnapshot(const String& name) const;
+    int applyMixSnapshot(const roommixsnapshot::MixSnapshotData& snapshot, bool includeSelfAndBuses = true);
+    StringArray listMixSnapshots() const;
+    bool saveMixSnapshotToFile(const roommixsnapshot::MixSnapshotData& snapshot);
+    bool loadMixSnapshotFromFile(const String& name, roommixsnapshot::MixSnapshotData& outSnapshot) const;
+    bool deleteMixSnapshotFile(const String& name);
+
     bool getSendingFilePlaybackAudio() const { return mSendPlaybackAudio.get(); }
 
     bool getAutoReconnectToLast() const { return mAutoReconnectLast.get(); }
@@ -913,7 +1042,11 @@ public:
     void broadcastSessionMode(RoomSessionMode::Mode mode);
     void sendRoomTitleToPeer(RemotePeer* peer, const String& title);
     void broadcastRoomTitle(const String& title);
-
+    void sendRoomLockToEndpoint(EndpointState* endpoint, bool locked, const String& hostName, uint64_t revision,
+                                const String& encodedAllowedUsers, bool rejected);
+    void sendRoomLockToPeer(RemotePeer* peer);
+    void broadcastRoomLock();
+    void resetRoomLock(bool notifyListeners = true);
 
     // danger
     foleys::LevelMeterSource * getRemotePeerRecvMeterSource(int index);
@@ -1008,6 +1141,13 @@ public:
         virtual void peerRequestedLatencyMatch(SonobusAudioProcessor *comp, const String & username, float latency) {}
         virtual void peerBlockedInfoChanged(SonobusAudioProcessor *comp, const String & username, bool blocked) {}
         virtual void peerSuggestedNewGroup(SonobusAudioProcessor *comp, const String & username, const String & newgroup, const String & grouppass, bool isPublic, const StringArray & others) {}
+        virtual void roomLockStateChanged(SonobusAudioProcessor* /*comp*/, bool /*locked*/, const String& /*hostName*/)
+        {
+        }
+        virtual void roomLockBlockedJoin(SonobusAudioProcessor* /*comp*/, const String& /*userName*/,
+                                         bool /*isLocalBlocked*/)
+        {
+        }
     };
     
     void addClientListener(ClientListener * l) {
@@ -1076,9 +1216,13 @@ public:
     // recording stuff, if record options are RecordMixOnly, or RecordSelf  (only) the file refers to the name of the file
     //   otherwise it refers to a directory where the files will be recorded (and also the prefix for the recorded files)
     bool startRecordingToFile(const URL & recordLocation, const String & filename, URL & mainreturl, uint32 recordOptions=RecordDefaultOptions, RecordFileFormat fileformat=FileFormatDefault);
+    bool startOneClickRecording();
     bool stopRecordingToFile();
-    bool isRecordingToFile();
-    double getElapsedRecordTime() const { return mElapsedRecordSamples / getSampleRate(); }
+    bool isRecordingToFile() const;
+    double getElapsedRecordTime() const;
+    juce::File getLastRecordingDirectory() const;
+    uint64_t getRecordingDroppedSamples() const;
+    int getActiveRecordingStemCount() const;
     String getLastErrorMessage() const { return mLastError; }
 
     void setDefaultRecordingDirectory(const URL & recdir)  { mDefaultRecordDir = recdir; }
@@ -1096,11 +1240,17 @@ public:
     int getDefaultRecordingBitsPerSample() const { return mDefaultRecordingBitsPerSample; }
     void setDefaultRecordingBitsPerSample(int fmt) { mDefaultRecordingBitsPerSample = fmt; }
 
-    bool getSelfRecordingPreFX() const { return mRecordInputPreFX; }
-    void setSelfRecordingPreFX(bool flag) { mRecordInputPreFX = flag; }
+    bool getSelfRecordingPreFX() const { return mRecordInputPreFX.load(std::memory_order_relaxed); }
+    void setSelfRecordingPreFX(bool flag) { mRecordInputPreFX.store(flag, std::memory_order_relaxed); }
 
-    bool getSelfRecordingSilenceWhenMuted() const { return mRecordInputSilenceWhenMuted; }
-    void setSelfRecordingSilenceWhenMuted(bool flag) { mRecordInputSilenceWhenMuted = flag; }
+    bool getSelfRecordingSilenceWhenMuted() const
+    {
+        return mRecordInputSilenceWhenMuted.load(std::memory_order_relaxed);
+    }
+    void setSelfRecordingSilenceWhenMuted(bool flag)
+    {
+        mRecordInputSilenceWhenMuted.store(flag, std::memory_order_relaxed);
+    }
 
     bool getRecordFinishOpens() const { return mRecordFinishOpens; }
     void setRecordFinishOpens(bool flag) { mRecordFinishOpens = flag; }
@@ -1190,6 +1340,8 @@ private:
         bool modifiedChanGroups = false;
         int orderPriority = -1;
         int sharedReverbTapMode = 0;
+        float sharedAux2SendGain = 0.0f;
+        int vcaGroup = roomvca::kUnassigned;
         int64 lastUsedTimeMs = 0;
         std::vector<roomeffectpresets::SlotSnapshot> receiveInsertSlots;
     };
@@ -1329,6 +1481,26 @@ private:
     AudioSampleBuffer metOutBuffer;
     AudioSampleBuffer mainFxBuffer;
     AudioSampleBuffer sharedReverbBuffer;
+    AudioSampleBuffer sharedAux2BusBuffer;
+    std::shared_ptr<roompeerreceive::Insert> mSharedAux2Rack = std::make_shared<roompeerreceive::Insert>();
+    std::atomic<float> sharedAux2ReturnGain{1.0f};
+    std::atomic<bool> sharedAux2Muted{false};
+    std::atomic<bool> sharedAux2Soloed{false};
+    std::atomic<bool> sharedAux2Bypassed{false};
+    std::atomic<bool> sharedAux2ToMonitor{true};
+    std::atomic<bool> sharedAux2ToStream{true};
+    std::atomic<float> selfSharedAux2SendGain{0.0f};
+    mutable std::mutex sharedAux2MetaMutex;
+    String sharedAux2Name{roomsharedaux::kDefaultAux2Label};
+    mutable std::atomic<float> sharedAux2PeakL{0.0f};
+    mutable std::atomic<float> sharedAux2PeakR{0.0f};
+    float mLastSharedAux2ReturnGain = 0.0f;
+    foleys::LevelMeterSource sharedAux2ReturnMeter;
+    mutable roomloudness::IntegratedLoudnessMeter sharedAux2LoudnessMeter;
+    mutable std::mutex sharedAux2SnapshotMutex;
+    std::vector<roomeffectpresets::SlotSnapshot> savedSharedAux2Slots;
+    std::shared_ptr<std::atomic<uint64_t>> sharedAux2Generation = std::make_shared<std::atomic<uint64_t>>(0);
+    std::shared_ptr<std::atomic<bool>> sharedAux2Restoring = std::make_shared<std::atomic<bool>>(false);
     // SonoRoom: self stream-output chain state. Buffers are pre-allocated in
     // ensureBuffers(); processBlock() never resizes them.
     std::shared_ptr<roompeerreceive::Insert> selfStreamInsert = std::make_shared<roompeerreceive::Insert>();
@@ -1361,6 +1533,10 @@ private:
     std::atomic<float> masterLimiterCeilingDb { -0.2f };
     std::atomic<int> masterInsertTarget { 0 };
     std::atomic<bool> masterMonitorStreamMix { false };
+    roomvca::VcaBank vcaBank;
+    std::atomic<int> selfStreamVcaGroup{roomvca::kUnassigned};
+    std::atomic<bool> cueMixModeEnabled{false};
+    std::atomic<float> cueMasterOffsetGain{1.0f};
     mutable std::atomic<float> masterPrePeakDb { -100.0f };
     mutable std::atomic<float> masterGainReductionDb { 0.0f };
     mutable std::atomic<bool> masterClipLatched { false };
@@ -1378,6 +1554,7 @@ private:
     std::unique_ptr<DocumentWindow> sharedReverbPluginEditor;
     aoo::isource::pointer sharedReverbSource;
     std::vector<std::pair<EndpointState*, int32_t>> sharedReverbDestinations;
+    roomsharedreverb::DestinationDirtyFlag sharedReverbDestinationsDirty{true};
     String sharedReverbRoom, sharedReverbHost;
     std::atomic<bool> sharedReverbAvailable { false };
     std::atomic<bool> sharedReverbHosting { false };
@@ -1396,6 +1573,7 @@ private:
     roomloudness::IntegratedLoudnessMeter sharedReverbHostLoudnessMeter;
     roomloudness::IntegratedLoudnessMeter sharedReverbReturnLoudnessMeter;
     void setSharedReverbStatus(const String& room, const String& host);
+    void markSharedReverbDestinationsDirty() noexcept { sharedReverbDestinationsDirty.markDirty(); }
     bool canSendSharedReverbTo(const RemotePeer& peer) const;
     void updateSharedReverbDestinations();
     void setupSharedReverbSource(double sampleRate, int blockSize);
@@ -1634,6 +1812,8 @@ private:
     mutable CriticalSection mRoomTitleLock;
     String mRoomTitle;
     std::atomic<uint32_t> mRoomTitleRevision { 0 };
+    mutable CriticalSection mRoomLockMutex;
+    roomlock::RoomLockController mRoomLock;
     std::atomic<bool> mInPlaceRoomRebuildActive { false };
     int getSafeCodecFormat(int formatIndex) const;
     // SonoRoom: RT heartbeat and safety telemetry
@@ -1697,12 +1877,15 @@ private:
 
     
     // recording stuff
-    
-    uint32 mDefaultRecordingOptions = RecordMix;
-    RecordFileFormat mDefaultRecordingFormat = FileFormatFLAC;
-    int mDefaultRecordingBitsPerSample = 16;
-    bool mRecordInputPreFX = true;
-    bool mRecordInputSilenceWhenMuted = true;
+    bool registerPeerRecorderStem(uint64_t recorderId, const String& userName, int recvChannels);
+    void unregisterPeerRecorderStem(uint64_t recorderId);
+
+    uint32 mDefaultRecordingOptions =
+        RecordMix | RecordSelf | RecordIndividualUsers | RecordSharedAux1 | RecordSharedAux2;
+    RecordFileFormat mDefaultRecordingFormat = FileFormatWAV;
+    int mDefaultRecordingBitsPerSample = 24;
+    std::atomic<bool> mRecordInputPreFX{true};
+    std::atomic<bool> mRecordInputSilenceWhenMuted{true};
     bool mRecordFinishOpens = true;
     URL mDefaultRecordDir;
     String mLastError;
@@ -1710,20 +1893,22 @@ private:
     std::atomic<int> mActiveInputChannels { 2 };
     String mLastBrowseDir;
 
-    std::atomic<bool> writingPossible = { false };
-    std::atomic<bool> userWritingPossible = { false };
     int totalRecordingChannels = 2;
-    int64 mElapsedRecordSamples = 0;
-    std::unique_ptr<TimeSliceThread> recordingThread;
-    std::unique_ptr<AudioFormatWriter::ThreadedWriter> threadedMixWriter;
-    std::unique_ptr<AudioFormatWriter::ThreadedWriter> threadedMixMinusWriter;
-    OwnedArray<AudioFormatWriter::ThreadedWriter> threadedSelfWriters;
-    int  mSelfRecordChans[MAX_CHANGROUPS] { 0 };
+    int mSelfRecordChans[MAX_CHANGROUPS]{0};
+    std::atomic<uint64_t> mNextPeerRecorderId{1};
+    roomrecorder::MultitrackRecorderEngine mRecorderEngine;
 
-    CriticalSection writerLock;
-    std::atomic<AudioFormatWriter::ThreadedWriter*> activeMixWriter { nullptr };
-    std::atomic<AudioFormatWriter::ThreadedWriter*> activeMixMinusWriter { nullptr };
-    std::atomic<AudioFormatWriter::ThreadedWriter*> activeSelfWriters[MAX_CHANGROUPS] { nullptr };
+    mutable std::mutex mRecordingMetaMutex;
+    juce::File mLastRecordingDir;
+    URL mActiveRecordDirUrl;
+    RecordFileFormat mActiveRecordFormat = FileFormatWAV;
+    int mActiveRecordBitsPerSample = 24;
+    int mActiveRecordQualityIndex = 0;
+    double mActiveRecordSampleRate = 48000.0;
+    uint32 mActiveRecordOptions = 0;
+    String mActiveRecordExt{".wav"};
+    String mActiveRecordMime{"audio/wav"};
+    std::unordered_set<std::string> mActiveRecordUsedNames;
 
     // playing stuff
     AudioTransportSource mTransportSource;

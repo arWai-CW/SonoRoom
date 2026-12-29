@@ -3,7 +3,9 @@ name: Desktop standalone
 on:
   pull_request:
   push:
-    branches: ['**']
+    branches:
+      - main
+      - arWai-CW/sonobus-overhaul-assessment
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -36,16 +38,90 @@ jobs:
       project_version: ${{ steps.build.outputs.project_version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Cache Opus 1.6.1 source archive
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/opus-cache/opus-1.6.1.tar.gz
+          key: ${{ runner.os }}-opus-1.6.1-6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+      - name: Prepare Opus 1.6.1 source
+        run: |
+          cache_dir="$RUNNER_TEMP/opus-cache"
+          archive="$cache_dir/opus-1.6.1.tar.gz"
+          expected_sha="6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1"
+          mkdir -p "$cache_dir"
+          if [[ ! -f "$archive" ]]; then
+            curl -fsSL https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz -o "$archive"
+          fi
+          printf '%s  %s\n' "$expected_sha" "$archive" | shasum -a 256 -c -
+          extract_dir="$RUNNER_TEMP/opus-src"
+          rm -rf "$extract_dir"
+          mkdir -p "$extract_dir"
+          tar -xzf "$archive" -C "$extract_dir"
+          test -f "$extract_dir/opus-1.6.1/CMakeLists.txt"
+      - name: Install precompiled ccache
+        id: install_ccache
+        continue-on-error: true
+        run: |
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --version
+            exit 0
+          fi
+          ccache_ver="4.14.4"
+          expected_sha="de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72"
+          archive="$RUNNER_TEMP/ccache-${ccache_ver}-darwin.tar.gz"
+          bin_dir="$RUNNER_TEMP/ccache-bin"
+          curl -fsSL "https://github.com/ccache/ccache/releases/download/v${ccache_ver}/ccache-${ccache_ver}-darwin.tar.gz" -o "$archive"
+          printf '%s  %s\n' "$expected_sha" "$archive" | shasum -a 256 -c -
+          rm -rf "$bin_dir"
+          mkdir -p "$bin_dir"
+          tar -xzf "$archive" -C "$RUNNER_TEMP" "ccache-${ccache_ver}-darwin/ccache"
+          mv "$RUNNER_TEMP/ccache-${ccache_ver}-darwin/ccache" "$bin_dir/ccache"
+          chmod +x "$bin_dir/ccache"
+          "$bin_dir/ccache" --version
+          printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+      - name: Set up ccache
+        if: steps.install_ccache.outcome == 'success'
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        continue-on-error: true
+        with:
+          key: macos-${{ inputs.macos_runner || 'macos-15-intel' }}-clang-universal-release
+          max-size: 1G
       - name: Run SonoRoom unit tests
         run: bash scripts/run_room_tests.sh
       - name: Build universal Release
         id: build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUniversalBinary=ON
+          cmake_args=(
+            -S .
+            -B build
+            -DCMAKE_BUILD_TYPE=Release
+            -DUniversalBinary=ON
+            -DSONOROOM_BUILD_TESTS=ON
+            "-DFETCHCONTENT_SOURCE_DIR_OPUS=$RUNNER_TEMP/opus-src/opus-1.6.1"
+          )
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --zero-stats || true
+            cmake_args+=(
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache
+              -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+              -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache
+              -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache
+            )
+          fi
+          cmake "${cmake_args[@]}"
           version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt)
           test -n "$version"
           printf 'project_version=%s\n' "$version" >> "$GITHUB_OUTPUT"
           cmake --build build --target SonoBus_Standalone sonoroom_obs_source --parallel 3
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --show-stats --verbose || true
+          fi
+      - name: Build and run CTest suite
+        run: |
+          cmake --build build --parallel 3
+          ctest --test-dir build --output-on-failure
+      - name: Run plugin scan worker test
+        run: python3 scripts/test_room_plugin_scan.py build/SonoBus_artefacts/Release/Standalone/SonoRoom.app/Contents/MacOS/SonoRoom
       - name: Sign and package
         run: |
           app=build/SonoBus_artefacts/Release/Standalone/SonoRoom.app
@@ -102,26 +178,117 @@ jobs:
           }
           "enabled=true" >> $env:GITHUB_OUTPUT
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Cache Steinberg ASIO SDK archive
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/asio-cache/ASIO-SDK_2.3.4_2025-10-15.zip
+          key: ${{ runner.os }}-asio-sdk-2.3.4-d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca
       - name: Download Steinberg ASIO SDK (GPLv3)
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP "asiosdk.zip"
-          Invoke-WebRequest https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip -OutFile $archive
+          $cacheDir = Join-Path $env:RUNNER_TEMP "asio-cache"
+          New-Item -ItemType Directory -Force $cacheDir | Out-Null
+          $archive = Join-Path $cacheDir "ASIO-SDK_2.3.4_2025-10-15.zip"
+          if (-not (Test-Path $archive -PathType Leaf)) {
+            Invoke-WebRequest https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip -OutFile $archive
+          }
           $hash = (Get-FileHash $archive -Algorithm SHA256).Hash
           if ($hash -ne "d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca") {
             throw "Unexpected ASIO SDK SHA-256: $hash"
           }
-          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP -Force
+      - name: Cache Opus 1.6.1 source archive
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/opus-cache/opus-1.6.1.tar.gz
+          key: ${{ runner.os }}-opus-1.6.1-6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+      - name: Prepare Opus 1.6.1 source
+        run: |
+          $cacheDir = Join-Path $env:RUNNER_TEMP "opus-cache"
+          New-Item -ItemType Directory -Force $cacheDir | Out-Null
+          $archive = Join-Path $cacheDir "opus-1.6.1.tar.gz"
+          if (-not (Test-Path $archive -PathType Leaf)) {
+            Invoke-WebRequest https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz -OutFile $archive
+          }
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash
+          if ($hash -ne "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1") {
+            throw "Unexpected Opus 1.6.1 SHA-256: $hash"
+          }
+          $extractDir = Join-Path $env:RUNNER_TEMP "opus-src"
+          if (Test-Path $extractDir) {
+            Remove-Item -Recurse -Force $extractDir
+          }
+          New-Item -ItemType Directory -Force $extractDir | Out-Null
+          tar -xzf $archive -C $extractDir
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract Opus 1.6.1 archive" }
+          $opusDir = Join-Path $extractDir "opus-1.6.1"
+          if (-not (Test-Path (Join-Path $opusDir "CMakeLists.txt") -PathType Leaf)) {
+            throw "Missing extracted Opus 1.6.1 CMakeLists.txt at $opusDir"
+          }
+      - name: Configure MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        continue-on-error: true
       - name: Build MSVC x64 Release
         id: build
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          SCCACHE_GHA_VERSION: "windows-2022-msvc-x64-release"
         run: |
           $sdk = Join-Path $env:RUNNER_TEMP "ASIOSDK"
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DASIO_SDK_DIR=$sdk"
+          $opusDir = Join-Path $env:RUNNER_TEMP "opus-src/opus-1.6.1"
+          $useSccache = $false
+          if ((Get-Command sccache -ErrorAction SilentlyContinue) -and
+              -not [string]::IsNullOrWhiteSpace($env:ACTIONS_RESULTS_URL) -and
+              -not [string]::IsNullOrWhiteSpace($env:ACTIONS_RUNTIME_TOKEN)) {
+            sccache --start-server
+            if ($LASTEXITCODE -eq 0) {
+              $useSccache = $true
+            } else {
+              Write-Warning "sccache failed to start; falling back to uncached MSVC build."
+              $global:LASTEXITCODE = 0
+            }
+          }
+          $cmakeArgs = @(
+            "-S", ".",
+            "-B", "build",
+            "-G", "Ninja Multi-Config",
+            "-DASIO_SDK_DIR=$sdk",
+            "-DFETCHCONTENT_SOURCE_DIR_OPUS=$opusDir",
+            "-DSONOROOM_BUILD_TESTS=ON",
+            "-DCMAKE_C_COMPILER=cl",
+            "-DCMAKE_CXX_COMPILER=cl",
+            "-DCMAKE_POLICY_DEFAULT_CMP0141=NEW",
+            "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"
+          )
+          if ($useSccache) {
+            $cmakeArgs += @(
+              "-DCMAKE_C_COMPILER_LAUNCHER=sccache",
+              "-DCMAKE_CXX_COMPILER_LAUNCHER=sccache"
+            )
+          }
+          & cmake @cmakeArgs
           if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed" }
           cmake --build build --config Release --target SonoBus_Standalone sonoroom_obs_source --parallel 3
           if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
+          if ($useSccache) {
+            sccache --show-stats
+            $global:LASTEXITCODE = 0
+          }
           $version = (Select-String -Path build/CMakeCache.txt -Pattern "^CMAKE_PROJECT_VERSION:STATIC=(.+)$").Matches[0].Groups[1].Value
           if (-not $version) { throw "Missing built app version" }
           "project_version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build and run CTest suite
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          SCCACHE_GHA_VERSION: "windows-2022-msvc-x64-release"
+        run: |
+          cmake --build build --config Release --parallel 3
+          if ($LASTEXITCODE -ne 0) { throw "Windows CTest build failed" }
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw "Windows CTest suite failed" }
       - name: Upload unsigned SonoRoom.exe for SignPath
         id: upload-unsigned-app
         if: steps.signing.outputs.enabled == 'true'
@@ -258,6 +425,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Check release tag against the app version
         env:
@@ -275,7 +444,7 @@ jobs:
         with:
           name: SonoRoom-windows-x64
           path: dist
-      - name: Generate the Windows installer, portable ZIP, and macOS zip checksums
+      - name: Generate the Windows installer, portable ZIP, and macOS checksums
         working-directory: dist
         run: |
           checksum=$(sha256sum SonoRoom-windows-x64-setup.exe)
@@ -284,6 +453,16 @@ jobs:
           printf '%s\n' "${checksum%% *}" > SonoRoom-windows-x64.zip.sha256
           checksum=$(sha256sum SonoRoom-mac.zip)
           printf '%s\n' "${checksum%% *}" > SonoRoom-mac.zip.sha256
+          checksum=$(sha256sum SonoRoom-mac.dmg)
+          printf '%s\n' "${checksum%% *}" > SonoRoom-mac.dmg.sha256
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/SonoRoom-mac.zip
+            dist/SonoRoom-mac.dmg
+            dist/SonoRoom-windows-x64.zip
+            dist/SonoRoom-windows-x64-setup.exe
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           body: |
@@ -301,6 +480,7 @@ jobs:
             dist/SonoRoom-mac.zip
             dist/SonoRoom-mac.zip.sha256
             dist/SonoRoom-mac.dmg
+            dist/SonoRoom-mac.dmg.sha256
             dist/SonoRoom-windows-x64.zip
             dist/SonoRoom-windows-x64.zip.sha256
             dist/SonoRoom-windows-x64-setup.exe

@@ -1,24 +1,33 @@
 /*
   ==============================================================================
 
-   This file is part of the JUCE library.
-   Copyright (c) 2022 - Raw Material Software Limited
+   This file is part of the JUCE framework.
+   Copyright (c) Raw Material Software Limited
 
-   JUCE is an open source library subject to commercial or open-source
+   JUCE is an open source framework subject to commercial or open source
    licensing.
 
-   By using JUCE, you agree to the terms of both the JUCE 7 End-User License
-   Agreement and JUCE Privacy Policy.
+   By downloading, installing, or using the JUCE framework, or combining the
+   JUCE framework with any other source code, object code, content or any other
+   copyrightable work, you agree to the terms of the JUCE End User Licence
+   Agreement, and all incorporated terms including the JUCE Privacy Policy and
+   the JUCE Website Terms of Service, as applicable, which will bind you. If you
+   do not agree to the terms of these agreements, we will not license the JUCE
+   framework to you, and you must discontinue the installation or download
+   process and cease use of the JUCE framework.
 
-   End User License Agreement: www.juce.com/juce-7-licence
-   Privacy Policy: www.juce.com/juce-privacy-policy
+   JUCE End User Licence Agreement: https://juce.com/legal/juce-8-licence/
+   JUCE Privacy Policy: https://juce.com/juce-privacy-policy
+   JUCE Website Terms of Service: https://juce.com/juce-website-terms-of-service/
 
-   Or: You may also use this code under the terms of the GPL v3 (see
-   www.gnu.org/licenses).
+   Or:
 
-   JUCE IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
-   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
-   DISCLAIMED.
+   You may also use this code under the terms of the AGPLv3:
+   https://www.gnu.org/licenses/agpl-3.0.en.html
+
+   THE JUCE FRAMEWORK IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL
+   WARRANTIES, WHETHER EXPRESSED OR IMPLIED, INCLUDING WARRANTY OF
+   MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE, ARE DISCLAIMED.
 
   ==============================================================================
 */
@@ -90,8 +99,7 @@ class AudioBufferSource final : public PositionableAudioSource
 public:
     AudioBufferSource (AudioBuffer<float>* audioBuffer, bool ownBuffer, bool playOnAllChannels)
         : buffer (audioBuffer, ownBuffer),
-          playAcrossAllChannels (playOnAllChannels),
-          loopLen(buffer->getNumSamples())
+          playAcrossAllChannels (playOnAllChannels)
     {}
 
     //==============================================================================
@@ -111,14 +119,6 @@ public:
     bool isLooping() const override                 { return looping; }
     void setLooping (bool shouldLoop) override      { looping = shouldLoop; }
 
-    void setLoopRange (int64 loopStart, int64 loopLength) override {
-        loopStartPos = jmax(0, jmin(static_cast<int>(loopStart), static_cast<int>(buffer->getNumSamples()) - 1));
-        loopLen =  jmax(1, jmin(static_cast<int>(buffer->getNumSamples()) - loopStartPos, static_cast<int>(loopLength)));
-    }
-    void getLoopRange(int64 & loopStart, int64 & loopLength) const override {
-        loopStart = loopStartPos; loopLength = loopLen;
-    }
-        
     //==============================================================================
     void prepareToPlay (int, double) override {}
     void releaseResources() override {}
@@ -128,46 +128,26 @@ public:
         bufferToFill.clearActiveBufferRegion();
 
         const int bufferSize = buffer->getNumSamples();
-        int samplesNeeded = bufferToFill.numSamples;
+        const int samplesNeeded = bufferToFill.numSamples;
+        const int samplesToCopy = jmin (bufferSize - position, samplesNeeded);
 
-        while (samplesNeeded > 0) {
+        if (samplesToCopy > 0)
+        {
+            int maxInChannels = buffer->getNumChannels();
+            int maxOutChannels = bufferToFill.buffer->getNumChannels();
 
-            const int samplesToCopy = jmin (looping ? (loopStartPos + loopLen) - position :  bufferSize - position, samplesNeeded);
+            if (! playAcrossAllChannels)
+                maxOutChannels = jmin (maxOutChannels, maxInChannels);
 
-            if (samplesToCopy > 0)
-            {
-                int maxInChannels = buffer->getNumChannels();
-                int maxOutChannels = bufferToFill.buffer->getNumChannels();
-                
-                if (! playAcrossAllChannels) {
-                    maxOutChannels = jmin (maxOutChannels, maxInChannels);
-                }
-                
-                for (int i = 0; i < maxOutChannels; ++i) {
-                    bufferToFill.buffer->copyFrom (i, bufferToFill.startSample, *buffer,
-                                                   i % maxInChannels, position, samplesToCopy);
-                }
-
-                position += samplesToCopy;
-                samplesNeeded -= samplesToCopy;
-            }
-            else {
-                position += samplesNeeded;
-                samplesNeeded = 0;
-            }
-
-            if (looping) {
-                int posdelta = position - (loopStartPos + loopLen);
-                if (posdelta >= 0) {
-                    position = loopStartPos + posdelta;
-                }
-            }
-            else {
-                position += samplesNeeded - samplesToCopy;
-                samplesNeeded = 0; // force to be done
-            }
+            for (int i = 0; i < maxOutChannels; ++i)
+                bufferToFill.buffer->copyFrom (i, bufferToFill.startSample, *buffer,
+                                               i % maxInChannels, position, samplesToCopy);
         }
 
+        position += samplesNeeded;
+
+        if (looping)
+            position %= bufferSize;
     }
 
 private:
@@ -175,7 +155,7 @@ private:
     OptionalScopedPointer<AudioBuffer<float>> buffer;
     int position = 0;
     bool looping = false, playAcrossAllChannels;
-    int loopStartPos = 0, loopLen;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioBufferSource)
 };
 

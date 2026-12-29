@@ -469,46 +469,215 @@ inline ActionResult performDirectInstall (const PayloadLayout& layout,
     return result;
 }
 
-#ifdef _WIN32
+inline constexpr std::size_t kMaxWindowsCommandLineLength = 32767;
 
-inline std::wstring powerShellQuote (const fs::path& p)
+inline std::string base64Encode(const std::vector<std::uint8_t>& bytes)
 {
-    const std::wstring raw = p.wstring();
-    std::wstring out;
-    out.reserve (raw.size() + 2);
-    out.push_back (L'\'');
-    for (const wchar_t ch : raw)
-    {
-        if (ch == L'\'')
-            out += L"''";
-        else
-            out.push_back (ch);
+    static constexpr char kAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    std::string out;
+    out.reserve(((bytes.size() + 2) / 3) * 4);
+
+    std::size_t i = 0;
+    while (i + 3 <= bytes.size()) {
+        const std::uint32_t triple = (static_cast<std::uint32_t>(bytes[i]) << 16) |
+                                     (static_cast<std::uint32_t>(bytes[i + 1]) << 8) |
+                                     static_cast<std::uint32_t>(bytes[i + 2]);
+        out.push_back(kAlphabet[(triple >> 18) & 0x3Fu]);
+        out.push_back(kAlphabet[(triple >> 12) & 0x3Fu]);
+        out.push_back(kAlphabet[(triple >> 6) & 0x3Fu]);
+        out.push_back(kAlphabet[triple & 0x3Fu]);
+        i += 3;
     }
-    out.push_back (L'\'');
+
+    const std::size_t remaining = bytes.size() - i;
+    if (remaining == 1) {
+        const std::uint32_t value = static_cast<std::uint32_t>(bytes[i]) << 16;
+        out.push_back(kAlphabet[(value >> 18) & 0x3Fu]);
+        out.push_back(kAlphabet[(value >> 12) & 0x3Fu]);
+        out.push_back('=');
+        out.push_back('=');
+    } else if (remaining == 2) {
+        const std::uint32_t value =
+            (static_cast<std::uint32_t>(bytes[i]) << 16) | (static_cast<std::uint32_t>(bytes[i + 1]) << 8);
+        out.push_back(kAlphabet[(value >> 18) & 0x3Fu]);
+        out.push_back(kAlphabet[(value >> 12) & 0x3Fu]);
+        out.push_back(kAlphabet[(value >> 6) & 0x3Fu]);
+        out.push_back('=');
+    }
+
     return out;
 }
 
-inline ActionResult runElevatedPowerShell (const std::wstring& script)
+inline std::string encodeUtf16LeBase64(const std::u16string& text)
+{
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(text.size() * 2);
+    for (const char16_t cu : text) {
+        bytes.push_back(static_cast<std::uint8_t>(cu & 0xFFu));
+        bytes.push_back(static_cast<std::uint8_t>((cu >> 8) & 0xFFu));
+    }
+    return base64Encode(bytes);
+}
+
+inline std::string encodePathUtf16LeBase64(const fs::path& p)
+{
+    return encodeUtf16LeBase64(p.u16string());
+}
+
+inline std::string powerShellDecodePathExpr(const fs::path& p)
+{
+    return "[System.Text.Encoding]::Unicode.GetString([System.Convert]::FromBase64String('" +
+           encodePathUtf16LeBase64(p) + "'))";
+}
+
+inline std::string buildElevatedInstallScript(const PayloadLayout& layout, const fs::path& targetPath)
+{
+    std::string script = "$ErrorActionPreference = 'Stop'; ";
+    if (layout.bundle) {
+        const fs::path parent = targetPath.parent_path();
+        if (!parent.empty()) {
+            script += "$parent = " + powerShellDecodePathExpr(parent) + "; ";
+            script += "New-Item -ItemType Directory -Force -Path $parent | Out-Null; ";
+        }
+        script += "$target = " + powerShellDecodePathExpr(targetPath) + "; ";
+        script += "$payload = " + powerShellDecodePathExpr(layout.payloadPath) + "; ";
+        script += "if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }; ";
+        script += "Copy-Item -LiteralPath $payload -Destination $target -Recurse -Force";
+    } else {
+        const fs::path targetBinDir = targetPath / "bin" / "64bit";
+        const fs::path targetBinary = targetBinDir / layout.binarySource.filename();
+        script += "$targetBinDir = " + powerShellDecodePathExpr(targetBinDir) + "; ";
+        script += "$binarySource = " + powerShellDecodePathExpr(layout.binarySource) + "; ";
+        script += "$targetBinary = " + powerShellDecodePathExpr(targetBinary) + "; ";
+        script += "New-Item -ItemType Directory -Force -Path $targetBinDir | Out-Null; ";
+        script += "Copy-Item -LiteralPath $binarySource -Destination $targetBinary -Force";
+        if (!layout.dataSource.empty()) {
+            const fs::path targetData = targetPath / "data";
+            script += "; $targetData = " + powerShellDecodePathExpr(targetData) + "; ";
+            script += "$dataSource = " + powerShellDecodePathExpr(layout.dataSource) + "; ";
+            script +=
+                "if (Test-Path -LiteralPath $targetData) { Remove-Item -LiteralPath $targetData -Recurse -Force }; ";
+            script += "Copy-Item -LiteralPath $dataSource -Destination $targetData -Recurse -Force";
+        }
+    }
+    return script;
+}
+
+inline std::string buildElevatedUninstallScript(const fs::path& targetPath)
+{
+    std::string script = "$ErrorActionPreference = 'Stop'; ";
+    script += "$target = " + powerShellDecodePathExpr(targetPath) + "; ";
+    script += "if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }";
+    return script;
+}
+
+inline bool buildEncodedPowerShellParameters(const std::string& asciiScript, std::string& outParams,
+                                             std::size_t maxLength = kMaxWindowsCommandLineLength)
+{
+    outParams.clear();
+    std::u16string utf16;
+    utf16.reserve(asciiScript.size());
+    for (const char ch : asciiScript) {
+        const auto byte = static_cast<unsigned char>(ch);
+        if (byte >= 0x80u)
+            return false;
+        utf16.push_back(static_cast<char16_t>(byte));
+    }
+
+    const std::string encoded = encodeUtf16LeBase64(utf16);
+    std::string params = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ";
+    params += encoded;
+
+    if (params.size() > maxLength)
+        return false;
+
+    outParams = std::move(params);
+    return true;
+}
+
+inline fs::path buildSystemPowerShellPath(const fs::path& systemDir)
+{
+    if (systemDir.empty())
+        return {};
+    return systemDir / "WindowsPowerShell" / "v1.0" / "powershell.exe";
+}
+
+inline bool resolvePowerShellInSystemDir(const fs::path& systemDir, fs::path& outExecutable, fs::path& outWorkingDir)
+{
+    outExecutable.clear();
+    outWorkingDir.clear();
+    if (systemDir.empty())
+        return false;
+
+    const fs::path candidate = buildSystemPowerShellPath(systemDir);
+    std::error_code ec;
+    if (!fs::is_regular_file(candidate, ec) || ec)
+        return false;
+
+    outExecutable = candidate;
+    outWorkingDir = systemDir;
+    return true;
+}
+
+#ifdef _WIN32
+
+inline bool resolveSystemPowerShell(fs::path& outExecutable, fs::path& outWorkingDir)
+{
+    std::wstring buffer(MAX_PATH, L'\0');
+    for (;;) {
+        const UINT length = GetSystemDirectoryW(buffer.data(), static_cast<UINT>(buffer.size()));
+        if (length == 0)
+            return false;
+        if (length < buffer.size()) {
+            buffer.resize(length);
+            break;
+        }
+        if (length > 32768)
+            return false;
+        buffer.resize(static_cast<std::size_t>(length) + 1);
+    }
+
+    return resolvePowerShellInSystemDir(fs::path(buffer), outExecutable, outWorkingDir);
+}
+
+inline ActionResult runElevatedPowerShell(const std::string& script)
 {
     ActionResult result;
-    std::wstring params = L"-NoProfile -ExecutionPolicy Bypass -Command \"";
-    for (const wchar_t ch : script)
-    {
-        // Script uses single-quoted paths only; double quotes inside it must be escaped
-        // for the outer -Command argument.
-        if (ch == L'"')
-            params += L"\\\"";
-        else
-            params.push_back (ch);
+
+    fs::path powerShellExe;
+    fs::path systemDir;
+    if (!resolveSystemPowerShell(powerShellExe, systemDir)) {
+        result.ok = false;
+        result.message = "Could not locate Windows PowerShell in the system directory";
+        return result;
     }
-    params.push_back (L'"');
+
+    std::string paramsAscii;
+    if (!buildEncodedPowerShellParameters(script, paramsAscii)) {
+        result.ok = false;
+        result.message = "Elevated PowerShell command line exceeds the Windows length limit";
+        return result;
+    }
+
+    const std::wstring exeWide = powerShellExe.wstring();
+    const std::wstring dirWide = systemDir.wstring();
+    const std::wstring paramsWide(paramsAscii.begin(), paramsAscii.end());
+
+    // Guard total command line length (quoted exe + space + params + NUL <= 32,767).
+    if (exeWide.size() + 3 + paramsWide.size() >= kMaxWindowsCommandLineLength) {
+        result.ok = false;
+        result.message = "Elevated PowerShell command line exceeds the Windows length limit";
+        return result;
+    }
 
     SHELLEXECUTEINFOW info {};
     info.cbSize = sizeof (info);
     info.fMask = SEE_MASK_NOCLOSEPROCESS;
     info.lpVerb = L"runas";
-    info.lpFile = L"powershell.exe";
-    info.lpParameters = params.c_str();
+    info.lpFile = exeWide.c_str();
+    info.lpParameters = paramsWide.c_str();
+    info.lpDirectory = dirWide.c_str();
     info.nShow = SW_HIDE;
 
     if (!ShellExecuteExW (&info))
@@ -549,37 +718,7 @@ inline ActionResult runElevatedPowerShell (const std::wstring& script)
 
 inline ActionResult elevatedInstall (const PayloadLayout& layout, const fs::path& targetPath)
 {
-    std::wstring script = L"$ErrorActionPreference = 'Stop'; ";
-    if (layout.bundle)
-    {
-        const fs::path parent = targetPath.parent_path();
-        script += L"New-Item -ItemType Directory -Force -Path " + powerShellQuote (parent)
-            + L" | Out-Null; ";
-        script += L"if (Test-Path -LiteralPath " + powerShellQuote (targetPath)
-            + L") { Remove-Item -LiteralPath " + powerShellQuote (targetPath)
-            + L" -Recurse -Force }; ";
-        script += L"Copy-Item -LiteralPath " + powerShellQuote (layout.payloadPath)
-            + L" -Destination " + powerShellQuote (targetPath) + L" -Recurse -Force";
-    }
-    else
-    {
-        const fs::path targetBinDir = targetPath / "bin" / "64bit";
-        const fs::path targetBinary = targetBinDir / layout.binarySource.filename();
-        script += L"New-Item -ItemType Directory -Force -Path " + powerShellQuote (targetBinDir)
-            + L" | Out-Null; ";
-        script += L"Copy-Item -LiteralPath " + powerShellQuote (layout.binarySource)
-            + L" -Destination " + powerShellQuote (targetBinary) + L" -Force; ";
-        if (!layout.dataSource.empty())
-        {
-            const fs::path targetData = targetPath / "data";
-            script += L"if (Test-Path -LiteralPath " + powerShellQuote (targetData)
-                + L") { Remove-Item -LiteralPath " + powerShellQuote (targetData)
-                + L" -Recurse -Force }; ";
-            script += L"Copy-Item -LiteralPath " + powerShellQuote (layout.dataSource)
-                + L" -Destination " + powerShellQuote (targetData) + L" -Recurse -Force";
-        }
-    }
-
+    const std::string script = buildElevatedInstallScript(layout, targetPath);
     ActionResult result = runElevatedPowerShell (script);
     if (result.ok)
         result.message = "OBS plugin installed";
@@ -588,10 +727,7 @@ inline ActionResult elevatedInstall (const PayloadLayout& layout, const fs::path
 
 inline ActionResult elevatedUninstall (const fs::path& targetPath)
 {
-    std::wstring script = L"$ErrorActionPreference = 'Stop'; ";
-    script += L"if (Test-Path -LiteralPath " + powerShellQuote (targetPath)
-        + L") { Remove-Item -LiteralPath " + powerShellQuote (targetPath)
-        + L" -Recurse -Force }";
+    const std::string script = buildElevatedUninstallScript(targetPath);
     ActionResult result = runElevatedPowerShell (script);
     if (result.ok)
         result.message = "OBS plugin uninstalled";

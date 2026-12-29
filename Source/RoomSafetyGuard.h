@@ -140,13 +140,44 @@ namespace RoomSafetyGuard
                                        SoftLimiterParams params) noexcept
         {
             SoftLimiterResult result;
-            params = clampParams(params);
             if (channels == nullptr || numChannels <= 0 || numSamples <= 0)
                 return result;
 
-            const float thresholdLin = std::pow(10.0f, params.thresholdDb / 20.0f);
-            const float ceilingLin = std::pow(10.0f, params.ceilingDb / 20.0f);
-            const float headroom = std::max(1.0e-5f, ceilingLin - thresholdLin);
+            if (!params.enabled) {
+                for (int ch = 0; ch < numChannels; ++ch) {
+                    float* data = channels[ch];
+                    if (data == nullptr)
+                        continue;
+                    for (int i = 0; i < numSamples; ++i) {
+                        const float x = data[i];
+                        if (!std::isfinite(x)) {
+                            data[i] = 0.0f;
+                            ++result.nonFiniteSamples;
+                            continue;
+                        }
+
+                        const float ax = std::fabs(x);
+                        result.prePeakLinear = std::max(result.prePeakLinear, ax);
+                    }
+                }
+                result.postPeakLinear = result.prePeakLinear;
+                return result;
+            }
+
+            params = clampParams(params);
+            if (!cacheValid || params.thresholdDb != cachedThresholdDb || params.ceilingDb != cachedCeilingDb) {
+                const float thresholdLin = std::pow(10.0f, params.thresholdDb / 20.0f);
+                const float ceilingLin = std::pow(10.0f, params.ceilingDb / 20.0f);
+                cachedThresholdDb = params.thresholdDb;
+                cachedCeilingDb = params.ceilingDb;
+                cachedThresholdLin = thresholdLin;
+                cachedHeadroom = std::max(1.0e-5f, ceilingLin - thresholdLin);
+                cacheValid = true;
+            }
+
+            const float thresholdLin = cachedThresholdLin;
+            const float headroom = cachedHeadroom;
+            float maxRatio = 1.0f;
 
             for (int ch = 0; ch < numChannels; ++ch)
             {
@@ -155,7 +186,7 @@ namespace RoomSafetyGuard
                     continue;
                 for (int i = 0; i < numSamples; ++i)
                 {
-                    float x = data[i];
+                    const float x = data[i];
                     if (!std::isfinite(x))
                     {
                         data[i] = 0.0f;
@@ -166,20 +197,14 @@ namespace RoomSafetyGuard
                     const float ax = std::fabs(x);
                     result.prePeakLinear = std::max(result.prePeakLinear, ax);
 
-                    if (!params.enabled)
-                    {
-                        result.postPeakLinear = std::max(result.postPeakLinear, ax);
-                        continue;
-                    }
-
                     if (ax > thresholdLin)
                     {
                         const float excess = ax - thresholdLin;
                         const float shaped = thresholdLin + headroom * std::tanh(excess / headroom);
                         data[i] = std::copysign(shaped, x);
                         ++result.softClippedSamples;
-                        const float grDb = shaped > 0.0f ? 20.0f * std::log10(ax / shaped) : 0.0f;
-                        result.maxGainReductionDb = std::max(result.maxGainReductionDb, std::max(0.0f, grDb));
+                        if (shaped > 0.0f)
+                            maxRatio = std::max(maxRatio, ax / shaped);
                         result.postPeakLinear = std::max(result.postPeakLinear, shaped);
                     }
                     else
@@ -188,7 +213,18 @@ namespace RoomSafetyGuard
                     }
                 }
             }
+
+            if (maxRatio > 1.0f)
+                result.maxGainReductionDb = 20.0f * std::log10(maxRatio);
+
             return result;
         }
+
+    private:
+        float cachedThresholdDb = 0.0f;
+        float cachedCeilingDb = 0.0f;
+        float cachedThresholdLin = 0.0f;
+        float cachedHeadroom = 1.0e-5f;
+        bool cacheValid = false;
     };
 }

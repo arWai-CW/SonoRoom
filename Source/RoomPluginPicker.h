@@ -290,10 +290,12 @@ private:
             area.removeFromLeft(8);
         }
 
-        const int mfrWidth = desc.manufacturerName.isEmpty()
-            ? 0
-            : juce::jmin((int) std::ceil(roomstyle::roomFont(11.0f).getStringWidth(desc.manufacturerName)) + 4,
-                         (area.getWidth() * 40) / 100);
+        const int mfrWidth =
+            desc.manufacturerName.isEmpty()
+                ? 0
+                : juce::jmin(
+                      juce::GlyphArrangement::getStringWidthInt(roomstyle::roomFont(11.0f), desc.manufacturerName) + 4,
+                      (area.getWidth() * 40) / 100);
         const int nameWidth = juce::jmax(0, area.getWidth() - mfrWidth);
         g.setFont(roomstyle::roomFont(13.0f, highlighted ? juce::Font::bold : juce::Font::plain));
         g.setColour((highlighted ? roomstyle::violetAccent : roomstyle::textPrimary).withMultipliedAlpha(alpha));

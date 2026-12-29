@@ -189,8 +189,7 @@ void SonoChoiceButton::showPopup()
 
     Rectangle<int> bounds =  dw->getLocalArea(nullptr, getScreenBounds());
 
-
-    CallOutBox & box = CallOutBox::launchAsynchronously (std::move(chooser), bounds , dw, false);
+    CallOutBox& box = CallOutBox::launchAsynchronously(std::move(chooser), bounds, dw);
     box.setDismissalMouseClicksAreAlwaysConsumed(true);
     //box.setArrowSize(0);
 

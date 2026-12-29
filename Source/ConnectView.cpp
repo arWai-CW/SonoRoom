@@ -36,12 +36,11 @@ enum {
     separatorColourId = 0x1002850,
 };
 
-
-ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo & info)
-: Component(), processor(proc), currConnectionInfo(info),
-recentsListModel(this),
-recentsGroupFont (17.0 * SonoLookAndFeel::getFontScale(), Font::bold), recentsNameFont(15 * SonoLookAndFeel::getFontScale(), Font::plain), recentsInfoFont(13 * SonoLookAndFeel::getFontScale(), Font::plain),
-publicGroupsListModel(this)
+ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo& info)
+    : Component(), processor(proc), currConnectionInfo(info), recentsListModel(this),
+      recentsGroupFont(Font(FontOptions(17.0 * SonoLookAndFeel::getFontScale(), Font::bold))),
+      recentsNameFont(Font(FontOptions(15 * SonoLookAndFeel::getFontScale(), Font::plain))),
+      recentsInfoFont(Font(FontOptions(13 * SonoLookAndFeel::getFontScale(), Font::plain))), publicGroupsListModel(this)
 {
     setColour (nameTextColourId, Colour::fromFloatRGBA(1.0f, 1.0f, 1.0f, 0.9f));
     setColour (selectedColourId, Colour::fromFloatRGBA(0.0f, 0.4f, 0.8f, 0.5f));
@@ -96,14 +95,14 @@ publicGroupsListModel(this)
 
     mAddRemoteHostEditor = std::make_unique<TextEditor>("remaddredit");
     mAddRemoteHostEditor->setTitle(TRANS("Remote Host:Port"));
-    mAddRemoteHostEditor->setFont(Font(16 * SonoLookAndFeel::getFontScale()));
+    mAddRemoteHostEditor->setFont(Font(FontOptions(16 * SonoLookAndFeel::getFontScale())));
     mAddRemoteHostEditor->setText("", false); // 100.36.128.246:11000
     mAddRemoteHostEditor->setTextToShowWhenEmpty(TRANS("IPaddress:port"), Colour(0x44ffffff));
 
 
     mConnectTitle = std::make_unique<Label>("conntime", TRANS("Connect"));
     mConnectTitle->setJustificationType(Justification::centred);
-    mConnectTitle->setFont(Font(20, Font::bold));
+    mConnectTitle->setFont(Font(FontOptions(20, Font::bold)));
     mConnectTitle->setColour(Label::textColourId, Colour(0x66ffffff));
 
     mConnectComponentBg = std::make_unique<DrawableRectangle>();
@@ -134,18 +133,18 @@ publicGroupsListModel(this)
 
     mServerHostEditor = std::make_unique<TextEditor>("srvaddredit");
     mServerHostEditor->setTitle(TRANS("Connection Server"));
-    mServerHostEditor->setFont(Font(14 * SonoLookAndFeel::getFontScale()));
+    mServerHostEditor->setFont(Font(FontOptions(14 * SonoLookAndFeel::getFontScale())));
     configEditor(mServerHostEditor.get());
 
     mServerUsernameEditor = std::make_unique<TextEditor>("srvaddredit");
     mServerUsernameEditor->setInputRestrictions(AooServerConnectionInfo::maxNicknameLength);
     mServerUsernameEditor->setTitle(TRANS("Nickname:"));
-    mServerUsernameEditor->setFont(Font(16 * SonoLookAndFeel::getFontScale()));
+    mServerUsernameEditor->setFont(Font(FontOptions(16 * SonoLookAndFeel::getFontScale())));
     mServerUsernameEditor->setText(processor.getCurrentUsername(), false);
     configEditor(mServerUsernameEditor.get());
 
     mServerUserPasswordEditor = std::make_unique<TextEditor>("userpass"); // 0x25cf
-    mServerUserPasswordEditor->setFont(Font(14 * SonoLookAndFeel::getFontScale()));
+    mServerUserPasswordEditor->setFont(Font(FontOptions(14 * SonoLookAndFeel::getFontScale())));
     mServerUserPasswordEditor->setTextToShowWhenEmpty(TRANS("optional"), Colour(0x44ffffff));
     configEditor(mServerUserPasswordEditor.get());
 
@@ -171,13 +170,13 @@ publicGroupsListModel(this)
     mServerGroupEditor = std::make_unique<TextEditor>("groupedit");
     mServerGroupEditor->setInputRestrictions(AooServerConnectionInfo::maxRoomNameLength);
     mServerGroupEditor->setTitle(TRANS("Room Name:"));
-    mServerGroupEditor->setFont(Font(16 * SonoLookAndFeel::getFontScale()));
+    mServerGroupEditor->setFont(Font(FontOptions(16 * SonoLookAndFeel::getFontScale())));
     mServerGroupEditor->setText(!currConnectionInfo.groupIsPublic ? currConnectionInfo.groupName : "", false);
     configEditor(mServerGroupEditor.get());
 
     mServerGroupPasswordEditor = std::make_unique<TextEditor>("grouppass"); // 0x25cf
     mServerGroupPasswordEditor->setTitle(TRANS("Optional Room Password"));
-    mServerGroupPasswordEditor->setFont(Font(14 * SonoLookAndFeel::getFontScale()));
+    mServerGroupPasswordEditor->setFont(Font(FontOptions(14 * SonoLookAndFeel::getFontScale())));
     mServerGroupPasswordEditor->setTextToShowWhenEmpty(TRANS("optional"), Colour(0x44ffffff));
     mServerGroupPasswordEditor->setText(currConnectionInfo.groupPassword, false);
     configEditor(mServerGroupPasswordEditor.get());
@@ -221,26 +220,26 @@ publicGroupsListModel(this)
 
     mServerStatusLabel = std::make_unique<Label>("servstat", "");
     mServerStatusLabel->setJustificationType(Justification::centred);
-    mServerStatusLabel->setFont(16);
+    mServerStatusLabel->setFont(Font(FontOptions(16.0f)));
     mServerStatusLabel->setColour(Label::textColourId, Colour(0x99ffaaaa));
     mServerStatusLabel->setMinimumHorizontalScale(0.75);
 
     mServerInfoLabel = std::make_unique<Label>("servinfo", "");
     mServerInfoLabel->setJustificationType(Justification::centred);
-    mServerInfoLabel->setFont(16);
+    mServerInfoLabel->setFont(Font(FontOptions(16.0f)));
     mServerInfoLabel->setColour(Label::textColourId, Colour(0x99dddddd));
     mServerInfoLabel->setMinimumHorizontalScale(0.85);
 
     String servaudioinfo = TRANS("The connection server is only used to help users find each other, no audio passes through it. All audio is sent directly between users (peer to peer).");
     mServerAudioInfoLabel = std::make_unique<Label>("servaudioinfo", servaudioinfo);
     mServerAudioInfoLabel->setJustificationType(Justification::centredTop);
-    mServerAudioInfoLabel->setFont(14);
+    mServerAudioInfoLabel->setFont(Font(FontOptions(14.0f)));
     mServerAudioInfoLabel->setColour(Label::textColourId, Colour(0x99aaaaaa));
     mServerAudioInfoLabel->setMinimumHorizontalScale(0.75);
 
     mMainStatusLabel = std::make_unique<Label>("mainstat", "");
     mMainStatusLabel->setJustificationType(Justification::centredRight);
-    mMainStatusLabel->setFont(13);
+    mMainStatusLabel->setFont(Font(FontOptions(13.0f)));
     mMainStatusLabel->setColour(Label::textColourId, Colour(0x66ffffff));
 
 
@@ -263,8 +262,7 @@ publicGroupsListModel(this)
     mRecentsListBox->setRowHeight(50);
     mRecentsListBox->setModel (&recentsListModel);
     mRecentsListBox->setRowSelectedOnMouseDown(true);
-    mRecentsListBox->setRowClickedOnMouseDown(false);
-
+    mRecentsListBox->setRowSelectedOnMouseDown(false);
 
     mPublicGroupsListBox = std::make_unique<ListBox>("publicgroupslist");
     mPublicGroupsListBox->setColour (ListBox::outlineColourId, Colour::fromFloatRGBA(0.7, 0.7, 0.7, 0.0));
@@ -280,12 +278,11 @@ publicGroupsListModel(this)
     mPublicGroupsListBox->setRowHeight(38);
     mPublicGroupsListBox->setModel (&publicGroupsListModel);
     mPublicGroupsListBox->setRowSelectedOnMouseDown(true);
-    mPublicGroupsListBox->setRowClickedOnMouseDown(false);
-
+    mPublicGroupsListBox->setRowSelectedOnMouseDown(false);
 
     mPublicServerHostEditor = std::make_unique<TextEditor>("pubsrvaddredit");
     mPublicServerHostEditor->setTitle(TRANS("Connection Server:"));
-    mPublicServerHostEditor->setFont(Font(14 * SonoLookAndFeel::getFontScale()));
+    mPublicServerHostEditor->setFont(Font(FontOptions(14 * SonoLookAndFeel::getFontScale())));
     configEditor(mPublicServerHostEditor.get());
     mPublicServerHostEditor->setTooltip(servaudioinfo);
 
@@ -303,7 +300,7 @@ publicGroupsListModel(this)
     mPublicServerUsernameEditor = std::make_unique<TextEditor>("pubsrvuseredit");
     mPublicServerUsernameEditor->setInputRestrictions(AooServerConnectionInfo::maxNicknameLength);
     mPublicServerUsernameEditor->setTitle(TRANS("Nickname"));
-    mPublicServerUsernameEditor->setFont(Font(16 * SonoLookAndFeel::getFontScale()));
+    mPublicServerUsernameEditor->setFont(Font(FontOptions(16 * SonoLookAndFeel::getFontScale())));
     mPublicServerUsernameEditor->setText(processor.getCurrentUsername(), false);
     configEditor(mPublicServerUsernameEditor.get());
 
@@ -334,7 +331,7 @@ publicGroupsListModel(this)
     mPublicServerGroupEditor = std::make_unique<TextEditor>("pubgroupedit");
     mPublicServerGroupEditor->setInputRestrictions(AooServerConnectionInfo::maxRoomNameLength);
     mPublicServerGroupEditor->setTitle(TRANS("Room Name"));
-    mPublicServerGroupEditor->setFont(Font(16 * SonoLookAndFeel::getFontScale()));
+    mPublicServerGroupEditor->setFont(Font(FontOptions(16 * SonoLookAndFeel::getFontScale())));
     configEditor(mPublicServerGroupEditor.get());
     mPublicServerGroupEditor->setTextToShowWhenEmpty(TRANS("Room name"), Colour(0x99ffffff));
 
@@ -480,7 +477,7 @@ void ConnectView::finishQuickMatch()
 
 void ConnectView::configServerLabel(Label *label)
 {
-    label->setFont(14);
+    label->setFont(Font(FontOptions(14.0f)));
     label->setColour(Label::textColourId, Colour(0x90eeeeee));
     label->setJustificationType(Justification::centredRight);
 }
@@ -1190,7 +1187,7 @@ void ConnectView::showAdvancedMenu()
     wrap->setViewedComponent(mDirectConnectContainer.get(), false);
     mDirectConnectContainer->setVisible(true);
     remoteBox.performLayout(mDirectConnectContainer->getLocalBounds());
-    auto& box = CallOutBox::launchAsynchronously(std::move(wrap), bounds, dw, false);
+    auto& box = CallOutBox::launchAsynchronously(std::move(wrap), bounds, dw);
     directConnectCalloutBox = &box;
     box.setDismissalMouseClicksAreAlwaysConsumed(true);
 }
@@ -1509,7 +1506,7 @@ void ConnectView::showPopTip(const String & message, int timeoutMs, Component * 
     AttributedString text(message);
     text.setJustification (Justification::centred);
     text.setColour (findColour (TextButton::textColourOffId));
-    text.setFont(Font(12 * SonoLookAndFeel::getFontScale()));
+    text.setFont(Font(FontOptions(12 * SonoLookAndFeel::getFontScale())));
     if (target) {
         popTip->showAt(target, text, timeoutMs);
     }

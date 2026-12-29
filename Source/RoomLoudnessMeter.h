@@ -23,15 +23,35 @@ public:
         prepare(48000.0);
     }
 
+    // Computes a deterministic, well-distributed hop phase offset in samples
+    // for the given bus/peer slot index so concurrent meters do not execute
+    // finishHop() / publishIntegrated() on the same audio callback.
+    static int staggeredHopOffset(double sampleRate, int slotIndex) noexcept
+    {
+        if (slotIndex <= 0)
+            return 0;
+        if (!(sampleRate > 0.0) || !std::isfinite(sampleRate))
+            sampleRate = 48000.0;
+        const long long hop = std::llround(sampleRate * 0.1);
+        const int hopSamples = hop > 1 ? static_cast<int>(hop) : 1;
+        constexpr double kGoldenConjugate = 0.6180339887498949;
+        const double frac = std::fmod(static_cast<double>(slotIndex) * kGoldenConjugate, 1.0);
+        const int offset = static_cast<int>(std::llround(frac * static_cast<double>(hopSamples)));
+        return offset % hopSamples;
+    }
+
     // Recomputes the K-weighting coefficients for the given sample rate and
-    // clears all measurement state.
-    void prepare(double sampleRate) noexcept
+    // clears all measurement state. Optional initialHopOffsetSamples staggers
+    // the 100 ms hop phase modulo hopSamples_.
+    void prepare(double sampleRate, int initialHopOffsetSamples = 0) noexcept
     {
         if (!(sampleRate > 0.0) || !std::isfinite(sampleRate))
             sampleRate = 48000.0;
         sampleRate_ = sampleRate;
         const long long hop = std::llround(sampleRate * 0.1);
         hopSamples_ = hop > 1 ? static_cast<int>(hop) : 1;
+        const int64_t mod = static_cast<int64_t>(initialHopOffsetSamples) % static_cast<int64_t>(hopSamples_);
+        initialHopOffsetSamples_ = static_cast<int>(mod < 0 ? mod + hopSamples_ : mod);
         computeCoefficients();
         resetState();
     }
@@ -46,6 +66,11 @@ public:
             return;
         const float* left = (channels != nullptr && numChannels >= 1) ? channels[0] : nullptr;
         const float* right = (channels != nullptr && numChannels >= 2) ? channels[1] : nullptr;
+        if (left == nullptr && right == nullptr) {
+            processSilenceUnchecked(numSamples);
+            return;
+        }
+        settledSilence_ = false;
         processSamples(left, right, numSamples, right != nullptr);
     }
 
@@ -54,8 +79,10 @@ public:
         consumeResetIfRequested();
         if (numSamples <= 0)
             return;
-        processSamples(nullptr, nullptr, numSamples, true);
+        processSilenceUnchecked(numSamples);
     }
+
+    bool isSettledSilence() const noexcept { return settledSilence_; }
 
     float getIntegratedLufs() const noexcept
     {
@@ -98,10 +125,58 @@ private:
     static constexpr int kNumBins = 800;
     static constexpr double kMinLufs = -70.0;
     static constexpr double kBinWidth = 0.1;
+    static constexpr double kDenormalFlushThreshold = 1e-18;
 
     static double sanitize(float sample) noexcept
     {
         return std::isfinite(sample) ? static_cast<double>(sample) : 0.0;
+    }
+
+    static double flushDenormal(double value) noexcept
+    {
+        return !(std::abs(value) >= kDenormalFlushThreshold) ? 0.0 : value;
+    }
+
+    void flushFilterDenormals() noexcept
+    {
+        for (int ch = 0; ch < 2; ++ch) {
+            shelfState_[ch].s1 = flushDenormal(shelfState_[ch].s1);
+            shelfState_[ch].s2 = flushDenormal(shelfState_[ch].s2);
+            rlbState_[ch].s1 = flushDenormal(rlbState_[ch].s1);
+            rlbState_[ch].s2 = flushDenormal(rlbState_[ch].s2);
+        }
+    }
+
+    bool computeIsSettledSilence() const noexcept
+    {
+        return shelfState_[0].s1 == 0.0 && shelfState_[0].s2 == 0.0 && shelfState_[1].s1 == 0.0 &&
+               shelfState_[1].s2 == 0.0 && rlbState_[0].s1 == 0.0 && rlbState_[0].s2 == 0.0 && rlbState_[1].s1 == 0.0 &&
+               rlbState_[1].s2 == 0.0 && hopAccum_ == 0.0 && hopRing_[0] == 0.0 && hopRing_[1] == 0.0 &&
+               hopRing_[2] == 0.0 && hopRing_[3] == 0.0;
+    }
+
+    void advanceSettledSilence(int numSamples) noexcept
+    {
+        const int64_t total = static_cast<int64_t>(hopCounter_) + static_cast<int64_t>(numSamples);
+        const int64_t completedHops = total / static_cast<int64_t>(hopSamples_);
+        hopCounter_ = static_cast<int>(total % static_cast<int64_t>(hopSamples_));
+        if (completedHops > 0) {
+            ringPos_ = static_cast<int>((static_cast<int64_t>(ringPos_) + completedHops) & 3);
+            if (ringFilled_ < 4) {
+                const int64_t filled = static_cast<int64_t>(ringFilled_) + completedHops;
+                ringFilled_ = filled >= 4 ? 4 : static_cast<int>(filled);
+            }
+        }
+    }
+
+    void processSilenceUnchecked(int numSamples) noexcept
+    {
+        if (settledSilence_) {
+            advanceSettledSilence(numSamples);
+            return;
+        }
+        processSamples(nullptr, nullptr, numSamples, true);
+        settledSilence_ = computeIsSettledSilence();
     }
 
     void computeCoefficients() noexcept
@@ -142,17 +217,22 @@ private:
             rlbState_[ch] = {};
         }
         hopAccum_ = 0.0;
-        hopCounter_ = 0;
+        hopCounter_ = initialHopOffsetSamples_;
         ringPos_ = 0;
         ringFilled_ = 0;
         for (double& slot : hopRing_)
             slot = 0.0;
-        for (HistogramBin& bin : bins_) {
-            bin.count = 0;
-            bin.linearSum = 0.0;
+        if (minPopulatedBin_ <= maxPopulatedBin_) {
+            for (int i = minPopulatedBin_; i <= maxPopulatedBin_; ++i) {
+                bins_[i].count = 0;
+                bins_[i].linearSum = 0.0;
+            }
         }
+        minPopulatedBin_ = kNumBins;
+        maxPopulatedBin_ = -1;
         absCount_ = 0;
         absLinearSum_ = 0.0;
+        settledSilence_ = true;
         integratedLufs_.store(-std::numeric_limits<float>::infinity(), std::memory_order_relaxed);
     }
 
@@ -187,10 +267,12 @@ private:
             if (++hopCounter_ >= hopSamples_)
                 finishHop();
         }
+        flushFilterDenormals();
     }
 
     void finishHop() noexcept
     {
+        flushFilterDenormals();
         hopCounter_ = 0;
         hopRing_[ringPos_] = hopAccum_;
         hopAccum_ = 0.0;
@@ -215,6 +297,10 @@ private:
         binIndex = std::min(kNumBins - 1, std::max(0, binIndex));
         bins_[binIndex].count++;
         bins_[binIndex].linearSum += z;
+        if (binIndex < minPopulatedBin_)
+            minPopulatedBin_ = binIndex;
+        if (binIndex > maxPopulatedBin_)
+            maxPopulatedBin_ = binIndex;
         absCount_++;
         absLinearSum_ += z;
 
@@ -233,16 +319,28 @@ private:
         const double absMean = absLinearSum_ / static_cast<double>(absCount_);
         const double relativeThreshold = -0.691 + 10.0 * std::log10(absMean) - 10.0;
 
+        const double rawStart = (relativeThreshold - kMinLufs) / kBinWidth - 0.5;
+        int startBin = 0;
+        if (std::isfinite(rawStart) && rawStart >= 0.0) {
+            if (rawStart >= static_cast<double>(kNumBins))
+                startBin = kNumBins;
+            else
+                startBin = static_cast<int>(std::floor(rawStart));
+        }
+        while (startBin < kNumBins &&
+               (kMinLufs + (static_cast<double>(startBin) + 0.5) * kBinWidth) <= relativeThreshold) {
+            ++startBin;
+        }
+
+        const int beginBin = std::max(startBin, minPopulatedBin_);
+        const int endBin = maxPopulatedBin_;
         double sum = 0.0;
         uint64_t count = 0;
-        for (int i = 0; i < kNumBins; ++i) {
+        for (int i = beginBin; i <= endBin; ++i) {
             if (bins_[i].count == 0)
                 continue;
-            const double binLoudness = kMinLufs + (static_cast<double>(i) + 0.5) * kBinWidth;
-            if (binLoudness > relativeThreshold) {
-                sum += bins_[i].linearSum;
-                count += bins_[i].count;
-            }
+            sum += bins_[i].linearSum;
+            count += bins_[i].count;
         }
         if (count == 0 || !(sum > 0.0)) {
             sum = absLinearSum_;
@@ -255,6 +353,7 @@ private:
 
     double sampleRate_ = 48000.0;
     int hopSamples_ = 4800;
+    int initialHopOffsetSamples_ = 0;
 
     BiquadCoeffs shelf_, rlb_;
     FilterState shelfState_[2];
@@ -265,8 +364,11 @@ private:
     double hopRing_[4] = { 0.0, 0.0, 0.0, 0.0 };
     int ringPos_ = 0;
     int ringFilled_ = 0;
+    bool settledSilence_ = true;
 
     HistogramBin bins_[kNumBins];
+    int minPopulatedBin_ = kNumBins;
+    int maxPopulatedBin_ = -1;
     uint64_t absCount_ = 0;
     double absLinearSum_ = 0.0;
 

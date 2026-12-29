@@ -1,21 +1,33 @@
 /*
   ==============================================================================
 
-   This file is part of the JUCE library.
-   Copyright (c) 2022 - Raw Material Software Limited
+   This file is part of the JUCE framework.
+   Copyright (c) Raw Material Software Limited
 
-   JUCE is an open source library subject to commercial or open-source
+   JUCE is an open source framework subject to commercial or open source
    licensing.
 
-   The code included in this file is provided under the terms of the ISC license
-   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
-   To use, copy, modify, and/or distribute this software for any purpose with or
-   without fee is hereby granted provided that the above copyright notice and
-   this permission notice appear in all copies.
+   By downloading, installing, or using the JUCE framework, or combining the
+   JUCE framework with any other source code, object code, content or any other
+   copyrightable work, you agree to the terms of the JUCE End User Licence
+   Agreement, and all incorporated terms including the JUCE Privacy Policy and
+   the JUCE Website Terms of Service, as applicable, which will bind you. If you
+   do not agree to the terms of these agreements, we will not license the JUCE
+   framework to you, and you must discontinue the installation or download
+   process and cease use of the JUCE framework.
 
-   JUCE IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
-   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
-   DISCLAIMED.
+   JUCE End User Licence Agreement: https://juce.com/legal/juce-8-licence/
+   JUCE Privacy Policy: https://juce.com/juce-privacy-policy
+   JUCE Website Terms of Service: https://juce.com/juce-website-terms-of-service/
+
+   Or:
+
+   You may also use this code under the terms of the AGPLv3:
+   https://www.gnu.org/licenses/agpl-3.0.en.html
+
+   THE JUCE FRAMEWORK IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL
+   WARRANTIES, WHETHER EXPRESSED OR IMPLIED, INCLUDING WARRANTY OF
+   MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE, ARE DISCLAIMED.
 
   ==============================================================================
 */
@@ -42,13 +54,16 @@ class ArrayBase  : public TypeOfCriticalSectionToUse
 private:
     using ParameterType = typename TypeHelpers::ParameterType<ElementType>::type;
 
+    static_assert (std::is_nothrow_constructible_v<TypeOfCriticalSectionToUse>,
+                   "The critical section type used must not throw during construction");
+
     template <class OtherElementType, class OtherCriticalSection>
     using AllowConversion = std::enable_if_t<! std::is_same_v<std::tuple<ElementType, TypeOfCriticalSectionToUse>,
                                                               std::tuple<OtherElementType, OtherCriticalSection>>>;
 
 public:
     //==============================================================================
-    ArrayBase() = default;
+    ArrayBase() noexcept = default;
 
     ~ArrayBase()
     {
@@ -225,9 +240,20 @@ public:
     void ensureAllocatedSize (int minNumElements)
     {
         if (minNumElements > numAllocated)
-            setAllocatedSize ((minNumElements + minNumElements / 2 + 8) & ~7);
+        {
+            const auto newSize = ((int64) minNumElements + minNumElements / 2 + 8) & ~(int64) 7;
+            setAllocatedSize ((int) jmin (newSize, (int64) std::numeric_limits<int>::max()));
+        }
+    }
 
-        jassert (numAllocated <= 0 || elements != nullptr);
+    void ensureAllocatedSizeForAdding (int numElementsToAdd)
+    {
+        const auto newNumElements = (int64) numUsed + numElementsToAdd;
+
+        if (std::numeric_limits<int>::max() < newNumElements)
+            detail::failToAllocate();
+
+        ensureAllocatedSize ((int) newNumElements);
     }
 
     void shrinkToNoMoreThan (int maxNumElements)
@@ -279,7 +305,7 @@ public:
     template <typename Type>
     void addArray (const Type* elementsToAdd, int numElementsToAdd)
     {
-        ensureAllocatedSize (numUsed + numElementsToAdd);
+        ensureAllocatedSizeForAdding (numElementsToAdd);
         addArrayInternal (elementsToAdd, numElementsToAdd);
         numUsed += numElementsToAdd;
     }
@@ -287,7 +313,7 @@ public:
     template <typename TypeToCreateFrom>
     void addArray (const std::initializer_list<TypeToCreateFrom>& items)
     {
-        ensureAllocatedSize (numUsed + (int) items.size());
+        ensureAllocatedSizeForAdding ((int) items.size());
 
         for (auto& item : items)
             new (elements + numUsed++) ElementType (item);
@@ -297,7 +323,7 @@ public:
     void addArray (const OtherArrayType& arrayToAddFrom)
     {
         jassert ((const void*) this != (const void*) &arrayToAddFrom); // can't add from our own elements!
-        ensureAllocatedSize (numUsed + (int) arrayToAddFrom.size());
+        ensureAllocatedSizeForAdding ((int) arrayToAddFrom.size());
 
         for (auto& e : arrayToAddFrom)
             addAssumingCapacityIsReady (e);
@@ -415,10 +441,16 @@ private:
         if constexpr (isTriviallyCopyable)
         {
             elements.realloc ((size_t) numElements);
+
+            if (elements == nullptr)
+                detail::failToAllocate();
         }
         else
         {
-            HeapBlock<ElementType> newElements (numElements);
+            HeapBlock<ElementType, true> newElements (numElements);
+
+            if (newElements == nullptr)
+                detail::failToAllocate();
 
             for (int i = 0; i < numUsed; ++i)
             {
@@ -433,7 +465,7 @@ private:
     //==============================================================================
     ElementType* createInsertSpace (int indexToInsertAt, int numElements)
     {
-        ensureAllocatedSize (numUsed + numElements);
+        ensureAllocatedSizeForAdding (numElements);
 
         if (! isPositiveAndBelow (indexToInsertAt, numUsed))
             return elements + numUsed;
@@ -468,15 +500,24 @@ private:
     //==============================================================================
     void removeElementsInternal (int indexToRemoveAt, int numElementsToRemove)
     {
+        jassert (0 <= indexToRemoveAt);
+        jassert (0 <= numElementsToRemove);
+
+        const auto endOfRemovedRange = indexToRemoveAt + numElementsToRemove;
+        jassert (endOfRemovedRange <= numUsed);
+
+        const auto numElementsToShift = numUsed - endOfRemovedRange;
+
         if constexpr (isTriviallyCopyable)
         {
             auto* start = elements + indexToRemoveAt;
-            auto numElementsToShift = numUsed - (indexToRemoveAt + numElementsToRemove);
+
+            JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wstringop-overflow")
             memmove (start, start + numElementsToRemove, (size_t) numElementsToShift * sizeof (ElementType));
+            JUCE_END_IGNORE_WARNINGS_GCC_LIKE
         }
         else
         {
-            auto numElementsToShift = numUsed - (indexToRemoveAt + numElementsToRemove);
             auto* destination = elements + indexToRemoveAt;
             auto* source = destination + numElementsToRemove;
 
@@ -543,7 +584,7 @@ private:
     void addImpl (Elements&&... toAdd)
     {
         (checkSourceIsNotAMember (toAdd), ...);
-        ensureAllocatedSize (numUsed + (int) sizeof... (toAdd));
+        ensureAllocatedSizeForAdding ((int) sizeof... (toAdd));
         addAssumingCapacityIsReady (std::forward<Elements> (toAdd)...);
     }
 
@@ -578,7 +619,8 @@ private:
     }
 
     //==============================================================================
-    HeapBlock<ElementType> elements;
+    // Throwing from a failed allocation leaves the existing elements in place
+    HeapBlock<ElementType, true> elements;
     int numAllocated = 0, numUsed = 0;
 
     template <class OtherElementType, class OtherCriticalSection>
