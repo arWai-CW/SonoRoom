@@ -668,21 +668,11 @@ namespace roommixer
         meter.setRawPeakMode(2);
         lufsPlate.onResetLufs = [this] { processor.resetSelfStreamLoudness(); };
         setChannelMode(2);
-        startTimerHz(10);
-        timerCallback();
-        meterTimer.start([this](double) {
-            if (!isShowing())
-                return;
-            float left = 0.0f, right = 0.0f;
-            processor.getSelfStreamPeaks(left, right);
-            meter.pushRawPeak(left, right);
-        });
+        refresh();
     }
 
     SelfStreamStrip::~SelfStreamStrip()
     {
-        meterTimer.stop();
-        stopTimer();
         insertWindow.reset();
     }
 
@@ -751,10 +741,15 @@ namespace roommixer
         insertWindow->toFront(true);
     }
 
-    void SelfStreamStrip::timerCallback()
+    void SelfStreamStrip::pollPeak()
     {
-        if (!isShowing())
-            return;
+        float left = 0.0f, right = 0.0f;
+        processor.getSelfStreamPeaks(left, right);
+        meter.pushRawPeak(left, right);
+    }
+
+    void SelfStreamStrip::refresh()
+    {
         lufsPlate.setIntegratedLufs(processor.getSelfStreamIntegratedLufs());
         if (!fader.isMouseButtonDown(true) && !fader.isGhostGliding()) {
             const float gain = processor.getSelfStreamGain();
@@ -904,7 +899,7 @@ namespace roommixer
         meter.setMeterSource(&processor.getMetronomeMeterSource(), 1);
         lufsPlate.onResetLufs = [this] { processor.resetMetronomeLoudness(); };
         setChannelMode(1);
-        startTimerHz(10);
+        refresh();
     }
 
     void MetronomeStrip::layoutContent()
@@ -969,7 +964,7 @@ namespace roommixer
         repaint();
     }
 
-    void MetronomeStrip::timerCallback()
+    void MetronomeStrip::refresh()
     {
         if (!panBar.isMouseButtonDown(true))
             panBar.setValue(processor.getMetronomePan(), juce::dontSendNotification);
@@ -1113,7 +1108,7 @@ namespace roommixer
         reverbSlot.onToggleBypass = [this](int, bool state) {
             const bool oldState = processor.isSharedReverbBypassed();
             if (oldState == state) {
-                timerCallback();
+                refresh();
                 return;
             }
             auto* proc = &processor;
@@ -1121,7 +1116,7 @@ namespace roommixer
             auto apply = [proc, safe](bool v) {
                 proc->setSharedReverbBypassed(v);
                 if (safe)
-                    safe->timerCallback();
+                    safe->refresh();
             };
             roomundo::performScalarChange(proc->getUndoManager(), TRANS("Bypass Shared Reverb"),
                 [apply, state] { apply(state); }, [apply, oldState] { apply(oldState); });
@@ -1225,8 +1220,7 @@ namespace roommixer
         lufsPlate.onResetLufs = [this] {
             processor.resetSharedReverbLoudness(processor.isSharedReverbHosting() && meterPreButton.getToggleState());
         };
-        startTimerHz(10);
-        timerCallback();
+        refresh();
     }
 
     void SharedReverbStrip::layoutContent()
@@ -1294,7 +1288,7 @@ namespace roommixer
         mute.setTooltip(TRANS("Mute local shared reverb return"));
         meterPreButton.setTooltip(TRANS("Pre-fader meter (show 100% wet send to room instead of local return)"));
         fader.setTitle(TRANS("Shared reverb wet level"));
-        timerCallback();
+        refresh();
         repaint();
     }
 
@@ -1393,7 +1387,7 @@ namespace roommixer
                                 proc->restoreSharedReverbSnapshotAsync(snap);
                             },
                             true));
-                        safe->timerCallback();
+                        safe->refresh();
                         if (done)
                             done({});
                     });
@@ -1462,7 +1456,7 @@ namespace roommixer
                         auto apply = [proc, strip](bool v) {
                             proc->setSharedReverbBypassed(v);
                             if (strip)
-                                strip->timerCallback();
+                                strip->refresh();
                         };
                         roomundo::performScalarChange(proc->getUndoManager(),
                             TRANS("Bypass Shared Reverb"),
@@ -1485,7 +1479,7 @@ namespace roommixer
                                 proc->restoreSharedReverbSnapshotAsync(snap);
                             },
                             true));
-                        safe->timerCallback();
+                        safe->refresh();
                         break;
                     }
                     case 5:
@@ -1498,7 +1492,7 @@ namespace roommixer
             });
     }
 
-    void SharedReverbStrip::timerCallback()
+    void SharedReverbStrip::refresh()
     {
         const bool hosting = processor.isSharedReverbHosting();
         const bool available = processor.isSharedReverbAvailable();
@@ -2034,20 +2028,11 @@ namespace roommixer
         meter.onResetClip = [this] { processor.resetMasterClipLatched(); };
         lufsPlate.onResetLufs = [this] { processor.resetOutputLoudness(); };
         setChannelMode(2);
-        startTimerHz(10);
-        timerCallback();
-        meterTimer.start([this](double) {
-            if (!isShowing())
-                return;
-            meter.setGainReductionDb(processor.getMasterGainReductionDb());
-            meter.setClipLatched(processor.getMasterClipLatched());
-        });
+        refresh();
     }
 
     MasterStrip::~MasterStrip()
     {
-        meterTimer.stop();
-        stopTimer();
         insertWindow.reset();
     }
 
@@ -2219,8 +2204,16 @@ namespace roommixer
         insertWindow->toFront(true);
     }
 
+    void MasterStrip::pollMeterState()
+    {
+        meter.setGainReductionDb(processor.getMasterGainReductionDb());
+        meter.setClipLatched(processor.getMasterClipLatched());
+    }
+
     void MasterStrip::refresh()
     {
+        ++refreshCount;
+        lufsPlate.setIntegratedLufs(processor.getOutputIntegratedLufs());
         const double sr = processor.getSampleRate();
         preRack.refresh(sr);
         postRack.refresh(sr);
@@ -2241,13 +2234,6 @@ namespace roommixer
         syncMasterControls();
         updateRackHeaderLabels();
         updateFxLatencyBadge();
-    }
-
-    void MasterStrip::timerCallback()
-    {
-        lufsPlate.setIntegratedLufs(processor.getOutputIntegratedLufs());
-        if (isShowing())
-            refresh();
     }
 
     InputBayResizer::InputBayResizer()
@@ -2572,14 +2558,14 @@ namespace roommixer
         undoButton.setTooltip(TRANS("Undo"));
         undoButton.onClick = [this] {
             processor.getUndoManager().undo();
-            refresh();
+            syncAllStrips();
         };
         addAndMakeVisible(undoButton);
         redoButton.setTitle(TRANS("Redo"));
         redoButton.setTooltip(TRANS("Redo"));
         redoButton.onClick = [this] {
             processor.getUndoManager().redo();
-            refresh();
+            syncAllStrips();
         };
         addAndMakeVisible(redoButton);
 
@@ -2599,26 +2585,14 @@ namespace roommixer
         // parent assigns the bounds and resized() lays everything out inside them.
         if (getWidth() == 0 || getHeight() == 0)
             setSize(820, 610);
-        startTimerHz(10);
-        meterTimer.start([this](double) {
-            if (!isShowing() || strips.empty())
-                return;
-            processor.forEachMixerPeerPeak([this](const std::weak_ptr<roompeerreceive::Insert>& insert,
-                                                  float peakL, float peakR, int numChannels) {
-                for (auto& strip : strips) {
-                    if (strip && strip->matchesInsert(insert)) {
-                        strip->pushPeerPeak(peakL, peakR, numChannels);
-                        return;
-                    }
-                }
-            });
-        });
+        rebuildAncestorListeners();
+        updatePollingState();
     }
 
     View::~View()
     {
-        meterTimer.stop();
-        stopTimer();
+        stopPollingTimers();
+        detachAncestorListeners();
         // peer strip insert windows close with their owning strips
         strips.clear();
         setLookAndFeel(nullptr);
@@ -2715,6 +2689,34 @@ namespace roommixer
         layoutInsertDivider();
     }
 
+    void View::visibilityChanged()
+    {
+        updatePollingState();
+    }
+
+    void View::parentHierarchyChanged()
+    {
+        rebuildAncestorListeners();
+        updatePollingState();
+    }
+
+    uint64_t View::getTotalPeakMeterTickCount() const noexcept
+    {
+        uint64_t total = 0;
+        if (selfStrip)
+            total += selfStrip->meter.getTickCount();
+        for (const auto& strip : strips)
+            if (strip)
+                total += strip->meter.getTickCount();
+        if (metStrip)
+            total += metStrip->meter.getTickCount();
+        if (reverbStrip)
+            total += reverbStrip->meter.getTickCount();
+        if (masterStrip)
+            total += masterStrip->meter.getTickCount();
+        return total;
+    }
+
     int View::maxInputBayWidth() const
     {
         const int resizerW = (inputsStrip && !inputsStrip->isCollapsed()) ? 6 : 0;
@@ -2734,10 +2736,157 @@ namespace roommixer
         return gliding(metStrip.get()) || gliding(reverbStrip.get()) || gliding(masterStrip.get());
     }
 
-    void View::timerCallback()
+    void View::detachAncestorListeners()
     {
-        if (isShowing())
-            refresh();
+        for (auto& ancestor : observedAncestors) {
+            if (ancestor != nullptr)
+                ancestor->removeComponentListener(&ancestorListener);
+        }
+        observedAncestors.clear();
+    }
+
+    void View::rebuildAncestorListeners()
+    {
+        detachAncestorListeners();
+        for (auto* parent = getParentComponent(); parent != nullptr; parent = parent->getParentComponent()) {
+            parent->addComponentListener(&ancestorListener);
+            observedAncestors.emplace_back(parent);
+        }
+    }
+
+    void View::onObservedAncestorDeleted(juce::Component& component)
+    {
+        component.removeComponentListener(&ancestorListener);
+        observedAncestors.erase(
+            std::remove_if(observedAncestors.begin(), observedAncestors.end(),
+                           [&component](const juce::Component::SafePointer<juce::Component>& ptr) {
+                               return ptr == nullptr || ptr.getComponent() == &component;
+                           }),
+            observedAncestors.end());
+    }
+
+    void View::updatePollingState()
+    {
+        const bool showing = isShowing();
+        if (showing == pollingActive)
+            return;
+        if (showing) {
+            pollingActive = true;
+            tickControls();
+            tickMeters();
+            if (pollingActive && isShowing()) {
+                startTimer(kMeterTimerId, 1000 / kMeterTimerHz);
+                startTimer(kControlTimerId, 1000 / kControlTimerHz);
+            }
+        } else {
+            stopPollingTimers();
+        }
+    }
+
+    void View::stopPollingTimers()
+    {
+        stopTimer(kMeterTimerId);
+        stopTimer(kControlTimerId);
+        pollingActive = false;
+        if (inputsStrip)
+            inputsStrip->resetMeterTimestamp();
+        if (selfStrip)
+            selfStrip->meter.resetPendingPeaks();
+        for (auto& strip : strips)
+            if (strip)
+                strip->meter.resetPendingPeaks();
+        if (metStrip)
+            metStrip->meter.resetPendingPeaks();
+        if (reverbStrip)
+            reverbStrip->meter.resetPendingPeaks();
+        if (masterStrip)
+            masterStrip->meter.resetPendingPeaks();
+    }
+
+    void View::timerCallback(int timerID)
+    {
+        if (!isShowing()) {
+            stopPollingTimers();
+            return;
+        }
+        if (timerID == kMeterTimerId)
+            tickMeters();
+        else if (timerID == kControlTimerId)
+            tickControls();
+    }
+
+    void View::tickMeters()
+    {
+        ++pollingStats.meterTicks;
+        const double nowSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        if (inputsStrip && inputsStrip->isVisible())
+            inputsStrip->tickMeters(nowSec);
+        if (selfStrip) {
+            selfStrip->pollPeak();
+            selfStrip->meter.tick(nowSec);
+            ++pollingStats.peakMeterTicks;
+        }
+        if (!strips.empty()) {
+            processor.forEachMixerPeerPeak([this](const std::weak_ptr<roompeerreceive::Insert>& insert,
+                                                  float peakL, float peakR, int numChannels) {
+                for (auto& strip : strips) {
+                    if (strip && strip->matchesInsert(insert)) {
+                        strip->pushPeerPeak(peakL, peakR, numChannels);
+                        return;
+                    }
+                }
+            });
+            for (auto& strip : strips) {
+                if (strip) {
+                    strip->meter.tick(nowSec);
+                    ++pollingStats.peakMeterTicks;
+                }
+            }
+        }
+        if (metStrip) {
+            metStrip->meter.tick(nowSec);
+            ++pollingStats.peakMeterTicks;
+        }
+        if (reverbStrip) {
+            reverbStrip->meter.tick(nowSec);
+            ++pollingStats.peakMeterTicks;
+        }
+        if (masterStrip) {
+            masterStrip->pollMeterState();
+            masterStrip->meter.tick(nowSec);
+            ++pollingStats.peakMeterTicks;
+        }
+    }
+
+    void View::syncAllStrips()
+    {
+        refresh();
+        if (inputsStrip && inputsStrip->isVisible()) {
+            inputsStrip->refreshNow();
+            ++pollingStats.inputsStripRefreshes;
+        }
+        if (selfStrip) {
+            selfStrip->refresh();
+            ++pollingStats.selfStripRefreshes;
+        }
+        if (metStrip) {
+            metStrip->refresh();
+            ++pollingStats.metStripRefreshes;
+        }
+        if (reverbStrip) {
+            reverbStrip->refresh();
+            ++pollingStats.reverbStripRefreshes;
+        }
+        if (masterStrip) {
+            masterStrip->refresh();
+            ++pollingStats.masterStripRefreshes;
+        }
+    }
+
+    void View::tickControls()
+    {
+        ++pollingStats.controlTicks;
+        syncAllStrips();
     }
 
     void View::refresh()
@@ -2780,8 +2929,6 @@ namespace roommixer
             strips = std::move(ordered);
             layoutDesk();
         }
-        if (masterStrip)
-            masterStrip->refresh();
         applyLiveSmoothSettings();
         syncToolbarFromProcessor();
     }

@@ -720,15 +720,9 @@ namespace roommixer
             onUserChangeCommitted(dragStartValue, endValue);
     }
 
-    PeakMeter::PeakMeter()
-    {
-        startTimerHz(60);
-    }
+    PeakMeter::PeakMeter() = default;
 
-    PeakMeter::~PeakMeter()
-    {
-        stopTimer();
-    }
+    PeakMeter::~PeakMeter() = default;
 
     void PeakMeter::refreshLocalizedText()
     {}
@@ -774,6 +768,18 @@ namespace roommixer
     {
         rawPeak = juce::jmax(rawPeak, left);
         rawPeakR = juce::jmax(rawPeakR, right);
+    }
+
+    void PeakMeter::resetPendingPeaks()
+    {
+        rawPeak = 0.0f;
+        rawPeakR = 0.0f;
+        lastVBlankSec = -1.0;
+    }
+
+    void PeakMeter::tick()
+    {
+        tick(juce::Time::getMillisecondCounterHiRes() * 0.001);
     }
 
     void PeakMeter::setShowGainReduction(bool show)
@@ -1060,12 +1066,9 @@ namespace roommixer
         }
     }
 
-    void PeakMeter::updateOnVBlank(double timestampSec)
+    void PeakMeter::tick(double timestampSec)
     {
-        if (!isShowing()) {
-            lastVBlankSec = -1.0;
-            return;
-        }
+        ++tickCount;
         const double dtSec = (lastVBlankSec >= 0.0 && timestampSec > lastVBlankSec)
             ? juce::jlimit(0.001, 0.1, timestampSec - lastVBlankSec)
             : (1.0 / 60.0);
@@ -1123,7 +1126,7 @@ namespace roommixer
             lastClipVisible = clipVisible;
             changed = true;
         }
-        if (!changed)
+        if (!changed || !isShowing())
             return;
         if (clipChanged) {
             repaint();
