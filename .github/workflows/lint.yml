@@ -2,10 +2,23 @@ name: Lint
 
 on:
   pull_request:
+    paths:
+      - 'Source/**'
+      - 'scripts/**'
+      - 'plugins/obs-source/**'
+      - '.clang-format'
+      - '.clang-format-ignore'
+      - '.github/workflows/lint.yml'
   push:
     branches:
       - main
-      - arWai-CW/sonobus-overhaul-assessment
+    paths:
+      - 'Source/**'
+      - 'scripts/**'
+      - 'plugins/obs-source/**'
+      - '.clang-format'
+      - '.clang-format-ignore'
+      - '.github/workflows/lint.yml'
   workflow_dispatch:
 
 concurrency:
@@ -22,12 +35,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
 
       - name: Install clang-format
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-format
+          if ! command -v clang-format >/dev/null 2>&1 || ! command -v git-clang-format >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang-format
+          fi
           clang-format --version
 
       - name: Check C/C++ formatting on modified lines

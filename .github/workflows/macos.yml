@@ -2,10 +2,18 @@ name: Desktop standalone
 
 on:
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE*'
+      - '.gitignore'
+      - '.editorconfig'
+      - '.pre-commit-config.yaml'
+      - '.clang-format'
+      - '.clang-format-ignore'
   push:
     branches:
       - main
-      - arWai-CW/sonobus-overhaul-assessment
     tags: ['v*']
   workflow_dispatch:
     inputs:
