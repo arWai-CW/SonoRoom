@@ -4,6 +4,15 @@
 // Cross-platform Named Shared Memory + lock-free SPSC RingBuffer transport
 // for streaming audio from SonoRoom to an OBS plugin. Header-only, C++17,
 // no JUCE dependency.
+//
+// Threading & memory-ordering contract:
+// - Single producer: write(), touchProducer() (no locks, release-store writePos).
+// - Single consumer: read(), discardAll(), touchConsumer() (no locks, release-store readPos).
+// - Multi-caller startup: ensureInitialized() serializes concurrent initializers
+//   via acq_rel CAS on initState (kInitUninitialized -> kInitInProgress -> kInitReady).
+// - Cross-process safety: all shared header fields are always-lock-free atomics
+//   padded to 64-byte cache-line boundaries; RingBuffer copies using compile-time
+//   kChannels stride so concurrent header mutation cannot cause OOB memory access.
 
 #include <atomic>
 #include <chrono>

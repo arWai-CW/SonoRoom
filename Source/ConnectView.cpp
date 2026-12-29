@@ -274,9 +274,6 @@ ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo& i
     mRecentsListBox->setColour (ListBox::textColourId, Colours::whitesmoke.withAlpha(0.8f));
     mRecentsListBox->setTitle(TRANS("Recents List"));
     mRecentsListBox->setOutlineThickness (1);
-#if JUCE_IOS || JUCE_ANDROID
-    mRecentsListBox->getViewport()->setScrollOnDragEnabled(true);
-#endif
     mRecentsListBox->getViewport()->setScrollBarsShown(true, false);
     mRecentsListBox->setMultipleSelectionEnabled (false);
     mRecentsListBox->setRowHeight(50);
@@ -290,9 +287,6 @@ ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo& i
     mPublicGroupsListBox->setColour (ListBox::textColourId, Colours::whitesmoke.withAlpha(0.8f));
     mPublicGroupsListBox->setTitle(TRANS("Public Rooms List"));
     mPublicGroupsListBox->setOutlineThickness (1);
-#if JUCE_IOS || JUCE_ANDROID
-    mPublicGroupsListBox->getViewport()->setScrollOnDragEnabled(true);
-#endif
     mPublicGroupsListBox->getViewport()->setScrollBarsShown(true, false);
     mPublicGroupsListBox->setMultipleSelectionEnabled (false);
     mPublicGroupsListBox->setRowHeight(38);
@@ -378,12 +372,8 @@ ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo& i
     mServerConnectContainer->addAndMakeVisible(mServerGroupEditor.get());
     mServerConnectContainer->addAndMakeVisible(mServerGroupRandomButton.get());
     mServerConnectContainer->addAndMakeVisible(mServerGroupPasswordShowButton.get());
-#if ! (JUCE_IOS || JUCE_ANDROID)
     mServerConnectContainer->addAndMakeVisible(mServerPasteButton.get());
     mServerConnectContainer->addAndMakeVisible(mServerCopyButton.get());
-#else
-    mServerConnectContainer->addAndMakeVisible(mServerShareButton.get());
-#endif
     mServerConnectContainer->addAndMakeVisible(mServerGroupStaticLabel.get());
     mServerConnectContainer->addAndMakeVisible(mServerHostStaticLabel.get());
     mServerConnectContainer->addAndMakeVisible(mServerGroupPassStaticLabel.get());
@@ -545,14 +535,6 @@ void ConnectView::updateLayout()
     int knoblabelheight = 18;
     int panbuttwidth = 26;
 
-#if JUCE_IOS || JUCE_ANDROID
-    // make the button heights a bit more for touchscreen purposes
-    minitemheight = 44;
-    knobitemheight = 90;
-    minpassheight = 38;
-    panbuttwidth = 32;
-#endif
-
     localAddressBox.items.clear();
     localAddressBox.flexDirection = FlexBox::Direction::row;
     localAddressBox.items.add(FlexItem(60, 18, *mLocalAddressStaticLabel).withMargin(2).withFlex(1).withMaxWidth(110));
@@ -603,15 +585,9 @@ void ConnectView::updateLayout()
 
     servStatusBox.items.clear();
     servStatusBox.flexDirection = FlexBox::Direction::row;
-#if !(JUCE_IOS || JUCE_ANDROID)
     servStatusBox.items.add(FlexItem(minPannerWidth, minitemheight, *mServerPasteButton).withMargin(2).withFlex(0).withMaxHeight(minitemheight));
-#endif
     servStatusBox.items.add(FlexItem(servLabelWidth, minpassheight, *mServerStatusLabel).withMargin(2).withFlex(1));
-#if !(JUCE_IOS || JUCE_ANDROID)
     servStatusBox.items.add(FlexItem(minPannerWidth, minitemheight, *mServerCopyButton).withMargin(2).withFlex(0).withMaxHeight(minitemheight));
-#else
-    servStatusBox.items.add(FlexItem(minPannerWidth, minitemheight, *mServerShareButton).withMargin(2).withFlex(0).withMaxHeight(minitemheight));
-#endif
 
     servButtonBox.items.clear();
     servButtonBox.flexDirection = FlexBox::Direction::row;
@@ -1147,9 +1123,6 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
     else if (buttonThatWasClicked == mServerShareButton.get()) {
         String message;
         bool singleurl = true;
-#if JUCE_IOS || JUCE_ANDROID
-        singleurl = true;
-#endif
         if (copyInfoToClipboard(singleurl, &message)) {
             URL url(message);
             SafePointer<ConnectView> safeThis(this);
@@ -1192,11 +1165,7 @@ void ConnectView::showAdvancedMenu()
     auto wrap = std::make_unique<Viewport>();
 
     const int defWidth = jmin(320, dw->getWidth() - wrap->getScrollBarThickness() - 10);
-#if JUCE_IOS || JUCE_ANDROID
-    const int defHeight = 300;
-#else
     const int defHeight = 250;
-#endif
     wrap->setSize(defWidth + wrap->getScrollBarThickness(), jmin(defHeight, dw->getHeight() - 24));
     mDirectConnectContainer->setSize(defWidth, defHeight);
     wrap->setViewedComponent(mDirectConnectContainer.get(), false);

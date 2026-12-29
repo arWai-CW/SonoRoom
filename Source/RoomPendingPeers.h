@@ -4,6 +4,7 @@
 #include <JuceHeader.h>
 
 #include <map>
+#include <utility>
 
 /**
  * Tracks peers that are in the middle of joining the current room, so the
@@ -23,19 +24,19 @@ public:
 
     void peerPendingJoin(const String& group, const String& user)
     {
-        mPendingUsers[user] = PendingUserInfo(group, user);
+        mPendingUsers[{ group, user }] = PendingUserInfo(group, user);
     }
 
-    void peerFailedJoin(const String& /*group*/, const String& user)
+    void peerFailedJoin(const String& group, const String& user)
     {
-        auto found = mPendingUsers.find(user);
+        auto found = mPendingUsers.find({ group, user });
         if (found != mPendingUsers.end())
             found->second.failed = true;
     }
 
-    void peerBlockedJoin(const String& /*group*/, const String& user, const String& address, int port)
+    void peerBlockedJoin(const String& group, const String& user, const String& address, int port)
     {
-        auto found = mPendingUsers.find(user);
+        auto found = mPendingUsers.find({ group, user });
         if (found != mPendingUsers.end()) {
             found->second.failed = true;
             found->second.blocked = true;
@@ -44,7 +45,7 @@ public:
         }
     }
 
-    void peerLeftGroup(const String& /*group*/, const String& user) { mPendingUsers.erase(user); }
+    void peerLeftGroup(const String& group, const String& user) { mPendingUsers.erase({ group, user }); }
 
     int getPendingPeerCount() const { return (int)mPendingUsers.size(); }
 
@@ -72,5 +73,5 @@ private:
         int port = 0;
     };
 
-    std::map<String, PendingUserInfo> mPendingUsers;
+    std::map<std::pair<String, String>, PendingUserInfo> mPendingUsers;
 };

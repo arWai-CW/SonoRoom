@@ -18,9 +18,7 @@ float SonoLookAndFeel::fontScale = 1.0f;
 
 #else
 
- #if JUCE_ANDROID
- float SonoLookAndFeel::fontScale = 1.0f;
- #elif JUCE_WINDOWS
+ #if JUCE_WINDOWS
  float SonoLookAndFeel::fontScale = 1.35f;
  #else
  float SonoLookAndFeel::fontScale = 1.25f;
@@ -184,7 +182,7 @@ Typeface::Ptr SonoLookAndFeel::getTypefaceForFont (const Font& font)
         if (languageCode == "zh-hant")
         {
             Font traditional(font);
-#if JUCE_MAC || JUCE_IOS
+#if JUCE_MAC
             traditional.setTypefaceName("PingFang TC");
 #elif JUCE_WINDOWS
             traditional.setTypefaceName("Microsoft JhengHei");
@@ -216,11 +214,8 @@ Typeface::Ptr SonoLookAndFeel::getTypefaceForFont (const Font& font)
             if (slang.startsWith("ja")) {
                 DBG("Using japanese");
                 Font jfont(font);
-#if (JUCE_MAC || JUCE_IOS)
+#if JUCE_MAC
                 jfont.setTypefaceName("Hiragino Sans W3");
-#elif JUCE_ANDROID
-                //jfont.setTypefaceName("Droid Sans Fallback");
-                return Typeface::createSystemTypefaceFor (BinaryData::DejaVuSans_ttf, BinaryData::DejaVuSans_ttfSize);
 #elif JUCE_WINDOWS
                 jfont.setTypefaceName("Arial Unicode MS");
 #endif
@@ -229,11 +224,8 @@ Typeface::Ptr SonoLookAndFeel::getTypefaceForFont (const Font& font)
             else if (slang.startsWith("ko")) {
                 DBG("Using korean");
                 Font jfont(font);
-#if (JUCE_MAC || JUCE_IOS)
+#if JUCE_MAC
                 jfont.setTypefaceName("Apple SD Gothic Neo");
-#elif JUCE_ANDROID
-                //jfont.setTypefaceName("Droid Sans Fallback");
-                return Typeface::createSystemTypefaceFor (BinaryData::DejaVuSans_ttf, BinaryData::DejaVuSans_ttfSize);
 #elif JUCE_WINDOWS
                 jfont.setTypefaceName("Malgun Gothic");
                 //jfont.setTypefaceName("Arial Unicode MS");
@@ -243,13 +235,10 @@ Typeface::Ptr SonoLookAndFeel::getTypefaceForFont (const Font& font)
             else if (slang.startsWith("zh")) {
                 DBG("Using chinese");
                 Font jfont(font);
-#if (JUCE_MAC || JUCE_IOS)
+#if JUCE_MAC
                 jfont.setTypefaceName("PingFang SC");
 #elif JUCE_WINDOWS
                 jfont.setTypefaceName("Arial Unicode MS");
-#elif JUCE_ANDROID
-                jfont.setTypefaceName("DroidSansFallback");
-                return Typeface::createSystemTypefaceFor (BinaryData::DejaVuSans_ttf, BinaryData::DejaVuSans_ttfSize);
 #endif
                 return Typeface::createSystemTypefaceFor (jfont);
             }
@@ -915,13 +904,6 @@ PopupMenu::Options SonoLookAndFeel::getOptionsForComboBoxPopupMenu (ComboBox& bo
                                .withMinimumWidth (box.getWidth())
                                .withMaximumNumColumns (1)
                                .withStandardItemHeight (label.getHeight());
-
-#if JUCE_IOS || JUCE_ANDROID
-    auto * dw = box.findParentComponentOfClass<AudioProcessorEditor>();
-    if (dw) {
-        options = options.withParentComponent(dw);
-    }
-#endif
 
     return options;
 }

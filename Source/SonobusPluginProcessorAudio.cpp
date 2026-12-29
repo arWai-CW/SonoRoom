@@ -1146,12 +1146,14 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     {
         // SonoRoom: never block the RT audio thread on mCoreLock
         tempBuffer.clear(0, numSamples);
-        const ScopedTryReadLock sl(mCoreLock);
-        if (sl.isLocked()) {
+        mAudioPeerRoster.withPeers([&](const std::vector<RemotePeer*>& audioPeers) {
 
             // mAooSource->process( buffer.getArrayOfReadPointers(), numSamples, t);
 
-            anysoloed = hasActiveSolo();
+            anysoloed = mMainMonitorSolo.get() ||
+                        std::any_of(audioPeers.begin(), audioPeers.end(), [](const RemotePeer* peer) {
+                            return peer->soloed && (peer->recvActive || !peer->awaitingRoomRoster);
+                        });
 
             // SonoRoom RT fix: pre-clear sharedReverbBuffer before the peer loop so
             // pre-fader peers can accumulate directly into it before channel faders
@@ -1164,7 +1166,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
 
             int rindex = 0;
 
-            for (auto& remote : mRemotePeers) {
+            for (auto* remote : audioPeers) {
                 remote->workBufferReady.store(false, std::memory_order_relaxed);
                 const ScopedTryReadLock sinkSl(remote->sinkLock);
 
@@ -1355,7 +1357,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
             }
 
             // send out final outputs (pass sendWorkBuffer directly when channel count fits to avoid per-peer copy)
-            for (auto& remote : mRemotePeers) {
+            for (auto* remote : audioPeers) {
                 if (!remote->oursource)
                     continue;
                 const int reqChans = jmax(1, remote->sendChannels);
@@ -1374,7 +1376,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
             }
 
             // update last state
-            for (auto& remote : mRemotePeers) {
+            for (auto* remote : audioPeers) {
                 for (int i = 0; i < remote->recvChannels; ++i) {
                     const float pan = remote->recvChannels == 2 ? remote->recvStereoPan[i] : remote->recvPan[i];
 
@@ -1422,7 +1424,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                                     if (mixedOwn == 1 && firstOwnChan >= 0)
                                         sharedReverbBuffer.addFrom(1, 0, sendWorkBuffer, firstOwnChan, 0, numSamples);
                                 }
-                                for (auto* peer : mRemotePeers) {
+                                for (auto* peer : audioPeers) {
                                     const auto tapMode = static_cast<roomsharedreverb::SendTapMode>(
                                         peer->sharedReverbTapMode.load(std::memory_order_relaxed));
                                     const roomsharedreverb::PeerMixContext mixCtx{
@@ -1449,10 +1451,12 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                                     plugin.processBlock(wet, midi);
                                     offset += count;
                                 }
-                                if (state.sendWetAudio() && sharedReverbSource) {
-                                    const float* channels[]{sharedReverbBuffer.getReadPointer(0),
-                                                            sharedReverbBuffer.getReadPointer(1)};
-                                    sharedReverbSource->process(channels, numSamples, t);
+                                if (state.sendWetAudio()) {
+                                    if (auto* wetSource = sharedReverbSourceAudio.load(std::memory_order_acquire)) {
+                                        const float* channels[]{sharedReverbBuffer.getReadPointer(0),
+                                                                sharedReverbBuffer.getReadPointer(1)};
+                                        wetSource->process(channels, numSamples, t);
+                                    }
                                 }
                             });
                         if (!processed) {
@@ -1470,7 +1474,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                         sharedReverbHostLoudnessMeter.processSilence(numSamples);
                     }
                 } else if (canProcessSharedReverb) {
-                    for (auto* peer : mRemotePeers) {
+                    for (auto* peer : audioPeers) {
                         if (peer->isSharedReverbHost.load(std::memory_order_acquire) && peer->recvAllow &&
                             !mMainRecvMute.get()) {
                             const ScopedTryReadLock sinkLock(peer->sinkLock);
@@ -1509,7 +1513,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                 sharedReverbHostLoudnessMeter.processSilence(numSamples);
                 sharedReverbReturnLoudnessMeter.processSilence(numSamples);
             }
-        } // SonoRoom: end if (sl.isLocked())
+        }); // SonoRoom: end mAudioPeerRoster.withPeers
 
         // end scoped lock
     }

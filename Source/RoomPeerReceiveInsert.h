@@ -2,6 +2,7 @@
 
 #include "RoomAudioGate.h"
 #include "RoomPeerReceiveAudio.h"
+#include "RoomThreadSafety.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <mutex>
@@ -19,12 +20,13 @@ public:
         int blockSize;
     };
 
-    void prepare(double newRate, int newBlockSize)
+    void prepare(double newRate, int newBlockSize) ROOM_REQUIRES(!stateMutex)
     {
         auto controlLock = audioGate.lockControl();
         std::array<Plugin, capacity> toRelease;
         {
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
+            roomts::LockGuard stateGuard(stateMutex);
             for (int i = 0; i < capacity; ++i) {
                 if (slots[i].prepared) {
                     toRelease[i] = slots[i].plugin;
@@ -47,7 +49,7 @@ public:
         if (newRate > 0 && newBlockSize > 0) {
             std::array<Plugin, capacity> toPrepare;
             {
-                std::lock_guard<std::mutex> stateGuard(stateMutex);
+                roomts::LockGuard stateGuard(stateMutex);
                 for (int i = 0; i < capacity; ++i)
                     toPrepare[i] = slots[i].plugin;
             }
@@ -60,6 +62,7 @@ public:
                 }
             }
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
+            roomts::LockGuard stateGuard(stateMutex);
             for (int i = 0; i < capacity; ++i) {
                 if (toPrepare[i] && slots[i].plugin == toPrepare[i]) {
                     latency[i].store(newLatencies[i], std::memory_order_release);
@@ -69,12 +72,13 @@ public:
         }
     }
 
-    void release()
+    void release() ROOM_REQUIRES(!stateMutex)
     {
         auto controlLock = audioGate.lockControl();
         std::array<Plugin, capacity> toRelease;
         {
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
+            roomts::LockGuard stateGuard(stateMutex);
             for (int i = 0; i < capacity; ++i) {
                 if (slots[i].prepared) {
                     toRelease[i] = slots[i].plugin;
@@ -95,7 +99,7 @@ public:
     bool isDeviceActive() const { return deviceActive.load(std::memory_order_acquire); }
 
     bool install(int index, std::unique_ptr<juce::AudioPluginInstance> candidate,
-                 bool bypassed = false, const juce::MemoryBlock* state = nullptr)
+                 bool bypassed = false, const juce::MemoryBlock* state = nullptr) ROOM_REQUIRES(!stateMutex)
     {
         if (index < 0 || index >= capacity || !candidate || candidate->getBusCount(true) == 0 || candidate->getBusCount(false) == 0)
             return false;
@@ -148,17 +152,15 @@ public:
         bool previousWasPrepared = false;
         {
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
+            roomts::LockGuard stateGuard(stateMutex);
             auto& slot = slots[index];
             previousWasPrepared = slot.prepared;
             slot.prepared = shouldPrepare;
             latency[index].store(initialLatency, std::memory_order_release);
-            {
-                std::lock_guard<std::mutex> stateGuard(stateMutex);
-                slot.plugin.swap(replacement);
-                slot.channels = channels;
-                slot.bypassed = bypassed;
-                refreshAnySlotFlagLocked();
-            }
+            slot.plugin.swap(replacement);
+            slot.channels = channels;
+            slot.bypassed = bypassed;
+            refreshAnySlotFlagLocked();
             previous = std::move(replacement);
         }
         if (previous && previousWasPrepared)
@@ -166,13 +168,13 @@ public:
         return true;
     }
 
-    void clear()
+    void clear() ROOM_REQUIRES(!stateMutex)
     {
         std::array<Plugin, capacity> previous;
         std::array<bool, capacity> wasPrepared {};
         {
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
-            std::lock_guard<std::mutex> stateGuard(stateMutex);
+            roomts::LockGuard stateGuard(stateMutex);
             for (int i = 0; i < capacity; ++i) {
                 wasPrepared[i] = slots[i].prepared;
                 slots[i].prepared = false;
@@ -188,7 +190,7 @@ public:
                 previous[i]->releaseResources();
     }
 
-    void remove(int index)
+    void remove(int index) ROOM_REQUIRES(!stateMutex)
     {
         if (index < 0 || index >= capacity)
             return;
@@ -196,7 +198,7 @@ public:
         bool wasPrepared = false;
         {
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
-            std::lock_guard<std::mutex> stateGuard(stateMutex);
+            roomts::LockGuard stateGuard(stateMutex);
             wasPrepared = slots[index].prepared;
             slots[index].prepared = false;
             slots[index].plugin.swap(previous);
@@ -211,12 +213,12 @@ public:
             previous->releaseResources();
     }
 
-    void move(int index, int destination)
+    void move(int index, int destination) ROOM_REQUIRES(!stateMutex)
     {
         if (index < 0 || index >= capacity || destination < 0 || destination >= capacity)
             return;
         roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
-        std::lock_guard<std::mutex> stateGuard(stateMutex);
+        roomts::LockGuard stateGuard(stateMutex);
         if (!slots[index].plugin)
             return;
         int lastOccupied = -1;
@@ -228,16 +230,17 @@ public:
         destination = std::clamp(destination, 0, lastOccupied);
         if (index == destination)
             return;
-        reorderRange(lastOccupied + 1, index, destination, [&](int a, int b) {
+        // Synchronous callback executed while stateGuard is held above.
+        reorderRange(lastOccupied + 1, index, destination, [&](int a, int b) ROOM_NO_THREAD_SAFETY_ANALYSIS {
             swapSlots(a, b);
         });
     }
 
     bool hasAnySlot() const noexcept { return anyPluginInstalled.load(std::memory_order_acquire); }
 
-    int occupiedCount() const
+    int occupiedCount() const ROOM_REQUIRES(!stateMutex)
     {
-        std::lock_guard<std::mutex> guard(stateMutex);
+        roomts::LockGuard guard(stateMutex);
         int count = 0;
         for (const auto& slot : slots)
             if (slot.plugin)
@@ -245,11 +248,11 @@ public:
         return count;
     }
 
-    Plugin getPlugin(int index) const
+    Plugin getPlugin(int index) const ROOM_REQUIRES(!stateMutex)
     {
         if (index < 0 || index >= capacity)
             return {};
-        std::lock_guard<std::mutex> guard(stateMutex);
+        roomts::LockGuard guard(stateMutex);
         return slots[index].plugin;
     }
 
@@ -258,7 +261,7 @@ public:
         return { rate.load(std::memory_order_acquire), blockSize.load(std::memory_order_acquire) };
     }
 
-    void setReceiveChannels(int channels)
+    void setReceiveChannels(int channels) ROOM_REQUIRES(!stateMutex)
     {
         if (receiveChannels.exchange(channels) == channels)
             return;
@@ -272,6 +275,7 @@ public:
         std::array<bool, capacity> wasPrepared {};
         {
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
+            roomts::LockGuard stateGuard(stateMutex);
             for (int i = 0; i < capacity; ++i) {
                 if (slots[i].plugin && slots[i].channels == 0) {
                     candidates[i] = slots[i].plugin;
@@ -309,7 +313,7 @@ public:
 
         {
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
-            std::lock_guard<std::mutex> stateGuard(stateMutex);
+            roomts::LockGuard stateGuard(stateMutex);
             for (int i = 0; i < capacity; ++i) {
                 if (candidates[i] && slots[i].plugin == candidates[i]) {
                     slots[i].channels = channels;
@@ -331,9 +335,9 @@ public:
         int latencySamples;
     };
 
-    std::array<SlotStatus, capacity> getSlots() const
+    std::array<SlotStatus, capacity> getSlots() const ROOM_REQUIRES(!stateMutex)
     {
-        std::lock_guard<std::mutex> guard(stateMutex);
+        roomts::LockGuard guard(stateMutex);
         std::array<SlotStatus, capacity> result;
         for (int i = 0; i < capacity; ++i) {
             const auto& slot = slots[i];
@@ -342,17 +346,21 @@ public:
         return result;
     }
 
-    void setBypassed(int index, bool shouldBypass)
+    void setBypassed(int index, bool shouldBypass) ROOM_REQUIRES(!stateMutex)
     {
         if (index < 0 || index >= capacity)
             return;
         roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
-        std::lock_guard<std::mutex> stateGuard(stateMutex);
+        roomts::LockGuard stateGuard(stateMutex);
         slots[index].bypassed = shouldBypass;
     }
 
+    // Safety rationale: the audio thread acquires roomaudio::AudioGate::ScopedAudioTryEnter
+    // instead of stateMutex. Every control-plane mutation of `slots` is bracketed by
+    // ScopedControlSwap(audioGate), ensuring mutual exclusion with any entered audio block.
     template <typename UseAudio>
     void withLocalAudio(juce::AudioBuffer<float>& networkAudio, int channels, int samples, UseAudio&& use)
+        ROOM_NO_THREAD_SAFETY_ANALYSIS
     {
         // Fast path: skip audioGate CAS, 8-slot scan, and virtual isSuspended() when no plugins exist.
         // Relaxed is safe because when true, ScopedAudioTryEnter synchronizes with ScopedControlSwap.
@@ -372,10 +380,10 @@ public:
         }
 
         juce::AudioBuffer<float> localBlock(scratch.getArrayOfWritePointers(), networkAudio.getNumChannels(), samples);
-        use(localAudio(networkAudio, localBlock, channels, samples, [&](auto& audio, int chans, int count)
+        use(localAudio(networkAudio, localBlock, channels, samples, [&](auto& audio, int chans, int count) ROOM_NO_THREAD_SAFETY_ANALYSIS
         {
             juce::AudioBuffer<float> block(audio.getArrayOfWritePointers(), chans, count);
-            processChain(slots, enabled, [&](auto& slot) {
+            processChain(slots, enabled, [&](auto& slot) ROOM_NO_THREAD_SAFETY_ANALYSIS {
                 midi.clear();
                 slot.plugin->processBlock(block, midi);
                 latency[&slot - slots.data()].store(slot.plugin->getLatencySamples(), std::memory_order_relaxed);
@@ -383,7 +391,8 @@ public:
         }));
     }
 
-    ~Insert()
+    // Destructor runs after all external callers and audio callbacks have stopped.
+    ~Insert() ROOM_NO_THREAD_SAFETY_ANALYSIS
     {
         auto* messageManager = juce::MessageManager::getInstanceWithoutCreating();
         for (auto& slot : slots) {
@@ -398,7 +407,7 @@ public:
     }
 
 private:
-    void refreshAnySlotFlagLocked() noexcept
+    void refreshAnySlotFlagLocked() noexcept ROOM_REQUIRES(stateMutex)
     {
         bool found = false;
         for (const auto& s : slots) {
@@ -410,7 +419,7 @@ private:
         anyPluginInstalled.store(found, std::memory_order_release);
     }
 
-    void swapSlots(int first, int second)
+    void swapSlots(int first, int second) ROOM_REQUIRES(stateMutex)
     {
         std::swap(slots[first], slots[second]);
         latency[first].store(latency[second].exchange(latency[first].load()));
@@ -426,8 +435,8 @@ private:
     // JUCE's non-owning AudioBuffer allocates its channel pointer table at 32 channels.
     static constexpr int maxChannels = 31;
     roomaudio::AudioGate audioGate;
-    mutable std::mutex stateMutex;
-    std::array<Slot, capacity> slots;
+    mutable roomts::Mutex stateMutex;
+    std::array<Slot, capacity> slots ROOM_GUARDED_BY(stateMutex);
     std::array<std::atomic<int>, capacity> latency {};
     juce::AudioBuffer<float> scratch;
     juce::MidiBuffer midi;

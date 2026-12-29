@@ -720,6 +720,11 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event** events, int32_
     return 1;
 }
 
+void SonobusAudioProcessor::publishAudioPeerRoster()
+{
+    mAudioPeerRoster.publishFrom(mRemotePeers);
+}
+
 bool SonobusAudioProcessor::removeAllRemotePeers()
 {
     OwnedArray<RemotePeer> removed;
@@ -740,6 +745,7 @@ bool SonobusAudioProcessor::removeAllRemotePeers()
     }
 
     mRemotePeers.clearQuick(false);
+    publishAudioPeerRoster();
     markSharedReverbDestinationsDirty();
     mSendDisabledRoomPeers.clear();
     mAnythingSoloed = mMainMonitorSolo.get();
@@ -772,6 +778,7 @@ bool SonobusAudioProcessor::removeRemotePeer(int index, bool sendblock)
             }
 
             removed.reset(mRemotePeers.removeAndReturn(index));
+            publishAudioPeerRoster();
             markSharedReverbDestinationsDirty();
             mAnythingSoloed = hasActiveSolo();
         }
@@ -825,14 +832,20 @@ bool SonobusAudioProcessor::reconnectRemotePeer(int index)
             peer->sharedWetSink->reset();
         }
 
-        oldSink = std::move(peer->oursink);
-        oldSource = std::move(peer->oursource);
-        oldSharedWetSink = std::move(peer->sharedWetSink);
+        aoo::isink::pointer newSink(aoo::isink::create(newId));
+        aoo::isource::pointer newSource(aoo::isource::create(newId));
+        aoo::isink::pointer newSharedWetSink(aoo::isink::create(newId + sharedWetSinkOffset));
 
-        peer->ourId = newId;
-        peer->oursink.reset(aoo::isink::create(newId));
-        peer->oursource.reset(aoo::isource::create(newId));
-        peer->sharedWetSink.reset(aoo::isink::create(newId + sharedWetSinkOffset));
+        mAudioPeerRoster.withControlSwap([&] {
+            oldSink = std::move(peer->oursink);
+            oldSource = std::move(peer->oursource);
+            oldSharedWetSink = std::move(peer->sharedWetSink);
+
+            peer->ourId = newId;
+            peer->oursink = std::move(newSink);
+            peer->oursource = std::move(newSource);
+            peer->sharedWetSink = std::move(newSharedWetSink);
+        });
 
         const double nowMs = Time::getMillisecondCounterHiRes();
 
@@ -1097,6 +1110,7 @@ SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::doAddRemotePeerIfNeces
 
             // now add it, once initialized
             mRemotePeers.add(retpeer);
+            publishAudioPeerRoster();
             markSharedReverbDestinationsDirty();
 
             pendingRecId = retpeer->recorderId;
@@ -1308,6 +1322,7 @@ bool SonobusAudioProcessor::doRemoveRemotePeerIfNecessary(EndpointState* endpoin
             {
                 const ScopedWriteLock slw(mCoreLock);
                 removed.add(mRemotePeers.removeAndReturn(i));
+                publishAudioPeerRoster();
                 markSharedReverbDestinationsDirty();
             }
             break;

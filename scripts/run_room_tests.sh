@@ -35,6 +35,8 @@ TESTS=(
     "test_room_pbt_audio.cpp"
     "test_room_pbt_stateful.cpp"
     "test_room_pbt_parsers.cpp"
+    "test_room_plugin_scan_manifest.cpp"
+    "test_room_peer_roster.cpp"
 )
 
 run_hash_stdin() {

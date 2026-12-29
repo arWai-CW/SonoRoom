@@ -681,6 +681,8 @@ if(SONOROOM_BUILD_TESTS)
         room_pbt_audio
         room_pbt_stateful
         room_pbt_parsers
+        room_plugin_scan_manifest
+        room_peer_roster
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
@@ -749,12 +751,18 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_invite_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_invite COMMAND room_invite_test)
 
+    add_executable(room_pbt_juce_test scripts/test_room_pbt_juce.cpp)
+    target_include_directories(room_pbt_juce_test PRIVATE "${_sonoroom_test_juce_header_dir}")
+    target_link_libraries(room_pbt_juce_test PRIVATE sonoroom_test_juce)
+    add_test(NAME room_pbt_juce COMMAND room_pbt_juce_test)
+
     find_package(Threads REQUIRED)
     target_link_libraries(room_shared_reverb_host_test PRIVATE Threads::Threads)
     target_link_libraries(room_shared_reverb_sync_test PRIVATE Threads::Threads)
     target_link_libraries(room_obs_transport_test PRIVATE Threads::Threads)
     target_link_libraries(room_multitrack_recorder_test PRIVATE Threads::Threads)
     target_link_libraries(room_pbt_stateful_test PRIVATE Threads::Threads)
+    target_link_libraries(room_peer_roster_test PRIVATE Threads::Threads)
 
     add_library(sonoroom_test_aoo_pcm STATIC
         deps/aoo/lib/src/sink.cpp

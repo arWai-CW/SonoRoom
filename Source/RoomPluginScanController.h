@@ -58,7 +58,8 @@ public:
         } else
 #endif
         {
-            localScan = std::make_unique<Scan>(known, formats, scanGuardFile());
+            localManifest = roompluginmanifest::loadFromFile(manifestFile().getFullPathName().toStdString());
+            localScan = std::make_unique<Scan>(known, formats, scanGuardFile(), &localManifest);
         }
         scanning = true;
         return true;
@@ -79,8 +80,11 @@ public:
             }
             auto xml = scanProcess->result();
             scanProcess->saveGuard();
+            const bool ok = xml && xml->hasTagName("KNOWNPLUGINS");
+            if (ok)
+                scanProcess->saveManifest();
             stop();
-            if (!xml || !xml->hasTagName("KNOWNPLUGINS"))
+            if (!ok)
                 return StepState::failed;
             known.recreateFromXml(*xml);
             return StepState::succeeded;
@@ -94,6 +98,8 @@ public:
                 return StepState::running;
             }
             removeMissingTypes(known, formats);
+            pruneManifestToKnown(localManifest, known);
+            roompluginmanifest::saveToFileAtomic(manifestFile().getFullPathName().toStdString(), localManifest);
             stop();
             return StepState::succeeded;
         }
@@ -112,6 +118,7 @@ public:
 private:
     std::unique_ptr<ScanProcess> scanProcess;
     std::unique_ptr<Scan> localScan;
+    roompluginmanifest::Manifest localManifest;
     bool scanning = false;
 };
 

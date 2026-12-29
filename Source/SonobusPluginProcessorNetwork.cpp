@@ -26,11 +26,17 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
     // mAooSink.reset(aoo::isink::create(1));
 
     mAooDummySource.reset(aoo::isource::create(0));
-    sharedReverbSource.reset(aoo::isource::create(sharedWetSourceId));
-    if (sharedReverbSource) {
-        sharedReverbSource->set_packetsize(600);
-        sharedReverbSource->set_respect_codec_change_requests(false);
+    aoo::isource::pointer oldSharedReverbSource;
+    aoo::isource::pointer newSharedReverbSource(aoo::isource::create(sharedWetSourceId));
+    if (newSharedReverbSource) {
+        newSharedReverbSource->set_packetsize(600);
+        newSharedReverbSource->set_respect_codec_change_requests(false);
     }
+    mAudioPeerRoster.withControlSwap([&] {
+        oldSharedReverbSource = std::move(sharedReverbSource);
+        sharedReverbSource = std::move(newSharedReverbSource);
+        sharedReverbSourceAudio.store(sharedReverbSource.get(), std::memory_order_release);
+    });
     if (getSampleRate() > 0 && currSamplesPerBlock > 0)
         setupSharedReverbSource(getSampleRate(), currSamplesPerBlock);
 
@@ -206,6 +212,7 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
     }
 
     if (allStopped) {
+        OwnedArray<RemotePeer> removedPeers;
         const ScopedWriteLock sl(mCoreLock);
 
         mAooClient.reset();
@@ -213,10 +220,13 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
         mServerEndpoint.reset();
         mAooDummySource.reset();
         for (auto* peer : mRemotePeers) {
-            if (peer)
+            if (peer) {
                 unregisterPeerRecorderStem(peer->recorderId);
+                removedPeers.add(peer);
+            }
         }
-        mRemotePeers.clear();
+        mRemotePeers.clearQuick(false);
+        publishAudioPeerRoster();
         {
             const ScopedLock epLock(mEndpointsLock);
             mEndpoints.clear();

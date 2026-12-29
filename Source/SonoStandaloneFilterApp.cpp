@@ -61,20 +61,11 @@ extern juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 #include "SonobusPluginEditor.h"
 #include "RoomPluginScan.h"
 
-#if JUCE_ANDROID
-#include "android/SonoBusActivity.h"
-
-#if JUCE_USE_ANDROID_OPENSLES || JUCE_USE_ANDROID_OBOE
-  #include "juce_audio_devices/native/juce_HighPerformanceAudioHelpers_android.h"
-#endif
-
-#endif
-
 namespace juce
 {
 
 //==============================================================================
-class SonobusStandaloneFilterApp  : public JUCEApplication, public Timer
+class SonobusStandaloneFilterApp  : public JUCEApplication
 {
 public:
     SonobusStandaloneFilterApp()
@@ -108,7 +99,6 @@ public:
         }
 #endif
 
-#if ! (JUCE_IOS || JUCE_ANDROID)
         const auto lockPrefix = "SonoRoom-settings-" + String::toHexString(options.getDefaultFile().getFullPathName().hashCode64()) + "-";
         String instanceSuffix;
         for (int slot = 1; slot <= 32; ++slot) {
@@ -124,16 +114,10 @@ public:
             instanceSuffix = "-" + Uuid().toString();
         options.applicationName += instanceSuffix;
         crashSentinelName += instanceSuffix;
-#endif
         appProperties.setStorageParameters (options);
     }
 
-    ~SonobusStandaloneFilterApp()
-    {
-#if JUCE_ANDROID && JUCE_OPENGL
-        detachGL();
-#endif
-    }
+    ~SonobusStandaloneFilterApp() = default;
 
     const String getApplicationName() override              { return JucePlugin_Name; }
     const String getApplicationVersion() override           { return JucePlugin_VersionString; }
@@ -179,14 +163,7 @@ public:
 
         AudioDeviceManager::AudioDeviceSetup setupOptions;
         setupOptions.sampleRate = 48000;
-#if ! (JUCE_IOS || JUCE_ANDROID)
         setupOptions.bufferSize = 128;
-#elif JUCE_ANDROID
-        setupOptions.bufferSize = 192;
-        setupOptions.sampleRate = AndroidHighPerformanceAudioHelpers::getNativeSampleRate();
-#else
-        setupOptions.bufferSize = 256;
-#endif
 
         File settingsFile = appProperties.getStorageParameters().getDefaultFile();
         File crashSentinelFile = settingsFile.getSiblingFile(crashSentinelName);
@@ -230,14 +207,7 @@ public:
 
         AudioDeviceManager::AudioDeviceSetup setupOptions;
         setupOptions.sampleRate = 48000;
-#if ! (JUCE_IOS || JUCE_ANDROID)
         setupOptions.bufferSize = 128;
-#elif JUCE_ANDROID
-        setupOptions.bufferSize = 192;
-        setupOptions.sampleRate = AndroidHighPerformanceAudioHelpers::getNativeSampleRate();
-#else
-        setupOptions.bufferSize = 256;
-#endif
 
         File settingsFile = appProperties.getStorageParameters().getDefaultFile();
         File crashSentinelFile = settingsFile.getSiblingFile(crashSentinelName);
@@ -281,13 +251,7 @@ public:
         String username;// = processor.getCurrentUsername();
 
         if (username.isEmpty()) {
-#if JUCE_IOS
-            //String username = SystemStats::getFullUserName(); //SystemStats::getLogonName();
-            username = SystemStats::getComputerName(); //SystemStats::getLogonName();
-#else
-            username = SystemStats::getFullUserName(); //SystemStats::getLogonName();
-            //if (username.length() > 0) username = username.replaceSection(0, 1, username.substring(0, 1).toUpperCase());
-#endif
+            username = SystemStats::getFullUserName();
         }
         if (username.isEmpty()) { // fallback
             username = SystemStats::getComputerName();
@@ -562,15 +526,6 @@ public:
                     }
                 }
             }
-
-#if JUCE_ANDROID && JUCE_OPENGL
-            attachGL();
-#endif
-
-
-#if JUCE_ANDROID
-            startTimer(500);
-#endif
         }
         else {
             // headless mode
@@ -734,15 +689,6 @@ public:
     }
 
 
-    void timerCallback() override
-    {
-#if JUCE_ANDROID
-        DBG("setting foreground service active");
-        setAndroidForegroundServiceActive(true);
-        stopTimer();
-#endif
-    }
-
     void shutdown() override
     {
         if (pluginScanDirectory.isNotEmpty())
@@ -752,13 +698,6 @@ public:
             mainWindow->pluginHolder->savePluginState();
             mainWindow->pluginHolder->saveAudioDeviceState();
         }
-
-#if JUCE_ANDROID
-        setAndroidForegroundServiceActive(false);
-  #if JUCE_OPENGL
-        detachGL();
-  #endif
-#endif
 
         mainWindow = nullptr;
 
@@ -838,19 +777,11 @@ public:
             mainWindow->pluginHolder->saveAudioDeviceState();
 
             if (auto * sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
-                if (sonoproc->getNumberRemotePeers() == 0 && !mainWindow->pluginHolder->isInterAppAudioConnected()) {
+                if (sonoproc->getNumberRemotePeers() == 0) {
                     // shutdown audio engine
                     DBG("no connections shutting down audio");
                     mainWindow->getDeviceManager().closeAudioDevice();
                     sonoproc->setPlayHead (nullptr);
-#if JUCE_ANDROID
-                    setAndroidForegroundServiceActive(false);
-#endif
-                }
-                else {
-#if JUCE_ANDROID
-                    setAndroidForegroundServiceActive(true);
-#endif
                 }
             }
 
@@ -865,18 +796,6 @@ public:
         
         Desktop::getInstance().setScreenSaverEnabled(true);        
     }
-
-    void setAndroidForegroundServiceActive(bool flag)
-    {
-    #if JUCE_ANDROID
-        LocalRef<jobject> activity (getMainActivity());
-
-        if (activity != nullptr) {
-            getEnv()->CallVoidMethod(activity.get(), SonoBusActivity.setForegroundServiceActive, flag);
-        }
-    #endif
-    }
-
 
     void resumed() override
     {
@@ -897,11 +816,6 @@ public:
             DBG("was not active: restarting");
             mainWindow->getDeviceManager().restartLastAudioDevice();
         }
-
-#if JUCE_ANDROID
-        setAndroidForegroundServiceActive(true);
-#endif
-
     }
     
     //==============================================================================
@@ -946,37 +860,7 @@ public:
         DBG("Memory warning");
     }
 
-    void attachGL()
-    {
-        if (mainWindow) {
-#if JUCE_OPENGL  && JUCE_ANDROID
-            DBG("activating GL context");
-            openGLContext.makeActive();
-            DBG("OPEN GL attaching to " << (long) mainWindow.get());
-            openGLContext.attachTo (*mainWindow);
-#endif
-        }
-    }
-
-    void detachGL()
-    {
-
-    #if JUCE_OPENGL && JUCE_ANDROID
-        DBG("About to detach opengl context");
-        if (openGLContext.isAttached()) {
-            openGLContext.detach();
-            DBG("About to deactivate opengl context");
-            openGLContext.deactivateCurrentContext();
-            DBG("done detach opengl context");
-        }
-    #endif
-    }
-
 protected:
-
-#if JUCE_OPENGL
-    OpenGLContext openGLContext;
-#endif
 
     std::unique_ptr<InterProcessLock> instanceSettingsLock;
     const String pluginScanDirectory;
@@ -990,35 +874,6 @@ protected:
 };
 
 } // namespace juce
-
-#if JucePlugin_Build_Standalone && JUCE_IOS
-
-using namespace juce;
-
-bool JUCE_CALLTYPE juce_isInterAppAudioConnected()
-{
-    if (auto holder = StandalonePluginHolder::getInstance())
-        return holder->isInterAppAudioConnected();
-
-    return false;
-}
-
-void JUCE_CALLTYPE juce_switchToHostApplication()
-{
-    if (auto holder = StandalonePluginHolder::getInstance())
-        holder->switchToHostApplication();
-}
-
-#if JUCE_MODULE_AVAILABLE_juce_gui_basics
-Image JUCE_CALLTYPE juce_getIAAHostIcon (int size)
-{
-    if (auto holder = StandalonePluginHolder::getInstance())
-        return holder->getIAAHostIcon (size);
-
-    return Image();
-}
-#endif
-#endif
 
 START_JUCE_APPLICATION (SonobusStandaloneFilterApp);
 

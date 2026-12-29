@@ -390,6 +390,10 @@ SonobusAudioProcessor::~SonobusAudioProcessor()
 
     stopRecordingToFile();
     cleanupAoo();
+    mAudioPeerRoster.withControlSwap([this] {
+        sharedReverbSourceAudio.store(nullptr, std::memory_order_release);
+    });
+    mAudioPeerRoster.clear();
 }
 
 void SonobusAudioProcessor::moveOldMisplacedFiles()

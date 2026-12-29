@@ -7,7 +7,16 @@
 #include "JuceHeader.h"
 
 
-class SonoLookAndFeel   : public LookAndFeel_V4, public foleys::LevelMeter::LookAndFeelMethods
+class SonoLookAndFeelBase : public LookAndFeel_V4, public foleys::LevelMeter::LookAndFeelMethods
+{
+public:
+   #pragma push_macro("Point")
+   #undef Point
+    #include "../deps/ff_meters/LookAndFeel/LevelMeterLookAndFeelMethods.h"
+   #pragma pop_macro("Point")
+};
+
+class SonoLookAndFeel   : public SonoLookAndFeelBase
 {
 public:
     SonoLookAndFeel(bool useUniversalFont=false);

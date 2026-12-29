@@ -1,0 +1,84 @@
+# Formal Verification & Thread-Safety Checks
+
+This directory holds executable specifications and verification harnesses for
+SonoRoom's concurrency, lock-protocol, and DSP boundary invariants.
+
+## 1. Clang Compile-Time Thread Safety (`-Wthread-safety`)
+
+Portable capability annotations live in `Source/RoomThreadSafety.h` using thin
+zero-overhead wrappers (`roomts::Mutex`, `roomts::LockGuard`,
+`roomts::UniqueLock`) so checks are enforced on both libc++ (macOS) and
+libstdc++ (Linux):
+
+```bash
+clang++ -O1 -std=c++17 -pthread -Wall -Wextra -Werror \
+  -Wthread-safety -Wthread-safety-negative \
+  scripts/test_room_shared_reverb_host.cpp -o /tmp/t_srh
+
+clang++ -O1 -std=c++17 -pthread -Wall -Wextra -Werror \
+  -Wthread-safety -Wthread-safety-negative \
+  scripts/test_room_multitrack_recorder.cpp -o /tmp/t_mr
+
+clang++ -O1 -std=c++17 -pthread -Wall -Wextra -Werror \
+  -Wthread-safety -Wthread-safety-negative \
+  scripts/test_room_obs_transport.cpp -o /tmp/t_obs
+```
+
+## 2. TLA+ Model Checking (TLC)
+
+Models:
+- `RoomLockProtocol.tla` / `.cfg`: 3-node join-semilattice lock protocol with
+  arbitrary reordering, duplication, loss, and concurrent mutations.
+  Checks `TypeOK`, `HostAlwaysAdmitted`, and `EventualConvergence`.
+- `MultitrackRecorderLifecycle.tla` / `.cfg`: slot & session lifecycle for
+  `MultitrackRecorderEngine`. Checks `TypeOK`, `NoSlotLeakBeforeSession`,
+  `ActiveSlotCountBounded`, `NoDoubleActivation`, and `BlocksMatched`.
+
+Run with `tla2tools.jar`:
+
+```bash
+java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC \
+  -config formal/RoomLockProtocol.cfg formal/RoomLockProtocol.tla
+
+java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC \
+  -config formal/MultitrackRecorderLifecycle.cfg formal/MultitrackRecorderLifecycle.tla
+```
+
+## 3. CBMC Bounded Model Checking (`cbmc_invariants.cpp`)
+
+Verifies `SoftLimiter::clampParams`, `RoomAudioBufferCapacity` biconditional,
+`RoomStreamBridge` prepare/render bounds, and `RoomLockState` allow-list codec.
+
+Under CBMC:
+
+```bash
+cbmc --bounds-check --pointer-check --undefined-behavior-check \
+  -ISource formal/cbmc_invariants.cpp
+```
+
+Standalone boundary test (ASan + UBSan, run in CI):
+
+```bash
+clang++ -O1 -g -std=c++17 -Wall -Wextra -Werror -ISource \
+  -fsanitize=address,undefined -fno-omit-frame-pointer \
+  formal/cbmc_invariants.cpp -o /tmp/cbmc_invariants && /tmp/cbmc_invariants
+```
+
+## 4. GenMC Lock-Free Memory Ordering (`genmc_lockfree.cpp`)
+
+Verifies C++11/RC11 acquire/release/seq_cst orderings of `AudioGate`,
+`DestinationDirtyFlag`, `obs::RingBuffer`, and `StemRingBuffer`.
+
+Under GenMC:
+
+```bash
+genmc -- formal/genmc_lockfree.cpp
+```
+
+Standalone production-header stress test (TSan, run in CI):
+
+```bash
+clang++ -O1 -g -std=c++17 -pthread -Wall -Wextra -Werror -ISource \
+  -fsanitize=thread -fno-omit-frame-pointer \
+  formal/genmc_lockfree.cpp -o /tmp/genmc_lockfree && /tmp/genmc_lockfree
+```

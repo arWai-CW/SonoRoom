@@ -93,20 +93,12 @@ public:
                             const String& preferredDefaultDeviceName = String(),
                             const AudioDeviceManager::AudioDeviceSetup* preferredSetupOptions = nullptr,
                             const Array<PluginInOuts>& channels = Array<PluginInOuts>(),
-                           #if JUCE_ANDROID || JUCE_IOS
-                            bool shouldAutoOpenMidiDevices = true
-                           #else
-                            bool shouldAutoOpenMidiDevices = false
-                           #endif
-                            , bool allowAutoReconnect = true)
+                            bool shouldAutoOpenMidiDevices = false,
+                            bool allowAutoReconnect = true)
 
         : settings (settingsToUse, takeOwnershipOfSettings),
           channelConfiguration (channels),
-#if JUCE_IOS
-          shouldMuteInput (! isInterAppAudioConnected()),
-#else
-          shouldMuteInput (var(false)),    
-#endif
+          shouldMuteInput (var(false)),
           autoOpenMidiDevices (shouldAutoOpenMidiDevices),
           allowAutoReconnectOnLoad (allowAutoReconnect),
           shouldOverrideSampleRate (var(true)),
@@ -176,15 +168,6 @@ public:
 
         newProcessor->setRateAndBufferSizeDetails (48000, 256);
 
-        int inChannels = (channelConfiguration.size() > 0 ? channelConfiguration[0].numIns
-                                                            : newProcessor->getMainBusNumInputChannels());
-
-        int outChannels = (channelConfiguration.size() > 0 ? channelConfiguration[0].numOuts
-                                                           : newProcessor->getMainBusNumOutputChannels());
-
-#if (JUCE_IOS || JUCE_ANDROID)
-        processorHasPotentialFeedbackLoop = (inChannels > 0 && outChannels > 0);
-#endif
         const ScopedLock lock (deviceManager.getAudioCallbackLock());
         processor.swap (newProcessor);
 
@@ -298,17 +281,7 @@ public:
     //==============================================================================
     void startPlaying()
     {
-
-        
         player.setProcessor (processor.get());
-
-      #if JucePlugin_Enable_IAA && JUCE_IOS
-              if (auto device = dynamic_cast<iOSAudioIODevice*> (deviceManager.getCurrentAudioDevice()))
-              {
-                  processor->setPlayHead (device->getAudioPlayHead());
-                  device->setMidiMessageCollector (&player.getMidiMessageCollector());
-              }
-      #endif
     }
 
     void stopPlaying()
@@ -427,10 +400,6 @@ public:
             for (auto & prop : props.getAllKeys()) {
                 DBG("after state key: " << prop );
             }
-
-#if ! (JUCE_IOS || JUCE_ANDROID)
-            //  settings->setValue ("shouldMuteInput", (bool) shouldMuteInput.getValue());
-#endif
         }
     }
 
@@ -472,9 +441,7 @@ public:
 
             lastRecentsSetupFolder = settings->getValue("lastRecentsSetupFolder", lastRecentsSetupFolder);
 
-           #if ! (JUCE_IOS || JUCE_ANDROID)
             shouldMuteInput.setValue (settings->getBoolValue ("shouldMuteInput", false));
-           #endif
 
             // now remove samplerate from saved state if necessary
             // as well as preferredSetupOptions
@@ -538,13 +505,6 @@ public:
                     setup.sampleRate = 48000.0;
                     deviceManager.setAudioDeviceSetup (setup, true);
                 }
-
-#if JUCE_IOS
-        // get current audio device and change a setting if necessary
-        if (auto device = dynamic_cast<iOSAudioIODevice*> (deviceManager.getCurrentAudioDevice())) {
-            device->setAllowBluetoothInput((bool)allowBluetoothInput.getValue());
-        }
-#endif
     }
 
     //==============================================================================
@@ -607,38 +567,6 @@ public:
     }
 
     //==============================================================================
-    void switchToHostApplication()
-    {
-       #if JUCE_IOS
-        if (auto device = dynamic_cast<iOSAudioIODevice*> (deviceManager.getCurrentAudioDevice()))
-            device->switchApplication();
-       #endif
-    }
-
-    bool isInterAppAudioConnected()
-    {
-       #if JUCE_IOS
-        if (auto device = dynamic_cast<iOSAudioIODevice*> (deviceManager.getCurrentAudioDevice()))
-            return device->isInterAppAudioConnected();
-       #endif
-
-        return false;
-    }
-
-   #if JUCE_MODULE_AVAILABLE_juce_gui_basics
-    Image getIAAHostIcon (int size)
-    {
-       #if JUCE_IOS && JucePlugin_Enable_IAA
-        if (auto device = dynamic_cast<iOSAudioIODevice*> (deviceManager.getCurrentAudioDevice()))
-            return device->getIcon (size);
-       #else
-        ignoreUnused (size);
-       #endif
-
-        return {};
-    }
-   #endif
-
     static StandalonePluginHolder* getInstance();
 
     //==============================================================================
@@ -1063,17 +991,6 @@ private:
        #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
         streamOutput.sourceStarted (device);
        #endif
-        
-#if JUCE_IOS
-        if (auto iosdevice = dynamic_cast<iOSAudioIODevice*> (deviceManager.getCurrentAudioDevice())) {
-#if JucePlugin_Enable_IAA
-            processor->setPlayHead (iosdevice->getAudioPlayHead());
-            iosdevice->setMidiMessageCollector (&player.getMidiMessageCollector());            
-#endif
-            processorHasPotentialFeedbackLoop = !iosdevice->isHeadphonesConnected() && !isInterAppAudioConnected();
-            shouldMuteInput.setValue(processorHasPotentialFeedbackLoop);
-        }        
-#endif
     }
 
     void audioDeviceStopped() override
@@ -1153,8 +1070,7 @@ private:
     @tags{Audio}
 */
 class StandaloneFilterWindow    : public DocumentWindow,
-                                  public Button::Listener,
-                                  public Timer
+                                  public Button::Listener
 {
 public:
     //==============================================================================
@@ -1173,27 +1089,16 @@ public:
                             const String& preferredDefaultDeviceName = String(),
                             const AudioDeviceManager::AudioDeviceSetup* preferredSetupOptions = nullptr,
                             const Array<PluginInOuts>& constrainToConfiguration = {},
-                           #if JUCE_ANDROID || JUCE_IOS
-                            bool autoOpenMidiDevices = true
-                           #else
-                            bool autoOpenMidiDevices = false
-                           #endif
-                            )
+                            bool autoOpenMidiDevices = false)
         : DocumentWindow (title, backgroundColour, DocumentWindow::allButtons),
           optionsButton ("Options")
     {
-        
-        
-       #if JUCE_IOS || JUCE_ANDROID
-        setTitleBarHeight (0);
-       #else
         setTitleBarButtonsRequired (DocumentWindow::minimiseButton | DocumentWindow::closeButton | DocumentWindow::maximiseButton, false);
 
         Component::addAndMakeVisible (optionsButton);
         optionsButton.addListener (this);
         optionsButton.setTriggeredOnMouseDown (true);
         setUsingNativeTitleBar(true);
-        #endif
 
         setResizable (true, false);
         
@@ -1201,10 +1106,6 @@ public:
                                                         preferredDefaultDeviceName, preferredSetupOptions,
                                                         constrainToConfiguration, autoOpenMidiDevices));
 
-       #if JUCE_IOS || JUCE_ANDROID
-        setFullScreen (true);
-        setContentOwned (new MainContentComponent (*this), false);
-       #else
         setContentOwned (new MainContentComponent (*this), true);
 
         if (auto* props = pluginHolder->settings.get())
@@ -1234,16 +1135,10 @@ public:
         {
             centreWithSize (getWidth(), getHeight());
         }
-       #endif
-        
-#if JUCE_IOS
-      //  startTimer(500);
-#endif
     }
 
     ~StandaloneFilterWindow()
     {
-       #if (! JUCE_IOS) && (! JUCE_ANDROID)
         if (auto* props = pluginHolder->settings.get())
         {
             const auto boundsToSave = (pipModeActive && !savedBoundsBeforePiP.isEmpty())
@@ -1253,7 +1148,6 @@ public:
             props->setValue ("windowW", boundsToSave.getWidth());
             props->setValue ("windowH", boundsToSave.getHeight());
         }
-       #endif
 
         pluginHolder->stopPlaying();
         clearContentComponent();
@@ -1271,37 +1165,6 @@ public:
     //==============================================================================
     AudioProcessor* getAudioProcessor() const noexcept      { return pluginHolder->processor.get(); }
     AudioDeviceManager& getDeviceManager() const noexcept   { return pluginHolder->deviceManager; }
-
-    bool iaaConnected = false;
-    
-    void timerCallback() override {
-#if JUCE_IOS
-        if (auto iosdevice = dynamic_cast<iOSAudioIODevice*> (getDeviceManager().getCurrentAudioDevice())) {
-            if (pluginHolder->isInterAppAudioConnected() != iaaConnected) {
-                // reload state
-                iaaConnected = pluginHolder->isInterAppAudioConnected();
-                DBG("IAA state changed: " << (int) iaaConnected << "  " <<  iosdevice->getActiveInputChannels().toString(10));
-                
-#if 0
-                pluginHolder->stopPlaying();
-                clearContentComponent();
-                pluginHolder->deletePlugin();
-
-                //if (auto* props = pluginHolder->settings.get())
-                //    props->removeValue ("filterState");
-                getDeviceManager().restartLastAudioDevice();
-                
-                pluginHolder->createPlugin();
-                pluginHolder->init(true, "");
-
-                setContentOwned (new MainContentComponent (*this), true);
-                //pluginHolder->startPlaying();
-#endif
-            }
-        }
-#endif
-                
-    }
     
     /** Deletes and re-creates the plugin, resetting it to its default state. */
     void resetToDefaultState()
@@ -1374,9 +1237,6 @@ public:
 
     void setPiPWindowMode(bool enabled, int /*pipWidth*/, int /*pipHeight*/)
     {
-       #if JUCE_IOS || JUCE_ANDROID
-        juce::ignoreUnused(enabled);
-       #else
         if (enabled == pipModeActive)
             return;
 
@@ -1391,7 +1251,6 @@ public:
                 setBoundsConstrained(savedBoundsBeforePiP);
             toFront(true);
         }
-       #endif
     }
 
     std::unique_ptr<StandalonePluginHolder> pluginHolder;
@@ -1431,9 +1290,6 @@ private:
                         if (auto* window = safeWindow.getComponent())
                             window->setPiPWindowMode(enabled, width, height);
                     };
-                    sonoeditor->isInterAppAudioConnected = [this]() { return owner.pluginHolder->isInterAppAudioConnected();  };
-                    sonoeditor->getIAAHostIcon = [this](int size) { return owner.pluginHolder->getIAAHostIcon(size);  };
-                    sonoeditor->switchToHostApplication = [this]() { return owner.pluginHolder->switchToHostApplication(); };
                     sonoeditor->getShouldOverrideSampleRateValue = [this]() { return &(owner.pluginHolder->getShouldOverrideSampleRateValue()); };
                     sonoeditor->getAllowBluetoothInputValue = [this]() { return &(owner.pluginHolder->getAllowBluetoothInputValue()); };
                     sonoeditor->getShouldCheckForNewVersionValue = [this]() { return &(owner.pluginHolder->getShouldCheckForNewVersionValue()); };
@@ -1480,13 +1336,6 @@ private:
             if (portrait != isPortrait || isTall != tall) {
                 isPortrait = portrait;
                 isTall = tall;
-
-                // call resized again if on iOS, due to dumb stuff related to safe area insets not being updated
-#if JUCE_IOS
-                Timer::callAfterDelay(150, [this]() { 
-                    this->resized();             
-                });
-#endif
             }
             
             float safetop=0.0f, safebottom=0.0f, safeleft=0.0f, saferight=0.0f;
@@ -1526,11 +1375,7 @@ private:
 
             NotificationArea (Button::Listener* settingsButtonListener)
                 : notification ("notification", "Audio input is muted to avoid\nfeedback loop.\nHeadphones recommended!"),
-                 //#if JUCE_IOS || JUCE_ANDROID
                   settingsButton ("Unmute Input")
-                 //#else
-                 // settingsButton ("Settings...")
-                 //#endif
             {
                 setOpaque (true);
 
@@ -1574,23 +1419,15 @@ private:
             shouldShowNotification = newInputMutedValue;
             notification.setVisible (shouldShowNotification);
 
-           #if JUCE_IOS || JUCE_ANDROID
-            resized();
-           #else
             setSize (editor->getWidth(),
                      editor->getHeight()
                      + (shouldShowNotification ? NotificationArea::height : 0));
-           #endif
         }
 
         void valueChanged (Value& value) override     { inputMutedChanged (value.getValue()); }
         void buttonClicked (Button*) override
         {
-           //#if JUCE_IOS || JUCE_ANDROID
             owner.pluginHolder->getMuteInputValue().setValue (false);
-           //#else
-           // owner.pluginHolder->showAudioSettingsDialog();
-           //#endif
         }
 
         //==============================================================================
@@ -1623,7 +1460,7 @@ private:
 
 inline StandalonePluginHolder* StandalonePluginHolder::getInstance()
 {
-   #if JucePlugin_Enable_IAA || JucePlugin_Build_Standalone
+   #if JucePlugin_Build_Standalone
     if (PluginHostType::getPluginLoadedAs() == AudioProcessor::wrapperType_Standalone)
     {
         auto& desktop = Desktop::getInstance();

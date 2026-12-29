@@ -24,6 +24,7 @@
 
 #include "RoomServerAddress.h"
 #include "RoomPeerReceiveInsert.h"
+#include "RoomPeerRoster.h"
 #include "RoomSharedReverbHost.h"
 #include "RoomSharedReverbSync.h"
 #include "RoomSharedAuxBus.h"
@@ -1270,6 +1271,7 @@ private:
     void setRemoteSendSink(RemotePeer& peer, EndpointState* endpoint, int32_t id, int32_t flags);
     void detachRemoteReceiveSource(RemotePeer& peer, EndpointState* endpoint, int32_t id);
     bool hasActiveSolo() const;
+    void publishAudioPeerRoster();
 
     void commitInputMonitoringParams(int changroup);
 
@@ -1418,6 +1420,7 @@ private:
     roomsharedreverb::PluginHost sharedReverbHostPlugin;
     std::unique_ptr<DocumentWindow> sharedReverbPluginEditor;
     aoo::isource::pointer sharedReverbSource;
+    std::atomic<aoo::isource*> sharedReverbSourceAudio { nullptr };
     std::vector<std::pair<EndpointState*, int32_t>> sharedReverbDestinations;
     roomsharedreverb::DestinationDirtyFlag sharedReverbDestinationsDirty{true};
     String sharedReverbRoom, sharedReverbHost;
@@ -1631,6 +1634,7 @@ private:
     std::unordered_map<int64_t, EndpointState*> mEndpointByRelayId;
     
     OwnedArray<RemotePeer> mRemotePeers;
+    roomaudio::PeerRoster<RemotePeer> mAudioPeerRoster;
 
 
     Array<AooServerConnectionInfo> mRecentConnectionInfos;

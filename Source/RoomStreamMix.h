@@ -4,6 +4,11 @@
 
 namespace roomstream
 {
+// Lock contract: strictly lock-free and RT-safe (no mutexes, no allocations).
+// Intended for a single audio callback thread handing off a frame count within
+// the same processBlock() cycle (publish -> take). Atomic relaxed operations
+// prevent torn reads/writes if reset() is invoked concurrently from teardown,
+// without imposing ordering guarantees across arbitrary external buffers.
 class FreshMix
 {
 public:
@@ -16,9 +21,12 @@ public:
     }
 
 private:
+    static_assert(std::atomic<int>::is_always_lock_free,
+                  "FreshMix requires lock-free int atomics for RT audio safety");
     std::atomic<int> frames { 0 };
 };
 
+// Pure ordering helper; callers hold whatever audio-thread context owns the buffers.
 template <typename Capture, typename Monitor>
 void captureWithMonitor(bool useSentCopy, Capture&& capture, Monitor&& monitor)
 {
@@ -29,6 +37,7 @@ void captureWithMonitor(bool useSentCopy, Capture&& capture, Monitor&& monitor)
         capture();
 }
 
+// Pure routing helper; callers hold whatever audio-thread context owns the buffers.
 template <typename AddStream, typename AddMonitor>
 void routeSelf(bool muted, bool audition, AddStream&& addStream, AddMonitor&& addMonitor)
 {

@@ -3,6 +3,8 @@
 // Zero JUCE dependencies — safe to compile and unit-test standalone.
 #pragma once
 
+#include "RoomThreadSafety.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -300,7 +302,44 @@ public:
     MultitrackRecorderEngine(const MultitrackRecorderEngine&) = delete;
     MultitrackRecorderEngine& operator=(const MultitrackRecorderEngine&) = delete;
 
-    bool registerBusStem(BusStem stem, StemConfig config)
+    // RAII guard pairing beginBlock() and commitBlock(numSamples) on the audio thread.
+    // Prevents unpaired beginBlock() calls on early returns so endSession() never spins.
+    class BlockGuard
+    {
+    public:
+        BlockGuard(MultitrackRecorderEngine& engine, int numSamples) noexcept
+            : engine_(engine), numSamples_(numSamples), active_(engine.beginBlock())
+        {
+        }
+
+        ~BlockGuard() noexcept { commit(); }
+
+        BlockGuard(const BlockGuard&) = delete;
+        BlockGuard& operator=(const BlockGuard&) = delete;
+        BlockGuard(BlockGuard&&) = delete;
+        BlockGuard& operator=(BlockGuard&&) = delete;
+
+        bool isActive() const noexcept { return active_; }
+        explicit operator bool() const noexcept { return active_; }
+
+        // Idempotent early commit; no-op if inactive or already committed.
+        void commit() noexcept
+        {
+            if (active_) {
+                engine_.commitBlock(numSamples_);
+                active_ = false;
+            }
+        }
+
+        void setNumSamples(int numSamples) noexcept { numSamples_ = numSamples; }
+
+    private:
+        MultitrackRecorderEngine& engine_;
+        int numSamples_ = 0;
+        bool active_ = false;
+    };
+
+    bool registerBusStem(BusStem stem, StemConfig config) ROOM_REQUIRES(!controlMutex_)
     {
         const int idx = static_cast<int>(stem);
         if (idx < 0 || idx >= kNumBusStems)
@@ -308,7 +347,7 @@ public:
         if (config.numChannels <= 0 || config.ringCapacitySamples == 0 || !config.writeCallback)
             return false;
 
-        std::lock_guard<std::mutex> lock(controlMutex_);
+        roomts::LockGuard lock(controlMutex_);
         if (active_.load(std::memory_order_acquire))
             return false;
 
@@ -320,12 +359,12 @@ public:
         return true;
     }
 
-    bool registerPeerStem(uint64_t peerKey, StemConfig config)
+    bool registerPeerStem(uint64_t peerKey, StemConfig config) ROOM_REQUIRES(!controlMutex_)
     {
         if (peerKey == 0 || config.numChannels <= 0 || config.ringCapacitySamples == 0 || !config.writeCallback)
             return false;
 
-        std::lock_guard<std::mutex> lock(controlMutex_);
+        roomts::LockGuard lock(controlMutex_);
 
         // Reject duplicate live peer keys.
         for (int i = kNumBusStems; i < kTotalSlots; ++i) {
@@ -345,7 +384,7 @@ public:
         return false;
     }
 
-    bool unregisterPeerStem(uint64_t peerKey)
+    bool unregisterPeerStem(uint64_t peerKey) ROOM_REQUIRES(!controlMutex_)
     {
         if (peerKey == 0)
             return false;
@@ -353,7 +392,7 @@ public:
         CloseCallback closeCbToRun;
         bool deactivated = false;
         {
-            std::lock_guard<std::mutex> lock(controlMutex_);
+            roomts::LockGuard lock(controlMutex_);
             for (int i = kNumBusStems; i < kTotalSlots; ++i) {
                 auto& slot = slots_[i];
                 if (slot.peerKey.load(std::memory_order_relaxed) != peerKey)
@@ -420,9 +459,9 @@ public:
         return false;
     }
 
-    bool beginSession(int drainIntervalMs = kDefaultDrainIntervalMs)
+    bool beginSession(int drainIntervalMs = kDefaultDrainIntervalMs) ROOM_REQUIRES(!controlMutex_)
     {
-        std::lock_guard<std::mutex> lock(controlMutex_);
+        roomts::LockGuard lock(controlMutex_);
         if (active_.load(std::memory_order_acquire))
             return false;
 
@@ -448,19 +487,20 @@ public:
         closedDroppedSamples_.store(0, std::memory_order_release);
         overflowEvents_.store(0, std::memory_order_release);
         writeError_.store(false, std::memory_order_release);
-        drainIntervalMs_ = std::max(1, drainIntervalMs);
+        const int intervalMs = std::max(1, drainIntervalMs);
+        drainIntervalMs_ = intervalMs;
         drainStopRequested_.store(false, std::memory_order_release);
         active_.store(true, std::memory_order_release);
 
-        drainThread_ = std::thread([this] { runDrainLoop(); });
+        drainThread_ = std::thread([this, intervalMs] { runDrainLoop(intervalMs); });
         return true;
     }
 
-    void endSession()
+    void endSession() ROOM_REQUIRES(!controlMutex_)
     {
         std::thread threadToJoin;
         {
-            std::lock_guard<std::mutex> lock(controlMutex_);
+            roomts::LockGuard lock(controlMutex_);
 
             // Stop audio thread from entering any new recording block.
             active_.store(false, std::memory_order_seq_cst);
@@ -742,11 +782,11 @@ private:
             drainSlot(slot, forceCloseWhenEmpty);
     }
 
-    void runDrainLoop()
+    void runDrainLoop(int drainIntervalMs)
     {
         while (!drainStopRequested_.load(std::memory_order_acquire)) {
             drainAllSlots(false);
-            std::this_thread::sleep_for(std::chrono::milliseconds(drainIntervalMs_));
+            std::this_thread::sleep_for(std::chrono::milliseconds(drainIntervalMs));
         }
 
         // Final exhaustive drain until every Draining slot reaches Inactive.
@@ -766,8 +806,8 @@ private:
     }
 
     std::array<Slot, kTotalSlots> slots_{};
-    std::mutex controlMutex_;
-    std::thread drainThread_;
+    mutable roomts::Mutex controlMutex_;
+    std::thread drainThread_ ROOM_GUARDED_BY(controlMutex_);
 
     std::atomic<bool> active_{false};
     std::atomic<bool> drainStopRequested_{false};
@@ -777,7 +817,7 @@ private:
     std::atomic<uint64_t> completedBlocks_{0};
     std::atomic<uint64_t> closedDroppedSamples_{0};
     std::atomic<uint64_t> overflowEvents_{0};
-    int drainIntervalMs_ = kDefaultDrainIntervalMs;
+    int drainIntervalMs_ ROOM_GUARDED_BY(controlMutex_) = kDefaultDrainIntervalMs;
 
     // Drain-thread scratch buffers.
     int scratchChannels_ = 0;

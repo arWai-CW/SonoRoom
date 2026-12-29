@@ -411,6 +411,82 @@ void testEngineDetectsPartialWriteOverflow()
     assert(engine.getOverflowEvents() >= 2);
 }
 
+void testBlockGuardRaiiAndEarlyExit()
+{
+    roomrecorder::MultitrackRecorderEngine engine;
+    CaptureStem master(2), peer(1);
+
+    // Inactive engine: guard must report inactive and must not advance elapsed or block endSession().
+    {
+        roomrecorder::MultitrackRecorderEngine::BlockGuard inactiveGuard(engine, 128);
+        assert(!inactiveGuard.isActive());
+        assert(!static_cast<bool>(inactiveGuard));
+        inactiveGuard.commit(); // idempotent no-op
+    }
+    assert(engine.getElapsedSamples() == 0);
+
+    assert(engine.registerBusStem(roomrecorder::BusStem::Master, master.makeConfig()));
+    assert(engine.registerPeerStem(601, peer.makeConfig()));
+    assert(engine.beginSession(1));
+
+    std::vector<std::vector<float>> mBuf(2), pBuf(1);
+    fillRamp(mBuf, 0, 128, 0.0f, 0.25f);
+    fillRamp(pBuf, 0, 128, 0.0f, 0.5f);
+    auto pm = ptrs(mBuf);
+    auto pp = ptrs(pBuf);
+
+    // Normal scope exit commits exactly once.
+    {
+        roomrecorder::MultitrackRecorderEngine::BlockGuard guard(engine, 128);
+        assert(guard.isActive());
+        assert(static_cast<bool>(guard));
+        assert(engine.writeBus(roomrecorder::BusStem::Master, pm.data(), 2, 128));
+        assert(engine.writePeer(601, pp.data(), 1, 128));
+    }
+    assert(engine.getElapsedSamples() == 128);
+
+    // Early return commits automatically and pads unwritten peer with silence.
+    auto runEarlyReturn = [&]() {
+        roomrecorder::MultitrackRecorderEngine::BlockGuard guard(engine, 256);
+        assert(guard);
+        fillRamp(mBuf, 128, 256, 0.0f, 0.75f);
+        auto pmLocal = ptrs(mBuf);
+        assert(engine.writeBus(roomrecorder::BusStem::Master, pmLocal.data(), 2, 256));
+        return; // skips peer write; destructor must still commitBlock(256)
+    };
+    runEarlyReturn();
+    assert(engine.getElapsedSamples() == 384);
+
+    // Explicit idempotent commit() + setNumSamples().
+    {
+        roomrecorder::MultitrackRecorderEngine::BlockGuard guard(engine, 512);
+        assert(guard.isActive());
+        guard.setNumSamples(64);
+        fillRamp(mBuf, 384, 64, 0.0f, -0.5f);
+        fillRamp(pBuf, 384, 64, 0.0f, -0.25f);
+        auto pmLocal = ptrs(mBuf);
+        auto ppLocal = ptrs(pBuf);
+        assert(engine.writeBus(roomrecorder::BusStem::Master, pmLocal.data(), 2, 64));
+        assert(engine.writePeer(601, ppLocal.data(), 1, 64));
+        guard.commit();
+        assert(!guard.isActive());
+        guard.commit(); // second call must be a no-op
+    }
+    assert(engine.getElapsedSamples() == 448);
+
+    // Must not spin or hang because every beginBlock() was paired with commitBlock().
+    engine.endSession();
+    assert(master.sampleCount() == 448 && master.closed.load());
+    assert(peer.sampleCount() == 448 && peer.closed.load());
+
+    for (std::size_t i = 0; i < 128; ++i)
+        assert(approxEq(peer.channels[0][i], 0.5f));
+    for (std::size_t i = 128; i < 384; ++i)
+        assert(approxEq(peer.channels[0][i], 0.0f));
+    for (std::size_t i = 384; i < 448; ++i)
+        assert(approxEq(peer.channels[0][i], -0.25f));
+}
+
 } // namespace
 
 int main()
@@ -423,6 +499,7 @@ int main()
     testFilenameSanitizeAndDeduplicate();
     testUnregisterBeforeBeginSessionFreesSlot();
     testEngineDetectsPartialWriteOverflow();
+    testBlockGuardRaiiAndEarlyExit();
     std::cout << "test_room_multitrack_recorder passed\n";
     return 0;
 }

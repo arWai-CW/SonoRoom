@@ -2,6 +2,7 @@
 #pragma once
 
 #include "RoomAudioGate.h"
+#include "RoomThreadSafety.h"
 #ifndef ROOM_SHARED_REVERB_HOST_CORE_ONLY
 #include <juce_audio_processors/juce_audio_processors.h>
 #endif
@@ -34,12 +35,12 @@ public:
 
     // Swaps in an already-prepared plugin (or nullptr to clear).
     // Returns the previous plugin so the caller can release/destroy it outside the gate and mutex.
-    PluginPtr swapPlugin(PluginPtr replacement, int newBlockSize)
+    PluginPtr swapPlugin(PluginPtr replacement, int newBlockSize) ROOM_REQUIRES(!controlMutex, !metaMutex)
     {
         const bool nowPresent = replacement != nullptr;
         const Metadata meta = nowPresent ? MetaExtractor::extract(*replacement) : Metadata {};
 
-        std::lock_guard<std::mutex> controlGuard(controlMutex);
+        roomts::LockGuard controlGuard(controlMutex);
         {
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
             plugin.swap(replacement);
@@ -48,7 +49,7 @@ public:
         if (!nowPresent)
             present.store(false, std::memory_order_release);
         {
-            std::lock_guard<std::mutex> metaGuard(metaMutex);
+            roomts::LockGuard metaGuard(metaMutex);
             cachedName = meta.name;
             cachedIdentifier = meta.identifier;
         }
@@ -60,9 +61,9 @@ public:
 
     // Re-prepares the currently hosted plugin without holding the audio gate during
     // releaseResources() / prepareToPlay(). Returns true if a plugin was present.
-    bool reprepare(double sampleRate, int newBlockSize)
+    bool reprepare(double sampleRate, int newBlockSize) ROOM_REQUIRES(!controlMutex)
     {
-        std::lock_guard<std::mutex> controlGuard(controlMutex);
+        roomts::LockGuard controlGuard(controlMutex);
         PluginPtr detached;
         {
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
@@ -86,9 +87,9 @@ public:
         return true;
     }
 
-    void resetIfPresent()
+    void resetIfPresent() ROOM_REQUIRES(!controlMutex)
     {
-        std::lock_guard<std::mutex> controlGuard(controlMutex);
+        roomts::LockGuard controlGuard(controlMutex);
         PluginPtr detached;
         int savedBlockSize = 0;
         {
@@ -114,9 +115,9 @@ public:
     // avoids observing a detached nullptr during concurrent reprepare()/resetIfPresent();
     // swapPlugin() itself must only run on the message thread so the returned pointer
     // remains valid for the duration of the message-thread call.
-    PluginT* getForEditorOnMessageThread() const
+    PluginT* getForEditorOnMessageThread() const ROOM_REQUIRES(!controlMutex)
     {
-        std::lock_guard<std::mutex> controlGuard(controlMutex);
+        roomts::LockGuard controlGuard(controlMutex);
         return plugin.get();
     }
 
@@ -125,15 +126,15 @@ public:
         return present.load(std::memory_order_acquire);
     }
 
-    StringT getName() const
+    StringT getName() const ROOM_REQUIRES(!metaMutex)
     {
-        std::lock_guard<std::mutex> metaGuard(metaMutex);
+        roomts::LockGuard metaGuard(metaMutex);
         return cachedName;
     }
 
-    StringT getIdentifier() const
+    StringT getIdentifier() const ROOM_REQUIRES(!metaMutex)
     {
-        std::lock_guard<std::mutex> metaGuard(metaMutex);
+        roomts::LockGuard metaGuard(metaMutex);
         return cachedIdentifier;
     }
 
@@ -144,8 +145,12 @@ public:
 
     // Audio-thread entry: lock-free try-enter. Calls `fn(plugin, blockSize, midi)`
     // if a prepared plugin is available; returns false if unavailable or paused.
+    // Safety rationale: the audio thread acquires roomaudio::AudioGate::ScopedAudioTryEnter
+    // instead of controlMutex. Every control-plane write to `plugin` or `blockSize` is
+    // bracketed by ScopedControlSwap(audioGate), which guarantees mutual exclusion with
+    // any entered audio block.
     template <typename Fn>
-    bool tryProcessOnAudioThread(Fn&& fn)
+    bool tryProcessOnAudioThread(Fn&& fn) ROOM_NO_THREAD_SAFETY_ANALYSIS
     {
         roomaudio::AudioGate::ScopedAudioTryEnter guard(audioGate);
         if (!guard.isEntered() || !plugin || blockSize <= 0)
@@ -156,15 +161,15 @@ public:
     }
 
 private:
-    mutable std::mutex controlMutex;
+    mutable roomts::Mutex controlMutex;
     roomaudio::AudioGate audioGate;
-    PluginPtr plugin;
-    int blockSize = 0;
+    PluginPtr plugin ROOM_GUARDED_BY(controlMutex);
+    int blockSize ROOM_GUARDED_BY(controlMutex) = 0;
     MidiT midi;
 
-    mutable std::mutex metaMutex;
-    StringT cachedName;
-    StringT cachedIdentifier;
+    mutable roomts::Mutex metaMutex;
+    StringT cachedName ROOM_GUARDED_BY(metaMutex);
+    StringT cachedIdentifier ROOM_GUARDED_BY(metaMutex);
     std::atomic<bool> present { false };
     std::atomic<int> latencySamples { 0 };
 };
