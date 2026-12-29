@@ -354,7 +354,8 @@ static void testPosixSharedMemoryHardening()
 
     const int checkFd = ::shm_open(umaskName.c_str(), O_RDWR, 0600);
     require(checkFd >= 0, "re-open newly created segment to inspect mode");
-    struct stat st{};
+    struct stat st {
+    };
     require(::fstat(checkFd, &st) == 0, "fstat newly created segment");
 #ifdef __APPLE__
     require((st.st_mode & S_IFMT) == 0 || S_ISREG(st.st_mode), "segment is regular file or macOS shm");

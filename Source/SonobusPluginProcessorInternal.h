@@ -309,7 +309,8 @@ struct SonobusAudioProcessor::EndpointState {
         if (sock < 0)
             return -1;
 #endif
-        struct sockaddr_storage dest{};
+        struct sockaddr_storage dest {
+        };
         socklen_t destLen = 0;
         {
             const ScopedLock sl(addressLock);
@@ -354,7 +355,8 @@ private:
     }
 
     mutable CriticalSection addressLock;
-    struct sockaddr_storage rawaddr{};
+    struct sockaddr_storage rawaddr {
+    };
     socklen_t rawaddrlen = 0;
     bool addressValid = false;
 };

@@ -157,17 +157,16 @@ inline std::string serializeXml(const FxChainPresetData& preset)
 {
     std::ostringstream oss;
     oss << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
-    oss << "<" << kRootTag << " version=\"" << preset.version << "\""
-        << " name=\"" << escapeXmlAttr(trim(preset.name)) << "\">\n";
+    oss << "<" << kRootTag << " version=\"" << preset.version << "\"" << " name=\"" << escapeXmlAttr(trim(preset.name))
+        << "\">\n";
 
     int index = 0;
     for (const auto& slot : preset.slots) {
         if (index >= kMaxSlots)
             break;
-        oss << "  <" << kSlotTag << " index=\"" << index << "\""
-            << " bypassed=\"" << (slot.bypassed ? "1" : "0") << "\""
-            << " state=\"" << escapeXmlAttr(slot.stateBase64) << "\""
-            << " pluginXml=\"" << escapeXmlAttr(slot.pluginXml) << "\"/>\n";
+        oss << "  <" << kSlotTag << " index=\"" << index << "\"" << " bypassed=\"" << (slot.bypassed ? "1" : "0")
+            << "\"" << " state=\"" << escapeXmlAttr(slot.stateBase64) << "\"" << " pluginXml=\""
+            << escapeXmlAttr(slot.pluginXml) << "\"/>\n";
         ++index;
     }
     oss << "</" << kRootTag << ">\n";

@@ -202,8 +202,8 @@ int main()
     run(128, 0.25f);
     const float monoPeakAfterGrowth = processor.getSendMeterSource().getMaxOverallLevel(0);
     if (monoPeakBeforeGrowth <= 0.0f || std::abs(monoPeakAfterGrowth - monoPeakBeforeGrowth) > 0.0001f) {
-        std::cerr << "Mono send gain changed after growing scratch capacity"
-                  << " (before=" << monoPeakBeforeGrowth << " after=" << monoPeakAfterGrowth << ")\n";
+        std::cerr << "Mono send gain changed after growing scratch capacity" << " (before=" << monoPeakBeforeGrowth
+                  << " after=" << monoPeakAfterGrowth << ")\n";
         return 1;
     }
 

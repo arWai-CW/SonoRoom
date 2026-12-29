@@ -316,50 +316,46 @@ inline std::string serializeXml(const MixSnapshotData& data)
     oss.precision(6);
 
     oss << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
-    oss << "<" << kRootTag << " version=\"" << std::max(1, data.version) << "\""
-        << " name=\"" << escapeXmlAttr(trim(data.name)) << "\""
-        << " roomHint=\"" << escapeXmlAttr(data.roomHint) << "\""
+    oss << "<" << kRootTag << " version=\"" << std::max(1, data.version) << "\"" << " name=\""
+        << escapeXmlAttr(trim(data.name)) << "\"" << " roomHint=\"" << escapeXmlAttr(data.roomHint) << "\""
         << " savedAtEpochMs=\"" << data.savedAtEpochMs << "\">\n";
 
     oss << "  <" << kSelfTag << " streamGain=\"" << clampFloat(data.self.streamGain, 0.0f, 2.0f, 1.0f) << "\""
-        << " streamPan=\"" << clampFloat(data.self.streamPan, -1.0f, 1.0f, 0.0f) << "\""
-        << " streamMuted=\"" << (data.self.streamMuted ? "1" : "0") << "\""
-        << " streamAudition=\"" << (data.self.streamAudition ? "1" : "0") << "\""
-        << " streamVcaGroup=\"" << clampVcaGroup(data.self.streamVcaGroup) << "\""
-        << " sharedAux2SendGain=\"" << clampFloat(data.self.sharedAux2SendGain, 0.0f, 2.0f, 0.0f) << "\"/>\n";
+        << " streamPan=\"" << clampFloat(data.self.streamPan, -1.0f, 1.0f, 0.0f) << "\"" << " streamMuted=\""
+        << (data.self.streamMuted ? "1" : "0") << "\"" << " streamAudition=\"" << (data.self.streamAudition ? "1" : "0")
+        << "\"" << " streamVcaGroup=\"" << clampVcaGroup(data.self.streamVcaGroup) << "\"" << " sharedAux2SendGain=\""
+        << clampFloat(data.self.sharedAux2SendGain, 0.0f, 2.0f, 0.0f) << "\"/>\n";
 
     oss << "  <" << kBusesTag << " sharedReverbLevel=\"" << clampFloat(data.buses.sharedReverbLevel, 0.0f, 1.0f, 0.25f)
-        << "\""
-        << " sharedReverbHearEnabled=\"" << (data.buses.sharedReverbHearEnabled ? "1" : "0") << "\""
+        << "\"" << " sharedReverbHearEnabled=\"" << (data.buses.sharedReverbHearEnabled ? "1" : "0") << "\""
         << " sharedReverbSendMuted=\"" << (data.buses.sharedReverbSendMuted ? "1" : "0") << "\""
         << " sharedReverbBypassed=\"" << (data.buses.sharedReverbBypassed ? "1" : "0") << "\""
         << " sharedReverbPreFader=\"" << (data.buses.sharedReverbPreFader ? "1" : "0") << "\""
         << " sharedAux2ReturnGain=\"" << clampFloat(data.buses.sharedAux2ReturnGain, 0.0f, 2.0f, 1.0f) << "\""
-        << " sharedAux2Muted=\"" << (data.buses.sharedAux2Muted ? "1" : "0") << "\""
-        << " sharedAux2Soloed=\"" << (data.buses.sharedAux2Soloed ? "1" : "0") << "\""
-        << " sharedAux2Bypassed=\"" << (data.buses.sharedAux2Bypassed ? "1" : "0") << "\""
-        << " sharedAux2ToMonitor=\"" << (data.buses.sharedAux2ToMonitor ? "1" : "0") << "\""
-        << " sharedAux2ToStream=\"" << (data.buses.sharedAux2ToStream ? "1" : "0") << "\"/>\n";
+        << " sharedAux2Muted=\"" << (data.buses.sharedAux2Muted ? "1" : "0") << "\"" << " sharedAux2Soloed=\""
+        << (data.buses.sharedAux2Soloed ? "1" : "0") << "\"" << " sharedAux2Bypassed=\""
+        << (data.buses.sharedAux2Bypassed ? "1" : "0") << "\"" << " sharedAux2ToMonitor=\""
+        << (data.buses.sharedAux2ToMonitor ? "1" : "0") << "\"" << " sharedAux2ToStream=\""
+        << (data.buses.sharedAux2ToStream ? "1" : "0") << "\"/>\n";
 
     oss << "  <" << kVcaTag;
     for (int i = 0; i < kNumVcaGroups; ++i) {
         const auto idx = static_cast<size_t>(i);
-        oss << " g" << i << "=\"" << clampFloat(data.vca.gains[idx], 0.0f, 2.0f, 1.0f) << "\""
-            << " m" << i << "=\"" << (data.vca.mutes[idx] ? "1" : "0") << "\"";
+        oss << " g" << i << "=\"" << clampFloat(data.vca.gains[idx], 0.0f, 2.0f, 1.0f) << "\"" << " m" << i << "=\""
+            << (data.vca.mutes[idx] ? "1" : "0") << "\"";
     }
     oss << "/>\n";
 
     for (const auto& peer : data.peers) {
         if (peer.userName.empty())
             continue;
-        oss << "  <" << kPeerTag << " userName=\"" << escapeXmlAttr(peer.userName) << "\""
-            << " levelGain=\"" << clampFloat(peer.levelGain, 0.0f, 2.0f, 1.0f) << "\""
-            << " pan=\"" << clampFloat(peer.pan, -1.0f, 1.0f, 0.0f) << "\""
-            << " muted=\"" << (peer.muted ? "1" : "0") << "\""
-            << " soloed=\"" << (peer.soloed ? "1" : "0") << "\""
-            << " sharedReverbTapMode=\"" << std::clamp(peer.sharedReverbTapMode, 0, 2) << "\""
-            << " sharedAux2SendGain=\"" << clampFloat(peer.sharedAux2SendGain, 0.0f, 2.0f, 0.0f) << "\""
-            << " vcaGroup=\"" << clampVcaGroup(peer.vcaGroup) << "\"/>\n";
+        oss << "  <" << kPeerTag << " userName=\"" << escapeXmlAttr(peer.userName) << "\"" << " levelGain=\""
+            << clampFloat(peer.levelGain, 0.0f, 2.0f, 1.0f) << "\"" << " pan=\""
+            << clampFloat(peer.pan, -1.0f, 1.0f, 0.0f) << "\"" << " muted=\"" << (peer.muted ? "1" : "0") << "\""
+            << " soloed=\"" << (peer.soloed ? "1" : "0") << "\"" << " sharedReverbTapMode=\""
+            << std::clamp(peer.sharedReverbTapMode, 0, 2) << "\"" << " sharedAux2SendGain=\""
+            << clampFloat(peer.sharedAux2SendGain, 0.0f, 2.0f, 0.0f) << "\"" << " vcaGroup=\""
+            << clampVcaGroup(peer.vcaGroup) << "\"/>\n";
     }
 
     oss << "</" << kRootTag << ">\n";
