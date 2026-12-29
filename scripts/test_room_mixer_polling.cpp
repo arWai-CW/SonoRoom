@@ -182,8 +182,8 @@ int main()
                 check(syncStats.masterStripRefreshes == 1, "shown mixerViewport: immediate sync refreshed MasterStrip");
             ok &= check(view->getMasterStripRefreshCount() - masterBeforeShow == 1,
                         "shown mixerViewport: MasterStrip::refresh() ran exactly once on immediate sync");
-            ok &= check(view->getTotalPeakMeterTickCount() - peakTicksBeforeShow == 4,
-                        "shown mixerViewport: all 4 baseline PeakMeters ticked on immediate sync");
+            ok &= check(view->getTotalPeakMeterTickCount() - peakTicksBeforeShow == 5,
+                        "shown mixerViewport: all 5 baseline PeakMeters ticked on immediate sync");
 
             // 2c. Visible ticking window: verify 60 Hz meter / 10 Hz control cadences and 1x MasterStrip::refresh()
             view->resetPollingStats();
@@ -212,8 +212,8 @@ int main()
                             "visible window: SharedReverbStrip refreshes once per control tick");
                 ok &= check(masterDelta == runStats.controlTicks,
                             "visible window: MasterStrip::refresh() runs once per control cycle (not twice)");
-                ok &= check(peakDelta == runStats.meterTicks * 4,
-                            "visible window: all 4 baseline PeakMeters tick once per meter cycle");
+                ok &= check(peakDelta == runStats.meterTicks * 5,
+                            "visible window: all 5 baseline PeakMeters tick once per meter cycle");
 
                 // 2d. Native window minimization stops timers on next callback guard
                 if (auto* peer = topWindow.getFakePeer())
