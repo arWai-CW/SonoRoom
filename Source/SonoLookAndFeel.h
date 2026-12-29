@@ -134,6 +134,5 @@ protected:
     bool mUseUniversalFont = false;
 
 public:
-
-  #include "LevelMeterLookAndFeelMethods.h"
+#include "LevelMeterLookAndFeelMethods.h"
 };
