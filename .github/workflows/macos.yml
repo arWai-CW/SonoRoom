@@ -99,6 +99,23 @@ jobs:
         with:
           key: macos-${{ inputs.macos_runner || 'macos-15' }}-clang-single-release-lto-${{ startsWith(github.ref, 'refs/tags/v') && 'thin' || 'off' }}
           max-size: 1G
+      - name: Install precompiled Ninja
+        run: |
+          if command -v ninja >/dev/null 2>&1; then
+            ninja --version
+            exit 0
+          fi
+          expected_sha="89a287444b5b3e98f88a945afa50ce937b8ffd1dcc59c555ad9b1baf855298c9"
+          archive="$RUNNER_TEMP/ninja-mac.zip"
+          bin_dir="$RUNNER_TEMP/ninja-bin"
+          curl -fsSL "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-mac.zip" -o "$archive"
+          printf '%s  %s\n' "$expected_sha" "$archive" | shasum -a 256 -c -
+          rm -rf "$bin_dir"
+          mkdir -p "$bin_dir"
+          unzip -q -o "$archive" ninja -d "$bin_dir"
+          chmod +x "$bin_dir/ninja"
+          "$bin_dir/ninja" --version
+          printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
       - name: Run SonoRoom unit tests
         run: bash scripts/run_room_tests.sh
       - name: Build single-arch Release
@@ -106,9 +123,12 @@ jobs:
         env:
           SONOROOM_LTO_MODE: ${{ startsWith(github.ref, 'refs/tags/v') && 'THIN' || 'OFF' }}
         run: |
+          jobs="$(sysctl -n hw.ncpu)"
+          export CMAKE_BUILD_PARALLEL_LEVEL="$jobs"
           cmake_args=(
             -S .
             -B build
+            -G Ninja
             -DCMAKE_BUILD_TYPE=Release
             -DUniversalBinary=OFF
             -DSONOROOM_BUILD_TESTS=ON
@@ -128,14 +148,15 @@ jobs:
           version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt)
           test -n "$version"
           printf 'project_version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-          cmake --build build --target SonoBus_Standalone sonoroom_obs_source --parallel 3
+          cmake --build build --target SonoBus_Standalone sonoroom_obs_source --parallel "$jobs"
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats --verbose || true
           fi
       - name: Build and run CTest suite
         run: |
-          cmake --build build --parallel 3
-          ctest --test-dir build --output-on-failure
+          jobs="$(sysctl -n hw.ncpu)"
+          cmake --build build --parallel "$jobs"
+          ctest --test-dir build --output-on-failure --parallel "$jobs"
       - name: Run plugin scan worker test
         run: python3 scripts/test_room_plugin_scan.py build/SonoBus_artefacts/Release/Standalone/SonoRoom.app/Contents/MacOS/SonoRoom
       - name: Stage arm64 slice for universal packaging
@@ -237,13 +258,33 @@ jobs:
         with:
           key: macos-15-intel-clang-x86_64-release-lto-${{ startsWith(github.ref, 'refs/tags/v') && 'thin' || 'off' }}
           max-size: 1G
+      - name: Install precompiled Ninja
+        run: |
+          if command -v ninja >/dev/null 2>&1; then
+            ninja --version
+            exit 0
+          fi
+          expected_sha="89a287444b5b3e98f88a945afa50ce937b8ffd1dcc59c555ad9b1baf855298c9"
+          archive="$RUNNER_TEMP/ninja-mac.zip"
+          bin_dir="$RUNNER_TEMP/ninja-bin"
+          curl -fsSL "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-mac.zip" -o "$archive"
+          printf '%s  %s\n' "$expected_sha" "$archive" | shasum -a 256 -c -
+          rm -rf "$bin_dir"
+          mkdir -p "$bin_dir"
+          unzip -q -o "$archive" ninja -d "$bin_dir"
+          chmod +x "$bin_dir/ninja"
+          "$bin_dir/ninja" --version
+          printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
       - name: Build x86_64 Release
         env:
           SONOROOM_LTO_MODE: ${{ startsWith(github.ref, 'refs/tags/v') && 'THIN' || 'OFF' }}
         run: |
+          jobs="$(sysctl -n hw.ncpu)"
+          export CMAKE_BUILD_PARALLEL_LEVEL="$jobs"
           cmake_args=(
             -S .
             -B build
+            -G Ninja
             -DCMAKE_BUILD_TYPE=Release
             -DUniversalBinary=OFF
             -DSONOROOM_BUILD_TESTS=OFF
@@ -260,7 +301,7 @@ jobs:
             )
           fi
           cmake "${cmake_args[@]}"
-          cmake --build build --target SonoBus_Standalone sonoroom_obs_source --parallel 3
+          cmake --build build --target SonoBus_Standalone sonoroom_obs_source --parallel "$jobs"
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats --verbose || true
           fi
@@ -454,9 +495,11 @@ jobs:
               "-DCMAKE_CXX_COMPILER_LAUNCHER=sccache"
             )
           }
+          $jobs = [Math]::Max(1, [int]$env:NUMBER_OF_PROCESSORS)
+          $env:CMAKE_BUILD_PARALLEL_LEVEL = "$jobs"
           & cmake @cmakeArgs
           if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed" }
-          cmake --build build --config Release --target SonoBus_Standalone sonoroom_obs_source --parallel 3
+          cmake --build build --config Release --target SonoBus_Standalone sonoroom_obs_source --parallel $jobs
           if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
           if ($useSccache) {
             sccache --show-stats
@@ -470,9 +513,10 @@ jobs:
           SCCACHE_GHA_ENABLED: "true"
           SCCACHE_GHA_VERSION: "windows-2022-msvc-x64-release-lto-${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'off' }}"
         run: |
-          cmake --build build --config Release --parallel 3
+          $jobs = [Math]::Max(1, [int]$env:NUMBER_OF_PROCESSORS)
+          cmake --build build --config Release --parallel $jobs
           if ($LASTEXITCODE -ne 0) { throw "Windows CTest build failed" }
-          ctest --test-dir build -C Release --output-on-failure
+          ctest --test-dir build -C Release --output-on-failure --parallel $jobs
           if ($LASTEXITCODE -ne 0) { throw "Windows CTest suite failed" }
       - name: Upload unsigned SonoRoom.exe for SignPath
         id: upload-unsigned-app
