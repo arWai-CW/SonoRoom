@@ -37,6 +37,7 @@
 #include "RoomLoudnessMeter.h"
 #include "RoomReconnectState.h"
 #include "RoomSafetyGuard.h"
+#include "RoomVcaGroup.h"
 
 typedef MVerb<float> MVerbFloat;
 
@@ -467,8 +468,9 @@ public:
         float peakR = 0.0f;
         int numChannels = 0;
         float integratedLufs = -std::numeric_limits<float>::infinity();
+        int vcaGroup = roomvca::kUnassigned;
     };
-    enum class MixerControl { gain, pan, mute, solo, reverbPreFader };
+    enum class MixerControl { gain, pan, mute, solo, reverbPreFader, vcaGroup };
     std::vector<MixerPeer> getMixerPeers() const;
     void forEachMixerPeerPeak(const std::function<void(const std::weak_ptr<roompeerreceive::Insert>&,
                                                        float peakL, float peakR, int numChannels)>& fn) const;
@@ -556,6 +558,40 @@ public:
     void setMasterMonitorStreamMixEnabled(bool enabled)
     {
         masterMonitorStreamMix.store(enabled, std::memory_order_release);
+        notifyPersistentStateChanged();
+    }
+
+    // SonoRoom: P4-1 VCA group faders (A/B/C/D) — lock-free & RT-safe.
+    float getVcaGroupGain(int groupIndex) const noexcept { return vcaBank.getGain(groupIndex); }
+    void setVcaGroupGain(int groupIndex, float linearGain)
+    {
+        vcaBank.setGain(groupIndex, linearGain);
+        notifyPersistentStateChanged();
+    }
+    bool isVcaGroupMuted(int groupIndex) const noexcept { return vcaBank.isMuted(groupIndex); }
+    void setVcaGroupMuted(int groupIndex, bool muted)
+    {
+        vcaBank.setMuted(groupIndex, muted);
+        notifyPersistentStateChanged();
+    }
+    int getSelfStreamVcaGroup() const noexcept { return selfStreamVcaGroup.load(std::memory_order_acquire); }
+    void setSelfStreamVcaGroup(int groupIndex)
+    {
+        selfStreamVcaGroup.store(roomvca::clampGroupIndex(groupIndex), std::memory_order_release);
+        notifyPersistentStateChanged();
+    }
+
+    // SonoRoom: P4-1 Independent Cue Mix (personal headphone monitor trim independent of stream mix).
+    bool isCueMixModeEnabled() const noexcept { return cueMixModeEnabled.load(std::memory_order_acquire); }
+    void setCueMixModeEnabled(bool enabled)
+    {
+        cueMixModeEnabled.store(enabled, std::memory_order_release);
+        notifyPersistentStateChanged();
+    }
+    float getCueMasterOffsetGain() const noexcept { return cueMasterOffsetGain.load(std::memory_order_acquire); }
+    void setCueMasterOffsetGain(float gain)
+    {
+        cueMasterOffsetGain.store(juce::jlimit(0.0f, 2.0f, gain), std::memory_order_release);
         notifyPersistentStateChanged();
     }
     float getMasterPrePeakDb() const { return masterPrePeakDb.load(std::memory_order_acquire); }
@@ -1193,6 +1229,7 @@ private:
         bool modifiedChanGroups = false;
         int orderPriority = -1;
         int sharedReverbTapMode = 0;
+        int vcaGroup = roomvca::kUnassigned;
         int64 lastUsedTimeMs = 0;
         std::vector<roomeffectpresets::SlotSnapshot> receiveInsertSlots;
     };
@@ -1364,6 +1401,10 @@ private:
     std::atomic<float> masterLimiterCeilingDb { -0.2f };
     std::atomic<int> masterInsertTarget { 0 };
     std::atomic<bool> masterMonitorStreamMix { false };
+    roomvca::VcaBank vcaBank;
+    std::atomic<int> selfStreamVcaGroup { roomvca::kUnassigned };
+    std::atomic<bool> cueMixModeEnabled { false };
+    std::atomic<float> cueMasterOffsetGain { 1.0f };
     mutable std::atomic<float> masterPrePeakDb { -100.0f };
     mutable std::atomic<float> masterGainReductionDb { 0.0f };
     mutable std::atomic<bool> masterClipLatched { false };

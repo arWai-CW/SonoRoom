@@ -114,6 +114,9 @@ private:
     StudioButton preFaderButton { "Pre", console::amberSolo };
     StudioButton mute { "M", console::redMute };
     StudioButton solo { "S", console::amberSolo };
+    StudioButton abButton { "A", console::blue };
+    juce::TextButton vcaBadge { "-" };
+    int currentVcaGroup = roomvca::kUnassigned;
 };
 
 // ---------------------------------------------------------------------------
@@ -156,6 +159,9 @@ private:
     StudioButton streamToggle { "Stream Output", juce::Colour(0xff2ea67a) };
     StudioButton mute { "M", console::redMute };
     StudioButton audition { "S", console::amberSolo };
+    StudioButton abButton { "A", console::blue };
+    juce::TextButton vcaBadge { "-" };
+    int currentVcaGroup = roomvca::kUnassigned;
 };
 
 // ---------------------------------------------------------------------------
@@ -584,6 +590,22 @@ private:
     ToolbarIconButton redoButton { ToolbarIconButton::Icon::redo };
     ToolbarIconButton insertHeightDown { ToolbarIconButton::Icon::minus };
     ToolbarIconButton insertHeightUp { ToolbarIconButton::Icon::plus };
+    StudioButton vcaToggleButton { "VCA", juce::Colour(0xffe87d43) };
+    StudioButton cueMixButton { "Cue", console::blue };
+    juce::Slider cueTrimSlider;
+    juce::Component vcaBay;
+    bool vcaBayVisible = false;
+    struct VcaStripUi
+    {
+        int groupIndex = 0;
+        juce::Label title;
+        StudioButton mute { "M", console::redMute };
+        StudioFader fader;
+        ValuePlate dbPlate;
+    };
+    std::array<VcaStripUi, roomvca::kNumGroups> vcaStrips;
+    void layoutVcaBay();
+    void syncVcaAndCueFromProcessor();
     std::vector<std::unique_ptr<PeerStrip>> strips;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
     std::function<juce::StringArray()> getInputChannelNamesFn;

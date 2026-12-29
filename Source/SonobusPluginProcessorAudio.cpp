@@ -860,7 +860,8 @@ std::vector<SonobusAudioProcessor::MixerPeer> SonobusAudioProcessor::getMixerPee
                            peer->recvAllow ? peakR : 0.0f,
                            peer->recvChannels,
                            peer->recvAllow ? peer->mixerLoudnessMeter.getIntegratedLufs()
-                                           : -std::numeric_limits<float>::infinity() });
+                                           : -std::numeric_limits<float>::infinity(),
+                           static_cast<int>(peer->vcaGroup.load(std::memory_order_relaxed)) });
     }
     return result;
 }
@@ -934,6 +935,21 @@ void SonobusAudioProcessor::setMixerPeerControl(const std::weak_ptr<roompeerrece
                     auto found = mPeerStateCacheMap.find(peer->userName);
                     if (found != mPeerStateCacheMap.end()) {
                         found->second.sharedReverbTapMode = static_cast<int>(nextMode);
+                        found->second.lastUsedTimeMs = Time::currentTimeMillis();
+                    }
+                }
+                markPersistentStateDirty();
+                break;
+            }
+            case MixerControl::vcaGroup: {
+                auto* peer = mRemotePeers.getUnchecked(i);
+                const int clamped = roomvca::clampGroupIndex(static_cast<int>(std::lround(value)));
+                peer->vcaGroup.store(static_cast<int8_t>(clamped), std::memory_order_relaxed);
+                if (peer->userName.isNotEmpty()) {
+                    const ScopedLock cacheLock(mPeerStateCacheLock);
+                    auto found = mPeerStateCacheMap.find(peer->userName);
+                    if (found != mPeerStateCacheMap.end()) {
+                        found->second.vcaGroup = clamped;
                         found->second.lastUsedTimeMs = Time::currentTimeMillis();
                     }
                 }
@@ -1630,7 +1646,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
             // apply effects
 
-            float usegain = remote->gain;
+            float usegain = remote->gain * vcaBank.getEffectiveGain(remote->vcaGroup.load(std::memory_order_relaxed));
             bool wasSilent = false;
 
             bool forceSilent = false;
@@ -2164,7 +2180,8 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         }
         RoomSafetyGuard::sanitizeBlock(selfStreamWorkBuffer.getArrayOfWritePointers(), 2, numSamples);
 
-        const float sgain = selfStreamGain.load(std::memory_order_acquire);
+        const float sgain = selfStreamGain.load(std::memory_order_acquire)
+                          * vcaBank.getEffectiveGain(selfStreamVcaGroup.load(std::memory_order_relaxed));
         const float span = selfStreamPan.load(std::memory_order_acquire);
         const float panL = span >= 0.0f ? (1.0f - span) : 1.0f;
         const float panR = span >= 0.0f ? 1.0f : (1.0f + span);
@@ -2402,6 +2419,15 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         }
         // micTestLoopback is a pure 0.2x raw-input test: do not mix in the
         // un-gained selfStream audition path here.
+    }
+
+    // SonoRoom: P4-1 Independent Cue Mix offset for personal headphone monitor output.
+    // Applied strictly to `buffer`, never touching `streamMixBuffer` (OBS/room stream).
+    if (!micTestLoopback && cueMixModeEnabled.load(std::memory_order_relaxed)
+        && !isMasterMonitorStreamMixEnabled()) {
+        const float cueGain = cueMasterOffsetGain.load(std::memory_order_relaxed);
+        if (fabsf(cueGain - 1.0f) > 0.0001f)
+            buffer.applyGain(0, numSamples, cueGain);
     }
 
     // SonoRoom: master bus DSP chain (pre-insert -> configurable soft limiter ->

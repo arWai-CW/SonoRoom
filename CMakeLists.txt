@@ -672,6 +672,8 @@ if(SONOROOM_BUILD_TESTS)
         room_input_mute
         room_loudness_meter
         room_reconnect_state
+        room_fx_chain_preset
+        room_vca_group
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)

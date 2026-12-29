@@ -2,6 +2,94 @@
 
 namespace roommixer
 {
+namespace
+{
+struct FxChainPresetEntry
+{
+    juce::String name;
+    juce::File file;
+    int slotCount = 0;
+};
+
+juce::File fxChainPresetDir()
+{
+    return roomplugins::dataDirectory().getChildFile(roomfxchain::kDirectoryName);
+}
+
+bool saveFxChainPresetFile(const std::vector<roomeffectpresets::SlotSnapshot>& slots,
+                           const juce::String& name)
+{
+    const auto trimmed = name.trim();
+    if (trimmed.isEmpty())
+        return false;
+    auto dir = fxChainPresetDir();
+    if (!dir.isDirectory() && !dir.createDirectory())
+        return false;
+
+    roomfxchain::FxChainPresetData data;
+    data.version = roomfxchain::kFormatVersion;
+    data.name = trimmed.toStdString();
+    for (const auto& s : slots) {
+        if ((int)data.slots.size() >= roomfxchain::kMaxSlots)
+            break;
+        auto descXml = s.description.createXml();
+        if (!descXml)
+            continue;
+        roomfxchain::FxSlotData sd;
+        sd.pluginXml = descXml->toString(juce::XmlElement::TextFormat().singleLine()).toStdString();
+        if (s.state.getSize() > 0)
+            sd.stateBase64 = s.state.toBase64Encoding().toStdString();
+        sd.bypassed = s.bypassed;
+        data.slots.push_back(std::move(sd));
+    }
+
+    const auto xmlStr = roomfxchain::serializeXml(data);
+    const auto base = juce::String(roomfxchain::sanitizeFileName(trimmed.toStdString()));
+    auto target = dir.getChildFile(base + ".xml");
+    return target.replaceWithText(juce::String::fromUTF8(xmlStr.c_str()), false, false, "\n");
+}
+
+std::vector<FxChainPresetEntry> listFxChainPresetFiles()
+{
+    std::vector<FxChainPresetEntry> entries;
+    auto dir = fxChainPresetDir();
+    if (!dir.isDirectory())
+        return entries;
+    for (const auto& file : dir.findChildFiles(juce::File::findFiles, false, "*.xml")) {
+        roomfxchain::FxChainPresetData data;
+        if (!roomfxchain::deserializeXml(file.loadFileAsString().toStdString(), data))
+            continue;
+        entries.push_back({ juce::String::fromUTF8(data.name.c_str()), file, (int)data.slots.size() });
+    }
+    std::sort(entries.begin(), entries.end(), [](const FxChainPresetEntry& a, const FxChainPresetEntry& b) {
+        return a.name.compareIgnoreCase(b.name) < 0;
+    });
+    return entries;
+}
+
+std::optional<std::vector<roomeffectpresets::SlotSnapshot>> loadFxChainPresetFile(const juce::File& file)
+{
+    if (!file.existsAsFile())
+        return std::nullopt;
+    roomfxchain::FxChainPresetData data;
+    if (!roomfxchain::deserializeXml(file.loadFileAsString().toStdString(), data))
+        return std::nullopt;
+    std::vector<roomeffectpresets::SlotSnapshot> out;
+    for (const auto& sd : data.slots) {
+        auto descXml = juce::parseXML(juce::String::fromUTF8(sd.pluginXml.c_str()));
+        if (!descXml)
+            continue;
+        roomeffectpresets::SlotSnapshot snap;
+        if (!snap.description.loadFromXml(*descXml))
+            continue;
+        snap.bypassed = sd.bypassed;
+        if (!sd.stateBase64.empty())
+            snap.state.fromBase64Encoding(juce::String::fromUTF8(sd.stateBase64.c_str()));
+        out.push_back(std::move(snap));
+    }
+    return out;
+}
+} // namespace
     StripBase::StripBase(juce::Colour accentIn, int widthIn): accent(accentIn), stripWidth(widthIn)
         {
         panBar.setTitle(TRANS("Pan"));
@@ -562,7 +650,7 @@ namespace roommixer
 
         if (occupied) {
             const auto zone = hitZone(e.x);
-            if (zone == HoverZone::power || e.mods.isAltDown() || e.mods.isMiddleButtonDown()) {
+            if (zone == HoverZone::power || e.mods.isMiddleButtonDown()) {
                 if (onToggleBypass)
                     onToggleBypass(slot, !bypassed);
                 handledOnDown = true;
@@ -593,8 +681,10 @@ namespace roommixer
                     sg.setOpacity(0.82f);
                     sg.drawImageAt(snapshot, 0, 0);
                 }
-                container->startDragging(dragSourceKey + ":" + juce::String(slot),
-                                         this, juce::ScaledImage(translucent), true);
+                const auto desc = onCreateDragDescription
+                                ? onCreateDragDescription(slot, e.mods.isAltDown())
+                                : juce::var(dragSourceKey + ":" + juce::String(slot));
+                container->startDragging(desc, this, juce::ScaledImage(translucent), true);
             }
         }
     }
@@ -606,6 +696,9 @@ namespace roommixer
         if (!occupied) {
             if (onAdd)
                 onAdd(slot, *this);
+        } else if (e.mods.isAltDown()) {
+            if (onToggleBypass)
+                onToggleBypass(slot, !bypassed);
         } else {
             if (onOpenEditor)
                 onOpenEditor(slot);
@@ -710,6 +803,24 @@ namespace roommixer
             };
             row.onEmptyContextMenu = [this](juce::Point<int> screenPos, juce::Component& anchor) {
                 showEmptyContextMenu(screenPos, anchor);
+            };
+            row.onCreateDragDescription = [this](int slot, bool altHeld) -> juce::var {
+                auto insert = target.lock();
+                if (!insert)
+                    return juce::var(dragKey + ":" + juce::String(slot));
+                auto plugin = insert->getPlugin(slot);
+                if (!plugin)
+                    return juce::var(dragKey + ":" + juce::String(slot));
+                const auto slots = insert->getSlots();
+                InsertDragPayload::Ptr payload(new InsertDragPayload());
+                payload->sourceKey = dragKey;
+                payload->sourceSlot = slot;
+                payload->sourceInsert = target;
+                payload->duplicate = altHeld;
+                payload->snapshot.description = plugin->getPluginDescription();
+                plugin->getStateInformation(payload->snapshot.state);
+                payload->snapshot.bypassed = slots[(size_t)slot].bypassed;
+                return juce::var(payload.get());
             };
             slotList.addChildComponent(row);
         }
@@ -853,6 +964,120 @@ namespace roommixer
         updateSlotListLayout();
     }
 
+    void InsertRack::applyChainSnapshots(std::vector<roomeffectpresets::SlotSnapshot> slots,
+                                         const juce::String& undoLabel)
+    {
+        auto before = captureChainSnapshot();
+        if (restoreChainCallback) {
+            restoreChainCallback(slots);
+            recordChainChange(undoLabel, std::move(before), std::move(slots));
+        }
+        refresh();
+    }
+
+    void InsertRack::toggleAB()
+    {
+        auto live = captureChainSnapshot();
+        if (!abIsB) {
+            abSlotA = live;
+            abHasA = true;
+            abIsB = true;
+            if (!abHasB) {
+                abSlotB = live;
+                abHasB = true;
+            } else if (!snapshotsEqual(live, abSlotB)) {
+                applyChainSnapshots(abSlotB, TRANS("Insert A/B Switch"));
+            }
+        } else {
+            abSlotB = live;
+            abHasB = true;
+            abIsB = false;
+            if (!abHasA) {
+                abSlotA = live;
+                abHasA = true;
+            } else if (!snapshotsEqual(live, abSlotA)) {
+                applyChainSnapshots(abSlotA, TRANS("Insert A/B Switch"));
+            }
+        }
+        if (onABStateChanged)
+            onABStateChanged();
+    }
+
+    void InsertRack::copyAToB()
+    {
+        auto source = !abIsB ? captureChainSnapshot() : abSlotA;
+        if (source.empty() && !abHasA)
+            source = captureChainSnapshot();
+        abSlotA = source;
+        abHasA = true;
+        abSlotB = source;
+        abHasB = true;
+        if (abIsB)
+            applyChainSnapshots(abSlotB, TRANS("Copy A -> B"));
+        if (onABStateChanged)
+            onABStateChanged();
+    }
+
+    void InsertRack::copyBToA()
+    {
+        auto source = abIsB ? captureChainSnapshot() : abSlotB;
+        if (source.empty() && !abHasB)
+            source = captureChainSnapshot();
+        abSlotB = source;
+        abHasB = true;
+        abSlotA = source;
+        abHasA = true;
+        if (!abIsB)
+            applyChainSnapshots(abSlotA, TRANS("Copy B -> A"));
+        if (onABStateChanged)
+            onABStateChanged();
+    }
+
+    void InsertRack::promptSaveFxChainPreset()
+    {
+        auto slots = captureChainSnapshot();
+        auto* aw = new juce::AlertWindow(TRANS("Save FX Chain Preset"),
+                                         TRANS("Enter a name for this FX chain preset:"),
+                                         juce::MessageBoxIconType::NoIcon, this);
+        aw->addTextEditor("name", channelName + " Chain");
+        aw->addButton(TRANS("Save"), 1, juce::KeyPress(juce::KeyPress::returnKey));
+        aw->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([aw, slots = std::move(slots)](int result) {
+            if (result == 1) {
+                const auto name = aw->getTextEditorContents("name").trim();
+                if (name.isNotEmpty())
+                    saveFxChainPresetFile(slots, name);
+            }
+        }), true);
+    }
+
+    void InsertRack::populateFxChainPresetMenu(juce::PopupMenu& menu)
+    {
+        juce::Component::SafePointer<InsertRack> safe(this);
+        const int occupied = target.lock() ? target.lock()->occupiedCount() : 0;
+        menu.addItem(TRANS("Save FX Chain Preset..."), occupied > 0, false, [safe] {
+            if (safe)
+                safe->promptSaveFxChainPreset();
+        });
+
+        juce::PopupMenu loadSub;
+        const auto presets = listFxChainPresetFiles();
+        if (presets.empty()) {
+            loadSub.addItem(TRANS("(No saved presets)"), false, false, nullptr);
+        } else {
+            for (const auto& entry : presets) {
+                const auto label = entry.name + " (" + juce::String(entry.slotCount) + ")";
+                loadSub.addItem(label, true, false, [safe, file = entry.file] {
+                    if (!safe)
+                        return;
+                    if (auto loaded = loadFxChainPresetFile(file))
+                        safe->applyChainSnapshots(std::move(*loaded), TRANS("Load FX Chain Preset"));
+                });
+            }
+        }
+        menu.addSubMenu(TRANS("Load FX Chain Preset"), loadSub);
+    }
+
     std::vector<roomeffectpresets::SlotSnapshot> InsertRack::captureChainSnapshot() const
     {
         auto insert = target.lock();
@@ -931,6 +1156,14 @@ namespace roommixer
         if (dropInsertBefore < 0 || dropInsertBefore > capacity)
             return;
 
+        const auto accent = dropIsCopy ? juce::Colour(0xff35c085) : console::blue;
+        if (dropIsCopy) {
+            g.setColour(accent.withAlpha(0.14f));
+            g.fillRect(getLocalBounds());
+            g.setColour(accent.withAlpha(0.85f));
+            g.drawRect(getLocalBounds().toFloat().reduced(0.5f), 1.5f);
+        }
+
         float lineY = 1.0f;
         if (dropInsertBefore == 0)
             lineY = (float)rows[0].getY() + 1.0f;
@@ -941,14 +1174,16 @@ namespace roommixer
 
         const float left = 2.0f;
         const float right = juce::jmax(left + 4.0f, (float)getWidth() - 2.0f);
-        g.setColour(console::blue);
-        g.fillRect(left, lineY - 1.0f, right - left, 2.0f);
-        g.fillRect(left, lineY - 2.0f, 4.0f, 4.0f);
-        g.fillRect(right - 4.0f, lineY - 2.0f, 4.0f, 4.0f);
+        g.setColour(accent);
+        g.fillRect(left, lineY - 1.0f, right - left, 2.5f);
+        g.fillRect(left, lineY - 2.5f, 5.0f, 5.0f);
+        g.fillRect(right - 5.0f, lineY - 2.5f, 5.0f, 5.0f);
     }
 
     bool InsertRack::SlotList::isInterestedInDragSource(const SourceDetails& details)
     {
+        if (owner.parseDragPayload(details) != nullptr)
+            return true;
         return owner.parseDragSlot(details) >= 0;
     }
 
@@ -964,22 +1199,45 @@ namespace roommixer
 
     void InsertRack::SlotList::itemDragExit(const SourceDetails&)
     {
-        if (dropInsertBefore != -1 || dragFromSlot != -1) {
+        if (dropInsertBefore != -1 || dragFromSlot != -1 || dropIsCopy) {
             dropInsertBefore = -1;
             dragFromSlot = -1;
+            dropIsCopy = false;
             repaint();
         }
     }
 
     void InsertRack::SlotList::itemDropped(const SourceDetails& details)
     {
+        const auto payload = owner.parseDragPayload(details);
         const int from = owner.parseDragSlot(details);
         const int insertBefore = dropInsertBefore;
+        const bool isCopy = dropIsCopy;
         dropInsertBefore = -1;
         dragFromSlot = -1;
+        dropIsCopy = false;
         repaint();
 
-        if (from < 0 || insertBefore < 0)
+        if (insertBefore < 0)
+            return;
+
+        if (payload != nullptr && isCopy) {
+            auto insert = owner.target.lock();
+            if (!insert)
+                return;
+            auto chain = owner.captureChainSnapshot();
+            if ((int)chain.size() >= capacity)
+                return;
+            const int idx = juce::jlimit(0, (int)chain.size(), insertBefore);
+            chain.insert(chain.begin() + idx, payload->snapshot);
+            owner.applyChainSnapshots(std::move(chain),
+                                      payload->sourceKey == owner.dragKey
+                                          ? TRANS("Duplicate Insert")
+                                          : TRANS("Copy Insert"));
+            return;
+        }
+
+        if (from < 0)
             return;
         const int dest = (insertBefore > from) ? (insertBefore - 1) : insertBefore;
         if (auto insert = owner.target.lock()) {
@@ -1007,17 +1265,34 @@ namespace roommixer
 
     void InsertRack::SlotList::updateDropTarget(const SourceDetails& details)
     {
-        const int from = owner.parseDragSlot(details);
-        if (from < 0)
+        const auto payload = owner.parseDragPayload(details);
+        const bool sameStrip = (payload != nullptr)
+                             ? (payload->sourceKey == owner.dragKey)
+                             : (owner.parseDragSlot(details) >= 0);
+        const int from = (payload != nullptr && sameStrip)
+                       ? payload->sourceSlot
+                       : owner.parseDragSlot(details);
+        const bool isCopy = (payload != nullptr) && (!sameStrip || payload->duplicate);
+
+        if (payload == nullptr && from < 0)
             return;
         auto insert = owner.target.lock();
         const int occupied = insert ? insert->occupiedCount() : 0;
+        if (isCopy && occupied >= capacity) {
+            if (dropInsertBefore != -1 || dropIsCopy) {
+                dropInsertBefore = -1;
+                dropIsCopy = false;
+                repaint();
+            }
+            return;
+        }
         int candidate = computeInsertBefore(details.localPosition.y, occupied);
-        if (candidate == from || candidate == from + 1)
+        if (!isCopy && sameStrip && (candidate == from || candidate == from + 1))
             candidate = -1;
-        if (candidate != dropInsertBefore || from != dragFromSlot) {
+        if (candidate != dropInsertBefore || from != dragFromSlot || isCopy != dropIsCopy) {
             dragFromSlot = from;
             dropInsertBefore = candidate;
+            dropIsCopy = isCopy;
             repaint();
         }
     }
@@ -1038,6 +1313,13 @@ namespace roommixer
             if (show)
                 slotList.rows[(size_t)i].setBounds(0, i * rowHeight, contentW, rowHeight);
         }
+    }
+
+    InsertDragPayload::Ptr InsertRack::parseDragPayload(const juce::DragAndDropTarget::SourceDetails& details) const
+    {
+        if (auto* obj = details.description.getObject())
+            return dynamic_cast<InsertDragPayload*>(obj);
+        return nullptr;
     }
 
     int InsertRack::parseDragSlot(const juce::DragAndDropTarget::SourceDetails& details) const
@@ -1119,6 +1401,13 @@ namespace roommixer
             menu, target, channelName, this,
             makeChainChangeCallback(TRANS("Load Channel Preset"), beforePresets),
             onOpenPanel);
+        menu.addSeparator();
+        populateFxChainPresetMenu(menu);
+        if (hasAnyInsertOrAB()) {
+            menu.addSeparator();
+            menu.addItem(TRANS("Copy A -> B"), true, false, [safe] { if (safe) safe->copyAToB(); });
+            menu.addItem(TRANS("Copy B -> A"), true, false, [safe] { if (safe) safe->copyBToA(); });
+        }
         menu.showMenuAsync(
             juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }));
     }
@@ -1156,6 +1445,25 @@ namespace roommixer
             makeChainChangeCallback(TRANS("Load Channel Preset"), beforePresets),
             onOpenPanel);
         menu.addSubMenu(TRANS("Channel Presets"), presetMenu);
+
+        juce::PopupMenu fxChainMenu;
+        populateFxChainPresetMenu(fxChainMenu);
+        menu.addSubMenu(TRANS("FX Chain"), fxChainMenu);
+
+        juce::PopupMenu abMenu;
+        abMenu.addItem(abIsB ? TRANS("Switch to A") : TRANS("Switch to B"), true, false, [safe] {
+            if (safe)
+                safe->toggleAB();
+        });
+        abMenu.addItem(TRANS("Copy A -> B"), true, false, [safe] {
+            if (safe)
+                safe->copyAToB();
+        });
+        abMenu.addItem(TRANS("Copy B -> A"), true, false, [safe] {
+            if (safe)
+                safe->copyBToA();
+        });
+        menu.addSubMenu(abIsB ? TRANS("A/B (B active)") : TRANS("A/B (A active)"), abMenu);
 
         menu.showMenuAsync(
             juce::PopupMenu::Options().withTargetScreenArea({ screenPos.x, screenPos.y, 1, 1 }),

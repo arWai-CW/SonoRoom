@@ -2,10 +2,27 @@
 
 // Shared strip chrome and insert rack components for RoomMixerView.
 
+#include "RoomFxChainPreset.h"
 #include "RoomMixerControls.h"
 
 namespace roommixer
 {
+
+// ---------------------------------------------------------------------------
+// InsertDragPayload: drag-and-drop payload carrying plugin description, full
+// state snapshot, and source metadata for cross-strip copy and same-strip
+// reorder / Alt-duplicate.
+// ---------------------------------------------------------------------------
+struct InsertDragPayload final : public juce::ReferenceCountedObject
+{
+    using Ptr = juce::ReferenceCountedObjectPtr<InsertDragPayload>;
+
+    juce::String sourceKey;
+    int sourceSlot = -1;
+    std::weak_ptr<roompeerreceive::Insert> sourceInsert;
+    roomeffectpresets::SlotSnapshot snapshot;
+    bool duplicate = false;
+};
 
 // ---------------------------------------------------------------------------
 // StripBase: the shared vertical chrome. Owns the band layout so every strip
@@ -90,6 +107,7 @@ public:
     std::function<void(int from, int to)> onReorder;
     std::function<void(int, juce::Point<int>)> onContextMenu;
     std::function<void(juce::Point<int>, juce::Component&)> onEmptyContextMenu;
+    std::function<juce::var(int slot, bool altHeld)> onCreateDragDescription;
 
     int slot = -1;
     bool occupied = false;
@@ -191,6 +209,18 @@ public:
 
     void refreshLocalizedText();
 
+    // P4-1: Insert A/B Compare (message-thread state snapshot swap)
+    void toggleAB();
+    bool isSlotBActive() const noexcept { return abIsB; }
+    bool hasAnyInsertOrAB() const noexcept { return lastOccupied > 0 || abHasA || abHasB; }
+    void copyAToB();
+    void copyBToA();
+    std::function<void()> onABStateChanged;
+
+    // P4-1: FX Chain Presets (FxChainPresets/ XML files)
+    void promptSaveFxChainPreset();
+    void populateFxChainPresetMenu(juce::PopupMenu& menu);
+
     void resized() override;
 
 private:
@@ -215,6 +245,7 @@ private:
         InsertSlotRow rows[capacity];
         int dragFromSlot = -1;
         int dropInsertBefore = -1;
+        bool dropIsCopy = false;
 
         void mouseDown(const juce::MouseEvent& e) override;
 
@@ -245,6 +276,9 @@ private:
     void updateSlotListLayout();
 
     int parseDragSlot(const juce::DragAndDropTarget::SourceDetails& details) const;
+    InsertDragPayload::Ptr parseDragPayload(const juce::DragAndDropTarget::SourceDetails& details) const;
+    void applyChainSnapshots(std::vector<roomeffectpresets::SlotSnapshot> slots,
+                             const juce::String& undoLabel);
 
     void openEditor(int slot);
 
@@ -266,6 +300,11 @@ private:
     double lastSampleRate = 48000.0;
     juce::UndoManager* undoManager = nullptr;
     std::function<void(const std::vector<roomeffectpresets::SlotSnapshot>&)> restoreChainCallback;
+    std::vector<roomeffectpresets::SlotSnapshot> abSlotA;
+    std::vector<roomeffectpresets::SlotSnapshot> abSlotB;
+    bool abHasA = false;
+    bool abHasB = false;
+    bool abIsB = false;
 };
 
 juce::String panText(double pan);

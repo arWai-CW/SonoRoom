@@ -168,6 +168,11 @@ inline constexpr const char* mixerInputBayCollapsedKey = "mixerInputBayCollapsed
 inline constexpr const char* mixerInputBayWidthKey = "mixerInputBayWidth";
 inline constexpr const char* mixerLiveSmoothEnabledKey = "mixerLiveSmoothEnabled";
 inline constexpr const char* mixerLiveSmoothDurationMsKey = "mixerLiveSmoothDurationMs";
+inline constexpr const char* vcaGroupGainsKey = "vcaGroupGains";
+inline constexpr const char* vcaGroupMutesKey = "vcaGroupMutes";
+inline constexpr const char* selfStreamVcaGroupKey = "selfStreamVcaGroup";
+inline constexpr const char* cueMixModeEnabledKey = "cueMixModeEnabled";
+inline constexpr const char* cueMasterOffsetGainKey = "cueMasterOffsetGain";
 
 inline constexpr const char* blockedAddressesKey = "BlockedAddresses";
 inline constexpr const char* addressKey = "Address";
@@ -201,6 +206,7 @@ inline constexpr const char* peerSendFormatKey = "sendformat";
 inline constexpr const char* peerOrderPriorityKey = "orderpriority";
 inline constexpr const char* peerReceiveInsertKey = "receiveInsert";
 inline constexpr const char* peerSharedReverbTapModeKey = "sharedReverbTapMode";
+inline constexpr const char* peerVcaGroupKey = "vcaGroup";
 inline constexpr const char* peerLastUsedTimeKey = "lastUsedTimeMs";
 
 
@@ -408,6 +414,7 @@ struct SonobusAudioProcessor::RemotePeer {
     int sharedWetSinkBlockSize = 0;
     Atomic<bool> supportsSharedReverb { false };
     std::atomic<uint8_t> sharedReverbTapMode { static_cast<uint8_t>(roomsharedreverb::SendTapMode::inherit) };
+    std::atomic<int8_t> vcaGroup { static_cast<int8_t>(roomvca::kUnassigned) };
     bool activeLatencyTest = false;
     std::unique_ptr<MTDM> latencyProcessor;
     std::unique_ptr<LatencyMeasurer> latencyMeasurer;

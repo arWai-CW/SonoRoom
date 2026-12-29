@@ -4,6 +4,48 @@ namespace roommixer
 {
     namespace detail
     {
+        static void styleVcaBadge(juce::TextButton& badge, int groupIndex)
+        {
+            const bool assigned = roomvca::isValidGroup(groupIndex);
+            const auto col = juce::Colour(roomvca::groupColorArgb(groupIndex));
+            badge.setButtonText(assigned ? juce::String(roomvca::groupLabel(groupIndex)) : juce::String("-"));
+            badge.setColour(juce::TextButton::buttonColourId,
+                            assigned ? col.withAlpha(0.28f) : console::well);
+            badge.setColour(juce::TextButton::buttonOnColourId, col.withAlpha(0.42f));
+            badge.setColour(juce::TextButton::textColourOffId,
+                            assigned ? col.brighter(0.35f) : console::textDim);
+            badge.setTooltip(assigned
+                ? (TRANS("VCA Group") + " " + juce::String(roomvca::groupLabel(groupIndex)))
+                : TRANS("Assign VCA Group"));
+        }
+
+        static void showVcaMenu(juce::Component& target, int currentGroup, std::function<void(int)> onChoose)
+        {
+            juce::PopupMenu menu;
+            menu.addItem(100, TRANS("None"), true, currentGroup == roomvca::kUnassigned);
+            menu.addSeparator();
+            for (int g = 0; g < roomvca::kNumGroups; ++g)
+                menu.addItem(g + 1, roomvca::kGroupMetas[(size_t)g].label, true, currentGroup == g);
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&target),
+                               [onChoose = std::move(onChoose)](int result) {
+                                   if (result == 0 || !onChoose)
+                                       return;
+                                   onChoose(result == 100 ? roomvca::kUnassigned : (result - 1));
+                               });
+        }
+
+        static void syncAbButton(StudioButton& btn, const InsertRack& rack)
+        {
+            const bool show = rack.hasAnyInsertOrAB();
+            if (btn.isVisible() != show)
+                btn.setVisible(show);
+            const bool isB = rack.isSlotBActive();
+            btn.setButtonText(isB ? "B" : "A");
+            btn.setToggleState(isB, juce::dontSendNotification);
+            btn.setTooltip(isB ? TRANS("Insert A/B (B active — click to switch to A)")
+                               : TRANS("Insert A/B (A active — click to switch to B)"));
+        }
+
         LatencyBadgeInfo latencyBadgeFor(int samples, double sampleRate)
         {
             LatencyBadgeInfo info;
@@ -256,7 +298,26 @@ namespace roommixer
             bypassAll.setEnabled(occupied > 0);
             bypassAll.setToggleState(anyActive, juce::dontSendNotification);
             addButton.setEnabled(occupied < roompeerreceive::Insert::capacity);
+            detail::syncAbButton(abButton, insertRack);
         };
+        insertRack.onABStateChanged = [this] {
+            detail::syncAbButton(abButton, insertRack);
+        };
+        abButton.setClickingTogglesState(false);
+        abButton.onClick = [this] { insertRack.toggleAB(); };
+        addChildComponent(abButton);
+        detail::styleVcaBadge(vcaBadge, currentVcaGroup);
+        vcaBadge.onClick = [this] {
+            juce::Component::SafePointer<PeerStrip> safe(this);
+            detail::showVcaMenu(vcaBadge, currentVcaGroup, [safe](int g) {
+                if (!safe)
+                    return;
+                safe->currentVcaGroup = g;
+                detail::styleVcaBadge(safe->vcaBadge, g);
+                safe->change(Control::vcaGroup, (double)g);
+            });
+        };
+        addAndMakeVisible(vcaBadge);
         detail::wireInsertRackUndo(insertRack, processor, target);
         addAndMakeVisible(insertRack);
         // read-only status indicator: lit while shared reverb is active in the
@@ -430,12 +491,18 @@ namespace roommixer
             : TRANS("Pre-fader send to shared reverb"));
         insertRack.setChannelName(peer.name);
         insertRack.refresh(processor.getSampleRate());
+        detail::syncAbButton(abButton, insertRack);
+        if (currentVcaGroup != peer.vcaGroup) {
+            currentVcaGroup = peer.vcaGroup;
+            detail::styleVcaBadge(vcaBadge, currentVcaGroup);
+        }
         updateFxLatencyBadge();
     }
 
     void PeerStrip::layoutContent()
     {
         bypassAll.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 1, 24, 24);
+        abButton.setBounds(insertHeaderRect.getRight() - 72, insertHeaderRect.getY() + 4, 19, 18);
         presetButton.setBounds(insertHeaderRect.getRight() - 51, insertHeaderRect.getY() + 1, 24, 24);
         addButton.setBounds(insertHeaderRect.getRight() - 26, insertHeaderRect.getY() + 1, 24, 24);
         insertRack.setBounds(insertWellRect.withTrimmedTop(2));
@@ -448,9 +515,11 @@ namespace roommixer
             sendStatus.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(4).withHeight(20));
         if (preFaderButton.isVisible())
             preFaderButton.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(30).withHeight(24));
-        // buttons: single row of 24px targets inside 30px band
-        auto buttonsArea = buttonsRect.reduced(6, 3);
+        // buttons: compact M | S | VCA badge row inside 30px band
+        auto buttonsArea = buttonsRect.reduced(4, 3);
         auto row1 = buttonsArea.removeFromTop(24);
+        const auto vcaArea = row1.removeFromRight(22).reduced(1, 1);
+        vcaBadge.setBounds(vcaArea);
         mute.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
         solo.setBounds(row1.reduced(1, 0));
     }
@@ -567,7 +636,27 @@ namespace roommixer
             bypassAll.setEnabled(occupied > 0);
             bypassAll.setToggleState(anyActive, juce::dontSendNotification);
             addButton.setEnabled(occupied < roompeerreceive::Insert::capacity);
+            detail::syncAbButton(abButton, insertRack);
         };
+        insertRack.onABStateChanged = [this] {
+            detail::syncAbButton(abButton, insertRack);
+        };
+        abButton.setClickingTogglesState(false);
+        abButton.onClick = [this] { insertRack.toggleAB(); };
+        addChildComponent(abButton);
+        currentVcaGroup = processor.getSelfStreamVcaGroup();
+        detail::styleVcaBadge(vcaBadge, currentVcaGroup);
+        vcaBadge.onClick = [this] {
+            juce::Component::SafePointer<SelfStreamStrip> safe(this);
+            detail::showVcaMenu(vcaBadge, currentVcaGroup, [safe](int g) {
+                if (!safe)
+                    return;
+                safe->currentVcaGroup = g;
+                safe->processor.setSelfStreamVcaGroup(g);
+                detail::styleVcaBadge(safe->vcaBadge, g);
+            });
+        };
+        addAndMakeVisible(vcaBadge);
         detail::wireInsertRackUndo(insertRack, processor, processor.getSelfStreamInsert());
         addAndMakeVisible(insertRack);
 
@@ -679,6 +768,7 @@ namespace roommixer
     void SelfStreamStrip::layoutContent()
     {
         bypassAll.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 1, 24, 24);
+        abButton.setBounds(insertHeaderRect.getRight() - 72, insertHeaderRect.getY() + 4, 19, 18);
         presetButton.setBounds(insertHeaderRect.getRight() - 51, insertHeaderRect.getY() + 1, 24, 24);
         addButton.setBounds(insertHeaderRect.getRight() - 26, insertHeaderRect.getY() + 1, 24, 24);
         insertRack.setBounds(insertWellRect.withTrimmedTop(2));
@@ -686,8 +776,10 @@ namespace roommixer
         sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 29, sendsHeaderRect.getY(),
                                    juce::jmax(0, sendsHeaderRect.getWidth() - 32), bands::sendsHeader);
         streamToggle.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(16).withHeight(26));
-        auto buttonsArea = buttonsRect.reduced(6, 3);
+        auto buttonsArea = buttonsRect.reduced(4, 3);
         auto row1 = buttonsArea.removeFromTop(24);
+        const auto vcaArea = row1.removeFromRight(22).reduced(1, 1);
+        vcaBadge.setBounds(vcaArea);
         mute.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
         audition.setBounds(row1.reduced(1, 0));
     }
@@ -763,6 +855,12 @@ namespace roommixer
         syncStreamOutputState(processor.getSelfStreamMuted());
         audition.setToggleState(processor.getSelfStreamAudition(), juce::dontSendNotification);
         insertRack.refresh(processor.getSampleRate());
+        detail::syncAbButton(abButton, insertRack);
+        const int vca = processor.getSelfStreamVcaGroup();
+        if (currentVcaGroup != vca) {
+            currentVcaGroup = vca;
+            detail::styleVcaBadge(vcaBadge, currentVcaGroup);
+        }
     }
 
     MetronomeStrip::MetronomeStrip(SonobusAudioProcessor& p): StripBase(juce::Colour(0xffe08b3e), width), processor(p)
@@ -2578,6 +2676,74 @@ namespace roommixer
         insertHeightUp.onClick = [this] { setInsertWellHeight(currentInsertWellHeight() + 12); };
         addAndMakeVisible(insertHeightUp);
 
+        // P4-1: VCA Group Faders toggle + Independent Cue Mix toolbar controls
+        vcaToggleButton.setButtonText("VCA");
+        vcaToggleButton.setTooltip(TRANS("Show / Hide VCA group faders (A / B / C / D)"));
+        vcaToggleButton.onClick = [this] {
+            vcaBayVisible = vcaToggleButton.getToggleState();
+            vcaBay.setVisible(vcaBayVisible);
+            resized();
+        };
+        addAndMakeVisible(vcaToggleButton);
+
+        cueMixButton.setButtonText("Cue");
+        cueMixButton.setTooltip(TRANS("Independent Cue Mix: trim personal headphone monitor level without affecting OBS / stream output"));
+        cueMixButton.setToggleState(processor.isCueMixModeEnabled(), juce::dontSendNotification);
+        cueMixButton.onClick = [this] {
+            const bool on = cueMixButton.getToggleState();
+            processor.setCueMixModeEnabled(on);
+            cueTrimSlider.setVisible(on);
+            resized();
+        };
+        addAndMakeVisible(cueMixButton);
+
+        cueTrimSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        cueTrimSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        cueTrimSlider.setRange(roomvca::kMinDb, roomvca::kMaxDb, 0.5);
+        cueTrimSlider.setDoubleClickReturnValue(true, 0.0);
+        cueTrimSlider.setValue(roomvca::gainToDb(processor.getCueMasterOffsetGain()), juce::dontSendNotification);
+        cueTrimSlider.setTooltip(TRANS("Personal Cue monitor offset (dB) — independent of stream mix"));
+        cueTrimSlider.onValueChange = [this] {
+            processor.setCueMasterOffsetGain(roomvca::dbToGain((float)cueTrimSlider.getValue()));
+        };
+        cueTrimSlider.setVisible(processor.isCueMixModeEnabled());
+        addAndMakeVisible(cueTrimSlider);
+
+        for (int g = 0; g < roomvca::kNumGroups; ++g) {
+            auto& vs = vcaStrips[(size_t)g];
+            vs.groupIndex = g;
+            const auto col = juce::Colour(roomvca::groupColorArgb(g));
+            vs.title.setText(roomvca::kGroupMetas[(size_t)g].label, juce::dontSendNotification);
+            vs.title.setFont(console::stripFont(10.0f, juce::Font::bold));
+            vs.title.setJustificationType(juce::Justification::centred);
+            vs.title.setColour(juce::Label::backgroundColourId, col.withAlpha(0.28f));
+            vs.title.setColour(juce::Label::textColourId, col.brighter(0.35f));
+            vcaBay.addAndMakeVisible(vs.title);
+
+            vs.mute.setButtonText("M");
+            vs.mute.setTooltip(TRANS("Mute VCA group"));
+            vs.mute.onClick = [this, g] {
+                processor.setVcaGroupMuted(g, vcaStrips[(size_t)g].mute.getToggleState());
+            };
+            vcaBay.addAndMakeVisible(vs.mute);
+
+            vs.fader.setRange(0.0, 2.0, 0.001);
+            vs.fader.setSkewFactorFromMidPoint(0.75);
+            vs.fader.setDoubleClickReturnValue(true, 1.0);
+            vs.fader.setValue(processor.getVcaGroupGain(g), juce::dontSendNotification);
+            vs.fader.onValueChange = [this, g] {
+                const float val = (float)vcaStrips[(size_t)g].fader.getValue();
+                processor.setVcaGroupGain(g, val);
+                vcaStrips[(size_t)g].dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(val), 1));
+            };
+            vcaBay.addAndMakeVisible(vs.fader);
+
+            vs.dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(processor.getVcaGroupGain(g)), 1));
+            vcaBay.addAndMakeVisible(vs.dbPlate);
+        }
+        vcaBay.setVisible(false);
+        addChildComponent(vcaBay);
+
         applyInsertWellHeight(juce::jlimit(bands::insertWellMin, 420, processor.getMixerInsertWellHeight()));
         applyLiveSmoothSettings();
         refresh();
@@ -2678,6 +2844,11 @@ namespace roommixer
         }
 
         auto busArea = area.removeFromRight(busWidth);
+        if (vcaBayVisible) {
+            constexpr int vcaBayWidth = 4 * 46 + 10;
+            vcaBay.setBounds(area.removeFromRight(vcaBayWidth));
+            layoutVcaBay();
+        }
         dividerX = area.getRight() - 4;
         area.removeFromRight(4);
         viewport.setBounds(area);
@@ -2949,6 +3120,51 @@ namespace roommixer
         insertHeightDown.setBounds(x, y, 26, h);
         x += 30;
         insertHeightUp.setBounds(x, y, 26, h);
+        x += 36;
+        vcaToggleButton.setBounds(x, y, 42, h);
+        x += 46;
+        cueMixButton.setBounds(x, y, 42, h);
+        x += 46;
+        if (cueTrimSlider.isVisible())
+            cueTrimSlider.setBounds(x, y, 76, h);
+    }
+
+    void View::layoutVcaBay()
+    {
+        auto area = vcaBay.getLocalBounds().reduced(3, 4);
+        const int stripW = juce::jmax(36, (area.getWidth() - 6) / roomvca::kNumGroups);
+        for (int g = 0; g < roomvca::kNumGroups; ++g) {
+            auto col = area.removeFromLeft(stripW);
+            area.removeFromLeft(2);
+            auto& vs = vcaStrips[(size_t)g];
+            vs.title.setBounds(col.removeFromTop(24));
+            col.removeFromTop(4);
+            vs.mute.setBounds(col.removeFromTop(22).reduced(2, 0));
+            col.removeFromTop(4);
+            vs.dbPlate.setBounds(col.removeFromBottom(20).reduced(1, 0));
+            col.removeFromBottom(4);
+            vs.fader.setBounds(col.reduced(2, 0));
+        }
+    }
+
+    void View::syncVcaAndCueFromProcessor()
+    {
+        const bool cueOn = processor.isCueMixModeEnabled();
+        if (cueMixButton.getToggleState() != cueOn) {
+            cueMixButton.setToggleState(cueOn, juce::dontSendNotification);
+            cueTrimSlider.setVisible(cueOn);
+        }
+        if (!cueTrimSlider.isMouseButtonDown(true))
+            cueTrimSlider.setValue(roomvca::gainToDb(processor.getCueMasterOffsetGain()), juce::dontSendNotification);
+        for (int g = 0; g < roomvca::kNumGroups; ++g) {
+            auto& vs = vcaStrips[(size_t)g];
+            vs.mute.setToggleState(processor.isVcaGroupMuted(g), juce::dontSendNotification);
+            if (!vs.fader.isMouseButtonDown(true)) {
+                const float gain = processor.getVcaGroupGain(g);
+                vs.fader.setValue(gain, juce::dontSendNotification);
+                vs.dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(gain), 1));
+            }
+        }
     }
 
     void View::applyLiveSmoothSettings()
@@ -2987,6 +3203,7 @@ namespace roommixer
         const auto redoDesc = um.getRedoDescription();
         undoButton.setTooltip(undoDesc.isNotEmpty() ? TRANS("Undo") + ": " + undoDesc : TRANS("Undo"));
         redoButton.setTooltip(redoDesc.isNotEmpty() ? TRANS("Redo") + ": " + redoDesc : TRANS("Redo"));
+        syncVcaAndCueFromProcessor();
     }
 
     int View::currentInsertWellHeight() const

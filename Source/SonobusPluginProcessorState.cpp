@@ -579,6 +579,11 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     extraTree.setProperty(mixerInputBayWidthKey, mixerInputBayWidth, nullptr);
     extraTree.setProperty(mixerLiveSmoothEnabledKey, mixerLiveSmoothEnabled, nullptr);
     extraTree.setProperty(mixerLiveSmoothDurationMsKey, mixerLiveSmoothDurationMs, nullptr);
+    extraTree.setProperty(vcaGroupGainsKey, String(vcaBank.serializeGains()), nullptr);
+    extraTree.setProperty(vcaGroupMutesKey, String(vcaBank.serializeMutes()), nullptr);
+    extraTree.setProperty(selfStreamVcaGroupKey, getSelfStreamVcaGroup(), nullptr);
+    extraTree.setProperty(cueMixModeEnabledKey, isCueMixModeEnabled(), nullptr);
+    extraTree.setProperty(cueMasterOffsetGainKey, (double)getCueMasterOffsetGain(), nullptr);
     {
         std::optional<roomeffectpresets::SlotSnapshot> snapshot;
         auto* mm = MessageManager::getInstanceWithoutCreating();
@@ -955,6 +960,13 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
             setMixerInputBayWidth((int)extraTree.getProperty(mixerInputBayWidthKey, mixerInputBayWidth));
             setMixerLiveSmoothEnabled((bool)extraTree.getProperty(mixerLiveSmoothEnabledKey, mixerLiveSmoothEnabled));
             setMixerLiveSmoothDurationMs((int)extraTree.getProperty(mixerLiveSmoothDurationMsKey, mixerLiveSmoothDurationMs));
+            if (extraTree.hasProperty(vcaGroupGainsKey))
+                vcaBank.deserializeGains(extraTree.getProperty(vcaGroupGainsKey).toString().toStdString());
+            if (extraTree.hasProperty(vcaGroupMutesKey))
+                vcaBank.deserializeMutes(extraTree.getProperty(vcaGroupMutesKey).toString().toStdString());
+            selfStreamVcaGroup.store(roomvca::clampGroupIndex((int)extraTree.getProperty(selfStreamVcaGroupKey, roomvca::kUnassigned)), std::memory_order_release);
+            cueMixModeEnabled.store((bool)extraTree.getProperty(cueMixModeEnabledKey, false), std::memory_order_release);
+            cueMasterOffsetGain.store(juce::jlimit(0.0f, 2.0f, (float)(double)extraTree.getProperty(cueMasterOffsetGainKey, 1.0)), std::memory_order_release);
             setDisableKeyboardShortcuts(extraTree.getProperty(disableShortcutsKey, mDisableKeyboardShortcuts));
             setPeerDisplayMode((PeerDisplayMode)(int)extraTree.getProperty(peerDisplayModeKey, (int)mPeerDisplayMode));
             setLastChatWidth((int)extraTree.getProperty(lastChatWidthKey, (int)mLastChatWidth));
@@ -1143,6 +1155,7 @@ ValueTree SonobusAudioProcessor::PeerStateCache::getValueTree() const
     item.appendChild(channelGroupsMultiTree, nullptr);
 
     item.setProperty(peerSharedReverbTapModeKey, sharedReverbTapMode, nullptr);
+    item.setProperty(peerVcaGroupKey, vcaGroup, nullptr);
     item.setProperty(peerLastUsedTimeKey, lastUsedTimeMs, nullptr);
     if (!receiveInsertSlots.empty()) {
         const auto xml = roomeffectpresets::slotsToXmlString(receiveInsertSlots, "ReceiveInsert");
@@ -1211,6 +1224,7 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree & i
     }
 
     sharedReverbTapMode = (int)item.getProperty(peerSharedReverbTapModeKey, sharedReverbTapMode);
+    vcaGroup = roomvca::clampGroupIndex((int)item.getProperty(peerVcaGroupKey, vcaGroup));
     lastUsedTimeMs = (int64)item.getProperty(peerLastUsedTimeKey, lastUsedTimeMs);
     receiveInsertSlots.clear();
     const String insertXml = item.getProperty(peerReceiveInsertKey, String()).toString();

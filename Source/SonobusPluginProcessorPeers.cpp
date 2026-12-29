@@ -1379,6 +1379,7 @@ void SonobusAudioProcessor::commitCacheForPeer(RemotePeer * retpeer)
     }
 
     newcache.sharedReverbTapMode = (int)retpeer->sharedReverbTapMode.load(std::memory_order_relaxed);
+    newcache.vcaGroup = (int)retpeer->vcaGroup.load(std::memory_order_relaxed);
     newcache.lastUsedTimeMs = Time::currentTimeMillis();
     if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && mm->isThisTheMessageThread())
         captureReceiveInsertSnapshot(retpeer);
@@ -1459,6 +1460,7 @@ bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer * retpeer)
         retpeer->modifiedChanGroups = retpeer->modifiedMultiChanGroups = cache.modifiedChanGroups;
         retpeer->orderPriority  = cache.orderPriority;
         retpeer->sharedReverbTapMode.store((uint8_t)jlimit(0, 2, cache.sharedReverbTapMode), std::memory_order_relaxed);
+        retpeer->vcaGroup.store((int8_t)roomvca::clampGroupIndex(cache.vcaGroup), std::memory_order_relaxed);
 
 
         for (int i=0; i < retpeer->numChanGroups  && i < MAX_CHANGROUPS; ++i) {
