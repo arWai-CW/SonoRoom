@@ -48,10 +48,10 @@ inline constexpr const char* kSharedMemoryName = "/sonoroom_obs_audio_v1";
 inline std::string defaultSharedMemoryName()
 {
 #ifdef _WIN32
-    return std::string (kSharedMemoryName);
+    return std::string(kSharedMemoryName);
 #else
     // Keep under macOS PSHMNAMLEN (31 chars) even for 10-digit UIDs.
-    return "/sonoroom_obs_v1_" + std::to_string (static_cast<unsigned long long> (::geteuid()));
+    return "/sonoroom_obs_v1_" + std::to_string(static_cast<unsigned long long>(::geteuid()));
 #endif
 }
 
@@ -192,8 +192,8 @@ public:
         if (fd < 0)
             return result;
 
-        if (! existed)
-            (void) ::fchmod (fd, 0600);
+        if (!existed)
+            (void)::fchmod(fd, 0600);
 
         struct stat st {};
         if (fstat (fd, &st) != 0)
@@ -211,13 +211,10 @@ public:
 #else
         const bool isRegularOrShm = (fileType == S_IFREG);
 #endif
-        if (! isRegularOrShm
-            || st.st_uid != ::geteuid()
-            || (st.st_mode & 0777) != 0600)
-        {
-            ::close (fd);
-            if (! existed)
-                ::shm_unlink (name);
+        if (!isRegularOrShm || st.st_uid != ::geteuid() || (st.st_mode & 0777) != 0600) {
+            ::close(fd);
+            if (!existed)
+                ::shm_unlink(name);
             return result;
         }
 
@@ -444,7 +441,7 @@ public:
         if (capacityFrames_ == 0 || capacity != capacityFrames_)
             return false;
 
-        if (bytes_ < requiredSharedMemoryBytes (capacityFrames_, kChannels))
+        if (bytes_ < requiredSharedMemoryBytes(capacityFrames_, kChannels))
             return false;
 
         return true;
@@ -493,7 +490,7 @@ public:
         const uint32_t freeFrames = capacityFrames_ - static_cast<uint32_t> (used);
         const uint32_t toWrite = frames < freeFrames ? frames : freeFrames;
 
-        copyIntoRing (data_, kChannels, capacityFrames_, writePos, interleaved, toWrite);
+        copyIntoRing(data_, kChannels, capacityFrames_, writePos, interleaved, toWrite);
         header_->writePos.store (writePos + toWrite, std::memory_order_release);
         return toWrite;
     }
@@ -513,7 +510,7 @@ public:
             ? capacityFrames_ : static_cast<uint32_t> (used);
         const uint32_t toRead = frames < available ? frames : available;
 
-        copyOutOfRing (data_, kChannels, capacityFrames_, readPos, interleaved, toRead);
+        copyOutOfRing(data_, kChannels, capacityFrames_, readPos, interleaved, toRead);
         header_->readPos.store (readPos + toRead, std::memory_order_release);
         return toRead;
     }

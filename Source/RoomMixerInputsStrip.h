@@ -203,18 +203,15 @@ public:
     void tickMeters(double timestampSec)
     {
         const double dtSec = (lastVBlankSec >= 0.0 && timestampSec > lastVBlankSec)
-            ? juce::jlimit(0.001, 0.1, timestampSec - lastVBlankSec)
-            : (1.0 / 60.0);
+                                 ? juce::jlimit(0.001, 0.1, timestampSec - lastVBlankSec)
+                                 : (1.0 / 60.0);
         lastVBlankSec = timestampSec;
-        for (int ch = 0; ch < (int) channels.size(); ++ch)
-            channels[(size_t) ch]->pushLevel(processor.getInputMeterSource().getRecentPeak(ch), dtSec);
+        for (int ch = 0; ch < (int)channels.size(); ++ch)
+            channels[(size_t)ch]->pushLevel(processor.getInputMeterSource().getRecentPeak(ch), dtSec);
         updateCombinedLevel(dtSec);
     }
 
-    void resetMeterTimestamp()
-    {
-        lastVBlankSec = -1.0;
-    }
+    void resetMeterTimestamp() { lastVBlankSec = -1.0; }
 
     void refreshNow()
     {
@@ -224,12 +221,12 @@ public:
             lastNumInputs = juce::jmax(1, numInputs);
             rebuildChannels(numInputs);
             resized();
-            inputNames = getInputChannelNamesFn ? getInputChannelNamesFn() : juce::StringArray {};
+            inputNames = getInputChannelNamesFn ? getInputChannelNamesFn() : juce::StringArray{};
             refreshLabels();
             nameRefreshTick = 0;
         } else if (++nameRefreshTick >= 5) {
             nameRefreshTick = 0;
-            inputNames = getInputChannelNamesFn ? getInputChannelNamesFn() : juce::StringArray {};
+            inputNames = getInputChannelNamesFn ? getInputChannelNamesFn() : juce::StringArray{};
             refreshLabels();
         }
         refreshStateOnly();

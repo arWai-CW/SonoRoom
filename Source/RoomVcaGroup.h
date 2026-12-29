@@ -17,19 +17,18 @@ constexpr float kMaxGain = 2.0f;
 constexpr float kMinDb = -60.0f;
 constexpr float kMaxDb = 6.0f;
 
-struct GroupMeta
-{
+struct GroupMeta {
     int index;
     const char* label;
     const char* shortName;
     uint32_t argb;
 };
 
-inline constexpr std::array<GroupMeta, kNumGroups> kGroupMetas {{
-    { 0, "VCA A", "A", 0xffe87d43u }, // warm coral-orange
-    { 1, "VCA B", "B", 0xff3ea6ffu }, // studio blue
-    { 2, "VCA C", "C", 0xff35c085u }, // emerald green
-    { 3, "VCA D", "D", 0xffa675f5u }, // soft violet
+inline constexpr std::array<GroupMeta, kNumGroups> kGroupMetas{{
+    {0, "VCA A", "A", 0xffe87d43u}, // warm coral-orange
+    {1, "VCA B", "B", 0xff3ea6ffu}, // studio blue
+    {2, "VCA C", "C", 0xff35c085u}, // emerald green
+    {3, "VCA D", "D", 0xffa675f5u}, // soft violet
 }};
 
 inline constexpr bool isValidGroup(int groupIndex) noexcept
@@ -194,8 +193,8 @@ private:
     static_assert(std::atomic<float>::is_always_lock_free, "VCA gain atomics must be lock-free");
     static_assert(std::atomic<bool>::is_always_lock_free, "VCA mute atomics must be lock-free");
 
-    std::array<std::atomic<float>, kNumGroups> gains {};
-    std::array<std::atomic<bool>, kNumGroups> mutes {};
+    std::array<std::atomic<float>, kNumGroups> gains{};
+    std::array<std::atomic<bool>, kNumGroups> mutes{};
 };
 
 } // namespace roomvca

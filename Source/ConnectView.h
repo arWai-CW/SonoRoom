@@ -220,9 +220,9 @@ protected:
         Array<AooServerConnectionInfo> recents;
     };
     RecentsListModel recentsListModel;
-    Font recentsGroupFont { FontOptions {} };
-    Font recentsNameFont { FontOptions {} };
-    Font recentsInfoFont { FontOptions {} };
+    Font recentsGroupFont{FontOptions{}};
+    Font recentsNameFont{FontOptions{}};
+    Font recentsInfoFont{FontOptions{}};
 
     std::unique_ptr<ListBox> mRecentsListBox;
     std::unique_ptr<SonoTextButton> mClearRecentsButton;

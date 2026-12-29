@@ -13,8 +13,7 @@ namespace roommixer
 // state snapshot, and source metadata for cross-strip copy and same-strip
 // reorder / Alt-duplicate.
 // ---------------------------------------------------------------------------
-struct InsertDragPayload final : public juce::ReferenceCountedObject
-{
+struct InsertDragPayload final : public juce::ReferenceCountedObject {
     using Ptr = juce::ReferenceCountedObjectPtr<InsertDragPayload>;
 
     juce::String sourceKey;
@@ -192,8 +191,7 @@ public:
     void setUndoManager(juce::UndoManager* um);
     juce::UndoManager* getUndoManager() const;
 
-    void setRestoreChainCallback(
-        std::function<void(const std::vector<roomeffectpresets::SlotSnapshot>&)> fn);
+    void setRestoreChainCallback(std::function<void(const std::vector<roomeffectpresets::SlotSnapshot>&)> fn);
 
     int getTotalActiveLatencySamples() const;
 
@@ -229,13 +227,11 @@ private:
     static bool snapshotsEqual(const std::vector<roomeffectpresets::SlotSnapshot>& a,
                                const std::vector<roomeffectpresets::SlotSnapshot>& b);
 
-    void recordChainChange(const juce::String& name,
-                           std::vector<roomeffectpresets::SlotSnapshot> before,
+    void recordChainChange(const juce::String& name, std::vector<roomeffectpresets::SlotSnapshot> before,
                            std::vector<roomeffectpresets::SlotSnapshot> after);
 
-    std::function<void()> makeChainChangeCallback(
-        const juce::String& name,
-        std::vector<roomeffectpresets::SlotSnapshot> before);
+    std::function<void()> makeChainChangeCallback(const juce::String& name,
+                                                  std::vector<roomeffectpresets::SlotSnapshot> before);
 
     class SlotList final : public juce::Component, public juce::DragAndDropTarget
     {
@@ -277,8 +273,7 @@ private:
 
     int parseDragSlot(const juce::DragAndDropTarget::SourceDetails& details) const;
     InsertDragPayload::Ptr parseDragPayload(const juce::DragAndDropTarget::SourceDetails& details) const;
-    void applyChainSnapshots(std::vector<roomeffectpresets::SlotSnapshot> slots,
-                             const juce::String& undoLabel);
+    void applyChainSnapshots(std::vector<roomeffectpresets::SlotSnapshot> slots, const juce::String& undoLabel);
 
     void openEditor(int slot);
 

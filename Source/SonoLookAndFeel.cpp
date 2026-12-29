@@ -37,7 +37,7 @@ static TextLayout sonoLayoutTooltipText (const String& text, Colour colour) noex
 
     AttributedString s;
     s.setJustification (Justification::centred);
-    s.append (text, Font (FontOptions (tooltipFontSize, Font::bold)), colour);
+    s.append(text, Font(FontOptions(tooltipFontSize, Font::bold)), colour);
 
     TextLayout tl;
     tl.createLayoutWithBalancedLineLengths (s, (float) maxToolTipWidth);
@@ -149,7 +149,7 @@ SonoLookAndFeel::SonoLookAndFeel(bool useUniversalFont) : mUseUniversalFont(useU
 
     //myFont = Typeface::createSystemTypefaceFor (BinaryData::GillSans_ttc, BinaryData::GillSans_ttcSize);
     myFont = Font(FontOptions(16 * fontScale));
-    
+
     setupDefaultMeterColours();
 
     if (auto * deflnf = dynamic_cast<SonoLookAndFeel*>(&LookAndFeel::getDefaultLookAndFeel())) {
@@ -297,7 +297,7 @@ void SonoLookAndFeel::drawTooltip (Graphics& g, const String& text, int width, i
 
 Font SonoLookAndFeel::getMenuBarFont (MenuBarComponent& menuBar, int /*itemIndex*/, const String& /*itemText*/)
 {
-    return Font (FontOptions (menuBar.getHeight() * 0.7f * fontScale));
+    return Font(FontOptions(menuBar.getHeight() * 0.7f * fontScale));
 }
 
 //==============================================================================
@@ -715,7 +715,7 @@ Label* SonoLookAndFeel::createSliderTextBox (Slider& slider)
 
 Font SonoLookAndFeel::getSliderPopupFont (Slider&)
 {
-    return Font (FontOptions (18.0f, Font::bold));
+    return Font(FontOptions(18.0f, Font::bold));
 }
 
 int SonoLookAndFeel::getSliderPopupPlacement (Slider&)
@@ -889,12 +889,12 @@ void SonoLookAndFeel::layoutFileBrowserComponent (FileBrowserComponent& browserC
 
 Font SonoLookAndFeel::getComboBoxFont (ComboBox& box)
 {
-    return Font (FontOptions (jmin (16.0f, (float) box.getHeight() * 0.9f)));
+    return Font(FontOptions(jmin(16.0f, (float)box.getHeight() * 0.9f)));
 }
 
 Font SonoLookAndFeel::getPopupMenuFont()
 {
-    return Font (FontOptions (17.0f * fontScale));
+    return Font(FontOptions(17.0f * fontScale));
 }
 
 void SonoLookAndFeel::drawPopupMenuBackground (Graphics& g, [[maybe_unused]] int width, [[maybe_unused]] int height)
@@ -1316,16 +1316,15 @@ void SonoLookAndFeel::drawDrawableButton (Graphics& g, DrawableButton& button,
         //g.fillAll();
         g.fillRoundedRectangle(bounds, cornerSize);
     }
-    
-    //g.fillAll (button.findColour (toggleState ? DrawableButton::backgroundOnColourId
-    //                              : DrawableButton::backgroundColourId));
-    
+
+    // g.fillAll (button.findColour (toggleState ? DrawableButton::backgroundOnColourId
+    //                               : DrawableButton::backgroundColourId));
+
     int textH = 0;
 
     if (button.getStyle() == DrawableButton::ImageAboveTextLabel) {
-        textH = jmin (14, button.proportionOfHeight (0.2f));
+        textH = jmin(14, button.proportionOfHeight(0.2f));
     }
-
 
     if (textH > 0)
     {
@@ -1475,7 +1474,7 @@ int SonoPanSliderLookAndFeel::getSliderThumbRadius (Slider& slider)
 
 Font SonoPanSliderLookAndFeel::getSliderPopupFont (Slider&)
 {
-    return Font (FontOptions (maxSize * fontScale, Font::bold));
+    return Font(FontOptions(maxSize * fontScale, Font::bold));
 }
 
 int SonoPanSliderLookAndFeel::getSliderPopupPlacement (Slider&)

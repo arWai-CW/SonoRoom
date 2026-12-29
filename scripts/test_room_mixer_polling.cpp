@@ -9,12 +9,10 @@ static_assert(!std::is_base_of_v<juce::Timer, roommixer::MetronomeStrip>,
               "MetronomeStrip must not inherit juce::Timer");
 static_assert(!std::is_base_of_v<juce::Timer, roommixer::SharedReverbStrip>,
               "SharedReverbStrip must not inherit juce::Timer");
-static_assert(!std::is_base_of_v<juce::Timer, roommixer::MasterStrip>,
-              "MasterStrip must not inherit juce::Timer");
+static_assert(!std::is_base_of_v<juce::Timer, roommixer::MasterStrip>, "MasterStrip must not inherit juce::Timer");
 static_assert(!std::is_base_of_v<juce::Timer, roommixer::LocalInputsStrip>,
               "LocalInputsStrip must not inherit juce::Timer");
-static_assert(!std::is_base_of_v<juce::Timer, roommixer::PeakMeter>,
-              "PeakMeter must not inherit juce::Timer");
+static_assert(!std::is_base_of_v<juce::Timer, roommixer::PeakMeter>, "PeakMeter must not inherit juce::Timer");
 static_assert(!std::is_base_of_v<juce::Timer, roommixer::View>,
               "roommixer::View must use juce::MultiTimer, not juce::Timer");
 
@@ -24,7 +22,9 @@ class FakeComponentPeer final : public juce::ComponentPeer
 {
 public:
     FakeComponentPeer(juce::Component& comp, int styleFlags)
-        : juce::ComponentPeer(comp, styleFlags), bounds(comp.getBounds()) {}
+        : juce::ComponentPeer(comp, styleFlags), bounds(comp.getBounds())
+    {
+    }
 
     void* getNativeHandle() const override { return nullptr; }
     void setVisible(bool shouldBeVisible) override { visible = shouldBeVisible; }
@@ -35,8 +35,14 @@ public:
         fullScreen = isNowFullScreen;
     }
     juce::Rectangle<int> getBounds() const override { return bounds; }
-    juce::Point<float> localToGlobal(juce::Point<float> relativePosition) override { return relativePosition + bounds.getPosition().toFloat(); }
-    juce::Point<float> globalToLocal(juce::Point<float> screenPosition) override { return screenPosition - bounds.getPosition().toFloat(); }
+    juce::Point<float> localToGlobal(juce::Point<float> relativePosition) override
+    {
+        return relativePosition + bounds.getPosition().toFloat();
+    }
+    juce::Point<float> globalToLocal(juce::Point<float> screenPosition) override
+    {
+        return screenPosition - bounds.getPosition().toFloat();
+    }
     void setMinimised(bool shouldBeMinimised) override { minimised = shouldBeMinimised; }
     bool isMinimised() const override { return minimised; }
     bool isShowing() const override { return visible && !minimised; }
@@ -54,7 +60,7 @@ public:
     void repaint(const juce::Rectangle<int>&) override {}
     void performAnyPendingRepaintsNow() override {}
     void setAlpha(float) override {}
-    juce::StringArray getAvailableRenderingEngines() override { return { "Software" }; }
+    juce::StringArray getAvailableRenderingEngines() override { return {"Software"}; }
     void textInputRequired(juce::Point<int>, juce::TextInputTarget&) override {}
 
 private:
@@ -166,10 +172,14 @@ int main()
             const auto syncStats = view->getPollingStats();
             ok &= check(syncStats.controlTicks == 1, "shown mixerViewport: immediate sync ran 1 control tick");
             ok &= check(syncStats.meterTicks == 1, "shown mixerViewport: immediate sync ran 1 meter tick");
-            ok &= check(syncStats.selfStripRefreshes == 1, "shown mixerViewport: immediate sync refreshed SelfStreamStrip");
-            ok &= check(syncStats.metStripRefreshes == 1, "shown mixerViewport: immediate sync refreshed MetronomeStrip");
-            ok &= check(syncStats.reverbStripRefreshes == 1, "shown mixerViewport: immediate sync refreshed SharedReverbStrip");
-            ok &= check(syncStats.masterStripRefreshes == 1, "shown mixerViewport: immediate sync refreshed MasterStrip");
+            ok &= check(syncStats.selfStripRefreshes == 1,
+                        "shown mixerViewport: immediate sync refreshed SelfStreamStrip");
+            ok &=
+                check(syncStats.metStripRefreshes == 1, "shown mixerViewport: immediate sync refreshed MetronomeStrip");
+            ok &= check(syncStats.reverbStripRefreshes == 1,
+                        "shown mixerViewport: immediate sync refreshed SharedReverbStrip");
+            ok &=
+                check(syncStats.masterStripRefreshes == 1, "shown mixerViewport: immediate sync refreshed MasterStrip");
             ok &= check(view->getMasterStripRefreshCount() - masterBeforeShow == 1,
                         "shown mixerViewport: MasterStrip::refresh() ran exactly once on immediate sync");
             ok &= check(view->getTotalPeakMeterTickCount() - peakTicksBeforeShow == 4,
@@ -186,11 +196,11 @@ int main()
                 const uint64_t peakDelta = view->getTotalPeakMeterTickCount() - peakTicksBeforeRun;
 
                 std::cout << "[room_mixer_polling] 600ms visible window: meterTicks=" << runStats.meterTicks
-                          << " controlTicks=" << runStats.controlTicks
-                          << " masterRefreshes=" << masterDelta
+                          << " controlTicks=" << runStats.controlTicks << " masterRefreshes=" << masterDelta
                           << " peakMeterTicks=" << peakDelta << '\n';
 
-                ok &= check(runStats.controlTicks >= 3, "visible window: control timer fired at expected ~10 Hz cadence");
+                ok &=
+                    check(runStats.controlTicks >= 3, "visible window: control timer fired at expected ~10 Hz cadence");
                 ok &= check(runStats.meterTicks >= 15, "visible window: meter timer fired at expected ~60 Hz cadence");
                 ok &= check(runStats.meterTicks >= runStats.controlTicks * 3,
                             "visible window: meter cadence exceeds control cadence (~6:1 ratio)");
@@ -284,25 +294,29 @@ int main()
             ok &= check(standaloneProc.getBusCount(false) == 1, "standalone: single output bus");
 
             auto layoutFor = [](int ins, int outs) {
-                return juce::AudioProcessor::BusesLayout {
-                    { juce::AudioChannelSet::canonicalChannelSet(ins) },
-                    { juce::AudioChannelSet::canonicalChannelSet(outs) }
-                };
+                return juce::AudioProcessor::BusesLayout{{juce::AudioChannelSet::canonicalChannelSet(ins)},
+                                                         {juce::AudioChannelSet::canonicalChannelSet(outs)}};
             };
-            ok &= check(standaloneProc.checkBusesLayoutSupported(layoutFor(0, 2)), "standalone: 0-in/2-out layout supported");
-            ok &= check(standaloneProc.checkBusesLayoutSupported(layoutFor(1, 2)), "standalone: 1-in/2-out layout supported");
-            ok &= check(standaloneProc.checkBusesLayoutSupported(layoutFor(2, 2)), "standalone: 2-in/2-out layout supported");
-            ok &= check(standaloneProc.checkBusesLayoutSupported(layoutFor(4, 2)), "standalone: 4-in/2-out layout supported");
+            ok &= check(standaloneProc.checkBusesLayoutSupported(layoutFor(0, 2)),
+                        "standalone: 0-in/2-out layout supported");
+            ok &= check(standaloneProc.checkBusesLayoutSupported(layoutFor(1, 2)),
+                        "standalone: 1-in/2-out layout supported");
+            ok &= check(standaloneProc.checkBusesLayoutSupported(layoutFor(2, 2)),
+                        "standalone: 2-in/2-out layout supported");
+            ok &= check(standaloneProc.checkBusesLayoutSupported(layoutFor(4, 2)),
+                        "standalone: 4-in/2-out layout supported");
 
             standaloneProc.setPlayConfigDetails(1, 2, 48000.0, 256);
             standaloneProc.prepareToPlay(48000.0, 256);
             ok &= check(standaloneProc.getMixerInputChannelCount() == 1, "standalone 1-in: mixer input count is 1");
-            ok &= check(standaloneProc.getInputMeterSource().getNumChannels() == 1, "standalone 1-in: input meter has 1 channel");
+            ok &= check(standaloneProc.getInputMeterSource().getNumChannels() == 1,
+                        "standalone 1-in: input meter has 1 channel");
 
             standaloneProc.setPlayConfigDetails(0, 2, 48000.0, 256);
             standaloneProc.prepareToPlay(48000.0, 256);
             ok &= check(standaloneProc.getMixerInputChannelCount() == 0, "standalone 0-in: mixer input count is 0");
-            ok &= check(standaloneProc.getInputMeterSource().getNumChannels() == 0, "standalone 0-in: input meter has 0 channels");
+            ok &= check(standaloneProc.getInputMeterSource().getNumChannels() == 0,
+                        "standalone 0-in: input meter has 0 channels");
         }
         juce::PluginHostType::jucePlugInClientCurrentWrapperType = prevWrapper;
     }

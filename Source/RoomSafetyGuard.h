@@ -143,18 +143,14 @@ namespace RoomSafetyGuard
             if (channels == nullptr || numChannels <= 0 || numSamples <= 0)
                 return result;
 
-            if (!params.enabled)
-            {
-                for (int ch = 0; ch < numChannels; ++ch)
-                {
+            if (!params.enabled) {
+                for (int ch = 0; ch < numChannels; ++ch) {
                     float* data = channels[ch];
                     if (data == nullptr)
                         continue;
-                    for (int i = 0; i < numSamples; ++i)
-                    {
+                    for (int i = 0; i < numSamples; ++i) {
                         const float x = data[i];
-                        if (!std::isfinite(x))
-                        {
+                        if (!std::isfinite(x)) {
                             data[i] = 0.0f;
                             ++result.nonFiniteSamples;
                             continue;
@@ -169,8 +165,7 @@ namespace RoomSafetyGuard
             }
 
             params = clampParams(params);
-            if (!cacheValid || params.thresholdDb != cachedThresholdDb || params.ceilingDb != cachedCeilingDb)
-            {
+            if (!cacheValid || params.thresholdDb != cachedThresholdDb || params.ceilingDb != cachedCeilingDb) {
                 const float thresholdLin = std::pow(10.0f, params.thresholdDb / 20.0f);
                 const float ceilingLin = std::pow(10.0f, params.ceilingDb / 20.0f);
                 cachedThresholdDb = params.thresholdDb;

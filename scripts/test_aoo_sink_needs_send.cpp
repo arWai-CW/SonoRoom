@@ -15,7 +15,8 @@
 #include <string>
 #include <vector>
 
-namespace {
+namespace
+{
 
 constexpr int32_t kSampleRate = 48000;
 constexpr int32_t kBlockSize = 64;
@@ -41,14 +42,11 @@ struct RawPacket {
     {
         int32_t type = 0;
         int32_t id = 0;
-        return aoo_parse_pattern(bytes.data(), static_cast<int32_t>(bytes.size()), &type, &id) != 0
-            && type == AOO_TYPE_SINK && id == AOO_ID_NONE;
+        return aoo_parse_pattern(bytes.data(), static_cast<int32_t>(bytes.size()), &type, &id) != 0 &&
+               type == AOO_TYPE_SINK && id == AOO_ID_NONE;
     }
 
-    bool isAddress(const std::string& pattern) const
-    {
-        return address() == pattern;
-    }
+    bool isAddress(const std::string& pattern) const { return address() == pattern; }
 };
 
 struct CaptureEndpoint {
@@ -75,9 +73,7 @@ bool require(bool condition, const char* message)
 
 bool hasPacketAddress(const std::vector<RawPacket>& packets, const std::string& pattern)
 {
-    return std::any_of(packets.begin(), packets.end(), [&](const RawPacket& pkt) {
-        return pkt.isAddress(pattern);
-    });
+    return std::any_of(packets.begin(), packets.end(), [&](const RawPacket& pkt) { return pkt.isAddress(pattern); });
 }
 
 void configureSink(aoo::isink& sink)
@@ -146,36 +142,23 @@ bool extractCompactBlob(const RawPacket& pkt, int32_t& saltOut, int32_t& seqOut,
 RawPacket makeFullDataPacket(int32_t sinkId, int32_t srcId, int32_t salt, int32_t seq, const std::vector<char>& payload)
 {
     char address[128];
-    std::snprintf(address, sizeof(address), "%s%s/%d%s",
-                  AOO_MSG_DOMAIN, AOO_MSG_SINK, sinkId, AOO_MSG_DATA);
+    std::snprintf(address, sizeof(address), "%s%s/%d%s", AOO_MSG_DOMAIN, AOO_MSG_SINK, sinkId, AOO_MSG_DATA);
     char buf[AOO_MAXPACKETSIZE];
     osc::OutboundPacketStream msg(buf, sizeof(buf));
     const auto totalsize = static_cast<int32_t>(payload.size());
-    msg << osc::BeginMessage(address)
-        << srcId
-        << salt
-        << seq
-        << static_cast<double>(kSampleRate)
-        << int32_t{0}
-        << totalsize
-        << int32_t{1}
-        << int32_t{0}
-        << osc::Blob(payload.data(), static_cast<osc::osc_bundle_element_size_t>(payload.size()))
-        << osc::EndMessage;
+    msg << osc::BeginMessage(address) << srcId << salt << seq << static_cast<double>(kSampleRate) << int32_t{0}
+        << totalsize << int32_t{1} << int32_t{0}
+        << osc::Blob(payload.data(), static_cast<osc::osc_bundle_element_size_t>(payload.size())) << osc::EndMessage;
     return {std::vector<char>(msg.Data(), msg.Data() + msg.Size())};
 }
 
 RawPacket makePingPacket(int32_t sinkId, int32_t srcId, uint64_t timeTag)
 {
     char address[128];
-    std::snprintf(address, sizeof(address), "%s%s/%d%s",
-                  AOO_MSG_DOMAIN, AOO_MSG_SINK, sinkId, AOO_MSG_PING);
+    std::snprintf(address, sizeof(address), "%s%s/%d%s", AOO_MSG_DOMAIN, AOO_MSG_SINK, sinkId, AOO_MSG_PING);
     char buf[AOO_MAXPACKETSIZE];
     osc::OutboundPacketStream msg(buf, sizeof(buf));
-    msg << osc::BeginMessage(address)
-        << srcId
-        << osc::TimeTag(timeTag)
-        << osc::EndMessage;
+    msg << osc::BeginMessage(address) << srcId << osc::TimeTag(timeTag) << osc::EndMessage;
     return {std::vector<char>(msg.Data(), msg.Data() + msg.Size())};
 }
 
@@ -216,8 +199,7 @@ bool runSinkNeedsSendTests()
     auto source = createCompactPcmSource(kSourceId, &srcOut, kSinkId, &CaptureEndpoint::replyFn);
 
     // 1. invite_source queues an invite -> needs_send() true until send() drains it.
-    if (!require(sink->invite_source(&sinkOut, kSourceId, &CaptureEndpoint::replyFn) == 1,
-                 "invite_source failed"))
+    if (!require(sink->invite_source(&sinkOut, kSourceId, &CaptureEndpoint::replyFn) == 1, "invite_source failed"))
         return false;
     if (!require(sink->needs_send() == 1, "needs_send() must be 1 after invite_source"))
         return false;
@@ -225,7 +207,8 @@ bool runSinkNeedsSendTests()
     if (!require(sink->needs_send() == 0, "needs_send() must return to 0 after send() drains invite"))
         return false;
     for (const auto& pkt : sinkOut.packets)
-        source->handle_message(pkt.bytes.data(), static_cast<int32_t>(pkt.bytes.size()), &srcOut, &CaptureEndpoint::replyFn);
+        source->handle_message(pkt.bytes.data(), static_cast<int32_t>(pkt.bytes.size()), &srcOut,
+                               &CaptureEndpoint::replyFn);
     sinkOut.clear();
 
     source->start();
@@ -248,13 +231,11 @@ bool runSinkNeedsSendTests()
                 extractCompactBlob(pkt, parsedSalt, lastSeq, payloadBlob);
                 ++steadyCompactPackets;
             }
-            const int32_t handled = sink->handle_message(
-                pkt.bytes.data(), static_cast<int32_t>(pkt.bytes.size()),
-                &sinkOut, &CaptureEndpoint::replyFn);
+            const int32_t handled = sink->handle_message(pkt.bytes.data(), static_cast<int32_t>(pkt.bytes.size()),
+                                                         &sinkOut, &CaptureEndpoint::replyFn);
             if (!require(handled == 1, "expected in-order format/compact packet to be handled"))
                 return false;
-            if (!require(sink->needs_send() == 0,
-                         "in-order format/audio packet must leave sink->needs_send() == 0"))
+            if (!require(sink->needs_send() == 0, "in-order format/audio packet must leave sink->needs_send() == 0"))
                 return false;
         }
         processSinkBlock(*sink, now, out);
@@ -272,8 +253,7 @@ bool runSinkNeedsSendTests()
                                           &sinkOut, &CaptureEndpoint::replyFn) == 1,
                      "in-order full /data packet must be handled"))
             return false;
-        if (!require(sink->needs_send() == 0,
-                     "in-order full /data packet must leave needs_send() == 0"))
+        if (!require(sink->needs_send() == 0, "in-order full /data packet must leave needs_send() == 0"))
             return false;
         processSinkBlock(*sink, now, out);
         now += tick;
@@ -285,16 +265,14 @@ bool runSinkNeedsSendTests()
                                       &sinkOut, &CaptureEndpoint::replyFn) == 0,
                  "salt mismatch packet should return 0 from handle_message"))
         return false;
-    if (!require(sink->needs_send() == 1,
-                 "salt mismatch must set needs_send() == 1 for pending format request"))
+    if (!require(sink->needs_send() == 1, "salt mismatch must set needs_send() == 1 for pending format request"))
         return false;
     sinkOut.clear();
     sink->send();
     if (!require(hasPacketAddress(sinkOut.packets, "/aoo/src/1/format"),
                  "send() after salt mismatch must emit /aoo/src/1/format"))
         return false;
-    if (!require(sink->needs_send() == 0,
-                 "needs_send() must return to 0 after draining format request"))
+    if (!require(sink->needs_send() == 0, "needs_send() must return to 0 after draining format request"))
         return false;
 
     // 5. Missing sequence numbers queue resend requests in resendqueue_ -> needs_send() == 1.
@@ -302,39 +280,35 @@ bool runSinkNeedsSendTests()
     const int32_t missingSeq = lastSeq + 1;
     for (int offset = 1; offset <= 3; ++offset) {
         const RawPacket afterGap = makeFullDataPacket(kSinkId, kSourceId, activeSalt, missingSeq + offset, payloadBlob);
-        if (!require(sink->handle_message(afterGap.bytes.data(), static_cast<int32_t>(afterGap.bytes.size()),
-                                          &sinkOut, &CaptureEndpoint::replyFn) == 1,
+        if (!require(sink->handle_message(afterGap.bytes.data(), static_cast<int32_t>(afterGap.bytes.size()), &sinkOut,
+                                          &CaptureEndpoint::replyFn) == 1,
                      "post-gap packet must be handled"))
             return false;
     }
-    if (!require(sink->needs_send() == 1,
-                 "missing sequence numbers must set needs_send() == 1 for resendqueue_"))
+    if (!require(sink->needs_send() == 1, "missing sequence numbers must set needs_send() == 1 for resendqueue_"))
         return false;
     sinkOut.clear();
     sink->send();
     if (!require(hasPacketAddress(sinkOut.packets, "/aoo/src/1/data"),
                  "send() after missing sequence numbers must emit /aoo/src/1/data resend request"))
         return false;
-    if (!require(sink->needs_send() == 0,
-                 "needs_send() must return to 0 after draining resendqueue_"))
+    if (!require(sink->needs_send() == 0, "needs_send() must return to 0 after draining resendqueue_"))
         return false;
 
     // 6. AOO_MSG_PING sets needs_send() == 1 on an active stream.
     const RawPacket pingPkt = makePingPacket(kSinkId, kSourceId, now);
-    if (!require(sink->handle_message(pingPkt.bytes.data(), static_cast<int32_t>(pingPkt.bytes.size()),
-                                      &sinkOut, &CaptureEndpoint::replyFn) == 1,
+    if (!require(sink->handle_message(pingPkt.bytes.data(), static_cast<int32_t>(pingPkt.bytes.size()), &sinkOut,
+                                      &CaptureEndpoint::replyFn) == 1,
                  "ping packet on active stream must be handled"))
         return false;
-    if (!require(sink->needs_send() == 1,
-                 "AOO_MSG_PING must set needs_send() == 1"))
+    if (!require(sink->needs_send() == 1, "AOO_MSG_PING must set needs_send() == 1"))
         return false;
     sinkOut.clear();
     sink->send();
     if (!require(hasPacketAddress(sinkOut.packets, "/aoo/src/1/ping"),
                  "send() after AOO_MSG_PING must emit /aoo/src/1/ping"))
         return false;
-    if (!require(sink->needs_send() == 0,
-                 "needs_send() must return to 0 after draining ping reply"))
+    if (!require(sink->needs_send() == 0, "needs_send() must return to 0 after draining ping reply"))
         return false;
 
     // 7. Codec change request sets needs_send() == 1.
@@ -342,35 +316,29 @@ bool runSinkNeedsSendTests()
     if (!require(sink->request_source_codec_change(&sinkOut, kSourceId, codecReq.header) == 1,
                  "request_source_codec_change failed"))
         return false;
-    if (!require(sink->needs_send() == 1,
-                 "request_source_codec_change must set needs_send() == 1"))
+    if (!require(sink->needs_send() == 1, "request_source_codec_change must set needs_send() == 1"))
         return false;
     sinkOut.clear();
     sink->send();
     if (!require(hasPacketAddress(sinkOut.packets, "/aoo/src/1/codecchange"),
                  "send() after codec change request must emit /aoo/src/1/codecchange"))
         return false;
-    if (!require(sink->needs_send() == 0,
-                 "needs_send() must return to 0 after draining codec change request"))
+    if (!require(sink->needs_send() == 0, "needs_send() must return to 0 after draining codec change request"))
         return false;
 
     // 8. Uninvite + detach preserves pending uninvite in needs_send() == 1.
-    if (!require(sink->uninvite_source(&sinkOut, kSourceId, &CaptureEndpoint::replyFn) == 1,
-                 "uninvite_source failed"))
+    if (!require(sink->uninvite_source(&sinkOut, kSourceId, &CaptureEndpoint::replyFn) == 1, "uninvite_source failed"))
         return false;
-    if (!require(sink->detach_source(&sinkOut, kSourceId) == 1,
-                 "detach_source failed"))
+    if (!require(sink->detach_source(&sinkOut, kSourceId) == 1, "detach_source failed"))
         return false;
-    if (!require(sink->needs_send() == 1,
-                 "detached source with pending uninvite must still report needs_send() == 1"))
+    if (!require(sink->needs_send() == 1, "detached source with pending uninvite must still report needs_send() == 1"))
         return false;
     sinkOut.clear();
     sink->send();
     if (!require(hasPacketAddress(sinkOut.packets, "/aoo/src/1/uninvite"),
                  "send() after uninvite+detach must emit /aoo/src/1/uninvite"))
         return false;
-    if (!require(sink->needs_send() == 0,
-                 "needs_send() must return to 0 after draining detached uninvite"))
+    if (!require(sink->needs_send() == 0, "needs_send() must return to 0 after draining detached uninvite"))
         return false;
 
     return true;

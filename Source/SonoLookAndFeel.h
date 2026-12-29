@@ -118,7 +118,7 @@ protected:
 
     static float fontScale;
 
-    Font myFont { FontOptions {} };
+    Font myFont{FontOptions{}};
 
     float labelCornerRadius = 4.0f;
     String languageCode;

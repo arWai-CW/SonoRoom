@@ -145,18 +145,22 @@ public:
     float getIntegratedLufs() const { return integratedLufs_; }
 
 private:
-    struct BiquadCoeffs { double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0; };
-    struct FilterState { double s1 = 0.0, s2 = 0.0; };
-    struct HistogramBin { uint64_t count = 0; double linearSum = 0.0; };
+    struct BiquadCoeffs {
+        double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
+    };
+    struct FilterState {
+        double s1 = 0.0, s2 = 0.0;
+    };
+    struct HistogramBin {
+        uint64_t count = 0;
+        double linearSum = 0.0;
+    };
 
     static constexpr int kNumBins = 800;
     static constexpr double kMinLufs = -70.0;
     static constexpr double kBinWidth = 0.1;
 
-    static double sanitize(float sample)
-    {
-        return std::isfinite(sample) ? static_cast<double>(sample) : 0.0;
-    }
+    static double sanitize(float sample) { return std::isfinite(sample) ? static_cast<double>(sample) : 0.0; }
 
     void computeCoefficients()
     {
@@ -277,7 +281,7 @@ private:
     FilterState rlbState_[2];
     double hopAccum_ = 0.0;
     int hopCounter_ = 0;
-    double hopRing_[4] = { 0.0, 0.0, 0.0, 0.0 };
+    double hopRing_[4] = {0.0, 0.0, 0.0, 0.0};
     int ringPos_ = 0;
     int ringFilled_ = 0;
     HistogramBin bins_[kNumBins];
@@ -474,10 +478,8 @@ int main()
     {
         constexpr int block = 128;
         std::vector<float> left(block), right(block);
-        auto feedSineBoth = [&](roomloudness::IntegratedLoudnessMeter& m,
-                                ReferenceFullScanMeter& ref,
-                                double sampleRate, double freq, double amp,
-                                double seconds, int64_t& samplePos) {
+        auto feedSineBoth = [&](roomloudness::IntegratedLoudnessMeter& m, ReferenceFullScanMeter& ref,
+                                double sampleRate, double freq, double amp, double seconds, int64_t& samplePos) {
             const int total = static_cast<int>(std::llround(sampleRate * seconds));
             for (int off = 0; off < total; off += block) {
                 const int count = std::min(block, total - off);
@@ -487,13 +489,12 @@ int main()
                     right[static_cast<size_t>(i)] = static_cast<float>(amp * std::cos(ph));
                 }
                 samplePos += count;
-                const float* ptrs[2] = { left.data(), right.data() };
+                const float* ptrs[2] = {left.data(), right.data()};
                 m.processBlock(ptrs, 2, count);
                 ref.processBlock(ptrs, 2, count);
             }
         };
-        auto feedSilenceBoth = [&](roomloudness::IntegratedLoudnessMeter& m,
-                                   ReferenceFullScanMeter& ref,
+        auto feedSilenceBoth = [&](roomloudness::IntegratedLoudnessMeter& m, ReferenceFullScanMeter& ref,
                                    double sampleRate, double seconds) {
             const int total = static_cast<int>(std::llround(sampleRate * seconds));
             for (int off = 0; off < total; off += block) {
@@ -536,7 +537,8 @@ int main()
             check(m.isSettledSilence(), "meter enters settled silence after tail drains");
         }
 
-        // 11c. Burst-silence-burst sequence across multiple loudness levels (exercises relative gating & settled wake-up).
+        // 11c. Burst-silence-burst sequence across multiple loudness levels (exercises relative gating & settled
+        // wake-up).
         {
             roomloudness::IntegratedLoudnessMeter m;
             ReferenceFullScanMeter ref;
@@ -590,12 +592,13 @@ int main()
                     right[static_cast<size_t>(i)] = static_cast<float>(0.5 * std::cos(ph));
                 }
                 pos += count;
-                const float* ptrs[2] = { left.data(), right.data() };
+                const float* ptrs[2] = {left.data(), right.data()};
                 m.processBlock(ptrs, 2, count);
                 ref.processBlock(ptrs, 2, count);
             }
             check(std::isfinite(m.getIntegratedLufs()), "preserved hop offset publishes before 400 ms");
-            checkLufsEquivalent(m.getIntegratedLufs(), ref.getIntegratedLufs(), "post-reset preserved offset equivalence");
+            checkLufsEquivalent(m.getIntegratedLufs(), ref.getIntegratedLufs(),
+                                "post-reset preserved offset equivalence");
 
             // Also test resetImmediate() restores settled state and hop offset.
             m.resetImmediate();
@@ -608,8 +611,8 @@ int main()
 
         // 11e. Non-zero hop phase offsets across 44.1 / 48 / 96 kHz and staggeredHopOffset distribution.
         {
-            const double rates[3] = { 44100.0, 48000.0, 96000.0 };
-            const int offsets[4] = { 0, 1133, -700, 12345 };
+            const double rates[3] = {44100.0, 48000.0, 96000.0};
+            const int offsets[4] = {0, 1133, -700, 12345};
             for (double rate : rates) {
                 for (int off : offsets) {
                     roomloudness::IntegratedLoudnessMeter m;
@@ -621,8 +624,8 @@ int main()
                     feedSilenceBoth(m, ref, rate, 0.8);
                     feedSineBoth(m, ref, rate, 600.0, 0.7, 0.8, pos);
                     checkLufsEquivalent(m.getIntegratedLufs(), ref.getIntegratedLufs(),
-                                        "offset equivalence sr=" + std::to_string(static_cast<int>(rate))
-                                            + " off=" + std::to_string(off));
+                                        "offset equivalence sr=" + std::to_string(static_cast<int>(rate)) +
+                                            " off=" + std::to_string(off));
                 }
             }
 
@@ -648,7 +651,7 @@ int main()
             left[static_cast<size_t>(i)] = static_cast<float>(0.5 * std::sin(ph));
             right[static_cast<size_t>(i)] = static_cast<float>(0.5 * std::cos(ph));
         }
-        const float* stereoPtrs[2] = { left.data(), right.data() };
+        const float* stereoPtrs[2] = {left.data(), right.data()};
 
         roomloudness::IntegratedLoudnessMeter activeMeter;
         roomloudness::IntegratedLoudnessMeter silentMeter;
@@ -684,8 +687,8 @@ int main()
         const auto activeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(tActive1 - tActive0).count();
         const auto silentNs = std::chrono::duration_cast<std::chrono::nanoseconds>(tSilent1 - tSilent0).count();
         check(silentNs > 0 && activeNs >= silentNs * 10,
-              "settled silence is at least 10x faster than active stereo (active="
-                  + std::to_string(activeNs) + " ns, silent=" + std::to_string(silentNs) + " ns)");
+              "settled silence is at least 10x faster than active stereo (active=" + std::to_string(activeNs) +
+                  " ns, silent=" + std::to_string(silentNs) + " ns)");
     }
 
     if (failures > 0) {

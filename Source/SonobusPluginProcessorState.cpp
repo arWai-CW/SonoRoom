@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPLv3-or-later WITH Appstore-exception
 // Copyright (C) 2020 Jesse Chappell
 
-
 #include "SonobusPluginProcessorInternal.h"
 #include "RoomPluginScan.h"
 #include <unordered_map>
 
 using namespace SonoAudio;
-
 
 void SonobusAudioProcessor::markPersistentStateDirty()
 {
@@ -18,13 +16,11 @@ void SonobusAudioProcessor::markPersistentStateDirty()
         onPersistentStateChanged();
 }
 
-
 static inline uint64_t mixFingerprint(uint64_t hash, uint64_t value)
 {
     hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2);
     return hash;
 }
-
 
 uint64_t SonobusAudioProcessor::computeInsertFingerprint() const
 {
@@ -55,7 +51,6 @@ uint64_t SonobusAudioProcessor::computeInsertFingerprint() const
     return hash;
 }
 
-
 uint64_t SonobusAudioProcessor::computeParamFingerprint() const
 {
     uint64_t hash = 1469598103934665603ull;
@@ -68,8 +63,10 @@ uint64_t SonobusAudioProcessor::computeParamFingerprint() const
     hash = mixFingerprint(hash, static_cast<uint64_t>(sharedReverbHostPlugin.getIdentifier().hashCode64()));
     hash = mixFingerprint(hash, sharedReverbAvailable.load() ? 1u : 0u);
     hash = mixFingerprint(hash, sharedReverbHosting.load() ? 1u : 0u);
-    hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(selfStreamGain.load(std::memory_order_acquire))));
-    hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(selfStreamPan.load(std::memory_order_acquire))));
+    hash =
+        mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(selfStreamGain.load(std::memory_order_acquire))));
+    hash =
+        mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(selfStreamPan.load(std::memory_order_acquire))));
     hash = mixFingerprint(hash, selfStreamMuted.load(std::memory_order_acquire) ? 1u : 0u);
     hash = mixFingerprint(hash, selfStreamAudition.load(std::memory_order_acquire) ? 1u : 0u);
     hash = mixFingerprint(hash, isMasterLimiterEnabled() ? 1u : 0u);
@@ -79,7 +76,6 @@ uint64_t SonobusAudioProcessor::computeParamFingerprint() const
     hash = mixFingerprint(hash, isMasterMonitorStreamMixEnabled() ? 1u : 0u);
     return hash;
 }
-
 
 void SonobusAudioProcessor::captureReceiveInsertSnapshot(RemotePeer* peer)
 {
@@ -94,7 +90,6 @@ void SonobusAudioProcessor::captureReceiveInsertSnapshot(RemotePeer* peer)
     }
 }
 
-
 std::vector<roomeffectpresets::SlotSnapshot> SonobusAudioProcessor::getPeerReceiveInsertSnapshot(RemotePeer* peer) const
 {
     if (!peer)
@@ -102,7 +97,6 @@ std::vector<roomeffectpresets::SlotSnapshot> SonobusAudioProcessor::getPeerRecei
     std::lock_guard<std::mutex> guard(peer->receiveInsertSnapshotMutex);
     return peer->receiveInsertSnapshot;
 }
-
 
 void SonobusAudioProcessor::capturePersistentInsertSnapshots()
 {
@@ -120,7 +114,6 @@ void SonobusAudioProcessor::capturePersistentInsertSnapshots()
     }
     captureMasterInsertSnapshots();
 }
-
 
 bool SonobusAudioProcessor::pollPersistentStateDirty()
 {
@@ -149,7 +142,6 @@ bool SonobusAudioProcessor::pollPersistentStateDirty()
     return changed;
 }
 
-
 void SonobusAudioProcessor::resetPersistentStateTracking()
 {
     lastInsertFingerprint = computeInsertFingerprint();
@@ -157,14 +149,14 @@ void SonobusAudioProcessor::resetPersistentStateTracking()
     persistentFingerprintInitialized.store(true, std::memory_order_release);
 }
 
-
-std::shared_ptr<AudioPluginFormatManager> SonobusAudioProcessor::getPluginRestoreFormatsFor(const PluginDescription& description)
+std::shared_ptr<AudioPluginFormatManager>
+SonobusAudioProcessor::getPluginRestoreFormatsFor(const PluginDescription& description)
 {
     if (!sharedReverbFormats) {
         sharedReverbFormats = std::make_shared<AudioPluginFormatManager>();
         juce::addDefaultFormatsToManager(*sharedReverbFormats);
     }
-   #if JUCE_PLUGINHOST_LV2
+#if JUCE_PLUGINHOST_LV2
     for (auto* format : sharedReverbFormats->getFormats()) {
         if (auto* lv2 = dynamic_cast<juce::LV2PluginFormat*>(format)) {
             if (lv2->getName() == description.pluginFormatName && !lv2->doesPluginStillExist(description))
@@ -172,10 +164,9 @@ std::shared_ptr<AudioPluginFormatManager> SonobusAudioProcessor::getPluginRestor
             break;
         }
     }
-   #endif
+#endif
     return sharedReverbFormats;
 }
-
 
 void SonobusAudioProcessor::restoreInsertChainAsync(std::weak_ptr<roompeerreceive::Insert> weakInsert,
                                                     std::vector<roomeffectpresets::SlotSnapshot> slots,
@@ -205,16 +196,17 @@ void SonobusAudioProcessor::restoreInsertChainAsync(std::weak_ptr<roompeerreceiv
     const auto playback = insert->getPlayback();
     if (playback.rate <= 0 || playback.blockSize <= 0) {
         const uint64_t expectedGen = generation->load();
-        Timer::callAfterDelay(150, [this, weakInsert, slots = std::move(slots), alive, generation, inFlight, expectedGen]() mutable {
-            if (!alive->load()) {
-                if (generation->load() == expectedGen && inFlight)
-                    inFlight->store(false);
-                return;
-            }
-            if (generation->load() != expectedGen)
-                return;
-            restoreInsertChainAsync(weakInsert, std::move(slots), alive, generation, inFlight);
-        });
+        Timer::callAfterDelay(
+            150, [this, weakInsert, slots = std::move(slots), alive, generation, inFlight, expectedGen]() mutable {
+                if (!alive->load()) {
+                    if (generation->load() == expectedGen && inFlight)
+                        inFlight->store(false);
+                    return;
+                }
+                if (generation->load() != expectedGen)
+                    return;
+                restoreInsertChainAsync(weakInsert, std::move(slots), alive, generation, inFlight);
+            });
         return;
     }
 
@@ -277,8 +269,10 @@ void SonobusAudioProcessor::restoreInsertChainAsync(std::weak_ptr<roompeerreceiv
             continueNext();
             return;
         }
-        formats->createPluginInstanceAsync(snap.description, state->sampleRate, state->blockSize,
-            [this, state, stop, slotIndex, snap, formats](std::unique_ptr<AudioPluginInstance> instance, const String& error) mutable {
+        formats->createPluginInstanceAsync(
+            snap.description, state->sampleRate, state->blockSize,
+            [this, state, stop, slotIndex, snap, formats](std::unique_ptr<AudioPluginInstance> instance,
+                                                          const String& error) mutable {
                 juce::ignoreUnused(formats);
                 if (!state->alive->load() || state->generation->load() != state->expectedGeneration) {
                     if (state->generation->load() == state->expectedGeneration && state->inFlight)
@@ -330,7 +324,6 @@ void SonobusAudioProcessor::restoreInsertChainAsync(std::weak_ptr<roompeerreceiv
         first();
 }
 
-
 void SonobusAudioProcessor::restoreSharedAux2InsertIfReady(bool forceReplace)
 {
     if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread()) {
@@ -357,10 +350,9 @@ void SonobusAudioProcessor::restoreSharedAux2InsertIfReady(bool forceReplace)
     if (slots.empty() || !mSharedAux2Rack || (!forceReplace && mSharedAux2Rack->occupiedCount() > 0))
         return;
     sharedAux2Restoring->store(true);
-    restoreInsertChainAsync(mSharedAux2Rack, std::move(slots), pluginRestoreAlive,
-                            sharedAux2Generation, sharedAux2Restoring);
+    restoreInsertChainAsync(mSharedAux2Rack, std::move(slots), pluginRestoreAlive, sharedAux2Generation,
+                            sharedAux2Restoring);
 }
-
 
 void SonobusAudioProcessor::restoreSelfStreamInsertIfReady(bool forceReplace)
 {
@@ -388,10 +380,9 @@ void SonobusAudioProcessor::restoreSelfStreamInsertIfReady(bool forceReplace)
     if (slots.empty() || !selfStreamInsert || (!forceReplace && selfStreamInsert->occupiedCount() > 0))
         return;
     selfStreamInsertRestoring->store(true);
-    restoreInsertChainAsync(selfStreamInsert, std::move(slots), pluginRestoreAlive,
-                            selfStreamInsertGeneration, selfStreamInsertRestoring);
+    restoreInsertChainAsync(selfStreamInsert, std::move(slots), pluginRestoreAlive, selfStreamInsertGeneration,
+                            selfStreamInsertRestoring);
 }
-
 
 void SonobusAudioProcessor::captureMasterInsertSnapshots()
 {
@@ -408,13 +399,11 @@ void SonobusAudioProcessor::captureMasterInsertSnapshots()
     savedMasterPostInsertSlots = std::move(postSlots);
 }
 
-
 void SonobusAudioProcessor::notifyMasterInsertStateChanged()
 {
     captureMasterInsertSnapshots();
     notifyPersistentStateChanged();
 }
-
 
 void SonobusAudioProcessor::restoreSavedMasterInsertsIfReady(bool forceReplace)
 {
@@ -461,11 +450,10 @@ void SonobusAudioProcessor::restoreSavedMasterInsertsIfReady(bool forceReplace)
     restoreOne(masterPostInsert, masterPostInsertGeneration, masterPostInsertRestoring, savedMasterPostInsertSlots);
 }
 
-
 ValueTree AooServerConnectionInfo::getValueTree() const
 {
     ValueTree item(recentsItemKey);
-    
+
     item.setProperty("userName", userName, nullptr);
     item.setProperty("userPassword", userPassword, nullptr);
     item.setProperty("groupName", groupName, nullptr);
@@ -478,9 +466,8 @@ ValueTree AooServerConnectionInfo::getValueTree() const
     return item;
 }
 
-
-void AooServerConnectionInfo::setFromValueTree(const ValueTree & item)
-{    
+void AooServerConnectionInfo::setFromValueTree(const ValueTree& item)
+{
     userName = item.getProperty("userName", userName);
     userPassword = item.getProperty("userPassword", userPassword);
     groupName = item.getProperty("groupName", groupName);
@@ -491,35 +478,26 @@ void AooServerConnectionInfo::setFromValueTree(const ValueTree & item)
     groupIsPublic = item.getProperty("groupIsPublic", groupIsPublic);
 }
 
-
 static String videoLinkInfoKey("VideoLinkInfo");
-
 
 static String videoLinkRoomModeKey("roomMode");
 
-
 static String videoLinkShowNamesKey("showNames");
-
 
 static String videoLinkExtraParamsKey("extraParams");
 
-
 static String videoLinkBeDirectorKey("beDir");
-
 
 static String videoLinkLargeShareKey("largeShare");
 
-
 static String videoLinkPushViewModeKey("pushViewMode");
 
-
 static String videoLinkScreenShareParamsKey("screenShare");
-
 
 ValueTree SonobusAudioProcessor::VideoLinkInfo::getValueTree() const
 {
     ValueTree item(videoLinkInfoKey);
-    
+
     item.setProperty(videoLinkRoomModeKey, roomMode, nullptr);
     item.setProperty(videoLinkShowNamesKey, showNames, nullptr);
     item.setProperty(videoLinkScreenShareParamsKey, screenShareMode, nullptr);
@@ -531,8 +509,7 @@ ValueTree SonobusAudioProcessor::VideoLinkInfo::getValueTree() const
     return item;
 }
 
-
-void SonobusAudioProcessor::VideoLinkInfo::setFromValueTree(const ValueTree & item)
+void SonobusAudioProcessor::VideoLinkInfo::setFromValueTree(const ValueTree& item)
 {
     roomMode = item.getProperty(videoLinkRoomModeKey, roomMode);
     showNames = item.getProperty(videoLinkShowNamesKey, showNames);
@@ -543,8 +520,8 @@ void SonobusAudioProcessor::VideoLinkInfo::setFromValueTree(const ValueTree & it
     pushViewMode = item.getProperty(videoLinkPushViewModeKey, pushViewMode);
 }
 
-
-void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData, bool includecache, bool includeInputGroups, bool xmlformat)
+void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData, bool includecache,
+                                                           bool includeInputGroups, bool xmlformat)
 {
     // You should use this method to store your parameters in the memory block.
     // You could do that either as raw data, or use the XML or ValueTree classes
@@ -559,7 +536,7 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     if (includecache) {
         // update state with our recents info
         recentsTree.removeAllChildren(nullptr);
-        for (auto & info : mRecentConnectionInfos) {
+        for (auto& info : mRecentConnectionInfos) {
             recentsTree.appendChild(info.getValueTree(), nullptr);
         }
     } else {
@@ -728,7 +705,7 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
         writeSlots(masterPostInsertKey, "MasterPostInsert", postSlots);
     }
     extraTree.setProperty(langOverrideCodeKey, mLangOverrideCode, nullptr);
-    extraTree.setProperty(uiScaleFactorKey, (double) mUiScaleFactor, nullptr);
+    extraTree.setProperty(uiScaleFactorKey, (double)mUiScaleFactor, nullptr);
     extraTree.setProperty(useUnivFontKey, mUseUniversalFont, nullptr);
     extraTree.setProperty(lastWindowWidthKey, var((int)mPluginWindowWidth), nullptr);
     extraTree.setProperty(lastWindowHeightKey, var((int)mPluginWindowHeight), nullptr);
@@ -736,24 +713,22 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     extraTree.setProperty(reconnectServerLossKey, mReconnectAfterServerLoss.get(), nullptr);
 
     extraTree.appendChild(mVideoLinkInfo.getValueTree(), nullptr);
-    
+
     ValueTree inputChannelGroupsTree = tempstate.getOrCreateChildWithName(inputChannelGroupsStateKey, nullptr);
     if (includeInputGroups) {
         inputChannelGroupsTree.removeAllChildren(nullptr);
         inputChannelGroupsTree.setProperty(numChanGroupsKey, mInputChannelGroupCount, nullptr);
-        
+
         for (auto i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
             inputChannelGroupsTree.appendChild(mInputChannelGroups[i].params.getValueTree(), nullptr);
         }
-    }
-    else {
+    } else {
         tempstate.removeChild(inputChannelGroupsTree, nullptr);
     }
 
-    
     ValueTree extraChannelGroupsTree = tempstate.getOrCreateChildWithName(extraChannelGroupsStateKey, nullptr);
     extraChannelGroupsTree.removeAllChildren(nullptr);
-    
+
     auto fpcg = mFilePlaybackChannelGroup.params.getValueTree();
     fpcg.setProperty("chgID", "filepb", nullptr);
     extraChannelGroupsTree.appendChild(fpcg, nullptr);
@@ -766,7 +741,6 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     sbcg.setProperty("chgID", "soundboard", nullptr);
     extraChannelGroupsTree.appendChild(sbcg, nullptr);
 
-    
     ValueTree peerCacheTree = tempstate.getOrCreateChildWithName(peerStateCacheMapKey, nullptr);
     if (includecache) {
         if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && mm->isThisTheMessageThread()) {
@@ -781,10 +755,10 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
         std::vector<ValueTree> cacheTrees;
         {
             const ScopedLock cacheLock(mPeerStateCacheLock);
-            for (auto & info : mPeerStateCacheMap)
+            for (auto& info : mPeerStateCacheMap)
                 cacheTrees.push_back(info.second.getValueTree());
         }
-        for (auto & tree : cacheTrees)
+        for (auto& tree : cacheTrees)
             peerCacheTree.appendChild(tree, nullptr);
     } else {
         tempstate.removeChild(peerCacheTree, nullptr);
@@ -792,9 +766,8 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
 
     if (xmlformat) {
         stream.writeString(tempstate.toXmlString());
-    }
-    else {
-        tempstate.writeToStream (stream);
+    } else {
+        tempstate.writeToStream(stream);
     }
 
     suppressPersistentStateDirty.store(false, std::memory_order_release);
@@ -803,16 +776,15 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     DBG("GETSTATE: " << tempstate.toXmlString());
 }
 
-
 //==============================================================================
-void SonobusAudioProcessor::getStateInformation (MemoryBlock& destData)
+void SonobusAudioProcessor::getStateInformation(MemoryBlock& destData)
 {
     getStateInformationWithOptions(destData, true);
-
 }
 
-
-void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, int sizeInBytes, bool includecache, bool includeInputGroups, bool xmlformat, bool allowAutoReconnect)
+void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int sizeInBytes, bool includecache,
+                                                           bool includeInputGroups, bool xmlformat,
+                                                           bool allowAutoReconnect)
 {
     // You should use this method to restore your parameters from this memory block,
     // whose contents will have been created by the getStateInformation() call.
@@ -821,14 +793,13 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
 
     if (xmlformat) {
         tree = ValueTree::fromXml(String::createStringFromData(data, sizeInBytes));
-    }
-    else {
-        tree = ValueTree::readFromData (data, sizeInBytes);
+    } else {
+        tree = ValueTree::readFromData(data, sizeInBytes);
     }
 
     if (tree.isValid()) {
         mState.state = tree;
-        
+
         DBG("SETSTATE: " << mState.state.toXmlString());
 
         ValueTree extraTree = mState.state.getChildWithName(extraStateCollectionKey);
@@ -839,10 +810,10 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
         setSharedReverbWetOnlyConfirmed((bool)extraTree.getProperty(sharedReverbWetOnlyKey, false));
         setSharedReverbPreFader((bool)extraTree.getProperty(sharedReverbPreFaderKey, false));
         {
-            const auto clamped = RoomSafetyGuard::SoftLimiter::clampParams({
-                (bool)extraTree.getProperty(masterLimiterEnabledKey, true),
-                (float)(double)extraTree.getProperty(masterLimiterThresholdDbKey, -1.0),
-                (float)(double)extraTree.getProperty(masterLimiterCeilingDbKey, -0.2) });
+            const auto clamped = RoomSafetyGuard::SoftLimiter::clampParams(
+                {(bool)extraTree.getProperty(masterLimiterEnabledKey, true),
+                 (float)(double)extraTree.getProperty(masterLimiterThresholdDbKey, -1.0),
+                 (float)(double)extraTree.getProperty(masterLimiterCeilingDbKey, -0.2)});
             masterLimiterEnabled.store(clamped.enabled, std::memory_order_release);
             masterLimiterThresholdDb.store(clamped.thresholdDb, std::memory_order_release);
             masterLimiterCeilingDb.store(clamped.ceilingDb, std::memory_order_release);
@@ -865,17 +836,16 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
                     savedSharedReverbPlugin = restored;
                 }
                 ++sharedReverbGeneration;
-                if (sharedReverbHostPlugin.hasPlugin()
-                    && sharedReverbHostPlugin.getIdentifier() == restored->description.createIdentifierString()) {
+                if (sharedReverbHostPlugin.hasPlugin() &&
+                    sharedReverbHostPlugin.getIdentifier() == restored->description.createIdentifierString()) {
                     if (restored->state.getSize() > 0) {
                         auto alive = sharedReverbAlive;
                         auto stateCopy = restored->state;
                         const uint64_t expectedGen = sharedReverbGeneration.load();
                         const String expectedId = restored->description.createIdentifierString();
                         MessageManager::callAsync([this, alive, stateCopy, expectedGen, expectedId] {
-                            if (alive->load()
-                                && sharedReverbGeneration.load() == expectedGen
-                                && sharedReverbHostPlugin.getIdentifier() == expectedId) {
+                            if (alive->load() && sharedReverbGeneration.load() == expectedGen &&
+                                sharedReverbHostPlugin.getIdentifier() == expectedId) {
                                 if (auto* instance = sharedReverbHostPlugin.getForEditorOnMessageThread())
                                     instance->setStateInformation(stateCopy.getData(), (int)stateCopy.getSize());
                             }
@@ -941,18 +911,16 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
                 }
                 return !slots.empty();
             };
-            prepareMasterChain(masterPreInsertKey, masterInsert,
-                               masterInsertGeneration, masterInsertRestoring,
+            prepareMasterChain(masterPreInsertKey, masterInsert, masterInsertGeneration, masterInsertRestoring,
                                savedMasterPreInsertSlots);
-            prepareMasterChain(masterPostInsertKey, masterPostInsert,
-                               masterPostInsertGeneration, masterPostInsertRestoring,
-                               savedMasterPostInsertSlots);
+            prepareMasterChain(masterPostInsertKey, masterPostInsert, masterPostInsertGeneration,
+                               masterPostInsertRestoring, savedMasterPostInsertSlots);
             restoreSavedMasterInsertsIfReady(true);
         }
         if (includecache) {
             ValueTree recentsTree = mState.state.getChildWithName(recentsCollectionKey);
             if (recentsTree.isValid()) {
-                const ScopedLock lock (mRecentsLock);
+                const ScopedLock lock(mRecentsLock);
                 mRecentConnectionInfos.clear();
                 if (extraTree.hasProperty(roomServerAddressKey)) {
                     for (auto child : recentsTree) {
@@ -974,13 +942,13 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
             bool chrqual = extraTree.getProperty(changeRecvQualForAllKey, mChangingDefaultRecvAudioCodecChangesAll);
             setChangingDefaultRecvAudioCodecSetsExisting(chrqual);
 
-            uint32 opts = (uint32)(int) extraTree.getProperty(defRecordOptionsKey, (int)mDefaultRecordingOptions);
+            uint32 opts = (uint32)(int)extraTree.getProperty(defRecordOptionsKey, (int)mDefaultRecordingOptions);
             setDefaultRecordingOptions(opts);
 
-            uint32 fmt = (uint32)(int) extraTree.getProperty(defRecordFormatKey, (int)mDefaultRecordingFormat);
+            uint32 fmt = (uint32)(int)extraTree.getProperty(defRecordFormatKey, (int)mDefaultRecordingFormat);
             setDefaultRecordingFormat((RecordFileFormat)fmt);
 
-            int bps = (uint32)(int) extraTree.getProperty(defRecordBitsKey, (int)mDefaultRecordingBitsPerSample);
+            int bps = (uint32)(int)extraTree.getProperty(defRecordBitsKey, (int)mDefaultRecordingBitsPerSample);
             setDefaultRecordingBitsPerSample(bps);
 
             bool linkmon = extraTree.getProperty(linkMonitoringDelayTimesKey, mLinkMonitoringDelayTimes);
@@ -993,9 +961,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
                                                  mRecordInputSilenceWhenMuted.load(std::memory_order_relaxed));
             setSelfRecordingSilenceWhenMuted(silmute);
 
-
             setRecordFinishOpens(extraTree.getProperty(recordFinishOpenKey, mRecordFinishOpens));
-
 
 #if !(JUCE_IOS)
             String urlstr = extraTree.getProperty(defRecordDirURLKey, "");
@@ -1009,7 +975,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
                 }
                 setDefaultRecordingDirectory(url);
             } else {
-#if ! JUCE_ANDROID
+#if !JUCE_ANDROID
                 // backward compat (but not on android)
                 String filestr = extraTree.getProperty(defRecordDirKey, "");
                 if (filestr.isNotEmpty()) {
@@ -1028,22 +994,36 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
             setMixerInputBayCollapsed((bool)extraTree.getProperty(mixerInputBayCollapsedKey, mixerInputBayCollapsed));
             setMixerInputBayWidth((int)extraTree.getProperty(mixerInputBayWidthKey, mixerInputBayWidth));
             setMixerLiveSmoothEnabled((bool)extraTree.getProperty(mixerLiveSmoothEnabledKey, mixerLiveSmoothEnabled));
-            setMixerLiveSmoothDurationMs((int)extraTree.getProperty(mixerLiveSmoothDurationMsKey, mixerLiveSmoothDurationMs));
+            setMixerLiveSmoothDurationMs(
+                (int)extraTree.getProperty(mixerLiveSmoothDurationMsKey, mixerLiveSmoothDurationMs));
             if (extraTree.hasProperty(vcaGroupGainsKey))
                 vcaBank.deserializeGains(extraTree.getProperty(vcaGroupGainsKey).toString().toStdString());
             if (extraTree.hasProperty(vcaGroupMutesKey))
                 vcaBank.deserializeMutes(extraTree.getProperty(vcaGroupMutesKey).toString().toStdString());
-            selfStreamVcaGroup.store(roomvca::clampGroupIndex((int)extraTree.getProperty(selfStreamVcaGroupKey, roomvca::kUnassigned)), std::memory_order_release);
-            cueMixModeEnabled.store((bool)extraTree.getProperty(cueMixModeEnabledKey, false), std::memory_order_release);
-            cueMasterOffsetGain.store(juce::jlimit(0.0f, 2.0f, (float)(double)extraTree.getProperty(cueMasterOffsetGainKey, 1.0)), std::memory_order_release);
-            setSharedAux2Name(extraTree.getProperty(sharedAux2NameKey, String(roomsharedaux::kDefaultAux2Label)).toString());
-            sharedAux2ReturnGain.store(roomsharedaux::clampReturnGain((float)(double)extraTree.getProperty(sharedAux2ReturnGainKey, 1.0)), std::memory_order_release);
+            selfStreamVcaGroup.store(
+                roomvca::clampGroupIndex((int)extraTree.getProperty(selfStreamVcaGroupKey, roomvca::kUnassigned)),
+                std::memory_order_release);
+            cueMixModeEnabled.store((bool)extraTree.getProperty(cueMixModeEnabledKey, false),
+                                    std::memory_order_release);
+            cueMasterOffsetGain.store(
+                juce::jlimit(0.0f, 2.0f, (float)(double)extraTree.getProperty(cueMasterOffsetGainKey, 1.0)),
+                std::memory_order_release);
+            setSharedAux2Name(
+                extraTree.getProperty(sharedAux2NameKey, String(roomsharedaux::kDefaultAux2Label)).toString());
+            sharedAux2ReturnGain.store(
+                roomsharedaux::clampReturnGain((float)(double)extraTree.getProperty(sharedAux2ReturnGainKey, 1.0)),
+                std::memory_order_release);
             sharedAux2Muted.store((bool)extraTree.getProperty(sharedAux2MutedKey, false), std::memory_order_release);
             sharedAux2Soloed.store((bool)extraTree.getProperty(sharedAux2SoloedKey, false), std::memory_order_release);
-            sharedAux2Bypassed.store((bool)extraTree.getProperty(sharedAux2BypassedKey, false), std::memory_order_release);
-            sharedAux2ToMonitor.store((bool)extraTree.getProperty(sharedAux2ToMonitorKey, true), std::memory_order_release);
-            sharedAux2ToStream.store((bool)extraTree.getProperty(sharedAux2ToStreamKey, true), std::memory_order_release);
-            selfSharedAux2SendGain.store(roomsharedaux::clampSendGain((float)(double)extraTree.getProperty(sharedAux2SelfSendGainKey, 0.0)), std::memory_order_release);
+            sharedAux2Bypassed.store((bool)extraTree.getProperty(sharedAux2BypassedKey, false),
+                                     std::memory_order_release);
+            sharedAux2ToMonitor.store((bool)extraTree.getProperty(sharedAux2ToMonitorKey, true),
+                                      std::memory_order_release);
+            sharedAux2ToStream.store((bool)extraTree.getProperty(sharedAux2ToStreamKey, true),
+                                     std::memory_order_release);
+            selfSharedAux2SendGain.store(
+                roomsharedaux::clampSendGain((float)(double)extraTree.getProperty(sharedAux2SelfSendGainKey, 0.0)),
+                std::memory_order_release);
             if (extraTree.hasProperty(sharedAux2RackKey)) {
                 const String aux2Xml = extraTree.getProperty(sharedAux2RackKey, String()).toString();
                 if (aux2Xml.isNotEmpty()) {
@@ -1062,24 +1042,27 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
             setLastSoundboardWidth((int)extraTree.getProperty(lastSoundboardWidthKey, (int)mLastSoundboardWidth));
             setLastSoundboardShown(extraTree.getProperty(lastSoundboardShownKey, mLastSoundboardShown));
             {
-                const ScopedLock lock (mCurrentUsernameLock);
+                const ScopedLock lock(mCurrentUsernameLock);
                 mCurrentUsername = extraTree.getProperty(lastUsernameKey, mCurrentUsername);
                 mRoomServerAddress = extraTree.getProperty(roomServerAddressKey, mRoomServerAddress);
             }
             mLangOverrideCode = extraTree.getProperty(langOverrideCodeKey, mLangOverrideCode);
-            mUiScaleFactor = jlimit(0.75f, 2.0f, (float) extraTree.getProperty(uiScaleFactorKey, (double) mUiScaleFactor));
+            mUiScaleFactor =
+                jlimit(0.75f, 2.0f, (float)extraTree.getProperty(uiScaleFactorKey, (double)mUiScaleFactor));
             mUseUniversalFont = extraTree.getProperty(useUnivFontKey, mUseUniversalFont);
-            setChatFontSizeOffset((int) extraTree.getProperty(chatFontSizeOffsetKey, (int)mChatFontSizeOffset));
-            setChatUseFixedWidthFont(extraTree.getProperty(chatUseFixedWidthFontKey, mChatUseFixedWidthFont));;
+            setChatFontSizeOffset((int)extraTree.getProperty(chatFontSizeOffsetKey, (int)mChatFontSizeOffset));
+            setChatUseFixedWidthFont(extraTree.getProperty(chatUseFixedWidthFontKey, mChatUseFixedWidthFont));
+            ;
 
-            setLastPluginBounds(juce::Rectangle<int>(0, 0, extraTree.getProperty(lastWindowWidthKey, (int)mPluginWindowWidth),
-                                                     extraTree.getProperty(lastWindowHeightKey, (int)mPluginWindowHeight)));
+            setLastPluginBounds(
+                juce::Rectangle<int>(0, 0, extraTree.getProperty(lastWindowWidthKey, (int)mPluginWindowWidth),
+                                     extraTree.getProperty(lastWindowHeightKey, (int)mPluginWindowHeight)));
 
-            setAutoresizeBufferDropRateThreshold(extraTree.getProperty(autoresizeDropRateThreshKey, (float)mAutoresizeDropRateThresh));
+            setAutoresizeBufferDropRateThreshold(
+                extraTree.getProperty(autoresizeDropRateThreshKey, (float)mAutoresizeDropRateThresh));
 
             setReconnectAfterServerLoss(extraTree.getProperty(reconnectServerLossKey, mReconnectAfterServerLoss.get()));
 
-            
             ValueTree videoinfo = extraTree.getChildWithName(videoLinkInfoKey);
             if (videoinfo.isValid()) {
                 mVideoLinkInfo.setFromValueTree(videoinfo);
@@ -1089,28 +1072,31 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
         if (includeInputGroups) {
             ValueTree inputChannelGroupsTree = mState.state.getChildWithName(inputChannelGroupsStateKey);
             if (inputChannelGroupsTree.isValid()) {
-                
-                mInputChannelGroupCount = inputChannelGroupsTree.getProperty(numChanGroupsKey, (int)mInputChannelGroupCount);
-                
+
+                mInputChannelGroupCount =
+                    inputChannelGroupsTree.getProperty(numChanGroupsKey, (int)mInputChannelGroupCount);
+
                 int i = 0;
                 for (auto channelGroupTree : inputChannelGroupsTree) {
-                    if (!channelGroupTree.isValid()) continue;
-                    if (i >= MAX_CHANGROUPS) break;
-                    
+                    if (!channelGroupTree.isValid())
+                        continue;
+                    if (i >= MAX_CHANGROUPS)
+                        break;
+
                     mInputChannelGroups[i].params.setFromValueTree(channelGroupTree);
-                    
+
                     ++i;
                 }
-                
             }
         }
 
         ValueTree extraChannelGroupsTree = mState.state.getChildWithName(extraChannelGroupsStateKey);
         if (extraChannelGroupsTree.isValid()) {
-            
+
             for (auto channelGroupTree : extraChannelGroupsTree) {
-                if (!channelGroupTree.isValid()) continue;
-                
+                if (!channelGroupTree.isValid())
+                    continue;
+
                 auto cid = channelGroupTree.getProperty("chgID");
 
                 ChannelGroupParams params;
@@ -1122,8 +1108,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
                     mFilePlaybackChannelGroup.commitAllParams();
                     mRecFilePlaybackChannelGroup.params = params;
                     mRecFilePlaybackChannelGroup.commitAllParams();
-                }
-                else if (cid == "met") {
+                } else if (cid == "met") {
                     mMetChannelGroup.params = params;
                     mMetChannelGroup.commitAllParams();
                     mRecMetChannelGroup.params = params;
@@ -1134,23 +1119,22 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
             }
         }
 
-        
         if (includecache) {
             loadPeerCacheFromState();
         }
-        
+
         // don't recover the metronome enable state, always default it to off
         mState.getParameter(paramMetEnabled)->setValueNotifyingHost(0.0f);
 
         // don't recover the recv mute either (actually recover it after all)
-        //mState.getParameter(paramMainRecvMute)->setValueNotifyingHost(0.0f);
+        // mState.getParameter(paramMainRecvMute)->setValueNotifyingHost(0.0f);
 
         // don't recover main solo
         mState.getParameter(paramMainMonitorSolo)->setValueNotifyingHost(0.0f);
-        
+
         if (mFreshInit) {
             // only do initial auto reconnect on the first state restore
-            
+
             if (allowAutoReconnect && getAutoReconnectToLast() && !isConnectedToServer()) {
                 reconnectToMostRecent();
             }
@@ -1163,12 +1147,10 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
         resetPersistentStateTracking();
 }
 
-
-void SonobusAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+void SonobusAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     setStateInformationWithOptions(data, sizeInBytes, true, true);
 }
-
 
 bool SonobusAudioProcessor::saveCurrentAsDefaultPluginSettings()
 {
@@ -1176,23 +1158,21 @@ bool SonobusAudioProcessor::saveCurrentAsDefaultPluginSettings()
     // as xml, with no cache, and no channel group stuff
     getStateInformationWithOptions(data, false, false, true);
     File defFile = getSupportDir().getChildFile("PluginDefault.xml");
-    
-    return defFile.replaceWithData (data.getData(), data.getSize());
-}
 
+    return defFile.replaceWithData(data.getData(), data.getSize());
+}
 
 bool SonobusAudioProcessor::loadDefaultPluginSettings()
 {
     File defFile = getSupportDir().getChildFile("PluginDefault.xml");
     MemoryBlock data;
-    if (defFile.loadFileAsData (data)) {
+    if (defFile.loadFileAsData(data)) {
         // no cache, no channel group, xml
-        setStateInformationWithOptions (data.getData(), (int) data.getSize(), false, false, true);
+        setStateInformationWithOptions(data.getData(), (int)data.getSize(), false, false, true);
         return true;
     }
     return false;
 }
-
 
 void SonobusAudioProcessor::resetDefaultPluginSettings()
 {
@@ -1200,7 +1180,6 @@ void SonobusAudioProcessor::resetDefaultPluginSettings()
     File defFile = getSupportDir().getChildFile("PluginDefault.xml");
     defFile.deleteFile();
 }
-
 
 SonobusAudioProcessor::PeerStateCache::PeerStateCache()
 {
@@ -1211,11 +1190,10 @@ SonobusAudioProcessor::PeerStateCache::PeerStateCache()
     }
 }
 
-
 ValueTree SonobusAudioProcessor::PeerStateCache::getValueTree() const
 {
     ValueTree item(peerStateCacheKey);
-    
+
     item.setProperty(peerNameKey, name, nullptr);
     item.setProperty(peerNetbufKey, netbuf, nullptr);
     item.setProperty(peerNetbufAutoKey, netbufauto, nullptr);
@@ -1255,14 +1233,14 @@ ValueTree SonobusAudioProcessor::PeerStateCache::getValueTree() const
     return item;
 }
 
-
-void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree & item)
-{    
+void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree& item)
+{
     name = item.getProperty(peerNameKey, name);
     netbuf = item.getProperty(peerNetbufKey, netbuf);
     netbufauto = item.getProperty(peerNetbufAutoKey, netbufauto);
     sendFormat = item.getProperty(peerSendFormatKey, sendFormat);
-    numChanGroups = std::max(0, std::min((int) (MAX_CHANGROUPS-1), (int)item.getProperty(numChanGroupsKey, numChanGroups)));
+    numChanGroups =
+        std::max(0, std::min((int)(MAX_CHANGROUPS - 1), (int)item.getProperty(numChanGroupsKey, numChanGroups)));
 
     mainGain = item.getProperty(peerLevelKey, mainGain);
     orderPriority = item.getProperty(peerOrderPriorityKey, orderPriority);
@@ -1271,7 +1249,8 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree & i
     channelGroupParams[0].pan[0] = item.getProperty(peerMonoPanKey, channelGroupParams[0].pan[0]);
     channelGroupParams[0].panStereo[0] = item.getProperty(peerPan1Key, channelGroupParams[0].panStereo[0]);
     channelGroupParams[0].panStereo[1] = item.getProperty(peerPan2Key, channelGroupParams[0].panStereo[1]);
-    channelGroupParams[0].panStereoHalfWidth = (channelGroupParams[0].panStereo[1] - channelGroupParams[0].panStereo[0]) * 0.5f;
+    channelGroupParams[0].panStereoHalfWidth =
+        (channelGroupParams[0].panStereo[1] - channelGroupParams[0].panStereo[0]) * 0.5f;
 
     ValueTree compressorTree = item.getChildWithName(compressorStateKey);
     if (compressorTree.isValid()) {
@@ -1285,8 +1264,10 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree & i
 
         int i = 0;
         for (auto channelGroupTree : channelGroupsTree) {
-            if (!channelGroupTree.isValid()) continue;
-            if (i >= MAX_CHANGROUPS) break;
+            if (!channelGroupTree.isValid())
+                continue;
+            if (i >= MAX_CHANGROUPS)
+                break;
 
             channelGroupParams[i].setFromValueTree(channelGroupTree);
             ++i;
@@ -1294,7 +1275,8 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree & i
     }
 
     // multistate
-    numMultiChanGroups = std::max(0, std::min((int) (MAX_CHANGROUPS-1), (int)item.getProperty(numMultiChanGroupsKey, numMultiChanGroups)));
+    numMultiChanGroups = std::max(
+        0, std::min((int)(MAX_CHANGROUPS - 1), (int)item.getProperty(numMultiChanGroupsKey, numMultiChanGroups)));
     modifiedChanGroups = item.getProperty(modifiedChanGroupsKey, modifiedChanGroups);
 
     ValueTree channelGroupsMultiTree = item.getChildWithName(channelGroupsMultiStateKey);
@@ -1304,8 +1286,10 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree & i
 
         int i = 0;
         for (auto channelGroupTree : channelGroupsMultiTree) {
-            if (!channelGroupTree.isValid()) continue;
-            if (i >= MAX_CHANGROUPS) break;
+            if (!channelGroupTree.isValid())
+                continue;
+            if (i >= MAX_CHANGROUPS)
+                break;
 
             channelGroupMultiParams[i].setFromValueTree(channelGroupTree);
             ++i;
@@ -1313,7 +1297,8 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree & i
     }
 
     sharedReverbTapMode = (int)item.getProperty(peerSharedReverbTapModeKey, sharedReverbTapMode);
-    sharedAux2SendGain = roomsharedaux::clampSendGain((float)(double)item.getProperty(peerSharedAux2SendGainKey, (double)sharedAux2SendGain));
+    sharedAux2SendGain = roomsharedaux::clampSendGain(
+        (float)(double)item.getProperty(peerSharedAux2SendGainKey, (double)sharedAux2SendGain));
     vcaGroup = roomvca::clampGroupIndex((int)item.getProperty(peerVcaGroupKey, vcaGroup));
     lastUsedTimeMs = (int64)item.getProperty(peerLastUsedTimeKey, lastUsedTimeMs);
     receiveInsertSlots.clear();
@@ -1321,7 +1306,6 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree & i
     if (insertXml.isNotEmpty())
         receiveInsertSlots = roomeffectpresets::slotsFromXmlString(insertXml);
 }
-
 
 void SonobusAudioProcessor::loadPeerCacheFromState()
 {
@@ -1334,12 +1318,11 @@ void SonobusAudioProcessor::loadPeerCacheFromState()
             info.setFromValueTree(child);
             mPeerStateCacheMap.insert(PeerStateCacheMap::value_type(info.name, info));
         }
-        roomeffectpresets::evictLeastRecentlyUsed(mPeerStateCacheMap, 64,
+        roomeffectpresets::evictLeastRecentlyUsed(
+            mPeerStateCacheMap, 64,
             [](const PeerStateCacheMap::value_type& entry) { return entry.second.lastUsedTimeMs; });
     }
-    
 }
-
 
 void SonobusAudioProcessor::storePeerCacheToState()
 {
@@ -1349,19 +1332,17 @@ void SonobusAudioProcessor::storePeerCacheToState()
     std::vector<ValueTree> cacheTrees;
     {
         const ScopedLock cacheLock(mPeerStateCacheLock);
-        for (auto & info : mPeerStateCacheMap)
+        for (auto& info : mPeerStateCacheMap)
             cacheTrees.push_back(info.second.getValueTree());
     }
-    for (auto & tree : cacheTrees)
+    for (auto& tree : cacheTrees)
         peerCacheTree.appendChild(tree, nullptr);
-
 }
-
 
 void SonobusAudioProcessor::loadGlobalState()
 {
     File file = mSupportDir.getChildFile("GlobalState.xml");
-    
+
     if (!file.existsAsFile()) {
         return;
     }
@@ -1374,7 +1355,6 @@ void SonobusAudioProcessor::loadGlobalState()
     }
 }
 
-
 bool SonobusAudioProcessor::storeGlobalState()
 {
     File file = mSupportDir.getChildFile("GlobalState.xml");
@@ -1385,52 +1365,50 @@ bool SonobusAudioProcessor::storeGlobalState()
     return mGlobalState.createXml()->writeTo(file);
 }
 
-
-bool SonobusAudioProcessor::isAddressBlocked(const String & ipaddr) const
+bool SonobusAudioProcessor::isAddressBlocked(const String& ipaddr) const
 {
     auto blocklist = mGlobalState.getChildWithName(blockedAddressesKey);
-    if (!blocklist.isValid()) return false;
-    
-    for (const auto & child : blocklist) {
+    if (!blocklist.isValid())
+        return false;
+
+    for (const auto& child : blocklist) {
         auto prop = child.getProperty(addressValueKey);
         if (prop.isString() && ipaddr == prop.toString()) {
             // is blocked
             return true;
         }
     }
-    
+
     return false;
 }
 
-
-void SonobusAudioProcessor::addBlockedAddress(const String & ipaddr)
+void SonobusAudioProcessor::addBlockedAddress(const String& ipaddr)
 {
     auto blocklist = mGlobalState.getOrCreateChildWithName(blockedAddressesKey, nullptr);
-    
+
     auto newchild = ValueTree(addressKey);
     newchild.setProperty(addressValueKey, ipaddr, nullptr);
-    
-    for (const auto & child : blocklist) {
+
+    for (const auto& child : blocklist) {
         auto prop = child.getProperty(addressValueKey);
         if (prop.isString() && ipaddr == prop.toString()) {
             // already exists
             return;
         }
     }
-    
+
     blocklist.appendChild(newchild, nullptr);
-    
+
     storeGlobalState();
 }
 
-
-void SonobusAudioProcessor::removeBlockedAddress(const String & ipaddr)
+void SonobusAudioProcessor::removeBlockedAddress(const String& ipaddr)
 {
     auto blocklist = mGlobalState.getOrCreateChildWithName(blockedAddressesKey, nullptr);
 
     if (blocklist.isValid()) {
         bool gotit = false;
-        for (const auto & child : blocklist) {
+        for (const auto& child : blocklist) {
             auto prop = child.getProperty(addressValueKey);
             if (prop.isString() && ipaddr == prop.toString()) {
                 blocklist.removeChild(child, nullptr);
@@ -1438,12 +1416,11 @@ void SonobusAudioProcessor::removeBlockedAddress(const String & ipaddr)
                 break;
             }
         }
-        
+
         if (gotit)
             storeGlobalState();
     }
 }
-
 
 StringArray SonobusAudioProcessor::getAllBlockedAddresses() const
 {
@@ -1451,7 +1428,7 @@ StringArray SonobusAudioProcessor::getAllBlockedAddresses() const
 
     auto blocklist = mGlobalState.getChildWithName(blockedAddressesKey);
     if (blocklist.isValid()) {
-        for (const auto & child : blocklist) {
+        for (const auto& child : blocklist) {
             auto prop = child.getProperty(addressValueKey);
             if (prop.isString()) {
                 auto val = prop.toString();
@@ -1460,7 +1437,7 @@ StringArray SonobusAudioProcessor::getAllBlockedAddresses() const
                 }
             }
         }
-     }
+    }
     return retlist;
 }
 

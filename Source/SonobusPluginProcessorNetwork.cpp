@@ -1,28 +1,25 @@
 // SPDX-License-Identifier: GPLv3-or-later WITH Appstore-exception
 // Copyright (C) 2020 Jesse Chappell
 
-
 #include "SonobusPluginProcessorInternal.h"
 
 using namespace SonoAudio;
 
-
 void SonobusAudioProcessor::initializeAoo(int udpPort)
 {
     int udpport = udpPort; // defaults to letting system choose it  // DEFAULT_UDP_PORT;
-    
-    // we have both an AOO source and sink
-        
-    aoo_initialize();
-    
 
-    const ScopedWriteLock sl (mCoreLock);        
+    // we have both an AOO source and sink
+
+    aoo_initialize();
+
+    const ScopedWriteLock sl(mCoreLock);
 
     sharedReverbDestinations.clear();
     sharedReverbSourceRunning = false;
     markSharedReverbDestinationsDirty();
 
-    //mAooSink.reset(aoo::isink::create(1));
+    // mAooSink.reset(aoo::isink::create(1));
 
     mAooDummySource.reset(aoo::isource::create(0));
     sharedReverbSource.reset(aoo::isource::create(sharedWetSourceId));
@@ -31,19 +28,14 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
     if (getSampleRate() > 0 && currSamplesPerBlock > 0)
         setupSharedReverbSource(getSampleRate(), currSamplesPerBlock);
 
+    // mAooSink->set_buffersize(mBufferTime.get()); // ms
+    // mAooSource->set_buffersize(mBufferTime.get()); // ms
 
-    
-    //mAooSink->set_buffersize(mBufferTime.get()); // ms
-    //mAooSource->set_buffersize(mBufferTime.get()); // ms
-    
-    //mAooSink->set_packetsize(1024);
-    //mAooSource->set_packetsize(1024);
-    
+    // mAooSink->set_packetsize(1024);
+    // mAooSource->set_packetsize(1024);
 
-    
-    mUdpSocket = std::make_unique<DatagramSocket> (false, SocketOptions{}
-                                                          .withSendBufferSize (1048576)
-                                                          .withReceiveBufferSize (1048576));
+    mUdpSocket = std::make_unique<DatagramSocket>(
+        false, SocketOptions{}.withSendBufferSize(1048576).withReceiveBufferSize(1048576));
 
     /*
     int tos_local = 0x38; // QOS realtime DSCP
@@ -69,33 +61,30 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
             DBG("COULD NOT BIND TO PORT!");
             udpport = 0;
         }
-    }
-    else {
+    } else {
         // system assigned
         if (!mUdpSocket->bindToPort(0)) {
             DBG("Error binding to any udp port!");
-        }
-        else {
+        } else {
             udpport = mUdpSocket->getBoundPort();
             DBG("Bound system chosen udp port to " << udpport);
         }
     }
-    
-    
+
     mUdpLocalPort = udpport;
     // SonoRoom: mark real-time audio UDP socket with DSCP EF (46) for WMM/router low-latency queuing
     sonoroom::applyLowLatencyDscp(mUdpSocket->getRawSocketHandle());
 
-    //mLocalIPAddress = IPAddress::getLocalAddress();
+    // mLocalIPAddress = IPAddress::getLocalAddress();
 
-#if JUCE_IOS    
-    auto addresses = IPAddress::getAllInterfaceAddresses (false);
+#if JUCE_IOS
+    auto addresses = IPAddress::getAllInterfaceAddresses(false);
     for (auto& a : addresses) {
         // look for local wifi interface address first
-        if (a.first != IPAddress::local(false) && ( a.second == "en0" || a.second == "en1")) {
+        if (a.first != IPAddress::local(false) && (a.second == "en0" || a.second == "en1")) {
             mLocalIPAddress = a.first;
             break;
-        }        
+        }
     }
     if (mLocalIPAddress.isNull()) {
         // now accept anything
@@ -105,10 +94,10 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
                 mLocalIPAddress = a.first;
                 break;
             }
-        }        
+        }
     }
 #else
-    auto addresses = IPAddress::getAllAddresses (false);
+    auto addresses = IPAddress::getAllAddresses(false);
     for (auto& a : addresses) {
         if (a != IPAddress::local(false)) {
             mLocalIPAddress = a;
@@ -116,15 +105,14 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
         }
     }
 #endif
-    
+
     mServerEndpoint = std::make_unique<EndpointState>();
     mServerEndpoint->owner = mUdpSocket.get();
-    
+
     if (mUdpLocalPort > 0) {
         mAooClient.reset(aoo::net::iclient::create(mServerEndpoint.get(), client_send, mUdpLocalPort));
     }
 
-    
     mSendThread = std::make_unique<SendThread>(*this);
     mRecvThread = std::make_unique<RecvThread>(*this);
     mEventThread = std::make_unique<EventThread>(*this);
@@ -132,23 +120,23 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
     if (mAooClient) {
         mClientThread = std::make_unique<ClientThread>(*this);
     }
-    
+
     uint32_t estWorkDurationMs = 10; // just a guess
-    int rtprio = 1; // all that is necessary
+    int rtprio = 1;                  // all that is necessary
 
 #if JUCE_WINDOWS
     // do not use startRealtimeThread() call because it triggers the whole process to be realtime, which we don't want
     mSendThread->startThread(Thread::Priority::highest);
     mRecvThread->startThread(Thread::Priority::highest);
 #else
-    if (!mSendThread->startRealtimeThread( juce::Thread::RealtimeOptions{}.withPriority(rtprio).withMaximumProcessingTimeMs(estWorkDurationMs)))
-    {
+    if (!mSendThread->startRealtimeThread(
+            juce::Thread::RealtimeOptions{}.withPriority(rtprio).withMaximumProcessingTimeMs(estWorkDurationMs))) {
         DBG("Send thread failed to start realtime: trying regular");
         mSendThread->startThread(Thread::Priority::highest);
     }
 
-    if (!mRecvThread->startRealtimeThread(juce::Thread::RealtimeOptions{}.withPriority(rtprio).withMaximumProcessingTimeMs(estWorkDurationMs)))
-    {
+    if (!mRecvThread->startRealtimeThread(
+            juce::Thread::RealtimeOptions{}.withPriority(rtprio).withMaximumProcessingTimeMs(estWorkDurationMs))) {
         DBG("Recv thread failed to start realtime: trying regular");
         mRecvThread->startThread(Thread::Priority::highest);
     }
@@ -159,9 +147,7 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
     if (mAooClient) {
         mClientThread->startThread();
     }
-    
 }
-
 
 void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
 {
@@ -198,7 +184,7 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
     }
 
     {
-        const ScopedWriteLock sl (mCoreLock);
+        const ScopedWriteLock sl(mCoreLock);
 
         mAooClient.reset();
         mUdpSocket.reset();
@@ -226,14 +212,14 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
     }
 
     {
-        const ScopedLock sl (mClientLock);
+        const ScopedLock sl(mClientLock);
         mIsConnectedToServer = false;
         mSessionConnectionStamp = 0.0;
         mCurrentJoinedGroup.clear();
     }
 
     {
-        const ScopedLock sl (mPublicGroupsLock);
+        const ScopedLock sl(mPublicGroupsLock);
         mPublicGroupInfos.clear();
         mWatchPublicGroups = false;
         mPublicGroupSnapshotReady = false;
@@ -242,63 +228,58 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
     notifySendThread();
 }
 
-
 void SonobusAudioProcessor::cleanupAoo()
 {
     resetRoomLock(false);
     disconnectFromServer();
     resetAooClientEngine(false);
-    stopAooServer();    
+    stopAooServer();
 }
-
 
 void SonobusAudioProcessor::startAooServer()
 {
     if (mAooServer)
         return;
-    
+
     {
-        const ScopedWriteLock sl (mCoreLock);
+        const ScopedWriteLock sl(mCoreLock);
         int32_t err;
         mAooServer.reset(aoo::net::iserver::create(10999, &err));
-        
+
         if (err != 0) {
             DBG("Error creating Aoo Server: " << err);
         }
     }
-    
+
     if (mAooServer) {
-        mServerThread = std::make_unique<ServerThread>(*this);    
+        mServerThread = std::make_unique<ServerThread>(*this);
         mServerThread->startThread();
     }
 }
 
-
-    
 void SonobusAudioProcessor::stopAooServer()
 {
     if (mAooServer) {
         DBG("waiting on recv thread to die");
         mAooServer->quit();
-        mServerThread->stopThread(400);    
+        mServerThread->stopThread(400);
 
-        const ScopedWriteLock sl (mCoreLock);
+        const ScopedWriteLock sl(mCoreLock);
         mAooServer.reset();
     }
 }
 
-
-bool SonobusAudioProcessor::setCurrentUsername(const String & name)
+bool SonobusAudioProcessor::setCurrentUsername(const String& name)
 {
-    if (mIsConnectedToServer) return false;
+    if (mIsConnectedToServer)
+        return false;
 
-    const ScopedLock lock (mCurrentUsernameLock);
+    const ScopedLock lock(mCurrentUsernameLock);
     mCurrentUsername = name;
     return true;
 }
 
-
-bool SonobusAudioProcessor::connectToServer(const String & host, int port, const String & username, const String & passwd)
+bool SonobusAudioProcessor::connectToServer(const String& host, int port, const String& username, const String& passwd)
 {
     if (!mAooClient || username.trim().isEmpty() || username.length() > AooServerConnectionInfo::maxNicknameLength)
         return false;
@@ -310,8 +291,8 @@ bool SonobusAudioProcessor::connectToServer(const String & host, int port, const
     return false;
 }
 
-
-bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, const String & username, const String & passwd)
+bool SonobusAudioProcessor::sendServerConnect(const String& host, int port, const String& username,
+                                              const String& passwd)
 {
     const auto result = mAooClient->connect(host.toRawUTF8(), port, username.toRawUTF8(), passwd.toRawUTF8());
     if (result <= 0)
@@ -319,7 +300,7 @@ bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, con
 
     mMicTestLoopback = false;
     {
-        const ScopedWriteLock sl (mCoreLock);
+        const ScopedWriteLock sl(mCoreLock);
         if (!mRecoveringFromServerLoss.get() || mServerEndpoint->ipaddr != host || mServerEndpoint->port != port)
             removeAllRemotePeers();
 
@@ -327,7 +308,7 @@ bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, con
     }
 
     {
-        const ScopedLock lock (mCurrentUsernameLock);
+        const ScopedLock lock(mCurrentUsernameLock);
         mCurrentUsername = username;
     }
 
@@ -342,21 +323,21 @@ bool SonobusAudioProcessor::sendServerConnect(const String & host, int port, con
     return true;
 }
 
-
 bool SonobusAudioProcessor::isConnectedToServer() const
 {
-    if (!mAooClient) return false;
+    if (!mAooClient)
+        return false;
 
-    return mIsConnectedToServer;    
+    return mIsConnectedToServer;
 }
-
 
 bool SonobusAudioProcessor::disconnectFromServer()
 {
     cancelInPlaceRoomRebuild();
 
-    if (!mAooClient) return false;
- 
+    if (!mAooClient)
+        return false;
+
     mRecoveringFromServerLoss = false;
     mReconnectTimer.stopTimer();
     if (mPendingReconnect)
@@ -364,7 +345,7 @@ bool SonobusAudioProcessor::disconnectFromServer()
     mPendingReconnect = false;
     if (mAooClient->disconnect() <= 0)
         mCancellingReconnect = false;
-    
+
     // disconnect from everything else!
     removeAllRemotePeers();
 
@@ -380,7 +361,7 @@ bool SonobusAudioProcessor::disconnectFromServer()
     }
 
     {
-        const ScopedLock sl (mClientLock);
+        const ScopedLock sl(mClientLock);
 
         mIsConnectedToServer = false;
         mSessionConnectionStamp = 0.0;
@@ -389,25 +370,23 @@ bool SonobusAudioProcessor::disconnectFromServer()
     }
 
     {
-        const ScopedLock sl (mPublicGroupsLock);
+        const ScopedLock sl(mPublicGroupsLock);
 
         mPublicGroupInfos.clear();
         mWatchPublicGroups = false;
         mPublicGroupSnapshotReady = false;
     }
 
-
     return true;
 }
-
 
 bool SonobusAudioProcessor::getActiveRoomConnectionInfo(AooServerConnectionInfo& out) const
 {
     const ScopedLock lock(mClientLock);
 
     const auto isValidRoomInfo = [](const AooServerConnectionInfo& info) {
-        return info.serverHost.isNotEmpty() && info.serverPort > 0
-            && info.userName.isNotEmpty() && info.groupName.isNotEmpty();
+        return info.serverHost.isNotEmpty() && info.serverPort > 0 && info.userName.isNotEmpty() &&
+               info.groupName.isNotEmpty();
     };
 
     if (isValidRoomInfo(mJoinedConnectionInfo)) {
@@ -421,11 +400,10 @@ bool SonobusAudioProcessor::getActiveRoomConnectionInfo(AooServerConnectionInfo&
     return false;
 }
 
-
 bool SonobusAudioProcessor::beginInPlaceRoomRebuild(const AooServerConnectionInfo& info)
 {
-    if (info.serverHost.isEmpty() || info.serverPort <= 0
-        || info.userName.trim().isEmpty() || info.groupName.isEmpty()) {
+    if (info.serverHost.isEmpty() || info.serverPort <= 0 || info.userName.trim().isEmpty() ||
+        info.groupName.isEmpty()) {
         return false;
     }
 
@@ -486,7 +464,6 @@ bool SonobusAudioProcessor::beginInPlaceRoomRebuild(const AooServerConnectionInf
     return true;
 }
 
-
 void SonobusAudioProcessor::cancelInPlaceRoomRebuild()
 {
     mInPlaceRoomRebuildActive.store(false, std::memory_order_release);
@@ -501,10 +478,9 @@ void SonobusAudioProcessor::cancelInPlaceRoomRebuild()
     }
 }
 
-
-void SonobusAudioProcessor::addRecentServerConnectionInfo(const AooServerConnectionInfo & cinfo)
+void SonobusAudioProcessor::addRecentServerConnectionInfo(const AooServerConnectionInfo& cinfo)
 {
-    const ScopedLock sl (mRecentsLock);
+    const ScopedLock sl(mRecentsLock);
 
     // look for existing match, and update only timestamp if found, otherwise add to end
     int index = mRecentConnectionInfos.indexOf(cinfo);
@@ -517,85 +493,76 @@ void SonobusAudioProcessor::addRecentServerConnectionInfo(const AooServerConnect
     }
     // resort
     mRecentConnectionInfos.sort();
-    
+
     // limit to 10
     if (mRecentConnectionInfos.size() > 10) {
         mRecentConnectionInfos.removeRange(10, mRecentConnectionInfos.size() - 10);
     }
 }
 
-
-int SonobusAudioProcessor::getRecentServerConnectionInfos(Array<AooServerConnectionInfo> & retarray)
+int SonobusAudioProcessor::getRecentServerConnectionInfos(Array<AooServerConnectionInfo>& retarray)
 {
-    const ScopedLock sl (mRecentsLock);
+    const ScopedLock sl(mRecentsLock);
     retarray = mRecentConnectionInfos;
     return retarray.size();
 }
 
-
 void SonobusAudioProcessor::clearRecentServerConnectionInfos()
 {
-    const ScopedLock sl (mRecentsLock);
+    const ScopedLock sl(mRecentsLock);
     mRecentConnectionInfos.clear();
 }
 
-
 void SonobusAudioProcessor::removeRecentServerConnectionInfo(int index)
 {
-    const ScopedLock sl (mRecentsLock);
+    const ScopedLock sl(mRecentsLock);
     if (index < mRecentConnectionInfos.size()) {
         mRecentConnectionInfos.remove(index);
     }
 }
 
-
-int SonobusAudioProcessor::getPublicGroupInfos(Array<AooPublicGroupInfo> & retarray)
+int SonobusAudioProcessor::getPublicGroupInfos(Array<AooPublicGroupInfo>& retarray)
 {
     retarray.clearQuick();
 
-    const ScopedLock sl (mPublicGroupsLock);
-    for (auto & item : mPublicGroupInfos) {
+    const ScopedLock sl(mPublicGroupsLock);
+    for (auto& item : mPublicGroupInfos) {
         retarray.add(item.second);
     }
     return retarray.size();
 }
-
 
 void SonobusAudioProcessor::setAutoconnectToGroupPeers(bool flag)
 {
     mAutoconnectGroupPeers = flag;
 }
 
-
 bool SonobusAudioProcessor::setWatchPublicGroups(bool flag)
 {
-    if (!mAooClient) return false;
+    if (!mAooClient)
+        return false;
 
-    const ScopedLock sl (mPublicGroupsLock);
+    const ScopedLock sl(mPublicGroupsLock);
     mPublicGroupInfos.clear();
     mWatchPublicGroups = flag;
     mPublicGroupSnapshotReady = false;
     int32_t retval = mAooClient->group_watch_public(flag);
-
 
     if (retval < 0) {
         DBG("Error watching public groups: " << retval);
     }
 
     return retval >= 0;
-
 }
 
-
-bool SonobusAudioProcessor::joinServerGroup(const String & group, const String & groupsecret, bool isPublic)
+bool SonobusAudioProcessor::joinServerGroup(const String& group, const String& groupsecret, bool isPublic)
 {
     if (!mAooClient || group.trim().isEmpty() || group.length() > AooServerConnectionInfo::maxRoomNameLength)
         return false;
     return sendServerGroupJoin(group, groupsecret, isPublic);
 }
 
-
-bool SonobusAudioProcessor::sendServerGroupJoin(const String & group, const String & groupsecret, bool isPublic)
+bool SonobusAudioProcessor::sendServerGroupJoin(const String& group, const String& groupsecret, bool isPublic)
 {
     {
         const ScopedLock lock(mClientLock);
@@ -604,21 +571,21 @@ bool SonobusAudioProcessor::sendServerGroupJoin(const String & group, const Stri
         mActiveConnectionInfo.groupIsPublic = isPublic;
     }
     int32_t retval = mAooClient->group_join(group.toRawUTF8(), groupsecret.toRawUTF8(), isPublic);
-    
+
     if (retval < 0) {
         DBG("Error joining group " << group << " : " << retval);
     }
-    
+
     return retval >= 0;
 }
 
-
-bool SonobusAudioProcessor::leaveServerGroup(const String & group)
+bool SonobusAudioProcessor::leaveServerGroup(const String& group)
 {
     const bool wasInPlaceRebuild = isInPlaceRoomRebuildActive();
     cancelInPlaceRoomRebuild();
 
-    if (!mAooClient) return false;
+    if (!mAooClient)
+        return false;
 
     int32_t retval = mAooClient->group_leave(group.toRawUTF8());
     if (retval >= 0 && !wasInPlaceRebuild) {
@@ -626,13 +593,13 @@ bool SonobusAudioProcessor::leaveServerGroup(const String & group)
         setRoomTitle({}, false);
         resetRoomLock(true);
     }
-    
+
     if (retval < 0) {
         DBG("Error leaving group " << group << " : " << retval);
     }
 
-    const ScopedLock sl (mClientLock);        
-    
+    const ScopedLock sl(mClientLock);
+
     if (mCurrentJoinedGroup == group) {
         mCurrentJoinedGroup.clear();
     }
@@ -642,48 +609,47 @@ bool SonobusAudioProcessor::leaveServerGroup(const String & group)
         if (auto* param = mState.getParameter(paramMetEnabled))
             param->setValueNotifyingHost(0.0f);
     }
-    
+
     return retval >= 0;
 }
 
-
-String SonobusAudioProcessor::getCurrentJoinedGroup() const { 
-    const ScopedLock sl (mClientLock);        
-    return mCurrentJoinedGroup;     
+String SonobusAudioProcessor::getCurrentJoinedGroup() const
+{
+    const ScopedLock sl(mClientLock);
+    return mCurrentJoinedGroup;
 }
 
-
-SonobusAudioProcessor::EndpointState * SonobusAudioProcessor::findOrAddRawEndpoint(void * rawaddr, int64_t relayId)
+SonobusAudioProcessor::EndpointState* SonobusAudioProcessor::findOrAddRawEndpoint(void* rawaddr, int64_t relayId)
 {
     String ipaddr;
-    int port = 0 ;
+    int port = 0;
 
     char hostip[INET6_ADDRSTRLEN];
-    struct sockaddr * sa = (struct sockaddr *)rawaddr;
+    struct sockaddr* sa = (struct sockaddr*)rawaddr;
     if (inet_ntop(sa->sa_family, get_in_addr(sa), hostip, sizeof(hostip)) == nullptr) {
         DBG("Error converting raw addr to IP");
         return nullptr;
     } else {
         ipaddr = hostip;
-        port = ntohs(get_in_port(sa));        
+        port = ntohs(get_in_port(sa));
         return findOrAddEndpoint(ipaddr, port, relayId);
-    }    
+    }
 }
 
-
-SonobusAudioProcessor::EndpointState * SonobusAudioProcessor::findOrAddEndpoint(const String & host, int port, int64_t relayId)
+SonobusAudioProcessor::EndpointState* SonobusAudioProcessor::findOrAddEndpoint(const String& host, int port,
+                                                                               int64_t relayId)
 {
-    const ScopedLock sl (mEndpointsLock);        
-    
-    EndpointState * endpoint = 0;
-    
+    const ScopedLock sl(mEndpointsLock);
+
+    EndpointState* endpoint = 0;
+
     for (auto ep : mEndpoints) {
         if (relayId ? ep->relayId == relayId : !ep->relayId && ep->ipaddr == host && ep->port == port) {
             endpoint = ep;
             break;
         }
     }
-    
+
     if (!endpoint) {
         // add it as new
         endpoint = mEndpoints.add(new EndpointState(host, port));
@@ -696,24 +662,24 @@ SonobusAudioProcessor::EndpointState * SonobusAudioProcessor::findOrAddEndpoint(
     return endpoint;
 }
 
-
 void SonobusAudioProcessor::doReceiveData()
 {
     // receive from udp port, and parse packet
     char buf[AOO_MAXPACKETSIZE];
     String senderIP;
     int senderPort;
-    
+
     int nbytes = mUdpSocket->read(buf, AOO_MAXPACKETSIZE, false, senderIP, senderPort);
 
-    if (nbytes == 0) return;
+    if (nbytes == 0)
+        return;
     else if (nbytes < 0) {
         DBG("Error receiving UDP");
         return;
     }
-    
+
     // find endpoint from sender info
-    EndpointState * endpoint = findOrAddEndpoint(senderIP, senderPort);
+    EndpointState* endpoint = findOrAddEndpoint(senderIP, senderPort);
     constexpr char relayPrefix[] = "/aoo/client/relay/";
     if (mAooClient && nbytes >= sizeof(relayPrefix) && !memcmp(buf, relayPrefix, sizeof(relayPrefix) - 1)) {
         int32_t payloadSize = nbytes;
@@ -732,24 +698,22 @@ void SonobusAudioProcessor::doReceiveData()
             return;
         nbytes = payloadSize;
     }
-    
+
     endpoint->recvBytes.fetch_add(nbytes + UDP_OVERHEAD_BYTES, std::memory_order_relaxed);
-    
+
     // parse packet for AOO events
-    
+
     int32_t type, id = AOO_ID_NONE, dummyid;
-    if ((aoo_parse_pattern(buf, nbytes, &type, &id) > 0)
-        || (aoonet_parse_pattern(buf, nbytes, &type) > 0))
-    {
-        if ((type == AOO_TYPE_SINK && id >= sharedWetSinkOffset)
-            || (type == AOO_TYPE_SOURCE && id == sharedWetSourceId)) {
+    if ((aoo_parse_pattern(buf, nbytes, &type, &id) > 0) || (aoonet_parse_pattern(buf, nbytes, &type) > 0)) {
+        if ((type == AOO_TYPE_SINK && id >= sharedWetSinkOffset) ||
+            (type == AOO_TYPE_SOURCE && id == sharedWetSourceId)) {
             const ScopedReadLock lock(mCoreLock);
             for (auto* peer : mRemotePeers) {
                 if (peer->endpoint != endpoint || peer->groupName != sharedReverbRoom)
                     continue;
-                if (type == AOO_TYPE_SINK && peer->ourId + sharedWetSinkOffset == id
-                    && sharedReverbHost.isNotEmpty() && peer->userName == sharedReverbHost
-                    && !sharedReverbHosting.load(std::memory_order_acquire) && peer->recvAllow) {
+                if (type == AOO_TYPE_SINK && peer->ourId + sharedWetSinkOffset == id && sharedReverbHost.isNotEmpty() &&
+                    peer->userName == sharedReverbHost && !sharedReverbHosting.load(std::memory_order_acquire) &&
+                    peer->recvAllow) {
                     peer->sharedWetSink->handle_message(buf, nbytes, endpoint, endpoint_send);
                     break;
                 }
@@ -762,14 +726,15 @@ void SonobusAudioProcessor::doReceiveData()
         }
         bool shouldNotifySend = false;
         {
-            
-            if (type == AOO_TYPE_SINK){
+
+            if (type == AOO_TYPE_SINK) {
                 // forward OSC packet to matching sink(s)
-                const ScopedReadLock sl (mCoreLock);        
-                
-                for (auto & remote : mRemotePeers) {
-                    if (!remote->oursink) continue;
-                    
+                const ScopedReadLock sl(mCoreLock);
+
+                for (auto& remote : mRemotePeers) {
+                    if (!remote->oursink)
+                        continue;
+
                     if (id == AOO_ID_NONE) {
                         // this is a compact data message, try them all
                         if (remote->oursink->handle_message(buf, nbytes, endpoint, endpoint_send)) {
@@ -786,8 +751,8 @@ void SonobusAudioProcessor::doReceiveData()
                             break;
                         }
                     }
-                    
-                    if (id == AOO_ID_WILDCARD || (remote->oursink->get_id(dummyid) && id == dummyid) ) {
+
+                    if (id == AOO_ID_WILDCARD || (remote->oursink->get_id(dummyid) && id == dummyid)) {
                         if (remote->oursink->handle_message(buf, nbytes, endpoint, endpoint_send)) {
                             remote->dataPacketsReceived += 1;
                             if (remote->recvAllow && !remote->recvActive) {
@@ -800,49 +765,47 @@ void SonobusAudioProcessor::doReceiveData()
                         if (remote->oursink->needs_send()) {
                             shouldNotifySend = true;
                         }
-                        
-                        if (id != AOO_ID_WILDCARD) break;
+
+                        if (id != AOO_ID_WILDCARD)
+                            break;
                     }
-                    
+
                     if (remote->echosink->get_id(dummyid) && id == dummyid) {
                         remote->echosink->handle_message(buf, nbytes, endpoint, endpoint_send);
                         if (remote->echosink->needs_send()) {
                             shouldNotifySend = true;
                         }
                         break;
-                    }
-                    else if (remote->latencysink->get_id(dummyid) && id == dummyid) {
+                    } else if (remote->latencysink->get_id(dummyid) && id == dummyid) {
                         remote->latencysink->handle_message(buf, nbytes, endpoint, endpoint_send);
                         if (remote->latencysink->needs_send()) {
                             shouldNotifySend = true;
                         }
                         break;
                     }
-                    
                 }
-                
-            } else if (type == AOO_TYPE_SOURCE){
-                // forward OSC packet to matching sources(s)
-                const ScopedReadLock sl (mCoreLock);        
 
-                
+            } else if (type == AOO_TYPE_SOURCE) {
+                // forward OSC packet to matching sources(s)
+                const ScopedReadLock sl(mCoreLock);
+
                 if (mAooDummySource->get_id(dummyid) && id == dummyid) {
                     // this is the special one that can accept blind invites
                     mAooDummySource->handle_message(buf, nbytes, endpoint, endpoint_send);
-                }
-                else {
-                    for (auto & remote : mRemotePeers) {
-                        if (!remote->oursource) continue;
+                } else {
+                    for (auto& remote : mRemotePeers) {
+                        if (!remote->oursource)
+                            continue;
                         if (id == AOO_ID_WILDCARD || (remote->oursource->get_id(dummyid) && id == dummyid)) {
                             remote->oursource->handle_message(buf, nbytes, endpoint, endpoint_send);
-                            if (id != AOO_ID_WILDCARD) break;
+                            if (id != AOO_ID_WILDCARD)
+                                break;
                         }
-                        
+
                         if (remote->echosource->get_id(dummyid) && id == dummyid) {
                             remote->echosource->handle_message(buf, nbytes, endpoint, endpoint_send);
                             break;
-                        }
-                        else if (remote->latencysource->get_id(dummyid) && id == dummyid) {
+                        } else if (remote->latencysource->get_id(dummyid) && id == dummyid) {
                             remote->latencysource->handle_message(buf, nbytes, endpoint, endpoint_send);
                             break;
                         }
@@ -850,17 +813,16 @@ void SonobusAudioProcessor::doReceiveData()
                 }
                 shouldNotifySend = true;
 
-                
-            } else if (type == AOO_TYPE_CLIENT || type == AOO_TYPE_PEER){
+            } else if (type == AOO_TYPE_CLIENT || type == AOO_TYPE_PEER) {
                 // forward OSC packet to matching client
 
-                //DBG("Got AOO_CLIENT or PEER data");
+                // DBG("Got AOO_CLIENT or PEER data");
 
                 if (mAooClient && !endpoint->relayId) {
                     mAooClient->handle_message(buf, nbytes, endpoint->getRawAddr());
                 }
                 shouldNotifySend = true;
-                
+
                 /*
                  for (int i = 0; i < x->x_numclients; ++i){
                  if (pd_class(x->x_clients[i].c_obj) == aoo_client_class)
@@ -872,14 +834,14 @@ void SonobusAudioProcessor::doReceiveData()
                  }
                  }
                  */
-            } else if (type == AOO_TYPE_SERVER){
+            } else if (type == AOO_TYPE_SERVER) {
                 // ignore
                 DBG("Got AOO_SERVER data");
 
                 if (mAooServer) {
                     // mAooServer->handle_message(buf, nbytes, endpoint);
                 }
-                
+
             } else {
                 DBG("SonoBus bug: unknown aoo type: " << type);
             }
@@ -890,23 +852,18 @@ void SonobusAudioProcessor::doReceiveData()
             notifySendThread();
         }
 
-    }
-    else if (handleOtherMessage(endpoint, buf, nbytes)) {
+    } else if (handleOtherMessage(endpoint, buf, nbytes)) {
 
-    }
-    else {
+    } else {
         // not a valid AoO OSC message
         DBG("SonoBus: not a valid AOO message!");
     }
-        
 }
 
-
-int32_t SonobusAudioProcessor::sendPeerMessage(RemotePeer * peer, const char *msg, int32_t n)
+int32_t SonobusAudioProcessor::sendPeerMessage(RemotePeer* peer, const char* msg, int32_t n)
 {
     return endpoint_send(peer->endpoint, msg, n);
 }
-
 
 void SonobusAudioProcessor::notifySendThread()
 {
@@ -914,14 +871,13 @@ void SonobusAudioProcessor::notifySendThread()
     mSendWaitable.signal();
 }
 
-
 void SonobusAudioProcessor::doSendData()
 {
     // just try to send for everybody
-    const ScopedReadLock sl (mCoreLock);        
+    const ScopedReadLock sl(mCoreLock);
 
     // send stuff until there is nothing left to send
-    
+
     int32_t didsomething = 1;
 
     auto nowtimems = Time::getMillisecondCounterHiRes();
@@ -938,24 +894,24 @@ void SonobusAudioProcessor::doSendData()
         updateSharedReverbDestinations();
 
     while (didsomething) {
-        //mAooSource->send();
+        // mAooSource->send();
         didsomething = 0;
-        
+
         didsomething |= mAooDummySource->send();
         if (sendSharedReverb && !isSharedReverbSendMuted() && !isSharedReverbBypassed())
             didsomething |= sharedReverbSource->send();
-        
+
         if (mAooClient) {
             mAooClient->send();
         }
-        
-        for (auto & remote : mRemotePeers) {
-            if (!hostingNow && remote->groupName == sharedReverbRoom
-                && sharedReverbHost.isNotEmpty() && remote->userName == sharedReverbHost)
+
+        for (auto& remote : mRemotePeers) {
+            if (!hostingNow && remote->groupName == sharedReverbRoom && sharedReverbHost.isNotEmpty() &&
+                remote->userName == sharedReverbHost)
                 didsomething |= remote->sharedWetSink->send();
             if (remote->oursource) {
                 didsomething |= remote->oursource->send();
-                
+
                 if (didsomething) {
                     remote->dataPacketsSent += 1;
                 }
@@ -971,7 +927,7 @@ void SonobusAudioProcessor::doSendData()
                 didsomething |= remote->echosink->send();
             }
 
-            if ( nowtimems > (remote->lastSendPingTimeMs + PEER_PING_INTERVAL_MS) ) {
+            if (nowtimems > (remote->lastSendPingTimeMs + PEER_PING_INTERVAL_MS)) {
                 sendPingEvent(remote);
                 remote->lastSendPingTimeMs = nowtimems;
                 if (!remote->haveSentFirstPeerInfo) {
@@ -981,11 +937,10 @@ void SonobusAudioProcessor::doSendData()
             }
             const auto lastAck = remote->lastPingAckMs.load();
             const bool staleAck = lastAck > 0 && nowtimems - lastAck > 10000.0;
-            const bool droppedInitialInvite = !remote->connected && remote->remoteSourceId == AOO_ID_NONE
-                && remote->groupName.isNotEmpty() && !remote->awaitingRoomRoster
-                && remote->resetDroptime > 0.0 && nowtimems - remote->resetDroptime > 3000.0;
-            if (remote->groupName.isNotEmpty() && !remote->awaitingRoomRoster
-                && (staleAck || droppedInitialInvite)) {
+            const bool droppedInitialInvite = !remote->connected && remote->remoteSourceId == AOO_ID_NONE &&
+                                              remote->groupName.isNotEmpty() && !remote->awaitingRoomRoster &&
+                                              remote->resetDroptime > 0.0 && nowtimems - remote->resetDroptime > 3000.0;
+            if (remote->groupName.isNotEmpty() && !remote->awaitingRoomRoster && (staleAck || droppedInitialInvite)) {
                 if (nowtimems >= remote->nextPeerRetryMs) {
                     if (remote->recvAllow)
                         remote->oursink->invite_source(remote->endpoint, 0, endpoint_send);
@@ -1004,54 +959,44 @@ void SonobusAudioProcessor::doSendData()
         setupSourceFormatsForAll();
 
         sendRemotePeerInfoUpdate(-1); // send to all
-
     }
-
-
 }
 
-
-struct ProcessorIdPair
-{
-    ProcessorIdPair(SonobusAudioProcessor *proc, int32_t id_) : processor(proc), id(id_) {}
-    SonobusAudioProcessor * processor;
+struct ProcessorIdPair {
+    ProcessorIdPair(SonobusAudioProcessor* proc, int32_t id_) : processor(proc), id(id_) {}
+    SonobusAudioProcessor* processor;
     int32_t id;
 };
 
-
-static int32_t gHandleSourceEvents(void * user, const aoo_event ** events, int32_t n)
+static int32_t gHandleSourceEvents(void* user, const aoo_event** events, int32_t n)
 {
-    ProcessorIdPair * pp = static_cast<ProcessorIdPair*> (user);
-    return pp->processor->handleSourceEvents(events, n, pp->id);    
+    ProcessorIdPair* pp = static_cast<ProcessorIdPair*>(user);
+    return pp->processor->handleSourceEvents(events, n, pp->id);
 }
 
-
-static int32_t gHandleSinkEvents(void * user, const aoo_event ** events, int32_t n)
+static int32_t gHandleSinkEvents(void* user, const aoo_event** events, int32_t n)
 {
-    ProcessorIdPair * pp = static_cast<ProcessorIdPair*> (user);
+    ProcessorIdPair* pp = static_cast<ProcessorIdPair*>(user);
     return pp->processor->handleSinkEvents(events, n, pp->id);
 }
 
-
-static int32_t gHandleServerEvents(void * user, const aoo_event ** events, int32_t n)
+static int32_t gHandleServerEvents(void* user, const aoo_event** events, int32_t n)
 {
-    ProcessorIdPair * pp = static_cast<ProcessorIdPair*> (user);
+    ProcessorIdPair* pp = static_cast<ProcessorIdPair*>(user);
     return pp->processor->handleServerEvents(events, n);
 }
 
-
-static int32_t gHandleClientEvents(void * user, const aoo_event ** events, int32_t n)
+static int32_t gHandleClientEvents(void* user, const aoo_event** events, int32_t n)
 {
-    ProcessorIdPair * pp = static_cast<ProcessorIdPair*> (user);
+    ProcessorIdPair* pp = static_cast<ProcessorIdPair*>(user);
     return pp->processor->handleClientEvents(events, n);
 }
-
 
 void SonobusAudioProcessor::handleEvents()
 {
     int32_t dummy = 0;
     {
-        const ScopedReadLock sl (mCoreLock);
+        const ScopedReadLock sl(mCoreLock);
         if (mAooServer) {
             ProcessorIdPair pp(this, dummy);
             mAooServer->handle_events(gHandleServerEvents, &pp);
@@ -1064,14 +1009,14 @@ void SonobusAudioProcessor::handleEvents()
     }
 
     if (mAooDummySource->events_available() > 0) {
-        const ScopedWriteLock sl (mCoreLock);
+        const ScopedWriteLock sl(mCoreLock);
         mAooDummySource->get_id(dummy);
         ProcessorIdPair pp(this, dummy);
         mAooDummySource->handle_events(gHandleSourceEvents, &pp);
     }
 
-    const ScopedReadLock sl (mCoreLock);
-    for (auto & remote : mRemotePeers) {
+    const ScopedReadLock sl(mCoreLock);
+    for (auto& remote : mRemotePeers) {
         if (remote->oursource) {
             remote->oursource->get_id(dummy);
             ProcessorIdPair pp(this, dummy);
@@ -1083,7 +1028,6 @@ void SonobusAudioProcessor::handleEvents()
             remote->oursink->handle_events(gHandleSinkEvents, &pp);
         }
 
-        
         if (remote->latencysink) {
             remote->latencysink->get_id(dummy);
             ProcessorIdPair pp(this, dummy);
@@ -1094,7 +1038,7 @@ void SonobusAudioProcessor::handleEvents()
             ProcessorIdPair pp(this, dummy);
             remote->echosink->handle_events(gHandleSinkEvents, &pp);
         }
-         
+
         if (remote->latencysource) {
             remote->latencysource->get_id(dummy);
             ProcessorIdPair pp(this, dummy);
@@ -1105,80 +1049,69 @@ void SonobusAudioProcessor::handleEvents()
             ProcessorIdPair pp(this, dummy);
             remote->echosource->handle_events(gHandleSourceEvents, &pp);
         }
-
     }
 
     // recover stuck receive inserts (lost format events, stale playback state)
     resyncReceiveInserts();
-
 }
 
-
-int32_t SonobusAudioProcessor::handleServerEvents(const aoo_event ** events, int32_t n)
+int32_t SonobusAudioProcessor::handleServerEvents(const aoo_event** events, int32_t n)
 {
-    for (int i = 0; i < n; ++i){
-        switch (events[i]->type){
-            case AOONET_SERVER_USER_JOIN_EVENT:
-            {
-                aoonet_server_user_event *e = (aoonet_server_user_event *)events[i];
-                
-                DBG("Server - User joined: " << e->name);
-                
-                break;
-            }
-            case AOONET_SERVER_USER_LEAVE_EVENT:
-            {
-                aoonet_server_user_event *e = (aoonet_server_user_event *)events[i];
-                
-                DBG("Server - User left: " << e->name);
-                
-                
-                break;
-            }
-            case AOONET_SERVER_GROUP_JOIN_EVENT:
-            {
-                aoonet_server_group_event *e = (aoonet_server_group_event *)events[i];
-                
-                DBG("Server - Group Joined: " << e->group << "  by user: " << e->user);
-                
-                break;
-            }
-            case AOONET_SERVER_GROUP_LEAVE_EVENT:
-            {
-                aoonet_server_group_event *e = (aoonet_server_group_event *)events[i];
-                
-                DBG("Server - Group Left: " << e->group << "  by user: " << e->user);
-                
-                break;
-            }
-            case AOONET_SERVER_ERROR_EVENT:
-            {
-                aoonet_server_event *e = (aoonet_server_event *)events[i];
-                
-                DBG("Server error: " << String::fromUTF8(e->errormsg));
-                
-                break;
-            }
-            default:
-                DBG("Got unknown server event: " << events[i]->type);
-                break;
+    for (int i = 0; i < n; ++i) {
+        switch (events[i]->type) {
+        case AOONET_SERVER_USER_JOIN_EVENT: {
+            aoonet_server_user_event* e = (aoonet_server_user_event*)events[i];
+
+            DBG("Server - User joined: " << e->name);
+
+            break;
+        }
+        case AOONET_SERVER_USER_LEAVE_EVENT: {
+            aoonet_server_user_event* e = (aoonet_server_user_event*)events[i];
+
+            DBG("Server - User left: " << e->name);
+
+            break;
+        }
+        case AOONET_SERVER_GROUP_JOIN_EVENT: {
+            aoonet_server_group_event* e = (aoonet_server_group_event*)events[i];
+
+            DBG("Server - Group Joined: " << e->group << "  by user: " << e->user);
+
+            break;
+        }
+        case AOONET_SERVER_GROUP_LEAVE_EVENT: {
+            aoonet_server_group_event* e = (aoonet_server_group_event*)events[i];
+
+            DBG("Server - Group Left: " << e->group << "  by user: " << e->user);
+
+            break;
+        }
+        case AOONET_SERVER_ERROR_EVENT: {
+            aoonet_server_event* e = (aoonet_server_event*)events[i];
+
+            DBG("Server error: " << String::fromUTF8(e->errormsg));
+
+            break;
+        }
+        default:
+            DBG("Got unknown server event: " << events[i]->type);
+            break;
         }
     }
     return 1;
 }
 
-
-int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int32_t n)
+int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event** events, int32_t n)
 {
-    for (int i = 0; i < n; ++i){
-        switch (events[i]->type){
-        case AOONET_CLIENT_CONNECT_EVENT:
-        {
-            aoonet_client_group_event *e = (aoonet_client_group_event *)events[i];
+    for (int i = 0; i < n; ++i) {
+        switch (events[i]->type) {
+        case AOONET_CLIENT_CONNECT_EVENT: {
+            aoonet_client_group_event* e = (aoonet_client_group_event*)events[i];
             if (mCancellingReconnect)
                 break;
 
-            if (e->result > 0){
+            if (e->result > 0) {
                 DBG("Connected to server!");
                 mIsConnectedToServer = true;
                 mSessionConnectionStamp = Time::getMillisecondCounterHiRes();
@@ -1190,15 +1123,17 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
 
             const bool reconnecting = mPendingReconnect.load();
             if (reconnecting) {
-                
+
                 if (mIsConnectedToServer && mPendingReconnectInfo.groupName.isNotEmpty()) {
                     setWatchPublicGroups(false);
                     DBG("Joining group after pending reconnect: " << mPendingReconnectInfo.groupName);
-                    if (!sendServerGroupJoin(mPendingReconnectInfo.groupName, mPendingReconnectInfo.groupPassword, mPendingReconnectInfo.groupIsPublic))
+                    if (!sendServerGroupJoin(mPendingReconnectInfo.groupName, mPendingReconnectInfo.groupPassword,
+                                             mPendingReconnectInfo.groupIsPublic))
                         clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientGroupJoined, this, false,
-                                             mPendingReconnectInfo.groupName, TRANS("Could not send the saved room join."));
+                                             mPendingReconnectInfo.groupName,
+                                             TRANS("Could not send the saved room join."));
                 }
-                
+
                 mPendingReconnect = false;
             }
 
@@ -1207,20 +1142,21 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                 mReconnectTimer.stopTimer();
                 mRecoveringFromServerLoss = false;
             }
-            
+
             if (e->result > 0 || !reconnecting || !isRetryingServerConnection())
-                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientConnected, this, e->result > 0, String::fromUTF8(e->errormsg), reconnecting);
-            
+                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientConnected, this, e->result > 0,
+                                     String::fromUTF8(e->errormsg), reconnecting);
+
             break;
         }
-        case AOONET_CLIENT_DISCONNECT_EVENT:
-        {
+        case AOONET_CLIENT_DISCONNECT_EVENT: {
             setSharedReverbStatus({}, {});
-            aoonet_client_group_event *e = (aoonet_client_group_event *)events[i];
-            if (e->result == 0){
+            aoonet_client_group_event* e = (aoonet_client_group_event*)events[i];
+            if (e->result == 0) {
                 DBG("Disconnected from server - " << String::fromUTF8(e->errormsg));
-                
-                if (getCurrentJoinedGroup().isNotEmpty() && mReconnectAfterServerLoss.get() && !mReconnectTimer.isTimerRunning()) {
+
+                if (getCurrentJoinedGroup().isNotEmpty() && mReconnectAfterServerLoss.get() &&
+                    !mReconnectTimer.isTimerRunning()) {
                     DBG("Starting reconnect timer");
                     mRecoveringFromServerLoss = true;
                     mReconnectTimer.nextDelayMs = 1000;
@@ -1232,37 +1168,37 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
 
             if (e->result == 0) {
                 {
-                    const ScopedWriteLock peersLock (mCoreLock);
+                    const ScopedWriteLock peersLock(mCoreLock);
                     for (auto* peer : mRemotePeers)
                         peer->awaitingRoomRoster = peer->groupName.isNotEmpty();
                 }
-                const ScopedLock sl (mClientLock);
+                const ScopedLock sl(mClientLock);
                 mCurrentJoinedGroup.clear();
             }
-            
+
             mIsConnectedToServer = false;
             mSessionConnectionStamp = 0.0;
             {
-                const ScopedLock sl (mPublicGroupsLock);
+                const ScopedLock sl(mPublicGroupsLock);
                 mPublicGroupInfos.clear();
                 mWatchPublicGroups = false;
                 mPublicGroupSnapshotReady = false;
             }
-            
-            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientDisconnected, this, e->result > 0, String::fromUTF8(e->errormsg));
+
+            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientDisconnected, this, e->result > 0,
+                                 String::fromUTF8(e->errormsg));
             if (e->result > 0)
                 mCancellingReconnect = false;
 
             break;
         }
-        case AOONET_CLIENT_GROUP_JOIN_EVENT:
-        {
-            aoonet_client_group_event *e = (aoonet_client_group_event *)events[i];
-            if (e->result > 0){
+        case AOONET_CLIENT_GROUP_JOIN_EVENT: {
+            aoonet_client_group_event* e = (aoonet_client_group_event*)events[i];
+            if (e->result > 0) {
                 DBG("Joined group - " << e->name);
                 // The server sends existing members' PREJOIN notifications before the join reply.
                 {
-                    const ScopedWriteLock peersLock (mCoreLock);
+                    const ScopedWriteLock peersLock(mCoreLock);
                     for (int index = mRemotePeers.size() - 1; index >= 0; --index) {
                         if (mRemotePeers.getUnchecked(index)->awaitingRoomRoster)
                             removeRemotePeer(index, false);
@@ -1270,13 +1206,13 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                 }
                 std::string joinedGroupName;
                 {
-                    const ScopedLock sl (mClientLock);
-                    mCurrentJoinedGroup = CharPointer_UTF8 (e->name);
+                    const ScopedLock sl(mClientLock);
+                    mCurrentJoinedGroup = CharPointer_UTF8(e->name);
                     if (mActiveConnectionInfo.groupName == mCurrentJoinedGroup)
                         mJoinedConnectionInfo = mActiveConnectionInfo;
 
-                    const bool restoreSharedReverbHosting = mRebuildSharedReverbRoom.isNotEmpty()
-                        && mRebuildSharedReverbRoom == mCurrentJoinedGroup;
+                    const bool restoreSharedReverbHosting =
+                        mRebuildSharedReverbRoom.isNotEmpty() && mRebuildSharedReverbRoom == mCurrentJoinedGroup;
                     if (restoreSharedReverbHosting)
                         mRebuildSharedReverbRoom.clear();
                     mAooClient->group_reverb(e->name, restoreSharedReverbHosting ? 1 : 0);
@@ -1286,27 +1222,28 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                 }
                 mInPlaceRoomRebuildActive.store(false, std::memory_order_release);
 
-                RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>>::SnapshotMap discardedPreserved;
+                RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>>::SnapshotMap
+                    discardedPreserved;
                 {
-                    const ScopedWriteLock stateLock (mCoreLock);
+                    const ScopedWriteLock stateLock(mCoreLock);
                     discardedPreserved = mPreservedPeerRebuildStates.clearIfDifferentRoomAndExtract(joinedGroupName);
                 }
             } else {
                 DBG("Couldn't join group " << e->name << " - " << String::fromUTF8(e->errormsg));
             }
-            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientGroupJoined, this, e->result > 0, CharPointer_UTF8 (e->name), String::fromUTF8(e->errormsg));
+            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientGroupJoined, this, e->result > 0,
+                                 CharPointer_UTF8(e->name), String::fromUTF8(e->errormsg));
             break;
         }
-        case AOONET_CLIENT_GROUP_LEAVE_EVENT:
-        {
-            aoonet_client_group_event *e = (aoonet_client_group_event *)events[i];
-            if (e->result > 0){
+        case AOONET_CLIENT_GROUP_LEAVE_EVENT: {
+            aoonet_client_group_event* e = (aoonet_client_group_event*)events[i];
+            if (e->result > 0) {
                 setSharedReverbStatus({}, {});
 
                 DBG("Group leave - " << e->name);
 
                 {
-                    const ScopedLock sl (mClientLock);
+                    const ScopedLock sl(mClientLock);
                     mCurrentJoinedGroup.clear();
                 }
 
@@ -1321,107 +1258,106 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                     resetRoomLock(true);
                 }
 
-                //aoo_node_remove_group(x->x_node, gensym(e->name));
-                
+                // aoo_node_remove_group(x->x_node, gensym(e->name));
 
             } else {
                 DBG("Couldn't leave group " << e->name << " - " << String::fromUTF8(e->errormsg));
             }
 
-            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientGroupLeft, this, e->result > 0, CharPointer_UTF8 (e->name), String::fromUTF8(e->errormsg));
+            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientGroupLeft, this, e->result > 0,
+                                 CharPointer_UTF8(e->name), String::fromUTF8(e->errormsg));
 
             break;
         }
-        case AOONET_CLIENT_GROUP_REVERB_EVENT:
-        {
-            const auto* e = (const aoonet_client_peer_event *)events[i];
+        case AOONET_CLIENT_GROUP_REVERB_EVENT: {
+            const auto* e = (const aoonet_client_peer_event*)events[i];
             const auto room = String::fromUTF8(e->group);
             if (room == getCurrentJoinedGroup())
                 setSharedReverbStatus(room, String::fromUTF8(e->user));
             break;
         }
-        case AOONET_CLIENT_GROUP_PUBLIC_WATCH_EVENT:
-        {
-            auto* e = (aoonet_client_group_event *)events[i];
+        case AOONET_CLIENT_GROUP_PUBLIC_WATCH_EVENT: {
+            auto* e = (aoonet_client_group_event*)events[i];
             {
-                const ScopedLock sl (mPublicGroupsLock);
+                const ScopedLock sl(mPublicGroupsLock);
                 mPublicGroupSnapshotReady = mWatchPublicGroups && e->result > 0;
             }
             clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPublicGroupWatchReply, this);
             break;
         }
-        case AOONET_CLIENT_GROUP_PUBLIC_ADD_EVENT:
-        {
-            aoonet_client_group_event *e = (aoonet_client_group_event *)events[i];
+        case AOONET_CLIENT_GROUP_PUBLIC_ADD_EVENT: {
+            aoonet_client_group_event* e = (aoonet_client_group_event*)events[i];
             DBG("Public group add/changed - " << e->name << " count: " << e->result);
             {
-                const ScopedLock sl (mPublicGroupsLock);
-                if (!mWatchPublicGroups) break;
-                String group = CharPointer_UTF8 (e->name);
-                AooPublicGroupInfo & ginfo = mPublicGroupInfos[group];
+                const ScopedLock sl(mPublicGroupsLock);
+                if (!mWatchPublicGroups)
+                    break;
+                String group = CharPointer_UTF8(e->name);
+                AooPublicGroupInfo& ginfo = mPublicGroupInfos[group];
                 ginfo.groupName = group;
                 ginfo.activeCount = e->result;
                 ginfo.timestamp = Time::getCurrentTime().toMilliseconds();
             }
 
-            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPublicGroupModified, this, CharPointer_UTF8 (e->name), e->result,  String::fromUTF8(e->errormsg));
+            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPublicGroupModified, this,
+                                 CharPointer_UTF8(e->name), e->result, String::fromUTF8(e->errormsg));
             break;
         }
-        case AOONET_CLIENT_GROUP_PUBLIC_DEL_EVENT:
-        {
-            aoonet_client_group_event *e = (aoonet_client_group_event *)events[i];
+        case AOONET_CLIENT_GROUP_PUBLIC_DEL_EVENT: {
+            aoonet_client_group_event* e = (aoonet_client_group_event*)events[i];
             DBG("Public group deleted - " << e->name);
             {
-                const ScopedLock sl (mPublicGroupsLock);
-                String group = CharPointer_UTF8 (e->name);
+                const ScopedLock sl(mPublicGroupsLock);
+                String group = CharPointer_UTF8(e->name);
                 mPublicGroupInfos.erase(group);
             }
 
-            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPublicGroupDeleted, this, CharPointer_UTF8 (e->name), String::fromUTF8(e->errormsg));
+            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPublicGroupDeleted, this,
+                                 CharPointer_UTF8(e->name), String::fromUTF8(e->errormsg));
             break;
         }
 
-        case AOONET_CLIENT_PEER_PREJOIN_EVENT:
-        {
-            aoonet_client_peer_event *e = (aoonet_client_peer_event *)events[i];
-            
-            if (e->result > 0){
-                DBG("Peer attempting to join group " <<  e->group << " - user " << e->user);
+        case AOONET_CLIENT_PEER_PREJOIN_EVENT: {
+            aoonet_client_peer_event* e = (aoonet_client_peer_event*)events[i];
+
+            if (e->result > 0) {
+                DBG("Peer attempting to join group " << e->group << " - user " << e->user);
                 {
-                    const ScopedWriteLock peersLock (mCoreLock);
+                    const ScopedWriteLock peersLock(mCoreLock);
                     for (auto* peer : mRemotePeers) {
-                        if (peer->groupName == CharPointer_UTF8(e->group) && peer->userName == CharPointer_UTF8(e->user))
+                        if (peer->groupName == CharPointer_UTF8(e->group) &&
+                            peer->userName == CharPointer_UTF8(e->user))
                             peer->awaitingRoomRoster = false;
                     }
                 }
-                
-                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerPendingJoin, this, CharPointer_UTF8 (e->group), CharPointer_UTF8 (e->user));
-                
+
+                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerPendingJoin, this,
+                                     CharPointer_UTF8(e->group), CharPointer_UTF8(e->user));
+
             } else {
                 DBG("bug bad result on join event");
             }
-                        
+
             break;
         }
-        case AOONET_CLIENT_PEER_JOIN_EVENT:
-        {
-            aoonet_client_peer_event *e = (aoonet_client_peer_event *)events[i];
+        case AOONET_CLIENT_PEER_JOIN_EVENT: {
+            aoonet_client_peer_event* e = (aoonet_client_peer_event*)events[i];
 
-            if (e->result > 0){
-                DBG("Peer joined group " <<  e->group << " - user " << e->user);
+            if (e->result > 0) {
+                DBG("Peer joined group " << e->group << " - user " << e->user);
 
-                EndpointState * endpoint = findOrAddRawEndpoint(e->address, e->relay_id);
+                EndpointState* endpoint = findOrAddRawEndpoint(e->address, e->relay_id);
                 if (endpoint) {
-                 
+
                     // check if blocked
                     if (isAddressBlocked(endpoint->ipaddr)) {
-                        
-                        clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerJoinBlocked, this, CharPointer_UTF8 (e->group), CharPointer_UTF8 (e->user), endpoint->ipaddr, endpoint->port);
+
+                        clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerJoinBlocked, this,
+                                             CharPointer_UTF8(e->group), CharPointer_UTF8(e->user), endpoint->ipaddr,
+                                             endpoint->port);
 
                         // after a short delay
-                        Timer::callAfterDelay(400, [this, endpoint] {
-                            sendBlockedInfoMessage(endpoint, true);
-                        });
+                        Timer::callAfterDelay(400, [this, endpoint] { sendBlockedInfoMessage(endpoint, true); });
                     } else if ([&]() -> bool {
                                    bool lockedNow = false;
                                    bool admitted = true;
@@ -1463,34 +1399,33 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                         // Rejected by active room lock; do not connect peer.
                     } else {
                         if (mAutoconnectGroupPeers) {
-                            connectRemotePeerRaw(e->address, CharPointer_UTF8 (e->user), CharPointer_UTF8 (e->group),
+                            connectRemotePeerRaw(e->address, CharPointer_UTF8(e->user), CharPointer_UTF8(e->group),
                                                  !mMainRecvMute.get(), e->relay_id);
                         }
-                        
-                        //aoo_node_add_peer(x->x_node, gensym(e->group), gensym(e->user),
-                        //                  (const struct sockaddr *)e->address, e->length);
-                        
-                        clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerJoined, this, CharPointer_UTF8 (e->group), CharPointer_UTF8 (e->user));
+
+                        // aoo_node_add_peer(x->x_node, gensym(e->group), gensym(e->user),
+                        //                   (const struct sockaddr *)e->address, e->length);
+
+                        clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerJoined, this,
+                                             CharPointer_UTF8(e->group), CharPointer_UTF8(e->user));
                     }
                 }
-                
+
             } else {
                 DBG("bug bad result on join event");
             }
-            
 
             break;
         }
-        case AOONET_CLIENT_PEER_JOINFAIL_EVENT:
-        {
-            aoonet_client_peer_event *e = (aoonet_client_peer_event *)events[i];
-            
-            if (e->result > 0){
-                DBG("Peer failed to join group " <<  e->group << " - user " << e->user);
-                const String failGroup = CharPointer_UTF8 (e->group);
-                const String failUser = CharPointer_UTF8 (e->user);
+        case AOONET_CLIENT_PEER_JOINFAIL_EVENT: {
+            aoonet_client_peer_event* e = (aoonet_client_peer_event*)events[i];
+
+            if (e->result > 0) {
+                DBG("Peer failed to join group " << e->group << " - user " << e->user);
+                const String failGroup = CharPointer_UTF8(e->group);
+                const String failUser = CharPointer_UTF8(e->user);
                 {
-                    const ScopedWriteLock peersLock (mCoreLock);
+                    const ScopedWriteLock peersLock(mCoreLock);
                     for (auto* peer : mRemotePeers) {
                         if (peer && peer->groupName == failGroup && peer->userName == failUser) {
                             peer->transportModeFailed = true;
@@ -1500,27 +1435,28 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                         }
                     }
                 }
-                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerJoinFailed, this, failGroup, failUser);
-                
+                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerJoinFailed, this, failGroup,
+                                     failUser);
+
             } else {
                 DBG("bug bad result on join event");
             }
-                        
+
             break;
         }
-        case AOONET_CLIENT_PEER_LEAVE_EVENT:
-        {
-            aoonet_client_peer_event *e = (aoonet_client_peer_event *)events[i];
+        case AOONET_CLIENT_PEER_LEAVE_EVENT: {
+            aoonet_client_peer_event* e = (aoonet_client_peer_event*)events[i];
 
-            if (e->result > 0){
+            if (e->result > 0) {
 
-                DBG("Peer leave group " <<  e->group << " - user " << e->user);
+                DBG("Peer leave group " << e->group << " - user " << e->user);
 
                 {
-                    const ScopedWriteLock peersLock (mCoreLock);
+                    const ScopedWriteLock peersLock(mCoreLock);
                     for (int index = mRemotePeers.size() - 1; index >= 0; --index) {
                         const auto* peer = mRemotePeers.getUnchecked(index);
-                        if (peer->groupName == CharPointer_UTF8(e->group) && peer->userName == CharPointer_UTF8(e->user))
+                        if (peer->groupName == CharPointer_UTF8(e->group) &&
+                            peer->userName == CharPointer_UTF8(e->user))
                             removeRemotePeer(index, false);
                     }
                 }
@@ -1536,19 +1472,20 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                                          String());
                 }
 
-                //aoo_node_remove_peer(x->x_node, gensym(e->group), gensym(e->user));
-                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerLeft, this, CharPointer_UTF8 (e->group), CharPointer_UTF8 (e->user));
+                // aoo_node_remove_peer(x->x_node, gensym(e->group), gensym(e->user));
+                clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerLeft, this,
+                                     CharPointer_UTF8(e->group), CharPointer_UTF8(e->user));
 
             } else {
                 DBG("bug bad result on leave event");
             }
             break;
         }
-        case AOONET_CLIENT_ERROR_EVENT:
-        {
-            aoonet_client_event *e = (aoonet_client_event *)events[i];
+        case AOONET_CLIENT_ERROR_EVENT: {
+            aoonet_client_event* e = (aoonet_client_event*)events[i];
             DBG("client error: " << String::fromUTF8(e->errormsg));
-            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientError, this, String::fromUTF8(e->errormsg));
+            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientError, this,
+                                 String::fromUTF8(e->errormsg));
             break;
         }
         default:
@@ -1559,18 +1496,17 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
     return 1;
 }
 
-
-int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & username, const String & groupname,
+int SonobusAudioProcessor::connectRemotePeerRaw(void* sockaddr, const String& username, const String& groupname,
                                                 bool reciprocate, int64_t relayId)
 {
-    EndpointState * endpoint = findOrAddRawEndpoint(sockaddr, relayId);
-    
+    EndpointState* endpoint = findOrAddRawEndpoint(sockaddr, relayId);
+
     if (!endpoint) {
         DBG("Error getting endpoint from raw address");
         return 0;
     }
-    
-    const ScopedWriteLock peersLock (mCoreLock);
+
+    const ScopedWriteLock peersLock(mCoreLock);
     RemotePeer* remote = nullptr;
     for (int index = 0; index < mRemotePeers.size(); ++index) {
         auto* peer = mRemotePeers.getUnchecked(index);
@@ -1587,9 +1523,12 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
                 if (!relayId && remote->relayCappedPacketsize) {
                     remote->packetsize = remote->preRelayPacketsize;
                     remote->relayCappedPacketsize = false;
-                    if (remote->oursource) remote->oursource->set_packetsize(remote->packetsize);
-                    if (remote->echosource) remote->echosource->set_packetsize(remote->packetsize);
-                    if (remote->latencysource) remote->latencysource->set_packetsize(remote->packetsize);
+                    if (remote->oursource)
+                        remote->oursource->set_packetsize(remote->packetsize);
+                    if (remote->echosource)
+                        remote->echosource->set_packetsize(remote->packetsize);
+                    if (remote->latencysource)
+                        remote->latencysource->set_packetsize(remote->packetsize);
                 }
             }
             break;
@@ -1607,55 +1546,56 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
         remote->echosource->set_packetsize(remote->packetsize);
         remote->latencysource->set_packetsize(remote->packetsize);
     }
-    
-    // special - use 0 
+
+    // special - use 0
     bool ret = remote->oursink->invite_source(endpoint, 0, endpoint_send) == 1;
-    
+
     if (ret) {
-        DBG("Successfully invited remote peer at " << endpoint->ipaddr << ":" << endpoint->port << " - ourId " << remote->ourId);
+        DBG("Successfully invited remote peer at " << endpoint->ipaddr << ":" << endpoint->port << " - ourId "
+                                                   << remote->ourId);
         remote->connected = true;
         remote->invitedPeer = reciprocate;
         remote->transportModeFailed = false;
-        //remote->recvActive = reciprocate;
+        // remote->recvActive = reciprocate;
         if (remote->sendAllow && !mMainSendMute.get()) {
             remote->sendActive = true;
             remote->oursource->start();
             updateRemotePeerUserFormat(-1, remote);
             sendRemotePeerInfoUpdate(-1, remote);
-        }
-        else {
+        } else {
             remote->sendActive = false;
             remote->oursource->stop();
         }
         const auto mode = getSessionMode();
-        applySessionModeProfileToPeer(remote, RoomSessionMode::profileFor(mode),
-                                      mode == RoomSessionMode::Mode::Chat, false, true);
+        applySessionModeProfileToPeer(remote, RoomSessionMode::profileFor(mode), mode == RoomSessionMode::Mode::Chat,
+                                      false, true);
         sendBlockedInfoMessage(remote->endpoint, false);
-        
+
     } else {
-        DBG("Error inviting remote peer at " << endpoint->ipaddr << ":" << endpoint->port << " - ourId " << remote->ourId);
+        DBG("Error inviting remote peer at " << endpoint->ipaddr << ":" << endpoint->port << " - ourId "
+                                             << remote->ourId);
     }
 
-    return ret;    
+    return ret;
 }
 
-
-int SonobusAudioProcessor::connectRemotePeer(const String & host, int port, const String & username, const String & groupname, bool reciprocate)
+int SonobusAudioProcessor::connectRemotePeer(const String& host, int port, const String& username,
+                                             const String& groupname, bool reciprocate)
 {
-    EndpointState * endpoint = findOrAddEndpoint(host, port);
+    EndpointState* endpoint = findOrAddEndpoint(host, port);
 
-    RemotePeer * remote = doAddRemotePeerIfNecessary(endpoint, AOO_ID_NONE, username, groupname); // get new one
+    RemotePeer* remote = doAddRemotePeerIfNecessary(endpoint, AOO_ID_NONE, username, groupname); // get new one
 
     remote->recvAllow = !mMainRecvMute.get();
 
-    // special - use 0 
+    // special - use 0
     bool ret = remote->oursink->invite_source(endpoint, 0, endpoint_send) == 1;
-    
+
     if (ret) {
-        DBG("Successfully invited remote peer at " <<  host << ":" << port << " - ourId " << remote->ourId);
+        DBG("Successfully invited remote peer at " << host << ":" << port << " - ourId " << remote->ourId);
         remote->connected = true;
         remote->invitedPeer = reciprocate;
-        //remote->recvActive = reciprocate;
+        // remote->recvActive = reciprocate;
         if (remote->sendAllow && !mMainSendMute.get()) {
             remote->sendActive = true;
             remote->oursource->start();
@@ -1666,7 +1606,7 @@ int SonobusAudioProcessor::connectRemotePeer(const String & host, int port, cons
         sendBlockedInfoMessage(remote->endpoint, false);
         if (groupname.isEmpty())
             clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerChangedState, this, "direct");
-        
+
     } else {
         DBG("Error inviting remote peer at " << host << ":" << port << " - ourId " << remote->ourId);
     }
@@ -1674,32 +1614,31 @@ int SonobusAudioProcessor::connectRemotePeer(const String & host, int port, cons
     return ret;
 }
 
-
-bool SonobusAudioProcessor::disconnectRemotePeer(const String & host, int port, int32_t ourId)
+bool SonobusAudioProcessor::disconnectRemotePeer(const String& host, int port, int32_t ourId)
 {
-    EndpointState * endpoint = findOrAddEndpoint(host, port);
+    EndpointState* endpoint = findOrAddEndpoint(host, port);
     bool ret = false;
 
     {
-        const ScopedReadLock sl (mCoreLock);        
-        
-        RemotePeer * remote = findRemotePeer(endpoint, ourId);
-        
+        const ScopedReadLock sl(mCoreLock);
+
+        RemotePeer* remote = findRemotePeer(endpoint, ourId);
+
         if (remote) {
             if (remote->oursink) {
                 DBG("uninviting all remote source " << remote->remoteSourceId);
                 ret = remote->oursink->uninvite_all();
                 remote->oursink->detach_all();
-                //ret = remote->oursink->uninvite_source(endpoint, remote->remoteSourceId, endpoint_send) == 1;
+                // ret = remote->oursink->uninvite_source(endpoint, remote->remoteSourceId, endpoint_send) == 1;
             }
-         
+
             // if we auto-invited the other end's remote source, remove that as a dest sink
             if (remote->oursource) {
                 DBG("removing all remote sink " << remote->remoteSinkId);
                 remote->oursource->remove_all();
-                //ret |= remote->oursource->remove_sink(endpoint, remote->remoteSinkId) == 1;
+                // ret |= remote->oursource->remove_sink(endpoint, remote->remoteSinkId) == 1;
             }
-            
+
             remote->connected = false;
             remote->sharedReverbSinkReady = false;
             markSharedReverbDestinationsDirty();
@@ -1708,9 +1647,8 @@ bool SonobusAudioProcessor::disconnectRemotePeer(const String & host, int port, 
         }
     }
 
-    //doRemoveRemotePeerIfNecessary(endpoint, ourId);        
+    // doRemoveRemotePeerIfNecessary(endpoint, ourId);
 
-    
     if (ret) {
         DBG("Successfully disconnected remote peer " << ourId << " at " << host << ":" << port);
     } else {
@@ -1720,14 +1658,13 @@ bool SonobusAudioProcessor::disconnectRemotePeer(const String & host, int port, 
     return ret;
 }
 
-
 bool SonobusAudioProcessor::disconnectRemotePeer(int index)
 {
-    RemotePeer * remote = 0;
+    RemotePeer* remote = 0;
     bool ret = false;
     {
-        const ScopedReadLock sl (mCoreLock);
-        
+        const ScopedReadLock sl(mCoreLock);
+
         if (index < mRemotePeers.size()) {
             remote = mRemotePeers.getUnchecked(index);
             if (remote->oursink) {
@@ -1740,22 +1677,21 @@ bool SonobusAudioProcessor::disconnectRemotePeer(int index)
             if (remote->oursource && remote->remoteSinkId >= 0) {
                 DBG("removing all remote sink " << remote->remoteSinkId);
                 remote->oursource->remove_all();
-                //ret |= remote->oursource->remove_sink(remote->endpoint, remote->remoteSinkId) == 1;
+                // ret |= remote->oursource->remove_sink(remote->endpoint, remote->remoteSinkId) == 1;
             }
-            
+
             remote->connected = false;
             remote->sharedReverbSinkReady = false;
             markSharedReverbDestinationsDirty();
             remote->recvActive = false;
             remote->sendActive = false;
-            
-            //mRemotePeers.remove(index);
+
+            // mRemotePeers.remove(index);
         }
     }
-    
+
     return ret;
 }
-
 
 void SonobusAudioProcessor::ServerReconnectTimer::timerCallback()
 {
@@ -1768,14 +1704,12 @@ void SonobusAudioProcessor::ServerReconnectTimer::timerCallback()
         nextDelayMs = jmin(30000, nextDelayMs * 2);
         startTimer(nextDelayMs);
         processor.connectAndJoinRoom(room);
-    }
-    else if (processor.isConnectedToServer()){
+    } else if (processor.isConnectedToServer()) {
         processor.mRecoveringFromServerLoss = false;
 
         stopTimer();
     }
 }
-
 
 bool SonobusAudioProcessor::reconnectToMostRecent()
 {
@@ -1784,15 +1718,15 @@ bool SonobusAudioProcessor::reconnectToMostRecent()
     return !recents.isEmpty() && connectAndJoinRoom(recents.getReference(0));
 }
 
-
-bool SonobusAudioProcessor::connectAndJoinRoom(const AooServerConnectionInfo & info)
+bool SonobusAudioProcessor::connectAndJoinRoom(const AooServerConnectionInfo& info)
 {
     // AOO peer messages carry both names, plus addresses and OSC framing.
     constexpr size_t maxCombinedNameBytes = AOO_MAXPACKETSIZE - 256;
-    if (!mAooClient || info.serverHost.isEmpty() || info.userName.trim().isEmpty()
-        || info.userName.getNumBytesAsUTF8() + info.groupName.getNumBytesAsUTF8() > maxCombinedNameBytes) {
-        clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientConnected, this, false,
-                             TRANS("The saved connection is invalid or its names are too long for the server protocol."), true);
+    if (!mAooClient || info.serverHost.isEmpty() || info.userName.trim().isEmpty() ||
+        info.userName.getNumBytesAsUTF8() + info.groupName.getNumBytesAsUTF8() > maxCombinedNameBytes) {
+        clientListeners.call(
+            &SonobusAudioProcessor::ClientListener::aooClientConnected, this, false,
+            TRANS("The saved connection is invalid or its names are too long for the server protocol."), true);
         return false;
     }
 
@@ -1806,5 +1740,3 @@ bool SonobusAudioProcessor::connectAndJoinRoom(const AooServerConnectionInfo & i
                          TRANS("Could not reconnect to the saved server."), true);
     return false;
 }
-
-

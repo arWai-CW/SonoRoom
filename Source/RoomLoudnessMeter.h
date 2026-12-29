@@ -82,10 +82,7 @@ public:
         processSilenceUnchecked(numSamples);
     }
 
-    bool isSettledSilence() const noexcept
-    {
-        return settledSilence_;
-    }
+    bool isSettledSilence() const noexcept { return settledSilence_; }
 
     float getIntegratedLufs() const noexcept
     {
@@ -152,13 +149,10 @@ private:
 
     bool computeIsSettledSilence() const noexcept
     {
-        return shelfState_[0].s1 == 0.0 && shelfState_[0].s2 == 0.0
-            && shelfState_[1].s1 == 0.0 && shelfState_[1].s2 == 0.0
-            && rlbState_[0].s1 == 0.0 && rlbState_[0].s2 == 0.0
-            && rlbState_[1].s1 == 0.0 && rlbState_[1].s2 == 0.0
-            && hopAccum_ == 0.0
-            && hopRing_[0] == 0.0 && hopRing_[1] == 0.0
-            && hopRing_[2] == 0.0 && hopRing_[3] == 0.0;
+        return shelfState_[0].s1 == 0.0 && shelfState_[0].s2 == 0.0 && shelfState_[1].s1 == 0.0 &&
+               shelfState_[1].s2 == 0.0 && rlbState_[0].s1 == 0.0 && rlbState_[0].s2 == 0.0 && rlbState_[1].s1 == 0.0 &&
+               rlbState_[1].s2 == 0.0 && hopAccum_ == 0.0 && hopRing_[0] == 0.0 && hopRing_[1] == 0.0 &&
+               hopRing_[2] == 0.0 && hopRing_[3] == 0.0;
     }
 
     void advanceSettledSilence(int numSamples) noexcept
@@ -333,8 +327,8 @@ private:
             else
                 startBin = static_cast<int>(std::floor(rawStart));
         }
-        while (startBin < kNumBins
-               && (kMinLufs + (static_cast<double>(startBin) + 0.5) * kBinWidth) <= relativeThreshold) {
+        while (startBin < kNumBins &&
+               (kMinLufs + (static_cast<double>(startBin) + 0.5) * kBinWidth) <= relativeThreshold) {
             ++startBin;
         }
 

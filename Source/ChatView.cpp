@@ -285,10 +285,10 @@ void ChatView::updateFontSizes()
 
     mChatNameFont = Font(FontOptions((13 + offset) * SonoLookAndFeel::getFontScale()));
     mChatMesgFont = Font(FontOptions((16 + offset) * SonoLookAndFeel::getFontScale()));
-    mChatMesgFixedFont = Font(FontOptions(Font::getDefaultMonospacedFontName(), 15+offset, Font::plain));
+    mChatMesgFixedFont = Font(FontOptions(Font::getDefaultMonospacedFontName(), 15 + offset, Font::plain));
     mChatEditFont = Font(FontOptions((14 + offset) * SonoLookAndFeel::getFontScale()));
-    mChatEditFixedFont = Font(FontOptions(Font::getDefaultMonospacedFontName(), 15+offset, Font::plain));
-    mChatSpacerFont = Font(FontOptions(6+offset));
+    mChatEditFixedFont = Font(FontOptions(Font::getDefaultMonospacedFontName(), 15 + offset, Font::plain));
+    mChatSpacerFont = Font(FontOptions(6 + offset));
 
     if (mChatSendTextEditor) {
         mChatSendTextEditor->setFont(processor.getChatUseFixedWidthFont() ? mChatEditFixedFont : mChatEditFont);

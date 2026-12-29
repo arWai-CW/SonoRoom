@@ -60,9 +60,7 @@ inline std::string sanitizeLabel(std::string_view raw, std::string_view fallback
         cleaned.push_back(static_cast<char>(ch));
     }
 
-    const auto isSpace = [](unsigned char ch) {
-        return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
-    };
+    const auto isSpace = [](unsigned char ch) { return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'; };
 
     while (!cleaned.empty() && isSpace(static_cast<unsigned char>(cleaned.front())))
         cleaned.erase(cleaned.begin());
@@ -85,8 +83,7 @@ inline bool isSendActive(float sendGain) noexcept
     return clampSendGain(sendGain) > kSilenceThreshold;
 }
 
-struct BusRuntimeState
-{
+struct BusRuntimeState {
     bool bypassed = false;
     bool muted = false;
     bool soloed = false;
@@ -122,10 +119,7 @@ inline bool shouldOutputToStream(const BusRuntimeState& state, bool routeToStrea
     return routeToStream && shouldOutputReturn(state);
 }
 
-inline bool shouldRoutePeerToAux(bool recvAllow,
-                                 bool recvActive,
-                                 bool resetSafetyMuted,
-                                 bool mainRecvMuted,
+inline bool shouldRoutePeerToAux(bool recvAllow, bool recvActive, bool resetSafetyMuted, bool mainRecvMuted,
                                  float sendGain) noexcept
 {
     return recvAllow && recvActive && !resetSafetyMuted && !mainRecvMuted && isSendActive(sendGain);

@@ -34,7 +34,7 @@ juce::String fxTooltipWithLatency(const juce::String& base, const LatencyBadgeIn
 void paintLatencyOverlay(juce::Graphics& g, juce::Rectangle<int> bounds, const LatencyBadgeInfo& info);
 
 bool snapshotsEqual(const std::vector<roomeffectpresets::SlotSnapshot>& a,
-                           const std::vector<roomeffectpresets::SlotSnapshot>& b);
+                    const std::vector<roomeffectpresets::SlotSnapshot>& b);
 
 std::mutex& chainRestoreMutex();
 
@@ -48,20 +48,15 @@ bool isChainRestoreCurrent(const roompeerreceive::Insert* key, uint64_t generati
 // A per-Insert generation token makes rapid undo/redo safe: stale plugin
 // instantiation callbacks are discarded instead of overwriting newer state.
 void applyInsertChainSnapshots(std::weak_ptr<roompeerreceive::Insert> weakTarget,
-                                      std::vector<roomeffectpresets::SlotSnapshot> slots,
-                                      std::function<void()> onChanged);
+                               std::vector<roomeffectpresets::SlotSnapshot> slots, std::function<void()> onChanged);
 
-void recordInsertChainUndo(juce::UndoManager& um,
-                                  const juce::String& name,
-                                  std::weak_ptr<roompeerreceive::Insert> target,
-                                  std::vector<roomeffectpresets::SlotSnapshot> before,
-                                  std::vector<roomeffectpresets::SlotSnapshot> after,
-                                  std::function<void()> onRestored);
+void recordInsertChainUndo(juce::UndoManager& um, const juce::String& name,
+                           std::weak_ptr<roompeerreceive::Insert> target,
+                           std::vector<roomeffectpresets::SlotSnapshot> before,
+                           std::vector<roomeffectpresets::SlotSnapshot> after, std::function<void()> onRestored);
 
-void wireInsertRackUndo(InsertRack& rack,
-                               SonobusAudioProcessor& processor,
-                               std::weak_ptr<roompeerreceive::Insert> target,
-                               std::function<void()> onRestored = {});
+void wireInsertRackUndo(InsertRack& rack, SonobusAudioProcessor& processor,
+                        std::weak_ptr<roompeerreceive::Insert> target, std::function<void()> onRestored = {});
 
 std::optional<roomeffectpresets::SlotSnapshot> captureSharedReverbSnapshot(SonobusAudioProcessor& processor);
 } // namespace detail
@@ -94,7 +89,7 @@ private:
     void setFromX(float x);
 
     juce::Colour accent;
-    juce::String label { "AUX 2" };
+    juce::String label{"AUX 2"};
     float value = 0.0f;
     float dragStartValue = 0.0f;
     bool dragging = false;
@@ -137,8 +132,8 @@ private:
 
     juce::Colour accent;
     float dbValue = 0.0f;
-    float level[2] = { 0.0f, 0.0f };
-    float hold[2] = { 0.0f, 0.0f };
+    float level[2] = {0.0f, 0.0f};
+    float hold[2] = {0.0f, 0.0f};
     double lastTickSec = -1.0;
     bool dragging = false;
 };
@@ -192,8 +187,8 @@ private:
     AuxSendBar aux2SendBar;
     StudioButton mute { "M", console::redMute };
     StudioButton solo { "S", console::amberSolo };
-    StudioButton abButton { "A", console::blue };
-    juce::TextButton vcaBadge { "-" };
+    StudioButton abButton{"A", console::blue};
+    juce::TextButton vcaBadge{"-"};
     int currentVcaGroup = roomvca::kUnassigned;
 };
 
@@ -207,8 +202,9 @@ class SelfStreamStrip final : public StripBase
 public:
     static constexpr int width = 100;
 
-    explicit SelfStreamStrip(SonobusAudioProcessor& p,
-                             std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {});
+    explicit SelfStreamStrip(
+        SonobusAudioProcessor& p,
+        std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {});
 
     ~SelfStreamStrip() override;
 
@@ -238,8 +234,8 @@ private:
     AuxSendBar aux2SendBar;
     StudioButton mute { "M", console::redMute };
     StudioButton audition { "S", console::amberSolo };
-    StudioButton abButton { "A", console::blue };
-    juce::TextButton vcaBadge { "-" };
+    StudioButton abButton{"A", console::blue};
+    juce::TextButton vcaBadge{"-"};
     int currentVcaGroup = roomvca::kUnassigned;
 };
 
@@ -261,7 +257,6 @@ public:
     void refresh();
 
 private:
-
     // ---------------------------------------------------------------------
     // BpmEntry: prominent direct-numeric tempo input. Large bold BPM number
     // with a subtle 'BPM' caption below; single/double click enters keyboard
@@ -387,8 +382,9 @@ class SharedAux2Strip final : public StripBase
 public:
     static constexpr int width = 104;
 
-    explicit SharedAux2Strip(SonobusAudioProcessor& p,
-                             std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {});
+    explicit SharedAux2Strip(
+        SonobusAudioProcessor& p,
+        std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {});
     ~SharedAux2Strip() override;
 
     void layoutContent() override;
@@ -403,15 +399,15 @@ private:
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
     std::unique_ptr<roompeerreceive::Window> insertWindow;
     PowerIcon bypassAll;
-    StudioButton abButton { "A", console::blue };
+    StudioButton abButton{"A", console::blue};
     PresetIcon presetButton;
     AddIcon addButton;
     InsertRack insertRack;
     juce::Label busNameLabel;
-    StudioButton monButton { "MON", juce::Colour(0xff9b6bff) };
-    StudioButton strButton { "STR", juce::Colour(0xff2ea67a) };
-    StudioButton mute { "M", console::redMute };
-    StudioButton solo { "S", console::amberSolo };
+    StudioButton monButton{"MON", juce::Colour(0xff9b6bff)};
+    StudioButton strButton{"STR", juce::Colour(0xff2ea67a)};
+    StudioButton mute{"M", console::redMute};
+    StudioButton solo{"S", console::amberSolo};
 };
 
 // ---------------------------------------------------------------------------
@@ -498,8 +494,9 @@ public:
     static constexpr int width = 100;
     static constexpr int cueExtraWidth = 40; // 4px column gap + 36px Cue plate/meter column
 
-    explicit MasterStrip(SonobusAudioProcessor& p,
-                         std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {});
+    explicit MasterStrip(
+        SonobusAudioProcessor& p,
+        std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {});
 
     ~MasterStrip() override;
 
@@ -547,9 +544,9 @@ private:
     StudioButton targetButton { "Stream", console::blue };
     StudioButton monButton { "MON", console::amberSolo };
     StudioButton mute { "M", console::redMute };
-    StudioButton cueButton { "CUE", console::blue };
+    StudioButton cueButton{"CUE", console::blue};
     ValuePlate cueDbPlate;
-    CueVerticalMeterFader cueMeterFader { console::blue };
+    CueVerticalMeterFader cueMeterFader{console::blue};
     bool lastMonVisible = false;
     bool lastCueLayoutActive = false;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteAttach;
@@ -623,24 +620,22 @@ private:
 // View: pinned input bay + resizer + scrollable peer bay + divider + pinned
 // right bus bay, with a 32px Live Smooth / Undo / insert-height toolbar.
 // ---------------------------------------------------------------------------
-class View final : public juce::Component,
-                   public juce::DragAndDropContainer,
-                   private juce::MultiTimer
+class View final : public juce::Component, public juce::DragAndDropContainer, private juce::MultiTimer
 {
 public:
     static constexpr int toolbarHeight = 32;
     static constexpr int defaultInputBayWidth = 116;
-    static constexpr int embeddedMinWidth = LocalInputsStrip::collapsedWidth + 6
-        + (12 + MetronomeStrip::width + 5 + SharedReverbStrip::width + 5 + SharedAux2Strip::width + 5 + MasterStrip::width)
-        + 4 + 5 + SelfStreamStrip::width + 5;
+    static constexpr int embeddedMinWidth = LocalInputsStrip::collapsedWidth + 6 +
+                                            (12 + MetronomeStrip::width + 5 + SharedReverbStrip::width + 5 +
+                                             SharedAux2Strip::width + 5 + MasterStrip::width) +
+                                            4 + 5 + SelfStreamStrip::width + 5;
     int getBusBayWidth() const noexcept;
     static constexpr int kMeterTimerId = 1;
     static constexpr int kControlTimerId = 2;
     static constexpr int kMeterTimerHz = 60;
     static constexpr int kControlTimerHz = 10;
 
-    struct PollingStats
-    {
+    struct PollingStats {
         uint64_t meterTicks = 0;
         uint64_t controlTicks = 0;
         uint64_t selfStripRefreshes = 0;
@@ -681,8 +676,7 @@ public:
     uint64_t getTotalPeakMeterTickCount() const noexcept;
 
 private:
-    struct AncestorVisibilityListener final : public juce::ComponentListener
-    {
+    struct AncestorVisibilityListener final : public juce::ComponentListener {
         explicit AncestorVisibilityListener(View& ownerIn) : owner(ownerIn) {}
         void componentVisibilityChanged(juce::Component&) override { owner.updatePollingState(); }
         void componentParentHierarchyChanged(juce::Component&) override
@@ -772,7 +766,7 @@ private:
     ToolbarIconButton redoButton { ToolbarIconButton::Icon::redo };
     ToolbarIconButton insertHeightDown { ToolbarIconButton::Icon::minus };
     ToolbarIconButton insertHeightUp { ToolbarIconButton::Icon::plus };
-    StudioButton vcaToggleButton { "VCA", juce::Colour(0xffe87d43) };
+    StudioButton vcaToggleButton{"VCA", juce::Colour(0xffe87d43)};
     StudioButton snapshotsButton{"Snaps", console::blue};
     bool snapshotIncludeSelfAndBuses = true;
     RecordToolbarButton recButton;
@@ -780,11 +774,10 @@ private:
     ToolbarIconButton recSettingsButton{ToolbarIconButton::Icon::gear};
     juce::Component vcaBay;
     bool vcaBayVisible = false;
-    struct VcaStripUi
-    {
+    struct VcaStripUi {
         int groupIndex = 0;
         juce::Label title;
-        StudioButton mute { "M", console::redMute };
+        StudioButton mute{"M", console::redMute};
         StudioFader fader;
         ValuePlate dbPlate;
     };
@@ -804,7 +797,7 @@ private:
     bool inputResizeStartCollapsed = false;
     int dividerDragStartHeight = bands::insertWell;
     bool pollingActive = false;
-    AncestorVisibilityListener ancestorListener { *this };
+    AncestorVisibilityListener ancestorListener{*this};
     std::vector<juce::Component::SafePointer<juce::Component>> observedAncestors;
     PollingStats pollingStats;
 };

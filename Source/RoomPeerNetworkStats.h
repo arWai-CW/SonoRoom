@@ -29,8 +29,9 @@ public:
 
     int preferredWidth() const
     {
-        const int textW = juce::jmax(juce::GlyphArrangement::getStringWidthInt(getFont(), getText().isNotEmpty() ? getText() : TRANS("Relayed")),
-                                     juce::GlyphArrangement::getStringWidthInt(getFont(), TRANS("Relayed")));
+        const int textW = juce::jmax(
+            juce::GlyphArrangement::getStringWidthInt(getFont(), getText().isNotEmpty() ? getText() : TRANS("Relayed")),
+            juce::GlyphArrangement::getStringWidthInt(getFont(), TRANS("Relayed")));
         return juce::jmin(136, 12 + textW + 12);
     }
 

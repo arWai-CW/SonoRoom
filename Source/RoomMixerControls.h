@@ -203,7 +203,8 @@ public:
     void setSnapToMousePreference(bool /*snap*/);
     bool getSnapToMousePreference() const;
 
-    static double computeRelativeNorm(double startNorm, double dragStartY, double currentY, double trackLength) noexcept;
+    static double computeRelativeNorm(double startNorm, double dragStartY, double currentY,
+                                      double trackLength) noexcept;
 
     void setLiveSmoothEnabled(bool enabled);
     bool isLiveSmoothEnabled() const;
@@ -263,8 +264,7 @@ private:
 // high-contrast dB scale aligned to the bar range (+6 .. -60 dB).
 // Reads either a raw peak float fed by the owner or a foleys::LevelMeterSource.
 // ---------------------------------------------------------------------------
-struct MeterFrameTimer final : private juce::Timer
-{
+struct MeterFrameTimer final : private juce::Timer {
     std::function<void(double)> onTick;
     void start(std::function<void(double)> cb, int hz = 60)
     {
@@ -277,6 +277,7 @@ struct MeterFrameTimer final : private juce::Timer
         onTick = {};
     }
     ~MeterFrameTimer() override { stopTimer(); }
+
 private:
     void timerCallback() override
     {
@@ -285,8 +286,7 @@ private:
     }
 };
 
-class PeakMeter final : public juce::Component,
-                        public juce::SettableTooltipClient
+class PeakMeter final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     PeakMeter();

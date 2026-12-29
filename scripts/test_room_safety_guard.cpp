@@ -146,7 +146,8 @@ int main()
         check(qres.maxGainReductionDb == 0.0f, "SoftLimiter reports zero GR for clean samples");
     }
 
-    // 10. Regression tests against direct reference formula (cache reuse, live updates, bypass, non-finite, multi-channel)
+    // 10. Regression tests against direct reference formula (cache reuse, live updates, bypass, non-finite,
+    // multi-channel)
     {
         const auto referenceProcessBlock = [](float* const* channels, int numChannels, int numSamples,
                                               SoftLimiterParams params) noexcept -> SoftLimiterResult {
@@ -159,29 +160,24 @@ int main()
             const float ceilingLin = std::pow(10.0f, params.ceilingDb / 20.0f);
             const float headroom = std::max(1.0e-5f, ceilingLin - thresholdLin);
 
-            for (int ch = 0; ch < numChannels; ++ch)
-            {
+            for (int ch = 0; ch < numChannels; ++ch) {
                 float* data = channels[ch];
                 if (data == nullptr)
                     continue;
-                for (int i = 0; i < numSamples; ++i)
-                {
+                for (int i = 0; i < numSamples; ++i) {
                     const float x = data[i];
-                    if (!std::isfinite(x))
-                    {
+                    if (!std::isfinite(x)) {
                         data[i] = 0.0f;
                         ++result.nonFiniteSamples;
                         continue;
                     }
                     const float ax = std::fabs(x);
                     result.prePeakLinear = std::max(result.prePeakLinear, ax);
-                    if (!params.enabled)
-                    {
+                    if (!params.enabled) {
                         result.postPeakLinear = std::max(result.postPeakLinear, ax);
                         continue;
                     }
-                    if (ax > thresholdLin)
-                    {
+                    if (ax > thresholdLin) {
                         const float excess = ax - thresholdLin;
                         const float shaped = thresholdLin + headroom * std::tanh(excess / headroom);
                         data[i] = std::copysign(shaped, x);
@@ -189,9 +185,7 @@ int main()
                         const float grDb = shaped > 0.0f ? 20.0f * std::log10(ax / shaped) : 0.0f;
                         result.maxGainReductionDb = std::max(result.maxGainReductionDb, std::max(0.0f, grDb));
                         result.postPeakLinear = std::max(result.postPeakLinear, shaped);
-                    }
-                    else
-                    {
+                    } else {
                         result.postPeakLinear = std::max(result.postPeakLinear, ax);
                     }
                 }
@@ -199,15 +193,13 @@ int main()
             return result;
         };
 
-        const auto compareAgainstReference = [&](SoftLimiter& limiter,
-                                                 const std::array<std::array<float, 6>, 3>& input,
-                                                 int numChannels, int numSamples,
-                                                 SoftLimiterParams params,
+        const auto compareAgainstReference = [&](SoftLimiter& limiter, const std::array<std::array<float, 6>, 3>& input,
+                                                 int numChannels, int numSamples, SoftLimiterParams params,
                                                  const char* label) {
             auto actual = input;
             auto expected = input;
-            float* actualPtrs[3] { actual[0].data(), actual[1].data(), actual[2].data() };
-            float* expectedPtrs[3] { expected[0].data(), expected[1].data(), expected[2].data() };
+            float* actualPtrs[3]{actual[0].data(), actual[1].data(), actual[2].data()};
+            float* expectedPtrs[3]{expected[0].data(), expected[1].data(), expected[2].data()};
 
             const auto got = limiter.processBlock(actualPtrs, numChannels, numSamples, params);
             const auto ref = referenceProcessBlock(expectedPtrs, numChannels, numSamples, params);
@@ -222,10 +214,8 @@ int main()
             check(got.softClippedSamples == ref.softClippedSamples, label);
             check(got.nonFiniteSamples == ref.nonFiniteSamples, label);
 
-            for (int ch = 0; ch < numChannels; ++ch)
-            {
-                for (int i = 0; i < numSamples; ++i)
-                {
+            for (int ch = 0; ch < numChannels; ++ch) {
+                for (int i = 0; i < numSamples; ++i) {
                     check(actual[ch][i] == expected[ch][i], label);
                 }
             }
@@ -234,78 +224,70 @@ int main()
         const float kNan = std::numeric_limits<float>::quiet_NaN();
         const float kInf = std::numeric_limits<float>::infinity();
 
-        const std::array<std::array<float, 6>, 3> cleanBuf {{
-            { 0.0f, 0.15f, -0.25f, 0.35f, -0.45f, 0.2f },
-            { -0.1f, 0.2f, -0.3f, 0.4f, -0.2f, 0.05f },
-            { 0.01f, -0.02f, 0.03f, -0.04f, 0.05f, -0.06f }
-        }};
+        const std::array<std::array<float, 6>, 3> cleanBuf{{{0.0f, 0.15f, -0.25f, 0.35f, -0.45f, 0.2f},
+                                                            {-0.1f, 0.2f, -0.3f, 0.4f, -0.2f, 0.05f},
+                                                            {0.01f, -0.02f, 0.03f, -0.04f, 0.05f, -0.06f}}};
 
-        const std::array<std::array<float, 6>, 3> clippingMultiChannelBuf {{
-            { 0.2f, 0.95f, -1.25f, 0.88f, 1.5f, -0.4f },
-            { -0.5f, 2.8f, -0.92f, 3.4f, -1.1f, 0.6f },
-            { 0.91f, -4.5f, 0.1f, 2.2f, -6.0f, 0.0f }
-        }};
+        const std::array<std::array<float, 6>, 3> clippingMultiChannelBuf{{{0.2f, 0.95f, -1.25f, 0.88f, 1.5f, -0.4f},
+                                                                           {-0.5f, 2.8f, -0.92f, 3.4f, -1.1f, 0.6f},
+                                                                           {0.91f, -4.5f, 0.1f, 2.2f, -6.0f, 0.0f}}};
 
-        const std::array<std::array<float, 6>, 3> nonFiniteBuf {{
-            { kNan, 1.8f, -kInf, 0.25f, kInf, -2.5f },
-            { -0.3f, kInf, kNan, -3.2f, 0.0f, 1.1f },
-            { 0.5f, -0.5f, kNan, 0.75f, -kInf, 0.9f }
-        }};
+        const std::array<std::array<float, 6>, 3> nonFiniteBuf{{{kNan, 1.8f, -kInf, 0.25f, kInf, -2.5f},
+                                                                {-0.3f, kInf, kNan, -3.2f, 0.0f, 1.1f},
+                                                                {0.5f, -0.5f, kNan, 0.75f, -kInf, 0.9f}}};
 
         // Start in bypass mode (before cache is ever populated), then enable, repeat, and update live.
         SoftLimiter limiter;
-        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, { false, -1.0f, -0.2f },
+        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, {false, -1.0f, -0.2f},
                                 "SoftLimiter bypass before first enabled call matches reference");
-        compareAgainstReference(limiter, nonFiniteBuf, 3, 6, { false, -1.0f, -0.2f },
+        compareAgainstReference(limiter, nonFiniteBuf, 3, 6, {false, -1.0f, -0.2f},
                                 "SoftLimiter bypass with non-finite samples matches reference");
 
         // First enabled call populates cache.
-        compareAgainstReference(limiter, cleanBuf, 3, 6, { true, -1.0f, -0.2f },
+        compareAgainstReference(limiter, cleanBuf, 3, 6, {true, -1.0f, -0.2f},
                                 "SoftLimiter clean buffer matches reference");
 
         // Repeated calls with unchanged parameters hit cached thresholds.
-        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, { true, -1.0f, -0.2f },
+        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, {true, -1.0f, -0.2f},
                                 "SoftLimiter clipping multi-channel (cached) matches reference");
-        compareAgainstReference(limiter, nonFiniteBuf, 3, 6, { true, -1.0f, -0.2f },
+        compareAgainstReference(limiter, nonFiniteBuf, 3, 6, {true, -1.0f, -0.2f},
                                 "SoftLimiter non-finite enabled (cached) matches reference");
 
         // Live threshold update invalidates cache and recomputes.
-        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, { true, -6.0f, -0.2f },
+        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, {true, -6.0f, -0.2f},
                                 "SoftLimiter live threshold update matches reference");
 
         // Live ceiling update invalidates cache and recomputes.
-        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, { true, -6.0f, -2.0f },
+        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, {true, -6.0f, -2.0f},
                                 "SoftLimiter live ceiling update matches reference");
 
         // Tight/clamped parameter update (ceiling < threshold + headroom) matches reference.
-        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, { true, -0.5f, -0.55f },
+        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, {true, -0.5f, -0.55f},
                                 "SoftLimiter clamped tight params update matches reference");
 
         // Toggling back to bypass and re-enabling with same params matches reference.
-        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, { false, -0.5f, -0.55f },
+        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, {false, -0.5f, -0.55f},
                                 "SoftLimiter re-bypass matches reference");
-        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, { true, -0.5f, -0.55f },
+        compareAgainstReference(limiter, clippingMultiChannelBuf, 3, 6, {true, -0.5f, -0.55f},
                                 "SoftLimiter re-enable after bypass matches reference");
 
         // Null channel pointer inside channels array and null/empty block edge cases.
-        std::array<float, 4> ch0 { 2.0f, kNan, -1.5f, 0.3f };
-        float* mixedPtrs[2] { nullptr, ch0.data() };
+        std::array<float, 4> ch0{2.0f, kNan, -1.5f, 0.3f};
+        float* mixedPtrs[2]{nullptr, ch0.data()};
         std::array<float, 4> refCh0 = ch0;
-        float* refMixedPtrs[2] { nullptr, refCh0.data() };
-        const auto gotMixed = limiter.processBlock(mixedPtrs, 2, 4, { true, -3.0f, -0.5f });
-        const auto refMixed = referenceProcessBlock(refMixedPtrs, 2, 4, { true, -3.0f, -0.5f });
-        check(gotMixed.prePeakLinear == refMixed.prePeakLinear
-              && gotMixed.postPeakLinear == refMixed.postPeakLinear
-              && std::fabs(gotMixed.maxGainReductionDb - refMixed.maxGainReductionDb) <= 1.0e-6f
-              && gotMixed.softClippedSamples == refMixed.softClippedSamples
-              && gotMixed.nonFiniteSamples == refMixed.nonFiniteSamples
-              && ch0 == refCh0,
+        float* refMixedPtrs[2]{nullptr, refCh0.data()};
+        const auto gotMixed = limiter.processBlock(mixedPtrs, 2, 4, {true, -3.0f, -0.5f});
+        const auto refMixed = referenceProcessBlock(refMixedPtrs, 2, 4, {true, -3.0f, -0.5f});
+        check(gotMixed.prePeakLinear == refMixed.prePeakLinear && gotMixed.postPeakLinear == refMixed.postPeakLinear &&
+                  std::fabs(gotMixed.maxGainReductionDb - refMixed.maxGainReductionDb) <= 1.0e-6f &&
+                  gotMixed.softClippedSamples == refMixed.softClippedSamples &&
+                  gotMixed.nonFiniteSamples == refMixed.nonFiniteSamples && ch0 == refCh0,
               "SoftLimiter handles null channel slot identically to reference");
 
-        const auto emptyRes = limiter.processBlock(nullptr, 2, 4, { true, -3.0f, -0.5f });
-        check(emptyRes.prePeakLinear == 0.0f && emptyRes.postPeakLinear == 0.0f
-              && emptyRes.maxGainReductionDb == 0.0f && emptyRes.softClippedSamples == 0
-              && emptyRes.nonFiniteSamples == 0,
+        const auto emptyRes = limiter.processBlock(nullptr, 2, 4, {true, -3.0f, -0.5f});
+        check(emptyRes.prePeakLinear == 0.0f && emptyRes.postPeakLinear == 0.0f &&
+                  emptyRes.maxGainReductionDb == 0.0f && emptyRes.softClippedSamples == 0 &&
+                  emptyRes.nonFiniteSamples == 0,
               "SoftLimiter null channels returns zeroed result");
     }
 

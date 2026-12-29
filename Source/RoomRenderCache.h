@@ -38,8 +38,7 @@ public:
     static constexpr float tileInset = 1.5f;
     static constexpr float tileCornerRadius = 14.0f;
 
-    struct GeometryKey
-    {
+    struct GeometryKey {
         int width = 0;
         int height = 0;
         int scaleKey = 0;
@@ -49,16 +48,10 @@ public:
             return width == other.width && height == other.height && scaleKey == other.scaleKey;
         }
 
-        bool operator!=(const GeometryKey& other) const noexcept
-        {
-            return !(*this == other);
-        }
+        bool operator!=(const GeometryKey& other) const noexcept { return !(*this == other); }
     };
 
-    static int clampRadius(int radius) noexcept
-    {
-        return juce::jlimit(minRadius, maxRadius, radius);
-    }
+    static int clampRadius(int radius) noexcept { return juce::jlimit(minRadius, maxRadius, radius); }
 
     static int radiusForGlow(float glow) noexcept
     {
@@ -79,7 +72,7 @@ public:
             return empty;
 
         const int r = clampRadius(radius);
-        const GeometryKey key { tileWidth, tileHeight, quantizeScale(displayScale) };
+        const GeometryKey key{tileWidth, tileHeight, quantizeScale(displayScale)};
         if (key != activeGeometry) {
             invalidate();
             activeGeometry = key;
@@ -91,9 +84,7 @@ public:
             return slot;
         }
 
-        const juce::Rectangle<float> tileRect(tileInset,
-                                              tileInset,
-                                              (float)tileWidth - 2.0f * tileInset,
+        const juce::Rectangle<float> tileRect(tileInset, tileInset, (float)tileWidth - 2.0f * tileInset,
                                               (float)tileHeight - 2.0f * tileInset);
         if (tileRect.getWidth() <= 0.0f || tileRect.getHeight() <= 0.0f)
             return empty;
@@ -103,10 +94,10 @@ public:
 
         const int pad = r + 1;
         const juce::Rectangle<int> cropArea(0, -maxRisePx, tileWidth, tileHeight + maxRisePx);
-        const juce::Rectangle<int> blurArea = (tileRect.getSmallestIntegerContainer()
-                                               + juce::Point<int>(shadowOffsetX, shadowOffsetY))
-                                                  .expanded(pad)
-                                                  .getUnion(cropArea);
+        const juce::Rectangle<int> blurArea =
+            (tileRect.getSmallestIntegerContainer() + juce::Point<int>(shadowOffsetX, shadowOffsetY))
+                .expanded(pad)
+                .getUnion(cropArea);
 
         juce::Image workImage(juce::Image::SingleChannel, blurArea.getWidth(), blurArea.getHeight(), true);
         workImage.setBackupEnabled(false);
@@ -114,9 +105,8 @@ public:
         {
             juce::Graphics g2(workImage);
             g2.setColour(juce::Colours::white);
-            g2.fillPath(tilePath,
-                        juce::AffineTransform::translation((float)(shadowOffsetX - blurArea.getX()),
-                                                           (float)(shadowOffsetY - blurArea.getY())));
+            g2.fillPath(tilePath, juce::AffineTransform::translation((float)(shadowOffsetX - blurArea.getX()),
+                                                                     (float)(shadowOffsetY - blurArea.getY())));
         }
 
         workImage.getPixelData()->applySingleChannelBoxBlurEffect(r);
@@ -142,12 +132,7 @@ public:
         return slot;
     }
 
-    void drawShadow(juce::Graphics& g,
-                    int tileWidth,
-                    int tileHeight,
-                    int radius,
-                    float rise,
-                    juce::Colour colour)
+    void drawShadow(juce::Graphics& g, int tileWidth, int tileHeight, int radius, float rise, juce::Colour colour)
     {
         const float displayScale = g.getInternalContext().getPhysicalPixelScaleFactor();
         const auto& mask = getOrCreate(tileWidth, tileHeight, displayScale, radius);
@@ -209,10 +194,7 @@ public:
             invalidate();
     }
 
-    const juce::Image& getOrCreate(int width,
-                                   int height,
-                                   float displayScale,
-                                   juce::Colour bgColour,
+    const juce::Image& getOrCreate(int width, int height, float displayScale, juce::Colour bgColour,
                                    juce::Colour glowColour)
     {
         static const juce::Image empty;
@@ -240,13 +222,8 @@ public:
                 bg.addTransform(juce::AffineTransform::scale(scaleX, scaleY));
 
             bg.fillAll(bgColour);
-            juce::ColourGradient glow(glowColour.withAlpha(0.55f),
-                                      (float)width * 0.5f,
-                                      (float)height * 0.92f,
-                                      bgColour.withAlpha(0.0f),
-                                      (float)width * 0.5f,
-                                      (float)height * 0.1f,
-                                      true);
+            juce::ColourGradient glow(glowColour.withAlpha(0.55f), (float)width * 0.5f, (float)height * 0.92f,
+                                      bgColour.withAlpha(0.0f), (float)width * 0.5f, (float)height * 0.1f, true);
             bg.setGradientFill(glow);
             bg.fillRect(0, 0, width, height);
         }
@@ -259,11 +236,7 @@ public:
         return image;
     }
 
-    void paint(juce::Graphics& g,
-               int width,
-               int height,
-               juce::Colour bgColour,
-               juce::Colour glowColour)
+    void paint(juce::Graphics& g, int width, int height, juce::Colour bgColour, juce::Colour glowColour)
     {
         const float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
         const auto& cached = getOrCreate(width, height, scale, bgColour, glowColour);
@@ -308,10 +281,7 @@ inline juce::Rectangle<int> waitingFigureBounds(juce::Rectangle<int> peersBounds
     const float cx = wb.getCentreX();
     const float cy = wb.getCentreY() + waitingFigureOffsetY;
     constexpr float halfExtent = waitingMaxRippleRadius + waitingStrokeMargin;
-    const juce::Rectangle<float> figureRect(cx - halfExtent,
-                                            cy - halfExtent,
-                                            halfExtent * 2.0f,
-                                            halfExtent * 2.0f);
+    const juce::Rectangle<float> figureRect(cx - halfExtent, cy - halfExtent, halfExtent * 2.0f, halfExtent * 2.0f);
     return figureRect.getSmallestIntegerContainer().getIntersection(surfaceBounds);
 }
 
@@ -334,7 +304,7 @@ public:
         if (floorDt > 40.0) {
             floorMs = nowMs;
             if (rawLevel < noiseFloor)
-                noiseFloor += (rawLevel - noiseFloor) * 0.5f;   // drop fast to follow quieter input
+                noiseFloor += (rawLevel - noiseFloor) * 0.5f; // drop fast to follow quieter input
             else
                 noiseFloor += (rawLevel - noiseFloor) * 0.008f; // rise very slowly
             noiseFloor = juce::jlimit(0.0f, 0.5f, noiseFloor);
@@ -355,8 +325,8 @@ public:
             activity = 0.0f;
 
         const bool glowAnimating = activity > 0.02f;
-        const bool activityChanged = std::abs(activity - prevActivity) > 0.002f
-                                  || (activity == 0.0f && prevActivity != 0.0f);
+        const bool activityChanged =
+            std::abs(activity - prevActivity) > 0.002f || (activity == 0.0f && prevActivity != 0.0f);
         return entranceRunning || muteChanged || glowAnimating || activityChanged;
     }
 

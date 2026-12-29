@@ -94,8 +94,8 @@ private:
     ListenerList<Listener> listeners;
 
     ListBox table;     // the table component itself
-    Font font { FontOptions {} };
-    Font catFont { FontOptions {} };
+    Font font{FontOptions{}};
+    Font catFont{FontOptions{}};
 
     int numRows;            // The number of rows of data we've got
     bool sortDirection;

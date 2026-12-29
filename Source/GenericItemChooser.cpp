@@ -29,9 +29,8 @@ CallOutBox& GenericItemChooser::launchPopupChooser(const Array<GenericItemChoose
     if (maxheight > 0) {
         chooser->setMaxHeight(maxheight);        
     }
-    
-    
-    CallOutBox & box = CallOutBox::launchAsynchronously (std::move(chooser), targetBounds, targetComponent);
+
+    CallOutBox& box = CallOutBox::launchAsynchronously(std::move(chooser), targetBounds, targetComponent);
     box.setDismissalMouseClicksAreAlwaysConsumed(true);
     // box.setArrowSize(0);
     box.grabKeyboardFocus();
@@ -62,8 +61,9 @@ CallOutBox& GenericItemChooser::launchPopupChooser(const Array<GenericItemChoose
     return box;
 }
 
-
-GenericItemChooser::GenericItemChooser(const Array<GenericItemChooserItem> & items_, int tag_)   : font (Font(FontOptions(16.0 * SonoLookAndFeel::getFontScale(), Font::plain))), catFont(Font(FontOptions(15.0 * SonoLookAndFeel::getFontScale(), Font::plain))), items(items_), tag(tag_)
+GenericItemChooser::GenericItemChooser(const Array<GenericItemChooserItem>& items_, int tag_)
+    : font(Font(FontOptions(16.0 * SonoLookAndFeel::getFontScale(), Font::plain))),
+      catFont(Font(FontOptions(15.0 * SonoLookAndFeel::getFontScale(), Font::plain))), items(items_), tag(tag_)
 
 {
     currentIndex = -1;

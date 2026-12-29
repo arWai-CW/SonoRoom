@@ -40,7 +40,7 @@ namespace WinInPlaceUpdate
         for (int i = 0; i < numEntries; ++i)
         {
             const auto* entry = zip.getEntry (i);
-            if (! ReleaseUpdate::isSafeZipEntry (entry))
+            if (!ReleaseUpdate::isSafeZipEntry(entry))
                 return false;
         }
 
@@ -160,17 +160,17 @@ namespace MacInPlaceUpdate
         for (int i = 0; i < numEntries; ++i)
         {
             const auto* entry = archive.getEntry (i);
-            if (! ReleaseUpdate::isSafeZipEntry (entry))
+            if (!ReleaseUpdate::isSafeZipEntry(entry))
                 return false;
         }
 
         const char* argv[] = { "/usr/bin/ditto", "-x", "-k",
                                zip.getFullPathName().toRawUTF8(),
                                extractDir.getFullPathName().toRawUTF8(), nullptr };
-        if (runProcessAndWait (argv[0], argv) != 0)
+        if (runProcessAndWait(argv[0], argv) != 0)
             return false;
 
-        return ReleaseUpdate::auditExtractedDirectory (extractDir);
+        return ReleaseUpdate::auditExtractedDirectory(extractDir);
     }
 
     inline bool verifySignature (const File& appBundle)

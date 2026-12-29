@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPLv3-or-later WITH Appstore-exception
 // Copyright (C) 2020 Jesse Chappell
 
-
 #include "SonobusPluginProcessorInternal.h"
 
 using namespace SonoAudio;
 
-
-void SonobusAudioProcessor::setMetronomeMonitorDelayParams(SonoAudio::DelayParams & params)
+void SonobusAudioProcessor::setMetronomeMonitorDelayParams(SonoAudio::DelayParams& params)
 {
     mMetChannelGroup.params.monitorDelayParams = params;
     // commit them now
@@ -17,13 +15,11 @@ void SonobusAudioProcessor::setMetronomeMonitorDelayParams(SonoAudio::DelayParam
     mRecMetChannelGroup.commitMonitorDelayParams();
 }
 
-
-bool SonobusAudioProcessor::getMetronomeMonitorDelayParams(SonoAudio::DelayParams & retparams)
+bool SonobusAudioProcessor::getMetronomeMonitorDelayParams(SonoAudio::DelayParams& retparams)
 {
     retparams = mMetChannelGroup.params.monitorDelayParams;
     return true;
 }
-
 
 void SonobusAudioProcessor::setMetronomeChannelDestStartAndCount(int start, int count)
 {
@@ -36,14 +32,12 @@ void SonobusAudioProcessor::setMetronomeChannelDestStartAndCount(int start, int 
     mRecMetChannelGroup.commitMonitorDelayParams(); // need to do this too
 }
 
-
-bool SonobusAudioProcessor::getMetronomeChannelDestStartAndCount(int & retstart, int & retcount)
+bool SonobusAudioProcessor::getMetronomeChannelDestStartAndCount(int& retstart, int& retcount)
 {
     retstart = mMetChannelGroup.params.monDestStartIndex;
     retcount = mMetChannelGroup.params.monDestChannels;
     return true;
 }
-
 
 void SonobusAudioProcessor::setMetronomePan(float pan)
 {
@@ -51,38 +45,32 @@ void SonobusAudioProcessor::setMetronomePan(float pan)
     mRecMetChannelGroup.params.pan[0] = pan;
 }
 
-
 float SonobusAudioProcessor::getMetronomePan() const
 {
     return mMetChannelGroup.params.pan[0];
 }
-
 
 void SonobusAudioProcessor::setMetronomeGain(float gain)
 {
     mState.getParameter(paramMetGain)->setValueNotifyingHost(mState.getParameter(paramMetGain)->convertTo0to1(gain));
 }
 
-
 float SonobusAudioProcessor::getMetronomeGain() const
 {
     return mMetGain.get();
 }
-
 
 void SonobusAudioProcessor::setMetronomeMonitor(float mgain)
 {
     mMetChannelGroup.params.monitor = mgain;
 }
 
-
 float SonobusAudioProcessor::getMetronomeMonitor() const
 {
     return mMetChannelGroup.params.monitor;
 }
 
-
-void SonobusAudioProcessor::setFilePlaybackMonitorDelayParams(SonoAudio::DelayParams & params)
+void SonobusAudioProcessor::setFilePlaybackMonitorDelayParams(SonoAudio::DelayParams& params)
 {
     mFilePlaybackChannelGroup.params.monitorDelayParams = params;
     // commit them now
@@ -90,16 +78,13 @@ void SonobusAudioProcessor::setFilePlaybackMonitorDelayParams(SonoAudio::DelayPa
 
     mRecFilePlaybackChannelGroup.params.monitorDelayParams = params;
     mRecFilePlaybackChannelGroup.commitMonitorDelayParams();
-
 }
 
-
-bool SonobusAudioProcessor::getFilePlaybackMonitorDelayParams(SonoAudio::DelayParams & retparams)
+bool SonobusAudioProcessor::getFilePlaybackMonitorDelayParams(SonoAudio::DelayParams& retparams)
 {
     retparams = mFilePlaybackChannelGroup.params.monitorDelayParams;
     return true;
 }
-
 
 void SonobusAudioProcessor::setFilePlaybackDestStartAndCount(int start, int count)
 {
@@ -112,29 +97,25 @@ void SonobusAudioProcessor::setFilePlaybackDestStartAndCount(int start, int coun
     mRecFilePlaybackChannelGroup.commitMonitorDelayParams(); // need to do this too
 }
 
-
-bool SonobusAudioProcessor::getFilePlaybackDestStartAndCount(int & retstart, int & retcount)
+bool SonobusAudioProcessor::getFilePlaybackDestStartAndCount(int& retstart, int& retcount)
 {
     retstart = mFilePlaybackChannelGroup.params.monDestStartIndex;
     retcount = mFilePlaybackChannelGroup.params.monDestChannels;
     return true;
 }
 
-
 void SonobusAudioProcessor::setFilePlaybackGain(float gain)
 {
     mFilePlaybackChannelGroup.params.gain = gain;
     mRecFilePlaybackChannelGroup.params.gain = gain;
-    //mTransportSource.setGain(gain);
+    // mTransportSource.setGain(gain);
 }
-
 
 float SonobusAudioProcessor::getFilePlaybackGain() const
 {
     return mFilePlaybackChannelGroup.params.gain;
-    //return mTransportSource.getGain();
+    // return mTransportSource.getGain();
 }
-
 
 void SonobusAudioProcessor::setFilePlaybackMonitor(float mgain)
 {
@@ -142,17 +123,16 @@ void SonobusAudioProcessor::setFilePlaybackMonitor(float mgain)
     mRecFilePlaybackChannelGroup.params.monitor = mgain;
 }
 
-
 float SonobusAudioProcessor::getFilePlaybackMonitor() const
 {
     return mFilePlaybackChannelGroup.params.monitor;
 }
 
-
-void SonobusAudioProcessor::changeListenerCallback (ChangeBroadcaster* source)
+void SonobusAudioProcessor::changeListenerCallback(ChangeBroadcaster* source)
 {
     if (source == &mTransportSource) {
-        if (!mTransportSource.isPlaying() && mTransportSource.getCurrentPosition() >= mTransportSource.getLengthInSeconds()) {
+        if (!mTransportSource.isPlaying() &&
+            mTransportSource.getCurrentPosition() >= mTransportSource.getLengthInSeconds()) {
             // at end, return to start
             mTransportSource.setPosition(0.0);
         }
@@ -727,29 +707,26 @@ void SonobusAudioProcessor::clearTransportURL()
         mPlaybackLoaded = false;
         mPlaybackChannels.store(2, std::memory_order_relaxed);
     }
-    mTransportSource.setSource (nullptr);
+    mTransportSource.setSource(nullptr);
     mCurrentAudioFileSource.reset();
     mCurrTransportURL = URL();
 }
 
-
-bool SonobusAudioProcessor::loadURLIntoTransport (const URL& audioURL)
+bool SonobusAudioProcessor::loadURLIntoTransport(const URL& audioURL)
 {
     if (!mDiskThread.isThreadRunning()) {
-        mDiskThread.startThread (Thread::Priority::normal);
+        mDiskThread.startThread(Thread::Priority::normal);
     }
 
     // unload the previous file source and delete it..
     clearTransportURL();
-    
+
     AudioFormatReader* reader = nullptr;
-    
-#if ! (JUCE_IOS || JUCE_ANDROID)
-    if (audioURL.isLocalFile())
-    {
-        reader = mFormatManager.createReaderFor (audioURL.getLocalFile());
-    }
-    else
+
+#if !(JUCE_IOS || JUCE_ANDROID)
+    if (audioURL.isLocalFile()) {
+        reader = mFormatManager.createReaderFor(audioURL.getLocalFile());
+    } else
 #endif
     {
         if (reader == nullptr) {
@@ -765,34 +742,32 @@ bool SonobusAudioProcessor::loadURLIntoTransport (const URL& audioURL)
 
                     DBG("Opening Android doc: " << doc.getUrl().toString(false));
                     if (auto istr = doc.createInputStream()) {
-                        reader = mFormatManager.createReaderFor (std::move(istr));
+                        reader = mFormatManager.createReaderFor(std::move(istr));
                     }
-                }
-                else {
+                } else {
                     DBG("No permission to read android doc with URL: " << audioURL.toString(false));
                 }
             }
 #else
-            reader = mFormatManager.createReaderFor (audioURL.createInputStream(URL::InputStreamOptions(URL::ParameterHandling::inAddress)));
+            reader = mFormatManager.createReaderFor(
+                audioURL.createInputStream(URL::InputStreamOptions(URL::ParameterHandling::inAddress)));
 #endif
         }
     }
 
-
-    if (reader != nullptr)
-    {
+    if (reader != nullptr) {
         mCurrTransportURL = URL(audioURL);
 
-        mCurrentAudioFileSource.reset (new AudioFormatReaderSource (reader, true));
+        mCurrentAudioFileSource.reset(new AudioFormatReaderSource(reader, true));
 
         const int channels = jmin(MAX_CHANNELS, static_cast<int>(reader->numChannels));
 
         // ..and plug it into our transport source
-        mTransportSource.setSource (mCurrentAudioFileSource.get(),
-                                    65536,                   // tells it to buffer this many samples ahead
-                                    &mDiskThread,                 // this is the background thread to use for reading-ahead
-                                    reader->sampleRate,     // allows for sample rate correction
-                                    channels);
+        mTransportSource.setSource(mCurrentAudioFileSource.get(),
+                                   65536,              // tells it to buffer this many samples ahead
+                                   &mDiskThread,       // this is the background thread to use for reading-ahead
+                                   reader->sampleRate, // allows for sample rate correction
+                                   channels);
 
         const SpinLock::ScopedLockType bufferLock(mAudioBufferLock);
         mPlaybackChannels.store(channels, std::memory_order_relaxed);

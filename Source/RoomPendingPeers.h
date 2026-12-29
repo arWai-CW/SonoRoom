@@ -13,8 +13,7 @@
 class RoomPendingPeers
 {
 public:
-    struct PendingPeerStatus
-    {
+    struct PendingPeerStatus {
         enum State { connecting, failed, blocked };
         String name;
         State state;
@@ -37,8 +36,7 @@ public:
     void peerBlockedJoin(const String& /*group*/, const String& user, const String& address, int port)
     {
         auto found = mPendingUsers.find(user);
-        if (found != mPendingUsers.end())
-        {
+        if (found != mPendingUsers.end()) {
             found->second.failed = true;
             found->second.blocked = true;
             found->second.address = address;
@@ -46,29 +44,25 @@ public:
         }
     }
 
-    void peerLeftGroup(const String& /*group*/, const String& user)
-    {
-        mPendingUsers.erase(user);
-    }
+    void peerLeftGroup(const String& /*group*/, const String& user) { mPendingUsers.erase(user); }
 
-    int getPendingPeerCount() const { return (int) mPendingUsers.size(); }
+    int getPendingPeerCount() const { return (int)mPendingUsers.size(); }
 
     Array<PendingPeerStatus> getPendingPeers(const String& group) const
     {
         Array<PendingPeerStatus> result;
-        for (const auto& entry : mPendingUsers)
-        {
+        for (const auto& entry : mPendingUsers) {
             const auto& peer = entry.second;
             if (peer.group == group)
-                result.add(PendingPeerStatus { peer.user, peer.blocked ? PendingPeerStatus::blocked
-                    : peer.failed ? PendingPeerStatus::failed : PendingPeerStatus::connecting });
+                result.add(PendingPeerStatus{peer.user, peer.blocked  ? PendingPeerStatus::blocked
+                                                        : peer.failed ? PendingPeerStatus::failed
+                                                                      : PendingPeerStatus::connecting});
         }
         return result;
     }
 
 private:
-    struct PendingUserInfo
-    {
+    struct PendingUserInfo {
         PendingUserInfo(const String& group_ = {}, const String& user_ = {}) : group(group_), user(user_) {}
         String group;
         String user;

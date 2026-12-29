@@ -25,10 +25,9 @@ enum {
 
 using namespace SonoAudio;
 
-
 //==============================================================================
-SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor& p)
-    : AudioProcessorEditor (&p), processor (p), sonoLookAndFeel(p.getUseUniversalFont())
+SonobusAudioProcessorEditor::SonobusAudioProcessorEditor(SonobusAudioProcessor& p)
+    : AudioProcessorEditor(&p), processor(p), sonoLookAndFeel(p.getUseUniversalFont())
 {
     if (p.getUseUniversalFont()) {
 #if JUCE_ANDROID
@@ -94,8 +93,8 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor (SonobusAudioProcessor&
     mConnectView->setVisible(false);
     addChildComponent(mConnectView.get());
 
-    processor.getValueTreeState().addParameterListener (SonobusAudioProcessor::paramMainSendMute, this);
-    processor.getValueTreeState().addParameterListener (SonobusAudioProcessor::paramMainRecvMute, this);
+    processor.getValueTreeState().addParameterListener(SonobusAudioProcessor::paramMainSendMute, this);
+    processor.getValueTreeState().addParameterListener(SonobusAudioProcessor::paramMainRecvMute, this);
 
     auto defbounds = processor.getLastPluginBounds();
     setSize (defbounds.getWidth(), defbounds.getHeight());
@@ -169,7 +168,7 @@ SonobusAudioProcessorEditor::~SonobusAudioProcessorEditor()
         tooltipWindow->parent = nullptr;
     }
 
-    processor.getValueTreeState().removeParameterListener (SonobusAudioProcessor::paramMainSendMute, this);
+    processor.getValueTreeState().removeParameterListener(SonobusAudioProcessor::paramMainSendMute, this);
     processor.getValueTreeState().removeParameterListener (SonobusAudioProcessor::paramMainRecvMute, this);
 
     processor.removeClientListener(this);
@@ -216,8 +215,7 @@ void SonobusAudioProcessorEditor::updateUseKeybindings()
 
     if (processor.getDisableKeyboardShortcuts()) {
         removeKeyListener(commandManager.getKeyMappings());
-    }
-    else {
+    } else {
         addKeyListener (commandManager.getKeyMappings());
     }
 
@@ -237,7 +235,7 @@ void SonobusAudioProcessorEditor::aooClientConnected(SonobusAudioProcessor *comp
 {
     DBG("Client connect success: " <<  (int) success << "  mesg: " << errmesg);
     {
-        const ScopedLock sl (clientStateLock);
+        const ScopedLock sl(clientStateLock);
         ClientEvent event(ClientEvent::ConnectEvent, success, errmesg);
         event.reconnecting = reconnecting;
         clientEvents.add(event);
@@ -245,41 +243,44 @@ void SonobusAudioProcessorEditor::aooClientConnected(SonobusAudioProcessor *comp
     triggerAsyncUpdate();
 }
 
-void SonobusAudioProcessorEditor::aooClientDisconnected(SonobusAudioProcessor *comp, bool success, const String & errmesg)
+void SonobusAudioProcessorEditor::aooClientDisconnected(SonobusAudioProcessor* comp, bool success,
+                                                        const String& errmesg)
 {
     DBG("Client disconnect success: " << (int) success <<  "  mesg: " << errmesg);
     {
-        const ScopedLock sl (clientStateLock);
+        const ScopedLock sl(clientStateLock);
         clientEvents.add(ClientEvent(ClientEvent::DisconnectEvent, success, errmesg));
     }
     triggerAsyncUpdate();
 }
 
-void SonobusAudioProcessorEditor::aooClientLoginResult(SonobusAudioProcessor *comp, bool success, const String & errmesg)
+void SonobusAudioProcessorEditor::aooClientLoginResult(SonobusAudioProcessor* comp, bool success, const String& errmesg)
 {
     DBG("Client login success: " << (int)success << "  mesg: " << errmesg);
     {
-        const ScopedLock sl (clientStateLock);
+        const ScopedLock sl(clientStateLock);
         clientEvents.add(ClientEvent(ClientEvent::LoginEvent, success, errmesg));
     }
     triggerAsyncUpdate();
 }
 
-void SonobusAudioProcessorEditor::aooClientGroupJoined(SonobusAudioProcessor *comp, bool success, const String & group,  const String & errmesg)
+void SonobusAudioProcessorEditor::aooClientGroupJoined(SonobusAudioProcessor* comp, bool success, const String& group,
+                                                       const String& errmesg)
 {
     DBG("Client join group " << group << " success: " << (int)success  << "  mesg: " << errmesg);
     {
-        const ScopedLock sl (clientStateLock);
+        const ScopedLock sl(clientStateLock);
         clientEvents.add(ClientEvent(ClientEvent::GroupJoinEvent, group, success, errmesg));
     }
     triggerAsyncUpdate();
 }
 
-void SonobusAudioProcessorEditor::aooClientGroupLeft(SonobusAudioProcessor *comp, bool success, const String & group, const String & errmesg)
+void SonobusAudioProcessorEditor::aooClientGroupLeft(SonobusAudioProcessor* comp, bool success, const String& group,
+                                                     const String& errmesg)
 {
     DBG("Client leave group " << group << " success: " << (int)success << "   mesg: " << errmesg);
     {
-        const ScopedLock sl (clientStateLock);
+        const ScopedLock sl(clientStateLock);
         clientEvents.add(ClientEvent(ClientEvent::GroupLeaveEvent, group, success, errmesg));
     }
     triggerAsyncUpdate();
@@ -314,21 +315,23 @@ void SonobusAudioProcessorEditor::aooClientPublicGroupWatchReply(SonobusAudioPro
     triggerAsyncUpdate();
 }
 
-void SonobusAudioProcessorEditor::aooClientPeerJoined(SonobusAudioProcessor *comp, const String & group, const String & user)
+void SonobusAudioProcessorEditor::aooClientPeerJoined(SonobusAudioProcessor* comp, const String& group,
+                                                      const String& user)
 {
     DBG("Client peer '" << user  << "' joined group '" <<  group << "'");
     {
-        const ScopedLock sl (clientStateLock);
+        const ScopedLock sl(clientStateLock);
         clientEvents.add(ClientEvent(ClientEvent::PeerJoinEvent, group, true, "", user));
     }
     triggerAsyncUpdate();
 }
 
-void SonobusAudioProcessorEditor::aooClientPeerPendingJoin(SonobusAudioProcessor *comp, const String & group, const String & user)
+void SonobusAudioProcessorEditor::aooClientPeerPendingJoin(SonobusAudioProcessor* comp, const String& group,
+                                                           const String& user)
 {
     DBG("Client peer '" << user  << "' pending join group '" <<  group << "'");
     {
-        const ScopedLock sl (clientStateLock);
+        const ScopedLock sl(clientStateLock);
         clientEvents.add(ClientEvent(ClientEvent::PeerPendingJoinEvent, group, true, "", user));
     }
     triggerAsyncUpdate();
@@ -338,7 +341,7 @@ void SonobusAudioProcessorEditor::aooClientPeerJoinFailed(SonobusAudioProcessor 
 {
     DBG("Client peer '" << user  << "' FAILed to join group '" <<  group << "'");
     {
-        const ScopedLock sl (clientStateLock);
+        const ScopedLock sl(clientStateLock);
         clientEvents.add(ClientEvent(ClientEvent::PeerFailedJoinEvent, group, true, "", user));
     }
     triggerAsyncUpdate();
@@ -354,21 +357,22 @@ void SonobusAudioProcessorEditor::aooClientPeerJoinBlocked(SonobusAudioProcessor
     triggerAsyncUpdate();
 }
 
-void SonobusAudioProcessorEditor::aooClientPeerLeft(SonobusAudioProcessor *comp, const String & group, const String & user)
+void SonobusAudioProcessorEditor::aooClientPeerLeft(SonobusAudioProcessor* comp, const String& group,
+                                                    const String& user)
 {
     DBG("Client peer '" << user  << "' left group '" <<  group << "'");
     {
-        const ScopedLock sl (clientStateLock);
+        const ScopedLock sl(clientStateLock);
         clientEvents.add(ClientEvent(ClientEvent::PeerLeaveEvent, group, true, "", user));
     }
     triggerAsyncUpdate();
 }
 
-void SonobusAudioProcessorEditor::aooClientError(SonobusAudioProcessor *comp, const String & errmesg)
+void SonobusAudioProcessorEditor::aooClientError(SonobusAudioProcessor* comp, const String& errmesg)
 {
     DBG("Client error: " <<  errmesg);
     {
-        const ScopedLock sl (clientStateLock);
+        const ScopedLock sl(clientStateLock);
         clientEvents.add(ClientEvent(ClientEvent::Error, errmesg));
     }
     triggerAsyncUpdate();
@@ -377,7 +381,7 @@ void SonobusAudioProcessorEditor::aooClientError(SonobusAudioProcessor *comp, co
 void SonobusAudioProcessorEditor::aooClientPeerChangedState(SonobusAudioProcessor *comp, const String & mesg)
 {
     {
-        const ScopedLock sl (clientStateLock);
+        const ScopedLock sl(clientStateLock);
         clientEvents.add(ClientEvent(ClientEvent::PeerChangedState, mesg));
     }
     triggerAsyncUpdate();
@@ -429,8 +433,7 @@ void SonobusAudioProcessorEditor::timerCallback(int timerid)
     if (timerid == PeriodicUpdateTimerId) {
         refreshSimpleRoomParticipants();
 
-        if (currGroup != processor.getCurrentJoinedGroup()
-            || currConnected != processor.isConnectedToServer()) {
+        if (currGroup != processor.getCurrentJoinedGroup() || currConnected != processor.isConnectedToServer()) {
             updateState();
         }
 
@@ -445,20 +448,20 @@ void SonobusAudioProcessorEditor::timerCallback(int timerid)
                 tooltipWindow->enableDarkMode(true);
             }
         }
-    }
-    else if (timerid == CheckForNewVersionTimerId) {
+    } else if (timerid == CheckForNewVersionTimerId) {
         if (getShouldCheckForNewVersionValue) {
-            Value * val = getShouldCheckForNewVersionValue();
+            Value* val = getShouldCheckForNewVersionValue();
             if (val && (bool)val->getValue()) {
                 DBG("Checking for new version");
-                LatestVersionCheckerAndUpdater::getInstance()->checkForNewVersion (false);
+                LatestVersionCheckerAndUpdater::getInstance()->checkForNewVersion(false);
             }
         }
         stopTimer(CheckForNewVersionTimerId);
     }
 }
 
-void SonobusAudioProcessorEditor::connectWithInfo(const AooServerConnectionInfo & info, bool allowEmptyGroup, bool copyInfoOnly)
+void SonobusAudioProcessorEditor::connectWithInfo(const AooServerConnectionInfo& info, bool allowEmptyGroup,
+                                                  bool copyInfoOnly)
 {
     currConnectionInfo = info;
 
@@ -468,7 +471,7 @@ void SonobusAudioProcessorEditor::connectWithInfo(const AooServerConnectionInfo 
             return;
         mConnectView->connectWithInfo(currConnectionInfo, allowEmptyGroup);
     } else if (info.serverHost.isNotEmpty()) {
-        const auto address = RoomServerAddress::Address { info.serverHost, info.serverPort }.toString();
+        const auto address = RoomServerAddress::Address{info.serverHost, info.serverPort}.toString();
         processor.setRoomServerAddress(address);
         updateSimpleRoomServerField();
     }
@@ -490,25 +493,25 @@ void SonobusAudioProcessorEditor::showMixer()
 {
     if (!mMixerWindow) {
         mMixerWindow = std::make_unique<roompeerreceive::Window>(TRANS("Mixer"));
-        mMixerWindow->setContentOwned(new roommixer::View(processor,
-            [this] { showSharedReverb(); },
-            {},
-            [this]() -> StringArray {
-                if (JUCEApplicationBase::isStandaloneApp() && getAudioDeviceManager) {
-                    if (auto* adm = getAudioDeviceManager()) {
-                        if (auto* cad = adm->getCurrentAudioDevice()) {
-                            StringArray names;
-                            auto activeIns = cad->getActiveInputChannels();
-                            auto allNames = cad->getInputChannelNames();
-                            for (int ni = 0; ni < allNames.size(); ++ni)
-                                if (activeIns[ni])
-                                    names.add(allNames[ni]);
-                            return names;
-                        }
-                    }
-                }
-                return {};
-            }), true);
+        mMixerWindow->setContentOwned(new roommixer::View(
+                                          processor, [this] { showSharedReverb(); }, {},
+                                          [this]() -> StringArray {
+                                              if (JUCEApplicationBase::isStandaloneApp() && getAudioDeviceManager) {
+                                                  if (auto* adm = getAudioDeviceManager()) {
+                                                      if (auto* cad = adm->getCurrentAudioDevice()) {
+                                                          StringArray names;
+                                                          auto activeIns = cad->getActiveInputChannels();
+                                                          auto allNames = cad->getInputChannelNames();
+                                                          for (int ni = 0; ni < allNames.size(); ++ni)
+                                                              if (activeIns[ni])
+                                                                  names.add(allNames[ni]);
+                                                          return names;
+                                                      }
+                                                  }
+                                              }
+                                              return {};
+                                          }),
+                                      true);
         mMixerWindow->setResizable(true, false);
         // The bus bay + self strip need at least embeddedMinWidth; keep the
         // floating window from squeezing the console narrower than that.
@@ -516,7 +519,7 @@ void SonobusAudioProcessorEditor::showMixer()
         const auto display = Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
         const auto available = display ? display->userBounds.toNearestInt() : Rectangle<int>(0, 0, 690, 670);
         mMixerWindow->centreAroundComponent(this, jmin(available.getWidth(), mMixerWindow->getWidth()),
-                                          jmin(available.getHeight(), mMixerWindow->getHeight()));
+                                            jmin(available.getHeight(), mMixerWindow->getHeight()));
         if (!processor.getDisableKeyboardShortcuts())
             mMixerWindow->addKeyListener(commandManager.getKeyMappings());
     }
@@ -535,8 +538,7 @@ void SonobusAudioProcessorEditor::showConnectPopup(bool flag)
         mConnectView->setVisible(true);
         mConnectView->grabInitialFocus();
         setRoomHomeEnabled(false);
-    }
-    else {
+    } else {
         mConnectView->setVisible(false);
         setRoomHomeEnabled(true);
     }
@@ -564,31 +566,31 @@ void SonobusAudioProcessorEditor::updateState(bool /*rebuildInputChannels*/)
     commandManager.commandStatusChanged();
 }
 
-void SonobusAudioProcessorEditor::parameterChanged (const String& parameterID, float newValue)
+void SonobusAudioProcessorEditor::parameterChanged(const String& parameterID, float newValue)
 {
-    if (parameterID == SonobusAudioProcessor::paramMainSendMute
-        || parameterID == SonobusAudioProcessor::paramMainRecvMute) {
+    if (parameterID == SonobusAudioProcessor::paramMainSendMute ||
+        parameterID == SonobusAudioProcessor::paramMainRecvMute) {
         {
-            const ScopedLock sl (clientStateLock);
+            const ScopedLock sl(clientStateLock);
             clientEvents.add(ClientEvent(ClientEvent::PeerChangedState, String()));
         }
         triggerAsyncUpdate();
     }
 }
 
-void SonobusAudioProcessorEditor::updateServerStatusLabel(const String & mesg, bool mainonly)
+void SonobusAudioProcessorEditor::updateServerStatusLabel(const String& mesg, bool mainonly)
 {
     if (!mainonly && mConnectView)
         mConnectView->updateServerStatusLabel(mesg, mainonly);
 }
 
-void SonobusAudioProcessorEditor::addChatSystemMessage(const String & group, const String & user, const String & message)
+void SonobusAudioProcessorEditor::addChatSystemMessage(const String& group, const String& user, const String& message)
 {
     processor.getAllChatEvents().add(SBChatEvent(SBChatEvent::SystemType, group, user, "", "", message));
     notifySimpleRoomChatEvents();
 }
 
-String SonobusAudioProcessorEditor::generateNewUsername(const AooServerConnectionInfo & info)
+String SonobusAudioProcessorEditor::generateNewUsername(const AooServerConnectionInfo& info)
 {
     String base = info.userName;
     int64 suffix = 2;
@@ -608,33 +610,32 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
 {
     Array<ClientEvent> newevents;
     {
-        const ScopedLock sl (clientStateLock);
+        const ScopedLock sl(clientStateLock);
         newevents = clientEvents;
         clientEvents.clearQuick();
     }
 
-    for (auto & ev : newevents) {
+    for (auto& ev : newevents) {
         if (ev.type == ClientEvent::PeerChangedState) {
             updateState(false);
-        }
-        else if (ev.type == ClientEvent::ConnectEvent) {
+        } else if (ev.type == ClientEvent::ConnectEvent) {
             String statstr;
             if (ev.success) {
-                statstr = retryingNickname
-                    ? TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername()
-                    : TRANS("Connected to server");
+                statstr = retryingNickname ? TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername()
+                                           : TRANS("Connected to server");
             } else {
                 if (roomRebuildState.active) {
-                    if (String(ev.message).containsIgnoreCase("access denied")
-                        && roomRebuildState.canRetryAccessDenied(roomRebuildState.generation)) {
+                    if (String(ev.message).containsIgnoreCase("access denied") &&
+                        roomRebuildState.canRetryAccessDenied(roomRebuildState.generation)) {
                         const auto gen = roomRebuildState.generation;
                         const int delayMs = roomRebuildState.consumeAccessDeniedRetryDelayMs();
                         const auto info = rebuildingConnectionInfo;
-                        Timer::callAfterDelay(delayMs, [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this), gen, info] {
-                            if (!safe || !safe->roomRebuildState.isCurrent(gen))
-                                return;
-                            safe->processor.connectAndJoinRoom(info);
-                        });
+                        Timer::callAfterDelay(
+                            delayMs, [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this), gen, info] {
+                                if (!safe || !safe->roomRebuildState.isCurrent(gen))
+                                    return;
+                                safe->processor.connectAndJoinRoom(info);
+                            });
                         continue;
                     }
                     cancelPendingRoomRebuild();
@@ -671,9 +672,9 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 if (ev.success) {
                     if (!ev.reconnecting && currConnectionInfo.groupName.isNotEmpty()) {
                         processor.setWatchPublicGroups(mConnectView->isLobbyRoomRequest());
-                        processor.joinServerGroup(currConnectionInfo.groupName, currConnectionInfo.groupPassword, currConnectionInfo.groupIsPublic);
-                    }
-                    else if (currConnectionInfo.groupName.isEmpty()) {
+                        processor.joinServerGroup(currConnectionInfo.groupName, currConnectionInfo.groupPassword,
+                                                  currConnectionInfo.groupIsPublic);
+                    } else if (currConnectionInfo.groupName.isEmpty()) {
                         // we've connected but have not specified group, assume we want to see public groups
                         processor.setWatchPublicGroups(true);
                         if (!retryingNickname)
@@ -682,13 +683,11 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
 
                     mConnectView->updateServerFieldsFromConnectionInfo();
                     mConnectView->lobbyConnected();
-                }
-                else {
+                } else {
                     // switch to group page
                     mConnectView->showActiveGroupTab();
                 }
-            }
-            else {
+            } else {
                 DBG("Already joined a group, update currConnectionInfo");
                 currConnectionInfo.groupName = processor.getCurrentJoinedGroup();
                 currConnectionInfo.userName = processor.getCurrentUsername();
@@ -696,8 +695,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
 
             updateServerStatusLabel(statstr, false);
             updateState();
-        }
-        else if (ev.type == ClientEvent::DisconnectEvent) {
+        } else if (ev.type == ClientEvent::DisconnectEvent) {
             if (roomRebuildState.active) {
                 pendingPeers.reset();
                 updateState();
@@ -717,8 +715,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 setSimpleRoomStatus(statstr);
             updateServerStatusLabel(statstr);
             updateState();
-        }
-        else if (ev.type == ClientEvent::GroupJoinEvent) {
+        } else if (ev.type == ClientEvent::GroupJoinEvent) {
             String statstr;
             const bool completedRoomRebuild = ev.success && roomRebuildState.active;
             if (ev.success) {
@@ -787,8 +784,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             updateState();
             if (completedRoomRebuild)
                 setSimpleRoomStatus(TRANS("Room connection rebuilt."));
-        }
-        else if (ev.type == ClientEvent::GroupLeaveEvent) {
+        } else if (ev.type == ClientEvent::GroupLeaveEvent) {
             String statstr;
             if (ev.success) {
                 statstr = TRANS("Left Group: ") + ev.group;
@@ -806,17 +802,13 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 mConnectView->refreshLobby();
             updateState();
             resized();
-        }
-        else if (ev.type == ClientEvent::PublicGroupModifiedEvent) {
+        } else if (ev.type == ClientEvent::PublicGroupModifiedEvent) {
             mConnectView->updatePublicGroups();
-        }
-        else if (ev.type == ClientEvent::PublicGroupDeletedEvent) {
+        } else if (ev.type == ClientEvent::PublicGroupDeletedEvent) {
             mConnectView->updatePublicGroups();
-        }
-        else if (ev.type == ClientEvent::PublicGroupWatchReplyEvent) {
+        } else if (ev.type == ClientEvent::PublicGroupWatchReplyEvent) {
             mConnectView->publicGroupWatchReply();
-        }
-        else if (ev.type == ClientEvent::PeerJoinEvent) {
+        } else if (ev.type == ClientEvent::PeerJoinEvent) {
             DBG("Peer " << ev.user << "joined doing full update");
 
             pendingPeers.peerLeftGroup(ev.group, ev.user);
@@ -832,8 +824,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 if (auto* editor = safe.getComponent())
                     editor->updateState(false);
             });
-        }
-        else if (ev.type == ClientEvent::PeerLeaveEvent) {
+        } else if (ev.type == ClientEvent::PeerLeaveEvent) {
             if (!currConnectionInfo.groupIsPublic) {
                 String mesg;
                 mesg << ev.user << TRANS(" - left group");
@@ -842,23 +833,18 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
 
             pendingPeers.peerLeftGroup(ev.group, ev.user);
             updateState(false);
-        }
-        else if (ev.type == ClientEvent::PeerPendingJoinEvent) {
+        } else if (ev.type == ClientEvent::PeerPendingJoinEvent) {
             pendingPeers.peerPendingJoin(ev.group, ev.user);
             updateState(false);
-        }
-        else if (ev.type == ClientEvent::PeerFailedJoinEvent) {
+        } else if (ev.type == ClientEvent::PeerFailedJoinEvent) {
             pendingPeers.peerFailedJoin(ev.group, ev.user);
             updateState(false);
-        }
-        else if (ev.type == ClientEvent::PeerBlockedJoinEvent) {
-            pendingPeers.peerBlockedJoin(ev.group, ev.user, ev.message, (int) lrint(ev.floatVal));
+        } else if (ev.type == ClientEvent::PeerBlockedJoinEvent) {
+            pendingPeers.peerBlockedJoin(ev.group, ev.user, ev.message, (int)lrint(ev.floatVal));
             updateState(false);
-        }
-        else if (ev.type == ClientEvent::PeerBlockedInfoChangedEvent) {
+        } else if (ev.type == ClientEvent::PeerBlockedInfoChangedEvent) {
             updateState(false);
-        }
-        else if (ev.type == ClientEvent::Error) {
+        } else if (ev.type == ClientEvent::Error) {
             setSimpleRoomStatus(ev.message);
         }
     }
@@ -867,14 +853,14 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
         notifySimpleRoomChatEvents();
 }
 
-void SonobusAudioProcessorEditor::componentVisibilityChanged (Component& component)
+void SonobusAudioProcessorEditor::componentVisibilityChanged(Component& component)
 {
     if (&component == mConnectView.get()) {
         setRoomHomeEnabled(!mConnectView->isVisible());
     }
 }
 
-bool SonobusAudioProcessorEditor::keyPressed (const KeyPress & key)
+bool SonobusAudioProcessorEditor::keyPressed(const KeyPress& key)
 {
     bool gotone = false;
 
@@ -888,10 +874,10 @@ bool SonobusAudioProcessorEditor::keyPressed (const KeyPress & key)
     return gotone;
 }
 
-void SonobusAudioProcessorEditor::paint (Graphics& g)
+void SonobusAudioProcessorEditor::paint(Graphics& g)
 {
     // (Our component is opaque, so we must completely fill the background with a solid colour)
-    g.fillAll (roomstyle::inkBg);
+    g.fillAll(roomstyle::inkBg);
 }
 
 void SonobusAudioProcessorEditor::resized()
@@ -993,9 +979,9 @@ bool SonobusAudioProcessorEditor::setupLocalisation(const String & overrideLang)
     else if (lang.startsWith("en")) {
         // special case, since untranslated is english
         retval = true;
-    }
-    else {
-        DBG("Couldn't find mapping for lang: " << lang << "  region: " << region << " displang: " <<  displang <<  "  - resname: " << resname);
+    } else {
+        DBG("Couldn't find mapping for lang: " << lang << "  region: " << region << " displang: " << displang
+                                               << "  - resname: " << resname);
         retval = false;
     }
 
@@ -1010,18 +996,18 @@ bool SonobusAudioProcessorEditor::setupLocalisation(const String & overrideLang)
     return retval;
 }
 
-bool SonobusAudioProcessorEditor::loadSettingsFromFile(const File & file)
+bool SonobusAudioProcessorEditor::loadSettingsFromFile(const File& file)
 {
-    if (!getAudioDeviceManager || !getAudioDeviceManager()) return false;
+    if (!getAudioDeviceManager || !getAudioDeviceManager())
+        return false;
     bool retval = true;
 
     PropertiesFile::Options opts;
     PropertiesFile propfile = PropertiesFile(file, opts);
 
     if (!propfile.isValidFile()) {
-        AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon,
-                                          TRANS("Error while loading"),
-                                          TRANS("Couldn't read from the specified file!"));
+        AlertWindow::showMessageBoxAsync(AlertWindow::WarningIcon, TRANS("Error while loading"),
+                                         TRANS("Couldn't read from the specified file!"));
 
         return false;
     }
@@ -1029,19 +1015,17 @@ bool SonobusAudioProcessorEditor::loadSettingsFromFile(const File & file)
     MemoryBlock data;
 
     if (propfile.containsKey("filterStateXML")) {
-        String filtxml = propfile.getValue ("filterStateXML");
+        String filtxml = propfile.getValue("filterStateXML");
         data.replaceAll(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
         if (data.getSize() > 0) {
-            processor.setStateInformationWithOptions (data.getData(), (int) data.getSize(), false, true, true);
-        }
-        else {
+            processor.setStateInformationWithOptions(data.getData(), (int)data.getSize(), false, true, true);
+        } else {
             DBG("Empty XML filterstate");
             retval = false;
         }
-    }
-    else {
-        if (data.fromBase64Encoding (propfile.getValue ("filterState")) && data.getSize() > 0) {
-            processor.setStateInformationWithOptions (data.getData(), (int) data.getSize(), false, true);
+    } else {
+        if (data.fromBase64Encoding(propfile.getValue("filterState")) && data.getSize() > 0) {
+            processor.setStateInformationWithOptions(data.getData(), (int)data.getSize(), false, true);
         } else {
             retval = false;
         }
@@ -1052,7 +1036,7 @@ bool SonobusAudioProcessorEditor::loadSettingsFromFile(const File & file)
 
     auto deviceManager = getAudioDeviceManager();
 
-    auto savedAudioState = propfile.getXmlValue ("audioSetup");
+    auto savedAudioState = propfile.getXmlValue("audioSetup");
 
     if (savedAudioState.get()) {
         std::unique_ptr<AudioDeviceManager::AudioDeviceSetup> prefSetupOptions;
@@ -1071,21 +1055,16 @@ bool SonobusAudioProcessorEditor::loadSettingsFromFile(const File & file)
             }
         }
 
-        auto totalInChannels  = processor.getMainBusNumInputChannels();
+        auto totalInChannels = processor.getMainBusNumInputChannels();
         auto totalOutChannels = processor.getMainBusNumOutputChannels();
 
-        deviceManager->initialise (totalInChannels,
-                                   totalOutChannels,
-                                   savedAudioState.get(),
-                                   true,
-                                   preferredDefaultDeviceName,
-                                   prefSetupOptions.get());
+        deviceManager->initialise(totalInChannels, totalOutChannels, savedAudioState.get(), true,
+                                  preferredDefaultDeviceName, prefSetupOptions.get());
     }
 
     if (!retval) {
-        AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon,
-                                          TRANS("Error while loading"),
-                                          TRANS("Invalid setup!"));
+        AlertWindow::showMessageBoxAsync(AlertWindow::WarningIcon, TRANS("Error while loading"),
+                                         TRANS("Invalid setup!"));
     }
 
     updateState();
@@ -1096,16 +1075,15 @@ bool SonobusAudioProcessorEditor::loadSettingsFromFile(const File & file)
     return retval;
 }
 
-void SonobusAudioProcessorEditor::addToRecentsSetups(const File & file)
+void SonobusAudioProcessorEditor::addToRecentsSetups(const File& file)
 {
     if (getRecentSetupFiles && getRecentSetupFiles()) {
         auto recents = getRecentSetupFiles();
         auto fname = file.getFullPathName();
         if (auto index = recents->indexOf(fname) >= 0) {
             // move it to the end (most recent)
-            recents->move(index, recents->size()-1);
-        }
-        else {
+            recents->move(index, recents->size() - 1);
+        } else {
             recents->add(fname);
 
             // limit it to 12, remove from front (oldest)
@@ -1121,15 +1099,16 @@ void SonobusAudioProcessorEditor::addToRecentsSetups(const File & file)
     }
 
     if (getLastRecentsFolder) {
-        if (auto * recentsfolder = getLastRecentsFolder()) {
+        if (auto* recentsfolder = getLastRecentsFolder()) {
             *recentsfolder = file.getParentDirectory().getFullPathName();
         }
     }
 }
 
-bool SonobusAudioProcessorEditor::saveSettingsToFile(const File & file)
+bool SonobusAudioProcessorEditor::saveSettingsToFile(const File& file)
 {
-    if (!getAudioDeviceManager || !getAudioDeviceManager()) return false;
+    if (!getAudioDeviceManager || !getAudioDeviceManager())
+        return false;
 
     bool usexmlstate = true;
 
@@ -1139,22 +1118,22 @@ bool SonobusAudioProcessorEditor::saveSettingsToFile(const File & file)
     PropertiesFile::Options opts;
     PropertiesFile propfile = PropertiesFile(file, opts);
 
-    std::unique_ptr<XmlElement> xml (getAudioDeviceManager()->createStateXml());
-    propfile.setValue ("audioSetup", xml.get());
+    std::unique_ptr<XmlElement> xml(getAudioDeviceManager()->createStateXml());
+    propfile.setValue("audioSetup", xml.get());
 
     if (usexmlstate) {
-        std::unique_ptr<XmlElement> filtxml = juce::parseXML(String::createStringFromData(data.getData(), (int)data.getSize()));
+        std::unique_ptr<XmlElement> filtxml =
+            juce::parseXML(String::createStringFromData(data.getData(), (int)data.getSize()));
         if (filtxml) {
-            propfile.setValue ("filterStateXML", filtxml.get());
+            propfile.setValue("filterStateXML", filtxml.get());
         }
     } else {
-        propfile.setValue ("filterState", data.toBase64Encoding());
+        propfile.setValue("filterState", data.toBase64Encoding());
     }
 
     if (!propfile.save()) {
-        AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon,
-                                          TRANS("Error while saving"),
-                                          TRANS("Couldn't write to the specified file!"));
+        AlertWindow::showMessageBoxAsync(AlertWindow::WarningIcon, TRANS("Error while saving"),
+                                         TRANS("Couldn't write to the specified file!"));
 
         return false;
     }
@@ -1166,13 +1145,7 @@ bool SonobusAudioProcessorEditor::saveSettingsToFile(const File & file)
 
 #pragma mark - ApplicationCommandTarget
 
-enum
-{
-    MenuFileIndex = 0,
-    MenuEditIndex,
-    MenuRoomIndex,
-    MenuViewIndex
-};
+enum { MenuFileIndex = 0, MenuEditIndex, MenuRoomIndex, MenuViewIndex };
 
 void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCommandInfo& info) {
     bool useKeybindings = !processor.getDisableKeyboardShortcuts();
@@ -1226,9 +1199,7 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
             break;
         }
         case SonobusCommands::MuteAllInput:
-            info.setInfo (TRANS("Mute All Input"),
-                          TRANS("Toggle Mute all input"),
-                          TRANS("Room"), 0);
+            info.setInfo(TRANS("Mute All Input"), TRANS("Toggle Mute all input"), TRANS("Room"), 0);
             info.setActive(true);
             if (useKeybindings) {
                 info.addDefaultKeypress ('m', ModifierKeys::noModifiers);
@@ -1236,60 +1207,46 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
             }
             break;
         case SonobusCommands::MuteAllPeers:
-            info.setInfo (TRANS("Mute All Users"),
-                          TRANS("Toggle Mute all users"),
-                          TRANS("Room"), 0);
+            info.setInfo(TRANS("Mute All Users"), TRANS("Toggle Mute all users"), TRANS("Room"), 0);
             info.setActive(true);
             if (useKeybindings) {
                 info.addDefaultKeypress ('u', ModifierKeys::commandModifier);
             }
             break;
         case SonobusCommands::ChatToggle:
-            info.setInfo (TRANS("Show/Hide Chat"),
-                          TRANS("Show or hide the chat bubble"),
-                          TRANS("View"), 0);
+            info.setInfo(TRANS("Show/Hide Chat"), TRANS("Show or hide the chat bubble"), TRANS("View"), 0);
             info.setActive(true);
             if (useKeybindings) {
                 info.addDefaultKeypress ('y', ModifierKeys::commandModifier);
             }
             break;
         case SonobusCommands::Connect:
-            info.setInfo (TRANS("Open Lobby"),
-                          TRANS("Browse public rooms and connect to a server"),
-                          TRANS("Room"), 0);
+            info.setInfo(TRANS("Open Lobby"), TRANS("Browse public rooms and connect to a server"), TRANS("Room"), 0);
             info.setActive(!currConnected || currGroup.isEmpty());
             if (useKeybindings) {
                 info.addDefaultKeypress ('n', ModifierKeys::commandModifier);
             }
             break;
         case SonobusCommands::Disconnect:
-            info.setInfo (TRANS("Leave Room"),
-                          TRANS("Leave Room"),
-                          TRANS("Room"), 0);
+            info.setInfo(TRANS("Leave Room"), TRANS("Leave Room"), TRANS("Room"), 0);
             info.setActive(currConnected && currGroup.isNotEmpty());
             if (useKeybindings) {
                 info.addDefaultKeypress ('d', ModifierKeys::commandModifier);
             }
             break;
         case SonobusCommands::ShowOptions:
-            info.setInfo (TRANS("Audio Settings"),
-                          TRANS("Open audio device settings"),
-                          TRANS("Room"), 0);
+            info.setInfo(TRANS("Audio Settings"), TRANS("Open audio device settings"), TRANS("Room"), 0);
             info.setActive(true);
             if (useKeybindings) {
                 info.addDefaultKeypress (',', ModifierKeys::commandModifier);
             }
             break;
         case SonobusCommands::CheckForNewVersion:
-            info.setInfo (TRANS("Check For New Version"),
-                          TRANS("Check for New Version"),
-                          TRANS("File"), 0);
+            info.setInfo(TRANS("Check For New Version"), TRANS("Check for New Version"), TRANS("File"), 0);
             info.setActive(true);
             break;
         case SonobusCommands::CopyGroupLink:
-            info.setInfo (TRANS("Copy Room Link"),
-                          TRANS("Copy room link to clipboard"),
-                          TRANS("Room"), 0);
+            info.setInfo(TRANS("Copy Room Link"), TRANS("Copy room link to clipboard"), TRANS("Room"), 0);
             info.setActive(currConnected && !currGroup.isEmpty());
             if (useKeybindings) {
                 info.addDefaultKeypress ('c', ModifierKeys::commandModifier | ModifierKeys::altModifier);
@@ -1297,7 +1254,7 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
             break;
         default:
             break;
-    }
+        }
 }
 
 void SonobusAudioProcessorEditor::getAllCommands (Array<CommandID>& cmds) {
@@ -1360,27 +1317,23 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
                 setPiPMode(!pipActive);
             break;
         }
-        case SonobusCommands::MuteAllInput:
-        {
+        case SonobusCommands::MuteAllInput: {
             auto* param = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramMainSendMute);
             if (param)
                 param->setValueNotifyingHost(param->getValue() > 0.5f ? 0.0f : 1.0f);
             break;
         }
-        case SonobusCommands::MuteAllPeers:
-        {
+        case SonobusCommands::MuteAllPeers: {
             auto* param = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramMainRecvMute);
             if (param)
                 param->setValueNotifyingHost(param->getValue() > 0.5f ? 0.0f : 1.0f);
             break;
         }
-        case SonobusCommands::ChatToggle:
-        {
+        case SonobusCommands::ChatToggle: {
             toggleSimpleRoomChat();
             break;
         }
-        case SonobusCommands::Connect:
-        {
+        case SonobusCommands::Connect: {
             if (mConnectView) {
                 mConnectView->setUsernameFields(processor.getCurrentUsername());
                 mConnectView->showPublicGroupTab();
@@ -1388,26 +1341,22 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
             }
             break;
         }
-        case SonobusCommands::Disconnect:
-        {
+        case SonobusCommands::Disconnect: {
             cancelPendingRoomRebuild();
             processor.disconnectFromServer();
             showRoomChip({});
             updateState();
             break;
         }
-        case SonobusCommands::ShowOptions:
-        {
+        case SonobusCommands::ShowOptions: {
             showAudioSettings();
             break;
         }
-        case SonobusCommands::CheckForNewVersion:
-        {
-            LatestVersionCheckerAndUpdater::getInstance()->checkForNewVersion (true);
+        case SonobusCommands::CheckForNewVersion: {
+            LatestVersionCheckerAndUpdater::getInstance()->checkForNewVersion(true);
             break;
         }
-        case SonobusCommands::CopyGroupLink:
-        {
+        case SonobusCommands::CopyGroupLink: {
             const auto text = roomShareText();
             if (text.isNotEmpty()) {
                 SystemClipboard::copyTextToClipboard(text);
@@ -1415,8 +1364,7 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
             }
             break;
         }
-        case StandardApplicationCommandIDs::quit:
-        {
+        case StandardApplicationCommandIDs::quit: {
             if (JUCEApplicationBase::isStandaloneApp()) {
                 if (requestedQuit())
                     JUCEApplicationBase::quit();
@@ -1437,11 +1385,7 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
 
 StringArray SonobusAudioProcessorEditor::SonobusMenuBarModel::getMenuBarNames()
 {
-    return StringArray(TRANS("File"),
-                       TRANS("Edit"),
-                       TRANS("Room"),
-                       TRANS("View")
-                       );
+    return StringArray(TRANS("File"), TRANS("Edit"), TRANS("Room"), TRANS("View"));
 }
 
 PopupMenu SonobusAudioProcessorEditor::SonobusMenuBarModel::getMenuForIndex (int topLevelMenuIndex, const String& /*menuName*/)
@@ -1449,11 +1393,11 @@ PopupMenu SonobusAudioProcessorEditor::SonobusMenuBarModel::getMenuForIndex (int
     PopupMenu retval;
 
     switch (topLevelMenuIndex) {
-        case MenuFileIndex:
-            retval.addCommandItem (&parent.commandManager, SonobusCommands::CheckForNewVersion);
+    case MenuFileIndex:
+        retval.addCommandItem(&parent.commandManager, SonobusCommands::CheckForNewVersion);
 #if (JUCE_WINDOWS || JUCE_LINUX)
-            retval.addSeparator();
-            retval.addCommandItem (&parent.commandManager, StandardApplicationCommandIDs::quit);
+        retval.addSeparator();
+        retval.addCommandItem(&parent.commandManager, StandardApplicationCommandIDs::quit);
 #endif
             break;
         case MenuEditIndex:
@@ -1468,13 +1412,13 @@ PopupMenu SonobusAudioProcessorEditor::SonobusMenuBarModel::getMenuForIndex (int
             retval.addCommandItem (&parent.commandManager, SonobusCommands::MuteAllPeers);
             retval.addSeparator();
             retval.addCommandItem (&parent.commandManager, SonobusCommands::CopyGroupLink);
-            retval.addCommandItem (&parent.commandManager, SonobusCommands::ShowOptions);
+            retval.addCommandItem(&parent.commandManager, SonobusCommands::ShowOptions);
             break;
         case MenuViewIndex:
-            retval.addCommandItem (&parent.commandManager, SonobusCommands::ChatToggle);
+            retval.addCommandItem(&parent.commandManager, SonobusCommands::ChatToggle);
             if (parent.roomHome != nullptr) {
                 retval.addSeparator();
-                retval.addCommandItem (&parent.commandManager, SonoRoomCommandIDs::TogglePiP);
+                retval.addCommandItem(&parent.commandManager, SonoRoomCommandIDs::TogglePiP);
             }
             break;
     }

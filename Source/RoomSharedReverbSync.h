@@ -8,19 +8,11 @@ namespace roomsharedreverb
 class DestinationDirtyFlag
 {
 public:
-    explicit DestinationDirtyFlag(bool initiallyDirty = true) noexcept
-        : dirty(initiallyDirty)
-    {}
+    explicit DestinationDirtyFlag(bool initiallyDirty = true) noexcept : dirty(initiallyDirty) {}
 
-    void markDirty() noexcept
-    {
-        dirty.store(true, std::memory_order_release);
-    }
+    void markDirty() noexcept { dirty.store(true, std::memory_order_release); }
 
-    bool isDirty() const noexcept
-    {
-        return dirty.load(std::memory_order_acquire);
-    }
+    bool isDirty() const noexcept { return dirty.load(std::memory_order_acquire); }
 
     bool consumeDirty() noexcept
     {
@@ -29,8 +21,7 @@ public:
         return dirty.exchange(false, std::memory_order_acq_rel);
     }
 
-    template <typename Fn>
-    bool syncIfDirty(Fn&& reconcile)
+    template <typename Fn> bool syncIfDirty(Fn&& reconcile)
     {
         if (!consumeDirty())
             return false;
@@ -39,7 +30,7 @@ public:
     }
 
 private:
-    std::atomic<bool> dirty { true };
+    std::atomic<bool> dirty{true};
 };
 
 } // namespace roomsharedreverb

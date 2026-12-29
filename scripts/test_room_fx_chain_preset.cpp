@@ -15,16 +15,8 @@ int main()
     // 2. Round-trip serialization with special XML characters
     FxChainPresetData preset;
     preset.name = "Host \"Main\" & EQ <1>";
-    preset.slots.push_back({
-        "<PLUGIN name=\"Pro-Q 3\" format=\"VST3\"/>",
-        "YWJjMTIz+/==",
-        false
-    });
-    preset.slots.push_back({
-        "<PLUGIN name=\"LA-2A &amp; Comp\" format=\"AudioUnit\"/>",
-        "",
-        true
-    });
+    preset.slots.push_back({"<PLUGIN name=\"Pro-Q 3\" format=\"VST3\"/>", "YWJjMTIz+/==", false});
+    preset.slots.push_back({"<PLUGIN name=\"LA-2A &amp; Comp\" format=\"AudioUnit\"/>", "", true});
 
     const auto xml = serializeXml(preset);
     FxChainPresetData loaded;
@@ -35,7 +27,7 @@ int main()
     FxChainPresetData large;
     large.name = "Overflow";
     for (int i = 0; i < 12; ++i) {
-        large.slots.push_back({ "<PLUGIN name=\"FX" + std::to_string(i) + "\"/>", "AA==", (i % 2) == 1 });
+        large.slots.push_back({"<PLUGIN name=\"FX" + std::to_string(i) + "\"/>", "AA==", (i % 2) == 1});
     }
     const auto largeXml = serializeXml(large);
     FxChainPresetData loadedLarge;

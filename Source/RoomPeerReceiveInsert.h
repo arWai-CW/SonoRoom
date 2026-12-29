@@ -233,10 +233,7 @@ public:
         });
     }
 
-    bool hasAnySlot() const noexcept
-    {
-        return anyPluginInstalled.load(std::memory_order_acquire);
-    }
+    bool hasAnySlot() const noexcept { return anyPluginInstalled.load(std::memory_order_acquire); }
 
     int occupiedCount() const
     {
@@ -432,6 +429,6 @@ private:
     std::atomic<double> rate { 0 };
     std::atomic<int> blockSize { 0 };
     std::atomic<bool> deviceActive { false };
-    std::atomic<bool> anyPluginInstalled { false };
+    std::atomic<bool> anyPluginInstalled{false};
 };
 }

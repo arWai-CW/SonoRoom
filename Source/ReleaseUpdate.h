@@ -394,11 +394,9 @@ namespace ReleaseUpdate
         return true;
     }
 
-    inline bool isSafeZipEntry (const juce::String& filename,
-                                bool isSymbolicLink,
-                                juce::uint32 externalFileAttributes)
+    inline bool isSafeZipEntry(const juce::String& filename, bool isSymbolicLink, juce::uint32 externalFileAttributes)
     {
-        if (isSymbolicLink || ! isSafeRelativeZipEntryPath (filename))
+        if (isSymbolicLink || !isSafeRelativeZipEntryPath(filename))
             return false;
 
         // Upper 4 bits of externalFileAttributes hold the Unix S_IFMT file type
@@ -409,60 +407,57 @@ namespace ReleaseUpdate
         return unixFileType == 0u || unixFileType == 0x4u || unixFileType == 0x8u;
     }
 
-    inline bool isSafeZipEntry (const juce::ZipFile::ZipEntry* entry)
+    inline bool isSafeZipEntry(const juce::ZipFile::ZipEntry* entry)
     {
-        return entry != nullptr
-            && isSafeZipEntry (entry->filename, entry->isSymbolicLink, entry->externalFileAttributes);
+        return entry != nullptr &&
+               isSafeZipEntry(entry->filename, entry->isSymbolicLink, entry->externalFileAttributes);
     }
 
-    inline bool isPathStrictlyWithinDirectory (const std::filesystem::path& candidate,
-                                               const std::filesystem::path& canonicalRoot)
+    inline bool isPathStrictlyWithinDirectory(const std::filesystem::path& candidate,
+                                              const std::filesystem::path& canonicalRoot)
     {
         auto rootIt = canonicalRoot.begin();
         auto candIt = candidate.begin();
-        for (; rootIt != canonicalRoot.end(); ++rootIt, ++candIt)
-        {
+        for (; rootIt != canonicalRoot.end(); ++rootIt, ++candIt) {
             if (candIt == candidate.end() || *candIt != *rootIt)
                 return false;
         }
         return candIt != candidate.end();
     }
 
-    inline bool auditExtractedDirectory (const std::filesystem::path& extractDir)
+    inline bool auditExtractedDirectory(const std::filesystem::path& extractDir)
     {
         namespace fs = std::filesystem;
         std::error_code ec;
 
-        const auto rootStatus = fs::symlink_status (extractDir, ec);
-        if (ec || ! fs::is_directory (rootStatus) || fs::is_symlink (rootStatus))
+        const auto rootStatus = fs::symlink_status(extractDir, ec);
+        if (ec || !fs::is_directory(rootStatus) || fs::is_symlink(rootStatus))
             return false;
 
-        const auto canonicalRoot = fs::canonical (extractDir, ec);
+        const auto canonicalRoot = fs::canonical(extractDir, ec);
         if (ec)
             return false;
 
         // Walk extractDir without following directory symlinks.
-        fs::recursive_directory_iterator it (canonicalRoot, fs::directory_options::none, ec);
+        fs::recursive_directory_iterator it(canonicalRoot, fs::directory_options::none, ec);
         if (ec)
             return false;
 
         const fs::recursive_directory_iterator end;
-        while (it != end)
-        {
+        while (it != end) {
             const auto& entryPath = it->path();
-            const auto status = fs::symlink_status (entryPath, ec);
+            const auto status = fs::symlink_status(entryPath, ec);
             if (ec)
                 return false;
 
-            if (fs::is_symlink (status)
-                || (! fs::is_regular_file (status) && ! fs::is_directory (status)))
+            if (fs::is_symlink(status) || (!fs::is_regular_file(status) && !fs::is_directory(status)))
                 return false;
 
-            const auto canonicalEntry = fs::canonical (entryPath, ec);
-            if (ec || ! isPathStrictlyWithinDirectory (canonicalEntry, canonicalRoot))
+            const auto canonicalEntry = fs::canonical(entryPath, ec);
+            if (ec || !isPathStrictlyWithinDirectory(canonicalEntry, canonicalRoot))
                 return false;
 
-            it.increment (ec);
+            it.increment(ec);
             if (ec)
                 return false;
         }
@@ -470,13 +465,13 @@ namespace ReleaseUpdate
         return true;
     }
 
-    inline bool auditExtractedDirectory (const juce::File& extractDir)
+    inline bool auditExtractedDirectory(const juce::File& extractDir)
     {
-       #if JUCE_WINDOWS
-        return auditExtractedDirectory (std::filesystem::path (extractDir.getFullPathName().toWideCharPointer()));
-       #else
-        return auditExtractedDirectory (std::filesystem::path (extractDir.getFullPathName().toRawUTF8()));
-       #endif
+#if JUCE_WINDOWS
+        return auditExtractedDirectory(std::filesystem::path(extractDir.getFullPathName().toWideCharPointer()));
+#else
+        return auditExtractedDirectory(std::filesystem::path(extractDir.getFullPathName().toRawUTF8()));
+#endif
     }
 
     // The Windows in-place update PowerShell helper script. It handles both

@@ -78,7 +78,10 @@ bool makePlaybackFile(const juce::File& file)
 }
 
 #if JUCE_MAC
-namespace juce { extern void initialiseNSApplication(); }
+namespace juce
+{
+extern void initialiseNSApplication();
+}
 #endif
 
 int main()
@@ -177,8 +180,7 @@ int main()
         std::cerr << "Deferred preparation did not recover the oversized block and 8-channel send"
                   << " (mag=" << audio.getMagnitude(4096, 4096)
                   << " activeSend=" << processor.getActiveSendChannelCount()
-                  << " fileMeterChans=" << processor.getFilePlaybackMeterSource().getNumChannels()
-                  << ")\n";
+                  << " fileMeterChans=" << processor.getFilePlaybackMeterSource().getNumChannels() << ")\n";
         return 1;
     }
 
@@ -199,11 +201,9 @@ int main()
     processor.getSendMeterSource().clearMaxNum(0);
     run(128, 0.25f);
     const float monoPeakAfterGrowth = processor.getSendMeterSource().getMaxOverallLevel(0);
-    if (monoPeakBeforeGrowth <= 0.0f
-        || std::abs(monoPeakAfterGrowth - monoPeakBeforeGrowth) > 0.0001f) {
+    if (monoPeakBeforeGrowth <= 0.0f || std::abs(monoPeakAfterGrowth - monoPeakBeforeGrowth) > 0.0001f) {
         std::cerr << "Mono send gain changed after growing scratch capacity"
-                  << " (before=" << monoPeakBeforeGrowth
-                  << " after=" << monoPeakAfterGrowth << ")\n";
+                  << " (before=" << monoPeakBeforeGrowth << " after=" << monoPeakAfterGrowth << ")\n";
         return 1;
     }
 

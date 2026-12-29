@@ -70,15 +70,15 @@ public:
         lastMs = nowMs;
         const float release = (float)std::exp(-dtMs / 280.0);
         float nextLevel = jmax(measured, level * release);
-        if (nextLevel < 0.003f) nextLevel = 0.0f;
+        if (nextLevel < 0.003f)
+            nextLevel = 0.0f;
         const float peakRelease = (float)std::exp(-dtMs / 1400.0);
         float nextPeak = jmax(measured, peak * peakRelease);
-        if (nextPeak < 0.003f) nextPeak = 0.0f;
+        if (nextPeak < 0.003f)
+            nextPeak = 0.0f;
 
-        const bool changed = (std::abs(nextLevel - level) > 0.0005f)
-                          || (std::abs(nextPeak - peak) > 0.0005f)
-                          || (nextLevel == 0.0f && level != 0.0f)
-                          || (nextPeak == 0.0f && peak != 0.0f);
+        const bool changed = (std::abs(nextLevel - level) > 0.0005f) || (std::abs(nextPeak - peak) > 0.0005f) ||
+                             (nextLevel == 0.0f && level != 0.0f) || (nextPeak == 0.0f && peak != 0.0f);
         level = nextLevel;
         peak = nextPeak;
         if (changed)
@@ -174,9 +174,7 @@ public:
 
     ParticipantTile(SonobusAudioProcessor& processor, int index,
                     roomrendercache::TileShadowCache* shadowCacheIn = nullptr)
-        : meter(processor, index),
-          volume(Slider::LinearHorizontal, Slider::NoTextBox),
-          shadowCache(shadowCacheIn)
+        : meter(processor, index), volume(Slider::LinearHorizontal, Slider::NoTextBox), shadowCache(shadowCacheIn)
     {
         name.setFont(roomFont(16.5f, Font::bold));
         name.setColour(Label::textColourId, textPrimary);
@@ -360,8 +358,9 @@ public:
         top.removeFromRight(4);
         if (connectionBadge.isVisible()) {
             const int badgeWidth = connectionBadge.preferredWidth();
-            auto nameArea = top.removeFromLeft(jlimit(0, jmax(0, top.getWidth() - badgeWidth - 4),
-                                                     GlyphArrangement::getStringWidthInt(name.getFont(), name.getText()) + 10));
+            auto nameArea =
+                top.removeFromLeft(jlimit(0, jmax(0, top.getWidth() - badgeWidth - 4),
+                                          GlyphArrangement::getStringWidthInt(name.getFont(), name.getText()) + 10));
             name.setBounds(nameArea);
             top.removeFromLeft(4);
             connectionBadge.setBounds(top.removeFromLeft(badgeWidth).reduced(0, 2));
@@ -421,7 +420,7 @@ public:
         if (shadowCache != nullptr)
             shadowCache->drawShadow(g, getWidth(), getHeight(), shadowRadius, rise, Colour(0x59000000));
         else
-            DropShadow(Colour(0x59000000), shadowRadius, { 0, 4 }).drawForPath(g, tilePath);
+            DropShadow(Colour(0x59000000), shadowRadius, {0, 4}).drawForPath(g, tilePath);
 
         g.setColour(surface.interpolatedWith(Colour(0xff223327), glow * 0.22f));
         g.fillPath(tilePath);
@@ -599,8 +598,10 @@ public:
     {
         using State = RoomPendingPeers::PendingPeerStatus;
         name.setText(peer.name, dontSendNotification);
-        status.setText(peer.state == State::blocked ? TRANS("Blocked") : peer.state == State::failed
-            ? TRANS("Couldn't connect") : TRANS("Connecting..."), dontSendNotification);
+        status.setText(peer.state == State::blocked  ? TRANS("Blocked")
+                       : peer.state == State::failed ? TRANS("Couldn't connect")
+                                                     : TRANS("Connecting..."),
+                       dontSendNotification);
     }
 
     void resized() override
@@ -1607,7 +1608,8 @@ public:
             participantTiles.removeLast();
         const bool added = participantTiles.size() < count;
         while (participantTiles.size() < count) {
-            auto* tile = participantTiles.add(new ParticipantTile(processor, participantTiles.size(), &tileShadowCache));
+            auto* tile =
+                participantTiles.add(new ParticipantTile(processor, participantTiles.size(), &tileShadowCache));
             tile->staggerReveal(participantTiles.size() * 70.0);
             tile->onReconnect = [this] { showChip(TRANS("Reconnecting peer...")); };
             participantList.addAndMakeVisible(tile);
@@ -2279,7 +2281,8 @@ public:
             if (unreadCount > 0 && !active) {
                 const String badgeText = unreadCount > 9 ? "9+" : String(unreadCount);
                 const float badgeH = 18.0f;
-                const float badgeW = jmax(badgeH, GlyphArrangement::getStringWidth(roomFont(10.5f, Font::bold), badgeText) + 9.0f);
+                const float badgeW =
+                    jmax(badgeH, GlyphArrangement::getStringWidth(roomFont(10.5f, Font::bold), badgeText) + 9.0f);
                 const auto badgeRect = Rectangle<float>(b.getRight() - badgeW + 1.0f, b.getY() - 1.0f, badgeW, badgeH);
                 g.setColour(redDestruct);
                 g.fillRoundedRectangle(badgeRect, badgeH * 0.5f);
@@ -3386,7 +3389,8 @@ public:
 
             if (metStripVisible) {
                 auto area = Rectangle<int>(0, 0, getWidth(), upperY).reduced(10, 0);
-                const int textW = GlyphArrangement::getStringWidthInt(roomFont(12.0f, Font::bold), metStatusButton.text);
+                const int textW =
+                    GlyphArrangement::getStringWidthInt(roomFont(12.0f, Font::bold), metStatusButton.text);
                 const int statusW = jlimit(84, jmin(126, area.getWidth() / 3), 26 + textW + 10);
                 metStatusButton.setBounds(area.removeFromLeft(statusW).reduced(0, 4));
                 area.removeFromLeft(4);
@@ -3906,7 +3910,8 @@ void SonobusAudioProcessorEditor::applyUiScaleLive(float scale)
 
         // keep the top-level window fully visible on screen
         if (auto* window = dynamic_cast<TopLevelWindow*>(getTopLevelComponent())) {
-            if (auto* display = Desktop::getInstance().getDisplays().getDisplayForPoint(window->getScreenBounds().getCentre().toFloat()))
+            if (auto* display = Desktop::getInstance().getDisplays().getDisplayForPoint(
+                    window->getScreenBounds().getCentre().toFloat()))
                 if (!display->userBounds.toNearestInt().contains(window->getScreenBounds()))
                     window->centreWithSize(window->getWidth(), window->getHeight());
         }
@@ -4051,9 +4056,7 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->mixer.onClick = [this] { showMixer(); };
     roomHome->rebuildRoom.onClick = [this] { rebuildCurrentRoomInPlace(); };
     roomHome->audioSettings.onClick = [this] { showAudioSettings(); };
-    roomHome->micTest.onClick = [this] {
-        roomHome->openMicTestDrawer();
-    };
+    roomHome->micTest.onClick = [this] { roomHome->openMicTestDrawer(); };
     addAndMakeVisible(roomHome.get());
     showSimpleRoom(true);
 }
@@ -4091,8 +4094,7 @@ void SonobusAudioProcessorEditor::refreshSimpleRoomParticipants()
         ? TRANS("Your input") + " - " + TRANS("Device buffer") + ": " + String(1000.0 * block / rate, 1) + " ms"
         : TRANS("Your input"));
     roomHome->updateSelfIdentity(processor.getCurrentUsername());
-    roomHome->updateParticipants(processor, processor.getNumberRemotePeers(),
-                                 pendingPeers.getPendingPeers(currGroup));
+    roomHome->updateParticipants(processor, processor.getNumberRemotePeers(), pendingPeers.getPendingPeers(currGroup));
     roomHome->layoutTiles();
 }
 
@@ -4383,7 +4385,8 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
     const auto server = RoomServerAddress::Address { activeInfo.serverHost, activeInfo.serverPort };
     roomHome->shareableRoomCode = shortInvite ? RoomInvite::shareableCode(code, server) : String();
     roomHome->shareableRoomLink = shortInvite ? RoomInvite::link(code, server) : String();
-    roomHome->roomLink.setText(shortInvite ? roomHome->shareableRoomCode : TRANS("This room cannot be shared by code."), dontSendNotification);
+    roomHome->roomLink.setText(shortInvite ? roomHome->shareableRoomCode : TRANS("This room cannot be shared by code."),
+                               dontSendNotification);
     const bool muted = processor.getValueTreeState().getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0;
     const auto muteText = muted ? TRANS("Unmute") : TRANS("Mute");
     roomHome->mute.setButtonText(muteText);
@@ -4425,6 +4428,5 @@ String SonobusAudioProcessorEditor::roomShareText() const
 {
     if (!roomHome)
         return {};
-    return roomHome->shareableRoomLink.isNotEmpty() ? roomHome->shareableRoomLink
-                                                    : roomHome->shareableRoomCode;
+    return roomHome->shareableRoomLink.isNotEmpty() ? roomHome->shareableRoomLink : roomHome->shareableRoomCode;
 }

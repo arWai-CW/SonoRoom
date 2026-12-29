@@ -36,12 +36,11 @@ enum {
     separatorColourId = 0x1002850,
 };
 
-
-ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo & info)
-: Component(), processor(proc), currConnectionInfo(info),
-recentsListModel(this),
-recentsGroupFont (Font(FontOptions(17.0 * SonoLookAndFeel::getFontScale(), Font::bold))), recentsNameFont(Font(FontOptions(15 * SonoLookAndFeel::getFontScale(), Font::plain))), recentsInfoFont(Font(FontOptions(13 * SonoLookAndFeel::getFontScale(), Font::plain))),
-publicGroupsListModel(this)
+ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo& info)
+    : Component(), processor(proc), currConnectionInfo(info), recentsListModel(this),
+      recentsGroupFont(Font(FontOptions(17.0 * SonoLookAndFeel::getFontScale(), Font::bold))),
+      recentsNameFont(Font(FontOptions(15 * SonoLookAndFeel::getFontScale(), Font::plain))),
+      recentsInfoFont(Font(FontOptions(13 * SonoLookAndFeel::getFontScale(), Font::plain))), publicGroupsListModel(this)
 {
     setColour (nameTextColourId, Colour::fromFloatRGBA(1.0f, 1.0f, 1.0f, 0.9f));
     setColour (selectedColourId, Colour::fromFloatRGBA(0.0f, 0.4f, 0.8f, 0.5f));
@@ -265,7 +264,6 @@ publicGroupsListModel(this)
     mRecentsListBox->setRowSelectedOnMouseDown(true);
     mRecentsListBox->setRowSelectedOnMouseDown(false);
 
-
     mPublicGroupsListBox = std::make_unique<ListBox>("publicgroupslist");
     mPublicGroupsListBox->setColour (ListBox::outlineColourId, Colour::fromFloatRGBA(0.7, 0.7, 0.7, 0.0));
     mPublicGroupsListBox->setColour (ListBox::backgroundColourId, Colour::fromFloatRGBA(0.1, 0.12, 0.1, 0.0f));
@@ -281,7 +279,6 @@ publicGroupsListModel(this)
     mPublicGroupsListBox->setModel (&publicGroupsListModel);
     mPublicGroupsListBox->setRowSelectedOnMouseDown(true);
     mPublicGroupsListBox->setRowSelectedOnMouseDown(false);
-
 
     mPublicServerHostEditor = std::make_unique<TextEditor>("pubsrvaddredit");
     mPublicServerHostEditor->setTitle(TRANS("Connection Server:"));

@@ -16,12 +16,7 @@ class SharedReverbWindow;
 // Room-level undo/redo commands (SonobusTypes.h is shared with upstream code).
 namespace SonoRoomCommandIDs
 {
-enum : juce::CommandID
-{
-    Undo = 0x2001,
-    Redo = 0x2002,
-    TogglePiP = 0x2104
-};
+enum : juce::CommandID { Undo = 0x2001, Redo = 0x2002, TogglePiP = 0x2104 };
 }
 
 //==============================================================================
@@ -29,14 +24,14 @@ enum : juce::CommandID
     The SonoRoom editor: hosts the Simple Room surface, the ConnectView lobby
     overlay, the mixer and shared-reverb windows and the standalone app hooks.
 */
-class SonobusAudioProcessorEditor  : public AudioProcessorEditor,
-public MultiTimer,
-public AudioProcessorValueTreeState::Listener,
-public SonobusAudioProcessor::ClientListener,
-public ComponentListener,
-public ApplicationCommandTarget,
-public AsyncUpdater,
-public ConnectView::Listener
+class SonobusAudioProcessorEditor : public AudioProcessorEditor,
+                                    public MultiTimer,
+                                    public AudioProcessorValueTreeState::Listener,
+                                    public SonobusAudioProcessor::ClientListener,
+                                    public ComponentListener,
+                                    public ApplicationCommandTarget,
+                                    public AsyncUpdater,
+                                    public ConnectView::Listener
 {
 public:
     SonobusAudioProcessorEditor (SonobusAudioProcessor&);
@@ -47,7 +42,7 @@ public:
     void resized() override;
     void timerCallback(int timerid) override;
 
-    void componentVisibilityChanged (Component& component) override;
+    void componentVisibilityChanged(Component& component) override;
 
     void parameterChanged (const String&, float newValue) override;
     void handleAsyncUpdate() override;
@@ -81,7 +76,7 @@ public:
     void aooClientPeerLeft(SonobusAudioProcessor *comp, const String & group, const String & user) override;
     void aooClientError(SonobusAudioProcessor *comp, const String & errmesg) override;
     void aooClientPeerChangedState(SonobusAudioProcessor *comp, const String & mesg) override;
-    void sbChatEventReceived(SonobusAudioProcessor *comp, const SBChatEvent & mesg) override;
+    void sbChatEventReceived(SonobusAudioProcessor* comp, const SBChatEvent& mesg) override;
     void peerBlockedInfoChanged(SonobusAudioProcessor *comp, const String & username, bool blocked) override;
     void roomLockStateChanged(SonobusAudioProcessor* comp, bool locked, const String& hostName) override;
     void roomLockBlockedJoin(SonobusAudioProcessor* comp, const String& userName, bool isLocalBlocked) override;
@@ -104,7 +99,7 @@ public:
     std::function<void(bool enabled, int width, int height)> setStandalonePiPMode;
 
     void handleURL(const String & urlstr, const String & usernameOverride = {});
-    void connectWithInfo(const AooServerConnectionInfo & info, bool allowEmptyGroup = false, bool copyInfoOnly = false);
+    void connectWithInfo(const AooServerConnectionInfo& info, bool allowEmptyGroup = false, bool copyInfoOnly = false);
 
     // if returns true signifies go ahead and quit now, otherwise we'll handle it
     bool requestedQuit();
@@ -140,10 +135,10 @@ private:
     void setRoomHomeBounds(juce::Rectangle<int> bounds);
     void showRoomChip(const String& text);
     String roomShareText() const;
-    void updateServerStatusLabel(const String & mesg, bool mainonly = true);
-    void addChatSystemMessage(const String & group, const String & user, const String & message);
+    void updateServerStatusLabel(const String& mesg, bool mainonly = true);
+    void addChatSystemMessage(const String& group, const String& user, const String& message);
     String generateNewUsername(const AooServerConnectionInfo & info);
-    void addToRecentsSetups(const File & file);
+    void addToRecentsSetups(const File& file);
 
     class RoomSurface;
     struct RoomSurfaceDeleter
@@ -224,7 +219,8 @@ private:
     {
     public:
         CustomTooltipWindow(SonobusAudioProcessorEditor * parent_, Component * viewparent) : TooltipWindow(viewparent), parent(parent_) {}
-        ~CustomTooltipWindow() override {
+        ~CustomTooltipWindow() override
+        {
             if (parent) {
                 // reset our smart pointer without a delete! someone else is deleting it
                 parent->tooltipWindow.release();
@@ -281,9 +277,13 @@ private:
         };
 
         ClientEvent() : type(None) {}
-        ClientEvent(Type type_, const String & mesg) : type(type_), success(true), message(mesg) {}
-        ClientEvent(Type type_, bool success_, const String & mesg) : type(type_), success(success_), message(mesg) {}
-        ClientEvent(Type type_, const String & group_, bool success_, const String & mesg, const String & user_="", float fval=0.0f) : type(type_), success(success_), message(mesg), user(user_), group(group_), floatVal(fval) {}
+        ClientEvent(Type type_, const String& mesg) : type(type_), success(true), message(mesg) {}
+        ClientEvent(Type type_, bool success_, const String& mesg) : type(type_), success(success_), message(mesg) {}
+        ClientEvent(Type type_, const String& group_, bool success_, const String& mesg, const String& user_ = "",
+                    float fval = 0.0f)
+            : type(type_), success(success_), message(mesg), user(user_), group(group_), floatVal(fval)
+        {
+        }
 
         Type type = None;
         bool success = false;
@@ -295,7 +295,7 @@ private:
     };
     Array<ClientEvent> clientEvents;
 
-    Atomic<bool>  haveNewChatEvents  { false };
+    Atomic<bool> haveNewChatEvents{false};
 
     File mSettingsFolder;
 

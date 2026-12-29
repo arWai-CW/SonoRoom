@@ -78,13 +78,12 @@ int main()
     check(chatProfile.opusDredEnabled, "Chat enables Opus DRED/Deep PLC flags");
     check(chatProfile.opusDredDuration > 0 && chatProfile.opusDredDuration <= 104,
           "Chat DRED duration is within Opus DRED frame range");
-    check(chatProfile.opusDecoderComplexity >= 5,
-          "Chat decoder complexity enables Opus Deep PLC");
+    check(chatProfile.opusDecoderComplexity >= 5, "Chat decoder complexity enables Opus Deep PLC");
     check(chatProfile.opusPacketLossPerc > 0 && chatProfile.opusInbandFec == 1,
           "Chat configures loss hint and in-band FEC");
     check(!musicProfile.opusDredEnabled, "Music mode disables Opus DRED");
     check(musicProfile.opusDredDuration == 0 && musicProfile.opusPacketLossPerc == 0 &&
-          musicProfile.opusInbandFec == 0 && musicProfile.opusDecoderComplexity == 0,
+              musicProfile.opusInbandFec == 0 && musicProfile.opusDecoderComplexity == 0,
           "Music mode keeps speech recovery flags off");
     check(musicProfile.opusApplicationType == 0 && musicProfile.opusMinPreferredBlockSize == 0,
           "Music mode stays on the low-latency Opus path");

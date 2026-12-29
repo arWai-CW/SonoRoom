@@ -32,7 +32,6 @@
 #define NOMINMAX
 #endif
 
-
 #include "JuceHeader.h"
 
 #include "juce_core/system/juce_TargetPlatform.h"
@@ -539,7 +538,7 @@ public:
 
             if (auto * sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
                 if (sonoproc->hasEditor()) {
-                    if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->getActiveEditor())) {
+                    if (auto* sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->getActiveEditor())) {
                         sonoeditor->saveSettingsIfNeeded = [this]() {
                             mainWindow->pluginHolder->savePluginState();
                             mainWindow->pluginHolder->saveAudioDeviceState();
@@ -768,27 +767,27 @@ public:
         appProperties.saveIfNeeded();
 
     }
-    
-    bool deliverOpenUrl (SonobusAudioProcessorEditor& sonoeditor, const String& url)
+
+    bool deliverOpenUrl(SonobusAudioProcessorEditor& sonoeditor, const String& url)
     {
-       #if JUCE_WINDOWS
+#if JUCE_WINDOWS
         StringArray tokens;
         tokens.addTokens(url, true);
         tokens.removeEmptyStrings();
         if (tokens.size() == 1) {
             const auto invite = tokens[0].unquoted();
             if (invite.startsWithIgnoreCase("sonoroom:")) {
-                const auto base = invite.upToFirstOccurrenceOf("?", false, false)
-                                        .upToFirstOccurrenceOf("#", false, false);
+                const auto base =
+                    invite.upToFirstOccurrenceOf("?", false, false).upToFirstOccurrenceOf("#", false, false);
                 sonoeditor.handleURL(URL::removeEscapeChars(base) + invite.substring(base.length()));
                 return true;
             }
         }
         return false;
-       #else
+#else
         sonoeditor.handleURL(url);
         return true;
-       #endif
+#endif
     }
 
     void drainPendingOpenUrl()
@@ -796,9 +795,9 @@ public:
         if (pendingOpenUrl.isEmpty() || mainWindow.get() == nullptr)
             return;
 
-        if (auto * sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
+        if (auto* sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
             if (sonoproc->hasEditor()) {
-                if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->getActiveEditor())) {
+                if (auto* sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->getActiveEditor())) {
                     const auto urlToOpen = pendingOpenUrl;
                     pendingOpenUrl.clear();
                     deliverOpenUrl(*sonoeditor, urlToOpen);
@@ -815,7 +814,7 @@ public:
 
             if (auto * sonoproc = dynamic_cast<SonobusAudioProcessor*>(mainWindow->pluginHolder->processor.get())) {
                 if (sonoproc->hasEditor()) {
-                    if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->getActiveEditor())) {
+                    if (auto* sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(sonoproc->getActiveEditor())) {
                         delivered = deliverOpenUrl(*sonoeditor, url);
                     }
                 }
@@ -824,7 +823,7 @@ public:
 
         if (!delivered && url.contains("://")) {
             pendingOpenUrl = url;
-            MessageManager::callAsync ([] {
+            MessageManager::callAsync([] {
                 if (auto* app = dynamic_cast<SonobusStandaloneFilterApp*>(JUCEApplicationBase::getInstance()))
                     app->drainPendingOpenUrl();
             });

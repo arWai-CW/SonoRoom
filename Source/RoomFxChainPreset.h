@@ -16,32 +16,26 @@ constexpr const char* kDirectoryName = "FxChainPresets";
 constexpr const char* kRootTag = "FxChainPreset";
 constexpr const char* kSlotTag = "Slot";
 
-struct FxSlotData
-{
+struct FxSlotData {
     std::string pluginXml;
     std::string stateBase64;
     bool bypassed = false;
 
     bool operator==(const FxSlotData& other) const noexcept
     {
-        return bypassed == other.bypassed
-            && pluginXml == other.pluginXml
-            && stateBase64 == other.stateBase64;
+        return bypassed == other.bypassed && pluginXml == other.pluginXml && stateBase64 == other.stateBase64;
     }
     bool operator!=(const FxSlotData& other) const noexcept { return !(*this == other); }
 };
 
-struct FxChainPresetData
-{
+struct FxChainPresetData {
     int version = kFormatVersion;
     std::string name;
     std::vector<FxSlotData> slots;
 
     bool operator==(const FxChainPresetData& other) const noexcept
     {
-        return version == other.version
-            && name == other.name
-            && slots == other.slots;
+        return version == other.version && name == other.name && slots == other.slots;
     }
     bool operator!=(const FxChainPresetData& other) const noexcept { return !(*this == other); }
 };
@@ -63,8 +57,8 @@ inline std::string sanitizeFileName(const std::string& name)
     const auto trimmed = trim(name);
     out.reserve(trimmed.size());
     for (unsigned char ch : trimmed) {
-        if (ch < 32 || ch == '/' || ch == '\\' || ch == ':' || ch == '*'
-            || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|' || ch == ' ') {
+        if (ch < 32 || ch == '/' || ch == '\\' || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' ||
+            ch == '>' || ch == '|' || ch == ' ') {
             out.push_back('_');
         } else {
             out.push_back(static_cast<char>(ch));
@@ -85,12 +79,24 @@ inline std::string escapeXmlAttr(const std::string& raw)
     out.reserve(raw.size() + 8);
     for (char ch : raw) {
         switch (ch) {
-            case '&':  out += "&amp;"; break;
-            case '<':  out += "&lt;"; break;
-            case '>':  out += "&gt;"; break;
-            case '"':  out += "&quot;"; break;
-            case '\'': out += "&apos;"; break;
-            default:   out.push_back(ch); break;
+        case '&':
+            out += "&amp;";
+            break;
+        case '<':
+            out += "&lt;";
+            break;
+        case '>':
+            out += "&gt;";
+            break;
+        case '"':
+            out += "&quot;";
+            break;
+        case '\'':
+            out += "&apos;";
+            break;
+        default:
+            out.push_back(ch);
+            break;
         }
     }
     return out;
@@ -102,12 +108,24 @@ inline std::string unescapeXmlAttr(const std::string& escaped)
     out.reserve(escaped.size());
     for (size_t i = 0; i < escaped.size(); ++i) {
         if (escaped[i] == '&') {
-            if (escaped.compare(i, 5, "&amp;") == 0)       { out.push_back('&'); i += 4; }
-            else if (escaped.compare(i, 4, "&lt;") == 0)   { out.push_back('<'); i += 3; }
-            else if (escaped.compare(i, 4, "&gt;") == 0)   { out.push_back('>'); i += 3; }
-            else if (escaped.compare(i, 6, "&quot;") == 0) { out.push_back('"'); i += 5; }
-            else if (escaped.compare(i, 6, "&apos;") == 0) { out.push_back('\''); i += 5; }
-            else { out.push_back('&'); }
+            if (escaped.compare(i, 5, "&amp;") == 0) {
+                out.push_back('&');
+                i += 4;
+            } else if (escaped.compare(i, 4, "&lt;") == 0) {
+                out.push_back('<');
+                i += 3;
+            } else if (escaped.compare(i, 4, "&gt;") == 0) {
+                out.push_back('>');
+                i += 3;
+            } else if (escaped.compare(i, 6, "&quot;") == 0) {
+                out.push_back('"');
+                i += 5;
+            } else if (escaped.compare(i, 6, "&apos;") == 0) {
+                out.push_back('\'');
+                i += 5;
+            } else {
+                out.push_back('&');
+            }
         } else {
             out.push_back(escaped[i]);
         }
@@ -139,16 +157,14 @@ inline std::string serializeXml(const FxChainPresetData& preset)
 {
     std::ostringstream oss;
     oss << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
-    oss << "<" << kRootTag
-        << " version=\"" << preset.version << "\""
+    oss << "<" << kRootTag << " version=\"" << preset.version << "\""
         << " name=\"" << escapeXmlAttr(trim(preset.name)) << "\">\n";
 
     int index = 0;
     for (const auto& slot : preset.slots) {
         if (index >= kMaxSlots)
             break;
-        oss << "  <" << kSlotTag
-            << " index=\"" << index << "\""
+        oss << "  <" << kSlotTag << " index=\"" << index << "\""
             << " bypassed=\"" << (slot.bypassed ? "1" : "0") << "\""
             << " state=\"" << escapeXmlAttr(slot.stateBase64) << "\""
             << " pluginXml=\"" << escapeXmlAttr(slot.pluginXml) << "\"/>\n";

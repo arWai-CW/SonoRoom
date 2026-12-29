@@ -49,7 +49,7 @@ int main()
     assert(isSendActive(1.0f));
 
     // Bus processing gating (fast-path skip checks)
-    BusRuntimeState s {};
+    BusRuntimeState s{};
     s.hasPlugins = true;
     s.anySendActive = true;
     s.returnGain = 0.8f;

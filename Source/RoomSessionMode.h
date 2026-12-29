@@ -20,10 +20,10 @@ namespace RoomSessionMode
         int32_t resendBufferSizeMs = 1000;
         int opusMinPreferredBlockSize = 0;
         int opusApplicationType = 0; // 0 = RESTRICTED_LOWDELAY, 1 = AUDIO
-        bool opusDredEnabled = false; // Chat enables Opus DRED + Deep PLC
-        int opusDredDuration = 0; // DRED history in 10 ms frames (0..104)
-        int opusPacketLossPerc = 0; // encoder packet loss hint (0..100)
-        int opusInbandFec = 0; // 0/1: enable Opus LBRR in-band FEC
+        bool opusDredEnabled = false;  // Chat enables Opus DRED + Deep PLC
+        int opusDredDuration = 0;      // DRED history in 10 ms frames (0..104)
+        int opusPacketLossPerc = 0;    // encoder packet loss hint (0..100)
+        int opusInbandFec = 0;         // 0/1: enable Opus LBRR in-band FEC
         int opusDecoderComplexity = 0; // 0 = default; >= 5 enables Deep PLC
         bool allowPcmUpgrade = true;
         int preferredChatCodecIndex = 5;

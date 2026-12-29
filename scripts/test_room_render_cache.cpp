@@ -49,8 +49,8 @@ int main()
         constexpr int tileH = 260;
 
         // Warm up all 7 discrete radii (12..18).
-        for (int r = roomrendercache::TileShadowCache::minRadius;
-             r <= roomrendercache::TileShadowCache::maxRadius; ++r) {
+        for (int r = roomrendercache::TileShadowCache::minRadius; r <= roomrendercache::TileShadowCache::maxRadius;
+             ++r) {
             const auto& img = cache.getOrCreate(tileW, tileH, 1.0f, r);
             ok &= check(img.isValid(), "shadow warmup produces valid mask");
         }
@@ -68,18 +68,16 @@ int main()
                 ok &= check(img.isValid(), "steady-state shadow lookup valid");
             }
         }
-        ok &= check(cache.getBlurCount() == blursAfterWarmup,
-                    "300 steady-state 8-peer frames execute zero CPU blurs");
+        ok &= check(cache.getBlurCount() == blursAfterWarmup, "300 steady-state 8-peer frames execute zero CPU blurs");
         ok &= check(cache.getHitCount() >= 300u * 8u, "steady-state frames hit shadow cache");
 
         // Verify memory budget even at max solo tile dimensions (640x320) with all 7 radii cached.
-        for (int r = roomrendercache::TileShadowCache::minRadius;
-             r <= roomrendercache::TileShadowCache::maxRadius; ++r) {
+        for (int r = roomrendercache::TileShadowCache::minRadius; r <= roomrendercache::TileShadowCache::maxRadius;
+             ++r) {
             cache.getOrCreate(640, 320, 1.0f, r);
         }
         ok &= check(cache.cachedEntryCount() == 7, "solo tile shadow cache bounded to 7 entries");
-        ok &= check(cache.estimatedMemoryBytes() < 1500000u,
-                    "max solo tile (640x320) shadow cache stays under 1.5 MB");
+        ok &= check(cache.estimatedMemoryBytes() < 1500000u, "max solo tile (640x320) shadow cache stays under 1.5 MB");
     }
 
     // 2. Shadow cache invalidation on tile size change and display scale change.
@@ -113,8 +111,8 @@ int main()
         constexpr int tileH = 160;
         const juce::Colour shadowColour(0x59000000);
 
-        for (const int radius : { 12, 15, 18 }) {
-            for (const float rise : { 0.0f, 5.0f, 10.0f }) {
+        for (const int radius : {12, 15, 18}) {
+            for (const float rise : {0.0f, 5.0f, 10.0f}) {
                 juce::Image refImg(juce::Image::ARGB, tileW, tileH, true);
                 juce::Image cachedImg(juce::Image::ARGB, tileW, tileH, true);
 
@@ -125,7 +123,7 @@ int main()
                                             .translated(0.0f, rise);
                     juce::Path p;
                     p.addRoundedRectangle(bounds, 14.0f);
-                    juce::DropShadow(shadowColour, radius, { 0, 4 }).drawForPath(gRef, p);
+                    juce::DropShadow(shadowColour, radius, {0, 4}).drawForPath(gRef, p);
                 }
 
                 {
@@ -194,18 +192,15 @@ int main()
         const float cx = peers.toFloat().getCentreX();
         const float cy = peers.toFloat().getCentreY() - 14.0f;
         const float maxStrokeRadius = 56.0f + 0.75f; // max ripple radius 56 + half of 1.5px stroke
-        const juce::Rectangle<float> strokeExtents(cx - maxStrokeRadius,
-                                                   cy - maxStrokeRadius,
-                                                   maxStrokeRadius * 2.0f,
+        const juce::Rectangle<float> strokeExtents(cx - maxStrokeRadius, cy - maxStrokeRadius, maxStrokeRadius * 2.0f,
                                                    maxStrokeRadius * 2.0f);
         ok &= check(dirty.toFloat().contains(strokeExtents),
                     "waitingFigureBounds encloses all paintWaitingFigure strokes");
 
-        const double areaRatio = (double)(dirty.getWidth() * dirty.getHeight())
-                               / (double)(surface.getWidth() * surface.getHeight());
+        const double areaRatio =
+            (double)(dirty.getWidth() * dirty.getHeight()) / (double)(surface.getWidth() * surface.getHeight());
         ok &= check(areaRatio < 0.05, "waitingFigureBounds covers less than 5% of 960x640 window");
-        ok &= check(dirty.getWidth() <= 118 && dirty.getHeight() <= 118,
-                    "waitingFigureBounds is ~116x116 px");
+        ok &= check(dirty.getWidth() <= 118 && dirty.getHeight() <= 118, "waitingFigureBounds is ~116x116 px");
 
         ok &= check(roomrendercache::waitingFigureBounds({}, surface).isEmpty(),
                     "empty peers bounds yields empty waiting rect");

@@ -561,8 +561,10 @@ private:
                 rightText += statusSuffix;
             const auto rightFont = roomstyle::roomFont(10.5f, latencyActive ? juce::Font::bold : juce::Font::plain);
             const int rightW = rightText.isNotEmpty()
-                ? juce::jmin(juce::GlyphArrangement::getStringWidthInt(rightFont, rightText) + (latencyActive ? 26 : 6), textArea.getWidth() / 2)
-                : 0;
+                                   ? juce::jmin(juce::GlyphArrangement::getStringWidthInt(rightFont, rightText) +
+                                                    (latencyActive ? 26 : 6),
+                                                textArea.getWidth() / 2)
+                                   : 0;
             auto rightArea = textArea.removeFromRight(rightW);
 
             if (editorOpen && textArea.getWidth() > 14) {
@@ -580,7 +582,8 @@ private:
             g.drawText(pluginName, textArea, juce::Justification::centredLeft, true);
 
             if (bypassed && pluginName.isNotEmpty() && textArea.getWidth() > 0) {
-                const int drawnW = juce::jmin(juce::GlyphArrangement::getStringWidthInt(nameFont, pluginName), textArea.getWidth());
+                const int drawnW =
+                    juce::jmin(juce::GlyphArrangement::getStringWidthInt(nameFont, pluginName), textArea.getWidth());
                 const float midY = textArea.toFloat().getCentreY() + 0.5f;
                 g.setColour(roomstyle::textMuted.withMultipliedAlpha(alpha * 0.9f));
                 g.drawHorizontalLine(juce::roundToInt(midY),

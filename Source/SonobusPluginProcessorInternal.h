@@ -21,7 +21,6 @@
 #include <sanitizer/rtsan_interface.h>
 #endif
 
-
 #include "aoo/aoo_net.h"
 #include "aoo/aoo_pcm.h"
 #include "aoo/aoo_opus.h"
@@ -192,8 +191,7 @@ inline constexpr const char* blockedAddressesKey = "BlockedAddresses";
 inline constexpr const char* addressKey = "Address";
 inline constexpr const char* addressValueKey = "value";
 
-
-//static String inputEffectsStateKey("InputEffects");
+// static String inputEffectsStateKey("InputEffects");
 
 inline constexpr const char* inputChannelGroupsStateKey = "InputChannelGroups";
 inline constexpr const char* extraChannelGroupsStateKey = "ExtraChannelGroups";
@@ -205,7 +203,6 @@ inline constexpr const char* numMultiChanGroupsKey = "numMultiChanGroups";
 inline constexpr const char* modifiedChanGroupsKey = "modifiedChanGroups";
 
 inline constexpr const char* channelLayoutsKey = "ChannelLayouts";
-
 
 inline constexpr const char* peerStateCacheMapKey = "PeerStateCacheMap";
 inline constexpr const char* peerStateCacheKey = "PeerStateCache";
@@ -224,7 +221,6 @@ inline constexpr const char* peerSharedAux2SendGainKey = "sharedAux2SendGain";
 inline constexpr const char* peerVcaGroupKey = "vcaGroup";
 inline constexpr const char* peerLastUsedTimeKey = "lastUsedTimeMs";
 
-
 #define METER_RMS_SEC 0.03
 #define MAX_PANNERS 64
 
@@ -234,14 +230,14 @@ inline constexpr const char* peerLastUsedTimeKey = "lastUsedTimeMs";
 #define UDP_OVERHEAD_BYTES 0 // 28
 
 // get sockaddr, IPv4 or IPv6:
-inline void *get_in_addr(struct sockaddr *sa)
+inline void* get_in_addr(struct sockaddr* sa)
 {
     if (sa->sa_family == AF_INET)
         return &(((struct sockaddr_in*)sa)->sin_addr);
     return &(((struct sockaddr_in6*)sa)->sin6_addr);
 }
 
-inline int get_in_port(struct sockaddr *sa)
+inline int get_in_port(struct sockaddr* sa)
 {
     if (sa->sa_family == AF_INET)
         return (((struct sockaddr_in*)sa)->sin_port);
@@ -249,10 +245,10 @@ inline int get_in_port(struct sockaddr *sa)
     return (((struct sockaddr_in6*)sa)->sin6_port);
 }
 
-inline addrinfo* getAddressInfo (bool isDatagram, const String& hostName, int portNumber)
+inline addrinfo* getAddressInfo(bool isDatagram, const String& hostName, int portNumber)
 {
     struct addrinfo hints;
-    zerostruct (hints);
+    zerostruct(hints);
 
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = isDatagram ? SOCK_DGRAM : SOCK_STREAM;
@@ -260,21 +256,20 @@ inline addrinfo* getAddressInfo (bool isDatagram, const String& hostName, int po
 
     struct addrinfo* info = nullptr;
 
-    if (getaddrinfo (hostName.toRawUTF8(), String (portNumber).toRawUTF8(), &hints, &info) == 0)
+    if (getaddrinfo(hostName.toRawUTF8(), String(portNumber).toRawUTF8(), &hints, &info) == 0)
         return info;
 
     return nullptr;
 }
 
 struct SonobusAudioProcessor::EndpointState {
-    EndpointState(String ipaddr_ = {}, int port_ = 0)
-        : ipaddr(std::move(ipaddr_)), port(port_)
+    EndpointState(String ipaddr_ = {}, int port_ = 0) : ipaddr(std::move(ipaddr_)), port(port_)
     {
-        const ScopedLock sl (addressLock);
+        const ScopedLock sl(addressLock);
         resolveAddressLocked();
     }
 
-    DatagramSocket *owner = nullptr;
+    DatagramSocket* owner = nullptr;
     String ipaddr;
     int port = 0;
     int64_t relayId = 0;
@@ -283,7 +278,7 @@ struct SonobusAudioProcessor::EndpointState {
     // Updates the destination host/port and re-resolves the cached sockaddr.
     bool setAddress(const String& newHost, int newPort)
     {
-        const ScopedLock sl (addressLock);
+        const ScopedLock sl(addressLock);
         if (newHost == ipaddr && newPort == port && addressValid)
             return true;
         ipaddr = newHost;
@@ -292,44 +287,47 @@ struct SonobusAudioProcessor::EndpointState {
     }
 
     // Returns the cached sockaddr (AF_UNSPEC while unresolved).
-    struct sockaddr * getRawAddr()
+    struct sockaddr* getRawAddr()
     {
-        const ScopedLock sl (addressLock);
+        const ScopedLock sl(addressLock);
         return reinterpret_cast<struct sockaddr*>(&rawaddr);
     }
 
     // Sends one datagram directly to the cached sockaddr. No DNS lookup and no
     // shared socket state, so it is safe to call from any send/recv thread.
-    int32_t sendRaw(const char * data, int32_t size)
+    int32_t sendRaw(const char* data, int32_t size)
     {
-        if (owner == nullptr) return -1;
+        if (owner == nullptr)
+            return -1;
         const int rawHandle = owner->getRawSocketHandle();
 #if JUCE_WINDOWS
         const SOCKET sock = static_cast<SOCKET>(rawHandle);
-        if (sock == INVALID_SOCKET) return -1;
+        if (sock == INVALID_SOCKET)
+            return -1;
 #else
         const int sock = rawHandle;
-        if (sock < 0) return -1;
+        if (sock < 0)
+            return -1;
 #endif
-        struct sockaddr_storage dest {};
+        struct sockaddr_storage dest{};
         socklen_t destLen = 0;
         {
-            const ScopedLock sl (addressLock);
-            if (!addressValid) return -1;
+            const ScopedLock sl(addressLock);
+            if (!addressValid)
+                return -1;
             dest = rawaddr;
             destLen = rawaddrlen;
         }
-        const int result = static_cast<int>(
-            ::sendto(sock, data, static_cast<size_t>(size), 0,
-                     reinterpret_cast<const struct sockaddr*>(&dest), destLen));
+        const int result = static_cast<int>(::sendto(sock, data, static_cast<size_t>(size), 0,
+                                                     reinterpret_cast<const struct sockaddr*>(&dest), destLen));
         if (result > 0)
             sentBytes.fetch_add(result + UDP_OVERHEAD_BYTES, std::memory_order_relaxed);
         return result;
     }
 
     // runtime state
-    std::atomic<int64_t> sentBytes { 0 };
-    std::atomic<int64_t> recvBytes { 0 };
+    std::atomic<int64_t> sentBytes{0};
+    std::atomic<int64_t> recvBytes{0};
 
 private:
     // Held while the endpoint address changes, but never across sendto().
@@ -342,10 +340,10 @@ private:
         if (ipaddr.isEmpty() || port <= 0)
             return false;
 
-        struct addrinfo * info = getAddressInfo(true, ipaddr, port);
+        struct addrinfo* info = getAddressInfo(true, ipaddr, port);
         if (info) {
-            if (info->ai_addr != nullptr && info->ai_addrlen > 0
-                && static_cast<size_t>(info->ai_addrlen) <= sizeof(rawaddr)) {
+            if (info->ai_addr != nullptr && info->ai_addrlen > 0 &&
+                static_cast<size_t>(info->ai_addrlen) <= sizeof(rawaddr)) {
                 memcpy(&rawaddr, info->ai_addr, info->ai_addrlen);
                 rawaddrlen = static_cast<socklen_t>(info->ai_addrlen);
                 addressValid = true;
@@ -356,33 +354,24 @@ private:
     }
 
     mutable CriticalSection addressLock;
-    struct sockaddr_storage rawaddr {};
+    struct sockaddr_storage rawaddr{};
     socklen_t rawaddrlen = 0;
     bool addressValid = false;
 };
 
-
-
-
 #define LATENCY_ID_OFFSET 20000
-#define ECHO_ID_OFFSET    40000
+#define ECHO_ID_OFFSET 40000
 inline constexpr int sharedWetSinkOffset = 1000000000;
 inline constexpr int sharedWetSourceId = 2000000000;
 
-enum {
-    RemoteNetTypeUnknown = 0,
-    RemoteNetTypeEthernet = 1,
-    RemoteNetTypeWifi = 2,
-    RemoteNetTypeMobileData = 3
-};
-
+enum { RemoteNetTypeUnknown = 0, RemoteNetTypeEthernet = 1, RemoteNetTypeWifi = 2, RemoteNetTypeMobileData = 3 };
 
 struct SonobusAudioProcessor::RemotePeer {
-    RemotePeer(EndpointState * ep = 0, int id_=0, aoo::isink::pointer oursink_ = 0, aoo::isource::pointer oursource_ = 0) : endpoint(ep), 
-        ourId(id_), 
-        oursink(std::move(oursink_)), oursource(std::move(oursource_))
+    RemotePeer(EndpointState* ep = 0, int id_ = 0, aoo::isink::pointer oursink_ = 0,
+               aoo::isource::pointer oursource_ = 0)
+        : endpoint(ep), ourId(id_), oursink(std::move(oursink_)), oursource(std::move(oursource_))
     {
-        for (int i=0; i < MAX_PANNERS; ++i) {
+        for (int i = 0; i < MAX_PANNERS; ++i) {
             recvPan[i] = recvPanLast[i] = 0.0f;
             if ((i % 2) == 0) {
                 recvStereoPan[i] = -1.0f;
@@ -390,10 +379,10 @@ struct SonobusAudioProcessor::RemotePeer {
                 recvStereoPan[i] = 1.0f;
             }
         }
-        
+
         oursink.reset(aoo::isink::create(ourId));
         oursource.reset(aoo::isource::create(ourId));
-        
+
         // create latency sink/sources
         latencysink.reset(aoo::isink::create(ourId + LATENCY_ID_OFFSET));
         latencysource.reset(aoo::isource::create(ourId + LATENCY_ID_OFFSET));
@@ -402,11 +391,11 @@ struct SonobusAudioProcessor::RemotePeer {
         sharedWetSink.reset(aoo::isink::create(ourId + sharedWetSinkOffset));
     }
 
-    EndpointState * endpoint = 0;
+    EndpointState* endpoint = 0;
     int32_t ourId = AOO_ID_NONE;
     int32_t remoteSinkId = AOO_ID_NONE;
     int32_t remoteSourceId = AOO_ID_NONE;
-    Atomic<bool> sharedReverbSinkReady { false };
+    Atomic<bool> sharedReverbSinkReady{false};
     aoo::isink::pointer oursink;
     aoo::isource::pointer oursource;
     std::shared_ptr<roompeerreceive::Insert> receiveInsert = std::make_shared<roompeerreceive::Insert>();
@@ -427,10 +416,10 @@ struct SonobusAudioProcessor::RemotePeer {
     aoo::isource::pointer echosource;
     aoo::isink::pointer sharedWetSink;
     int sharedWetSinkBlockSize = 0;
-    Atomic<bool> supportsSharedReverb { false };
-    std::atomic<uint8_t> sharedReverbTapMode { static_cast<uint8_t>(roomsharedreverb::SendTapMode::inherit) };
-    std::atomic<float> sharedAux2SendGain { 0.0f };
-    std::atomic<int8_t> vcaGroup { static_cast<int8_t>(roomvca::kUnassigned) };
+    Atomic<bool> supportsSharedReverb{false};
+    std::atomic<uint8_t> sharedReverbTapMode{static_cast<uint8_t>(roomsharedreverb::SendTapMode::inherit)};
+    std::atomic<float> sharedAux2SendGain{0.0f};
+    std::atomic<int8_t> vcaGroup{static_cast<int8_t>(roomvca::kUnassigned)};
     bool activeLatencyTest = false;
     std::unique_ptr<MTDM> latencyProcessor;
     std::unique_ptr<LatencyMeasurer> latencyMeasurer;
@@ -439,7 +428,7 @@ struct SonobusAudioProcessor::RemotePeer {
 
     float buffertimeMs = 0.0f;
     float padBufferTimeMs = 0.0f;
-    AutoNetBufferMode  autosizeBufferMode = AutoNetBufferModeAutoFull;
+    AutoNetBufferMode autosizeBufferMode = AutoNetBufferModeAutoFull;
     bool sendActive = false;
     bool recvActive = false;
     bool sendAllow = true;
@@ -448,7 +437,7 @@ struct SonobusAudioProcessor::RemotePeer {
     bool sendAllowCache = true;
     bool soloed = false;
     bool invitedPeer = false;
-    int  formatIndex = -1; // default
+    int formatIndex = -1; // default
     // SonoRoom: saved user LowLatency format while Chat mode is active
     int savedLowLatencyFormatIndex = -1;
     bool lowLatencyFormatSaved = false;
@@ -459,8 +448,8 @@ struct SonobusAudioProcessor::RemotePeer {
     int preRelayPacketsize = 600;
     bool relayCappedPacketsize = false;
     bool transportModeFailed = false;
-    int sendChannels = 1; // actual current send channel count
-    int nominalSendChannels = 1; // 0 matches input, 1 is 1, 2 is 2
+    int sendChannels = 1;          // actual current send channel count
+    int nominalSendChannels = 1;   // 0 matches input, 1 is 1, 2 is 2
     int sendChannelsOverride = -1; // -1 don't override
     int recvChannels = 0;
     float recvPan[MAX_PANNERS];
@@ -487,38 +476,40 @@ struct SonobusAudioProcessor::RemotePeer {
     float netBufAutoBaseline = 0.0f;
     bool autoNetbufInitCompleted = false;
     bool latencyMatched = false;
-    void updatePlayoutDrain() {
-        int32_t drain = playoutReserveDrainEnabled && autosizeBufferMode == AutoNetBufferModeAutoFull && !latencyMatched;
+    void updatePlayoutDrain()
+    {
+        int32_t drain =
+            playoutReserveDrainEnabled && autosizeBufferMode == AutoNetBufferModeAutoFull && !latencyMatched;
         oursink->set_option(aoo_opt_drain_playout_reserve, AOO_ARG(drain));
     }
     bool resetSafetyMuted = true;
     float pingTime = 0.0f; // ms
     double lastSendPingTimeMs = -1;
     double lastFormatRetryMs = -3000.0; // start eligible for an early retry once connected
-    std::atomic<double> lastPingAckMs { 0.0 };
+    std::atomic<double> lastPingAckMs{0.0};
     double nextPeerRetryMs = 0.0;
     double peerRetryDelayMs = 1000.0;
-    bool   gotNewStylePing = false;
-    bool   haveSentFirstPeerInfo = false;
-    stats::RunCumulantor1D  smoothPingTime; // ms
-    stats::RunCumulantor1D  fillRatio;
-    stats::RunCumulantor1D  fillRatioSlow;
-    stats::RunCumulantor1D  fastDropRate;
-    float totalEstLatency = 0.0f; // ms
-    float totalLatency = 0.0f; // ms
+    bool gotNewStylePing = false;
+    bool haveSentFirstPeerInfo = false;
+    stats::RunCumulantor1D smoothPingTime; // ms
+    stats::RunCumulantor1D fillRatio;
+    stats::RunCumulantor1D fillRatioSlow;
+    stats::RunCumulantor1D fastDropRate;
+    float totalEstLatency = 0.0f;         // ms
+    float totalLatency = 0.0f;            // ms
     float bufferTimeAtRealLatency = 0.0f; // ms
     bool hasRealLatency = false;
     bool latencyDirty = false;
     AudioSampleBuffer workBuffer;
-    std::atomic<bool> workBufferReady { false };
+    std::atomic<bool> workBufferReady{false};
 
     void prepareWorkBuffer(int outputChannels, int blockSize)
     {
         const int channels = jmax(2, jmax(outputChannels, recvChannels));
         const int samples = jmax(2048, blockSize);
         if (workBuffer.getNumChannels() < channels || workBuffer.getNumSamples() < samples) {
-            workBuffer.setSize(jmax(channels, workBuffer.getNumChannels()),
-                               jmax(samples, workBuffer.getNumSamples()), false, false, true);
+            workBuffer.setSize(jmax(channels, workBuffer.getNumChannels()), jmax(samples, workBuffer.getNumSamples()),
+                               false, false, true);
             workBufferReady.store(false, std::memory_order_relaxed);
         }
     }
@@ -526,9 +517,9 @@ struct SonobusAudioProcessor::RemotePeer {
     // metering
     foleys::LevelMeterSource sendMeterSource;
     foleys::LevelMeterSource recvMeterSource;
-    std::atomic<float> recvMeterPeak { 0.0f };
-    std::atomic<float> mixerMeterPeak { 0.0f };
-    std::atomic<float> mixerMeterPeakR { 0.0f };
+    std::atomic<float> recvMeterPeak{0.0f};
+    std::atomic<float> mixerMeterPeak{0.0f};
+    std::atomic<float> mixerMeterPeakR{0.0f};
     roomloudness::IntegratedLoudnessMeter mixerLoudnessMeter;
     bool viewExpanded = false;
     int orderPriority = -1;
@@ -556,14 +547,12 @@ struct SonobusAudioProcessor::RemotePeer {
 
     uint64_t recorderId = 0;
 
-    ReadWriteLock    sinkLock;
+    ReadWriteLock sinkLock;
 };
 
-
-
-inline int32_t endpoint_send(void *e, const char *data, int32_t size)
+inline int32_t endpoint_send(void* e, const char* data, int32_t size)
 {
-    SonobusAudioProcessor::EndpointState * endpoint = static_cast<SonobusAudioProcessor::EndpointState*>(e);
+    SonobusAudioProcessor::EndpointState* endpoint = static_cast<SonobusAudioProcessor::EndpointState*>(e);
     int result = -1;
     if (endpoint->relayClient) {
         result = endpoint->relayClient->send_relay(endpoint->relayId, data, size);
@@ -578,13 +567,13 @@ inline int32_t endpoint_send(void *e, const char *data, int32_t size)
     return result;
 }
 
-inline int32_t client_send(void *e, const char *data, int32_t size, void *raddr)
+inline int32_t client_send(void* e, const char* data, int32_t size, void* raddr)
 {
-    SonobusAudioProcessor::EndpointState * endpoint = static_cast<SonobusAudioProcessor::EndpointState*>(e);
+    SonobusAudioProcessor::EndpointState* endpoint = static_cast<SonobusAudioProcessor::EndpointState*>(e);
     if (endpoint == nullptr || endpoint->owner == nullptr || raddr == nullptr)
         return -1;
 
-    const struct sockaddr *addr = static_cast<const struct sockaddr*>(raddr);
+    const struct sockaddr* addr = static_cast<const struct sockaddr*>(raddr);
     socklen_t addrlen = 0;
     if (addr->sa_family == AF_INET)
         addrlen = sizeof(struct sockaddr_in);
@@ -596,29 +585,28 @@ inline int32_t client_send(void *e, const char *data, int32_t size, void *raddr)
     const int rawHandle = endpoint->owner->getRawSocketHandle();
 #if JUCE_WINDOWS
     const SOCKET sock = static_cast<SOCKET>(rawHandle);
-    if (sock == INVALID_SOCKET) return -1;
+    if (sock == INVALID_SOCKET)
+        return -1;
 #else
     const int sock = rawHandle;
-    if (sock < 0) return -1;
+    if (sock < 0)
+        return -1;
 #endif
 
-    const int result = static_cast<int>(
-        ::sendto(sock, data, static_cast<size_t>(size), 0, addr, addrlen));
+    const int result = static_cast<int>(::sendto(sock, data, static_cast<size_t>(size), 0, addr, addrlen));
     if (result > 0)
         endpoint->sentBytes.fetch_add(result + UDP_OVERHEAD_BYTES, std::memory_order_relaxed);
     return result;
 }
 
-
-
 class SonobusAudioProcessor::SendThread : public juce::Thread
 {
 public:
-    SendThread(SonobusAudioProcessor & processor) : Thread("SonoBusSendThread") , _processor(processor) 
-    {}
-    
-    void run() override {
-        
+    SendThread(SonobusAudioProcessor& processor) : Thread("SonoBusSendThread"), _processor(processor) {}
+
+    void run() override
+    {
+
         setPriority(Thread::Priority::highest);
 
         bool shouldwait = false;
@@ -636,111 +624,97 @@ public:
             _processor.doSendData();
 
             shouldwait = (sentinel == _processor.mNeedSendSentinel.get());
-
         }
         DBG("Send thread finishing");
     }
-    
-    SonobusAudioProcessor & _processor;
-    
+
+    SonobusAudioProcessor& _processor;
 };
 
 class SonobusAudioProcessor::RecvThread : public juce::Thread
 {
 public:
-    RecvThread(SonobusAudioProcessor & processor) : Thread("SonoBusRecvThread") , _processor(processor) 
-    {}
-    
-    void run() override {
+    RecvThread(SonobusAudioProcessor& processor) : Thread("SonoBusRecvThread"), _processor(processor) {}
+
+    void run() override
+    {
 
         setPriority(Thread::Priority::highest);
 
         while (!threadShouldExit()) {
-         
+
             if (_processor.mUdpSocket->waitUntilReady(true, 20) == 1) {
                 _processor.doReceiveData();
             }
         }
 
-        DBG("Recv thread finishing");        
+        DBG("Recv thread finishing");
     }
-    
-    SonobusAudioProcessor & _processor;
-    
+
+    SonobusAudioProcessor& _processor;
 };
 
 class SonobusAudioProcessor::EventThread : public juce::Thread
 {
 public:
-    EventThread(SonobusAudioProcessor & processor) : Thread("SonoBusEventThread") , _processor(processor) 
-    {}
-    
-    void run() override {
+    EventThread(SonobusAudioProcessor& processor) : Thread("SonoBusEventThread"), _processor(processor) {}
+
+    void run() override
+    {
 
         while (!threadShouldExit()) {
-         
+
             Thread::sleep(20);
-            
-            _processor.handleEvents();                       
+
+            _processor.handleEvents();
         }
-        
+
         DBG("Event thread finishing");
     }
-    
-    SonobusAudioProcessor & _processor;
-    
+
+    SonobusAudioProcessor& _processor;
 };
 
 class SonobusAudioProcessor::ServerThread : public juce::Thread
 {
 public:
-    ServerThread(SonobusAudioProcessor & processor) : Thread("SonoBusServerThread") , _processor(processor) 
-    {}
-    
-    void run() override {
+    ServerThread(SonobusAudioProcessor& processor) : Thread("SonoBusServerThread"), _processor(processor) {}
+
+    void run() override
+    {
 
         if (_processor.mAooServer) {
             _processor.mAooServer->run();
         }
-        
-        DBG("Server thread finishing");        
+
+        DBG("Server thread finishing");
     }
-    
-    SonobusAudioProcessor & _processor;
-    
+
+    SonobusAudioProcessor& _processor;
 };
 
 class SonobusAudioProcessor::ClientThread : public juce::Thread
 {
 public:
-    ClientThread(SonobusAudioProcessor & processor) : Thread("SonoBusClientThread") , _processor(processor) 
-    {}
-    
-    void run() override {
+    ClientThread(SonobusAudioProcessor& processor) : Thread("SonoBusClientThread"), _processor(processor) {}
+
+    void run() override
+    {
 
         if (_processor.mAooClient) {
             _processor.mAooClient->run();
         }
-        
-        DBG("Client thread finishing");        
+
+        DBG("Client thread finishing");
     }
-    
-    SonobusAudioProcessor & _processor;
-    
+
+    SonobusAudioProcessor& _processor;
 };
 
-
-enum {
-    OutMixBusIndex = 0,
-    OutSelfBusIndex,
-    OutUserBaseBusIndex,
-    OutUserLastBusIndex = 9
-};
+enum { OutMixBusIndex = 0, OutSelfBusIndex, OutUserBaseBusIndex, OutUserLastBusIndex = 9 };
 
 #if JUCE_IOS
 #define ALTBUS_ACTIVE true
 #else
 #define ALTBUS_ACTIVE false
 #endif
-
-

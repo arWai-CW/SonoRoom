@@ -382,19 +382,47 @@ public:
 
     // SonoRoom P4-2: Aux 2 (Shared Delay / Glue Bus) controls.
     std::weak_ptr<roompeerreceive::Insert> getSharedAux2Insert() const { return mSharedAux2Rack; }
-    void setSharedAux2ReturnGain(float g) { sharedAux2ReturnGain.store(roomsharedaux::clampReturnGain(g), std::memory_order_release); markPersistentStateDirty(); }
+    void setSharedAux2ReturnGain(float g)
+    {
+        sharedAux2ReturnGain.store(roomsharedaux::clampReturnGain(g), std::memory_order_release);
+        markPersistentStateDirty();
+    }
     float getSharedAux2ReturnGain() const noexcept { return sharedAux2ReturnGain.load(std::memory_order_acquire); }
-    void setSharedAux2Muted(bool m) { sharedAux2Muted.store(m, std::memory_order_release); markPersistentStateDirty(); }
+    void setSharedAux2Muted(bool m)
+    {
+        sharedAux2Muted.store(m, std::memory_order_release);
+        markPersistentStateDirty();
+    }
     bool isSharedAux2Muted() const noexcept { return sharedAux2Muted.load(std::memory_order_acquire); }
-    void setSharedAux2Soloed(bool s) { sharedAux2Soloed.store(s, std::memory_order_release); markPersistentStateDirty(); }
+    void setSharedAux2Soloed(bool s)
+    {
+        sharedAux2Soloed.store(s, std::memory_order_release);
+        markPersistentStateDirty();
+    }
     bool isSharedAux2Soloed() const noexcept { return sharedAux2Soloed.load(std::memory_order_acquire); }
-    void setSharedAux2Bypassed(bool b) { sharedAux2Bypassed.store(b, std::memory_order_release); markPersistentStateDirty(); }
+    void setSharedAux2Bypassed(bool b)
+    {
+        sharedAux2Bypassed.store(b, std::memory_order_release);
+        markPersistentStateDirty();
+    }
     bool isSharedAux2Bypassed() const noexcept { return sharedAux2Bypassed.load(std::memory_order_acquire); }
-    void setSharedAux2ToMonitor(bool e) { sharedAux2ToMonitor.store(e, std::memory_order_release); markPersistentStateDirty(); }
+    void setSharedAux2ToMonitor(bool e)
+    {
+        sharedAux2ToMonitor.store(e, std::memory_order_release);
+        markPersistentStateDirty();
+    }
     bool isSharedAux2ToMonitor() const noexcept { return sharedAux2ToMonitor.load(std::memory_order_acquire); }
-    void setSharedAux2ToStream(bool e) { sharedAux2ToStream.store(e, std::memory_order_release); markPersistentStateDirty(); }
+    void setSharedAux2ToStream(bool e)
+    {
+        sharedAux2ToStream.store(e, std::memory_order_release);
+        markPersistentStateDirty();
+    }
     bool isSharedAux2ToStream() const noexcept { return sharedAux2ToStream.load(std::memory_order_acquire); }
-    void setSelfSharedAux2SendGain(float g) { selfSharedAux2SendGain.store(roomsharedaux::clampSendGain(g), std::memory_order_release); markPersistentStateDirty(); }
+    void setSelfSharedAux2SendGain(float g)
+    {
+        selfSharedAux2SendGain.store(roomsharedaux::clampSendGain(g), std::memory_order_release);
+        markPersistentStateDirty();
+    }
     float getSelfSharedAux2SendGain() const noexcept { return selfSharedAux2SendGain.load(std::memory_order_acquire); }
     void setSharedAux2Name(const String& rawName)
     {
@@ -412,7 +440,7 @@ public:
     }
     void getSharedAux2Peaks(float& left, float& right) const noexcept
     {
-        left  = sharedAux2PeakL.exchange(0.0f, std::memory_order_relaxed);
+        left = sharedAux2PeakL.exchange(0.0f, std::memory_order_relaxed);
         right = sharedAux2PeakR.exchange(0.0f, std::memory_order_relaxed);
     }
     float getSharedAux2IntegratedLufs() const { return sharedAux2LoudnessMeter.getIntegratedLufs(); }
@@ -519,8 +547,8 @@ public:
     };
     enum class MixerControl { gain, pan, mute, solo, reverbPreFader, vcaGroup, sharedAux2Send };
     std::vector<MixerPeer> getMixerPeers() const;
-    void forEachMixerPeerPeak(const std::function<void(const std::weak_ptr<roompeerreceive::Insert>&,
-                                                       float peakL, float peakR, int numChannels)>& fn) const;
+    void forEachMixerPeerPeak(const std::function<void(const std::weak_ptr<roompeerreceive::Insert>&, float peakL,
+                                                       float peakR, int numChannels)>& fn) const;
     void setMixerPeerControl(const std::weak_ptr<roompeerreceive::Insert>& target, MixerControl control, double value);
     void resetMixerPeerLoudness(const std::weak_ptr<roompeerreceive::Insert>& target);
 
@@ -1455,17 +1483,17 @@ private:
     AudioSampleBuffer sharedReverbBuffer;
     AudioSampleBuffer sharedAux2BusBuffer;
     std::shared_ptr<roompeerreceive::Insert> mSharedAux2Rack = std::make_shared<roompeerreceive::Insert>();
-    std::atomic<float> sharedAux2ReturnGain { 1.0f };
-    std::atomic<bool> sharedAux2Muted { false };
-    std::atomic<bool> sharedAux2Soloed { false };
-    std::atomic<bool> sharedAux2Bypassed { false };
-    std::atomic<bool> sharedAux2ToMonitor { true };
-    std::atomic<bool> sharedAux2ToStream { true };
-    std::atomic<float> selfSharedAux2SendGain { 0.0f };
+    std::atomic<float> sharedAux2ReturnGain{1.0f};
+    std::atomic<bool> sharedAux2Muted{false};
+    std::atomic<bool> sharedAux2Soloed{false};
+    std::atomic<bool> sharedAux2Bypassed{false};
+    std::atomic<bool> sharedAux2ToMonitor{true};
+    std::atomic<bool> sharedAux2ToStream{true};
+    std::atomic<float> selfSharedAux2SendGain{0.0f};
     mutable std::mutex sharedAux2MetaMutex;
-    String sharedAux2Name { roomsharedaux::kDefaultAux2Label };
-    mutable std::atomic<float> sharedAux2PeakL { 0.0f };
-    mutable std::atomic<float> sharedAux2PeakR { 0.0f };
+    String sharedAux2Name{roomsharedaux::kDefaultAux2Label};
+    mutable std::atomic<float> sharedAux2PeakL{0.0f};
+    mutable std::atomic<float> sharedAux2PeakR{0.0f};
     float mLastSharedAux2ReturnGain = 0.0f;
     foleys::LevelMeterSource sharedAux2ReturnMeter;
     mutable roomloudness::IntegratedLoudnessMeter sharedAux2LoudnessMeter;
@@ -1506,9 +1534,9 @@ private:
     std::atomic<int> masterInsertTarget { 0 };
     std::atomic<bool> masterMonitorStreamMix { false };
     roomvca::VcaBank vcaBank;
-    std::atomic<int> selfStreamVcaGroup { roomvca::kUnassigned };
-    std::atomic<bool> cueMixModeEnabled { false };
-    std::atomic<float> cueMasterOffsetGain { 1.0f };
+    std::atomic<int> selfStreamVcaGroup{roomvca::kUnassigned};
+    std::atomic<bool> cueMixModeEnabled{false};
+    std::atomic<float> cueMasterOffsetGain{1.0f};
     mutable std::atomic<float> masterPrePeakDb { -100.0f };
     mutable std::atomic<float> masterGainReductionDb { 0.0f };
     mutable std::atomic<bool> masterClipLatched { false };
@@ -1526,7 +1554,7 @@ private:
     std::unique_ptr<DocumentWindow> sharedReverbPluginEditor;
     aoo::isource::pointer sharedReverbSource;
     std::vector<std::pair<EndpointState*, int32_t>> sharedReverbDestinations;
-    roomsharedreverb::DestinationDirtyFlag sharedReverbDestinationsDirty { true };
+    roomsharedreverb::DestinationDirtyFlag sharedReverbDestinationsDirty{true};
     String sharedReverbRoom, sharedReverbHost;
     std::atomic<bool> sharedReverbAvailable { false };
     std::atomic<bool> sharedReverbHosting { false };

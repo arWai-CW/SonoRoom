@@ -9,7 +9,8 @@
 #include <string>
 #include <thread>
 
-namespace {
+namespace
+{
 
 void testSteadyStateAndSinglePassMutations()
 {
@@ -94,9 +95,9 @@ void testConcurrentMutationDuringReconcileIsNeverSkipped()
 void testMultithreadedConvergence()
 {
     roomsharedreverb::DestinationDirtyFlag flag(false);
-    std::atomic<int> publishedVersion { 0 };
-    std::atomic<int> observedVersion { 0 };
-    std::atomic<bool> writerDone { false };
+    std::atomic<int> publishedVersion{0};
+    std::atomic<int> observedVersion{0};
+    std::atomic<bool> writerDone{false};
 
     constexpr int kTotalMutations = 2000;
 
@@ -111,8 +112,7 @@ void testMultithreadedConvergence()
     std::thread reader([&] {
         while (!writerDone.load(std::memory_order_acquire) || flag.isDirty()) {
             flag.syncIfDirty([&] {
-                observedVersion.store(publishedVersion.load(std::memory_order_acquire),
-                                      std::memory_order_release);
+                observedVersion.store(publishedVersion.load(std::memory_order_acquire), std::memory_order_release);
             });
         }
     });
@@ -121,10 +121,8 @@ void testMultithreadedConvergence()
     reader.join();
 
     // One final drain in case writer finished between check and exit.
-    flag.syncIfDirty([&] {
-        observedVersion.store(publishedVersion.load(std::memory_order_acquire),
-                              std::memory_order_release);
-    });
+    flag.syncIfDirty(
+        [&] { observedVersion.store(publishedVersion.load(std::memory_order_acquire), std::memory_order_release); });
 
     assert(observedVersion.load(std::memory_order_acquire) == kTotalMutations);
     assert(!flag.isDirty());
