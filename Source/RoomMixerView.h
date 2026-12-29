@@ -101,44 +101,46 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// CueMixBar: compact headphone cue mix toggle + dB trim control placed in
-// MasterStrip's buttons row alongside Mute. Left power dot toggles Cue Mix
-// on/off; dragging the bar adjusts trim smoothly from -60..+6 dB with a live
-// numeric dB readout; double-click resets to 0.0 dB; wheel fine-tunes.
+// CueVerticalMeterFader: all-in-one vertical headphone Cue mix fader layered
+// directly over a live stereo output meter (scaled by the active Cue offset
+// gain). Drag anywhere vertically to adjust -60..+6 dB (linear dB aligned to
+// meter ticks); mouse wheel fine-tunes; double-click resets to 0.0 dB.
 // ---------------------------------------------------------------------------
-class CueMixBar final : public juce::Component, public juce::SettableTooltipClient
+class CueVerticalMeterFader final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    explicit CueMixBar(juce::Colour accentIn = console::blue);
+    explicit CueVerticalMeterFader(juce::Colour accentIn = console::blue);
 
-    void setCueEnabled(bool enabledIn);
-    bool isCueEnabled() const noexcept { return cueEnabled; }
     void setDb(float dbIn);
     float getDb() const noexcept { return dbValue; }
     bool isDragging() const noexcept { return dragging; }
 
-    std::function<void(bool)> onToggleEnabled;
+    void pushStereoLevels(float left, float right, double timestampSec);
+
     std::function<void(float)> onDbChange;
 
     void paint(juce::Graphics& g) override;
-    void mouseMove(const juce::MouseEvent& e) override;
-    void mouseExit(const juce::MouseEvent&) override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent&) override;
-    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent&) override;
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override;
+    bool keyPressed(const juce::KeyPress& key) override;
+
+    static juce::String formatPlateText(float db);
+    static float fractionForDb(float db) noexcept;
 
 private:
-    static constexpr int kToggleWidth = 18;
-    void setDbFromX(float x);
-    juce::String formatReadout() const;
+    juce::Rectangle<float> trackBounds() const noexcept;
+    void setDbFromY(float y);
+    void setDbInternal(float nextDb, bool notify);
 
     juce::Colour accent;
-    bool cueEnabled = false;
-    bool hoverToggle = false;
-    bool dragging = false;
     float dbValue = 0.0f;
+    float level[2] = { 0.0f, 0.0f };
+    float hold[2] = { 0.0f, 0.0f };
+    double lastTickSec = -1.0;
+    bool dragging = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -477,7 +479,7 @@ private:
     void openInsertWindow();
 
 public:
-    void pollMeterState();
+    void pollMeterState(double nowSec = -1.0);
 
     void refresh();
 
@@ -496,7 +498,10 @@ private:
     StudioButton targetButton { "Stream", console::blue };
     StudioButton monButton { "MON", console::amberSolo };
     StudioButton mute { "M", console::redMute };
-    CueMixBar cueMixBar { console::blue };
+    StudioButton cueButton { "CUE", console::blue };
+    ValuePlate cueDbPlate;
+    CueVerticalMeterFader cueMeterFader { console::blue };
+    bool lastCueLayoutActive = false;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> wetAttach;
     uint64_t refreshCount = 0;

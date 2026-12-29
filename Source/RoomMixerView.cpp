@@ -363,159 +363,283 @@ namespace roommixer
     }
 
     // -----------------------------------------------------------------------
-    // CueMixBar: compact headphone cue toggle + dB trim bar for MasterStrip
+    // CueVerticalMeterFader: integrated vertical headphone Cue fader + meter
     // -----------------------------------------------------------------------
-    CueMixBar::CueMixBar(juce::Colour accentIn)
+    CueVerticalMeterFader::CueVerticalMeterFader(juce::Colour accentIn)
         : accent(accentIn)
     {
+        setWantsKeyboardFocus(true);
+        setMouseClickGrabsKeyboardFocus(false);
+        setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
         setTooltip(TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)"));
     }
 
-    void CueMixBar::setCueEnabled(bool enabledIn)
+    float CueVerticalMeterFader::fractionForDb(float db) noexcept
     {
-        if (cueEnabled == enabledIn)
-            return;
-        cueEnabled = enabledIn;
-        repaint();
+        return juce::jlimit(0.0f, 1.0f,
+                            (db - roomvca::kMinDb) / (roomvca::kMaxDb - roomvca::kMinDb));
     }
 
-    void CueMixBar::setDb(float dbIn)
+    juce::String CueVerticalMeterFader::formatPlateText(float db)
     {
-        const float clamped = juce::jlimit(roomvca::kMinDb, roomvca::kMaxDb, dbIn);
+        if (db <= roomvca::kMinDb + 0.05f)
+            return juce::String::fromUTF8("CUE -\xe2\x88\x9e");
+        const juce::String sign = db > 0.05f ? "+" : "";
+        return "CUE " + sign + juce::String(db, 1);
+    }
+
+    void CueVerticalMeterFader::setDb(float dbIn)
+    {
+        setDbInternal(dbIn, false);
+    }
+
+    void CueVerticalMeterFader::setDbInternal(float nextDb, bool notify)
+    {
+        const float clamped = juce::jlimit(roomvca::kMinDb, roomvca::kMaxDb, nextDb);
         if (std::abs(dbValue - clamped) > 0.04f) {
             dbValue = clamped;
             repaint();
-        }
-    }
-
-    void CueMixBar::setDbFromX(float x)
-    {
-        const float startX = static_cast<float>(kToggleWidth);
-        const float span = juce::jmax(1.0f, static_cast<float>(getWidth()) - startX - 2.0f);
-        const float norm = juce::jlimit(0.0f, 1.0f, (x - startX) / span);
-        const float rawDb = roomvca::kMinDb + norm * (roomvca::kMaxDb - roomvca::kMinDb);
-        const float snapped = std::round(rawDb * 2.0f) * 0.5f;
-        const float clamped = juce::jlimit(roomvca::kMinDb, roomvca::kMaxDb, snapped);
-        if (std::abs(dbValue - clamped) > 0.04f) {
-            dbValue = clamped;
-            repaint();
-            if (onDbChange)
+            if (notify && onDbChange)
                 onDbChange(dbValue);
         }
     }
 
-    juce::String CueMixBar::formatReadout() const
+    juce::Rectangle<float> CueVerticalMeterFader::trackBounds() const noexcept
     {
-        if (dbValue <= roomvca::kMinDb + 0.05f)
-            return juce::String::fromUTF8("CUE -\xe2\x88\x9e");
-        const juce::String sign = dbValue > 0.05f ? "+" : "";
-        return "CUE " + sign + juce::String(dbValue, 1) + " dB";
+        auto b = getLocalBounds().toFloat().reduced(0.5f);
+        const float scaleW = b.getWidth() >= 48.0f ? 20.0f : 0.0f;
+        if (scaleW > 0.0f)
+            b.removeFromLeft(scaleW);
+        return b;
     }
 
-    void CueMixBar::paint(juce::Graphics& g)
+    void CueVerticalMeterFader::setDbFromY(float y)
+    {
+        const auto well = trackBounds().reduced(1.0f);
+        const float capPad = 6.0f;
+        const float top = well.getY() + capPad;
+        const float bottom = well.getBottom() - capPad;
+        const float span = juce::jmax(1.0f, bottom - top);
+        const float norm = juce::jlimit(0.0f, 1.0f, (bottom - y) / span);
+        const float rawDb = roomvca::kMinDb + norm * (roomvca::kMaxDb - roomvca::kMinDb);
+        const float snapped = std::round(rawDb * 2.0f) * 0.5f;
+        setDbInternal(snapped, true);
+    }
+
+    void CueVerticalMeterFader::pushStereoLevels(float left, float right, double timestampSec)
+    {
+        const double nowSec = timestampSec >= 0.0
+            ? timestampSec
+            : (juce::Time::getMillisecondCounterHiRes() * 0.001);
+        const double dtSec = (lastTickSec >= 0.0 && nowSec > lastTickSec)
+            ? juce::jlimit(0.001, 0.1, nowSec - lastTickSec)
+            : (1.0 / 60.0);
+        lastTickSec = nowSec;
+
+        const float frames30 = static_cast<float>(dtSec * 30.0);
+        const float levelDecay = std::pow(0.90f, frames30);
+        const float levelFloor = 0.003f * frames30;
+        const float holdDecay = std::pow(0.985f, frames30);
+
+        const float targets[2] = { juce::jmax(0.0f, left), juce::jmax(0.0f, right) };
+        bool changed = false;
+        for (int ch = 0; ch < 2; ++ch) {
+            const float target = targets[ch];
+            float next = target >= level[ch]
+                ? target
+                : juce::jmax(target, level[ch] * levelDecay - levelFloor);
+            if (next < 0.0005f)
+                next = 0.0f;
+            if (std::abs(next - level[ch]) > 0.0004f || (next == 0.0f && level[ch] != 0.0f)) {
+                level[ch] = next;
+                changed = true;
+            }
+            float nextHold = target >= hold[ch]
+                ? target
+                : juce::jmax(level[ch], hold[ch] * holdDecay);
+            if (nextHold < 0.0005f)
+                nextHold = 0.0f;
+            if (std::abs(nextHold - hold[ch]) > 0.0004f || (nextHold == 0.0f && hold[ch] != 0.0f)) {
+                hold[ch] = nextHold;
+                changed = true;
+            }
+        }
+        if (changed)
+            repaint();
+    }
+
+    void CueVerticalMeterFader::paint(juce::Graphics& g)
     {
         const auto bounds = getLocalBounds().toFloat().reduced(0.5f);
-        g.setColour(juce::Colour(0xff14171c));
-        g.fillRoundedRectangle(bounds, 3.0f);
-
-        const float frac = juce::jlimit(0.0f, 1.0f,
-                                        (dbValue - roomvca::kMinDb) / (roomvca::kMaxDb - roomvca::kMinDb));
-        const float barLeft = static_cast<float>(kToggleWidth);
-        const float barWidth = juce::jmax(0.0f, bounds.getRight() - barLeft - 1.0f);
-        if (frac > 0.002f && barWidth > 0.0f) {
-            juce::Rectangle<float> fill(barLeft, bounds.getY() + 1.0f, barWidth * frac, bounds.getHeight() - 2.0f);
-            g.setColour(cueEnabled ? accent.withAlpha(0.45f) : console::textFaint.withAlpha(0.18f));
-            g.fillRoundedRectangle(fill, 2.0f);
-        }
-
-        // Toggle divider & power dot
-        g.setColour(console::border.withAlpha(0.75f));
-        g.fillRect(barLeft - 0.5f, bounds.getY() + 3.0f, 1.0f, bounds.getHeight() - 6.0f);
-        const float dotX = bounds.getX() + (barLeft - bounds.getX()) * 0.5f;
-        const float dotY = bounds.getCentreY();
-        if (hoverToggle) {
-            g.setColour(accent.withAlpha(0.22f));
-            g.fillEllipse(dotX - 6.0f, dotY - 6.0f, 12.0f, 12.0f);
-        }
-        g.setColour(cueEnabled ? accent : console::textFaint.withAlpha(0.55f));
-        g.fillEllipse(dotX - 3.0f, dotY - 3.0f, 6.0f, 6.0f);
-
-        // Border
-        g.setColour(cueEnabled ? accent.withAlpha(0.75f) : console::border);
-        g.drawRoundedRectangle(bounds, 3.0f, 1.0f);
-
-        // Numeric dB readout
-        const auto textBounds = juce::Rectangle<int>(kToggleWidth + 2, 0,
-                                                     juce::jmax(0, getWidth() - kToggleWidth - 5), getHeight());
-        g.setFont(console::stripFont(8.5f, juce::Font::bold));
-        g.setColour(cueEnabled ? console::textBright : console::textDim);
-        g.drawFittedText(formatReadout(), textBounds, juce::Justification::centred, 1, 0.78f);
-    }
-
-    void CueMixBar::mouseMove(const juce::MouseEvent& e)
-    {
-        const bool overToggle = e.x < kToggleWidth;
-        if (overToggle != hoverToggle) {
-            hoverToggle = overToggle;
-            repaint();
-        }
-        setMouseCursor(overToggle ? juce::MouseCursor::PointingHandCursor
-                                  : juce::MouseCursor::LeftRightResizeCursor);
-    }
-
-    void CueMixBar::mouseExit(const juce::MouseEvent&)
-    {
-        if (hoverToggle) {
-            hoverToggle = false;
-            repaint();
-        }
-    }
-
-    void CueMixBar::mouseDown(const juce::MouseEvent& e)
-    {
-        if (e.x < kToggleWidth || e.mods.isMiddleButtonDown()) {
-            cueEnabled = !cueEnabled;
-            repaint();
-            if (onToggleEnabled)
-                onToggleEnabled(cueEnabled);
+        if (bounds.getWidth() < 8.0f || bounds.getHeight() < 24.0f)
             return;
+
+        const auto wellOuter = trackBounds();
+        const float scaleWidth = wellOuter.getX() - bounds.getX();
+        const auto well = wellOuter.reduced(1.0f);
+        constexpr float capPad = 6.0f;
+        const float trackTop = well.getY() + capPad;
+        const float trackBottom = well.getBottom() - capPad;
+        const float trackHeight = juce::jmax(1.0f, trackBottom - trackTop);
+
+        const auto yForDb = [&](float db) {
+            return trackBottom - fractionForDb(db) * trackHeight;
+        };
+
+        // Dark recessed meter-fader well
+        g.setColour(accent.withAlpha(0.55f));
+        g.fillRoundedRectangle(wellOuter, 2.5f);
+        g.setColour(juce::Colour(0xff101217));
+        g.fillRoundedRectangle(well, 1.8f);
+
+        // Scale gutter ticks and labels
+        static const float tickDbs[] = { 6.0f, 0.0f, -6.0f, -12.0f, -24.0f, -48.0f };
+        for (const float db : tickDbs) {
+            const float y = yForDb(db);
+            const bool isUnity = (db == 0.0f);
+            if (scaleWidth > 0.0f) {
+                g.setColour(isUnity ? juce::Colour(0xffffffff) : juce::Colour(0xff8a92a0));
+                g.fillRect(wellOuter.getX() - 4.0f, y - (isUnity ? 0.75f : 0.5f),
+                           isUnity ? 4.0f : 3.0f, isUnity ? 1.5f : 1.0f);
+                g.setFont(console::stripFont(7.5f, isUnity ? juce::Font::bold : juce::Font::plain));
+                g.setColour(isUnity ? juce::Colour(0xffffffff) : juce::Colour(0xffb8c0ce));
+                const juce::String text = db > 0.0f ? "+" + juce::String((int)db)
+                                                    : juce::String((int)db);
+                const float labelY = juce::jlimit(bounds.getY(),
+                                                  juce::jmax(bounds.getY(), bounds.getBottom() - 10.0f),
+                                                  y - 5.0f);
+                g.drawFittedText(text,
+                                 juce::Rectangle<float>(bounds.getX(), labelY, scaleWidth - 5.0f, 10.0f).toNearestInt(),
+                                 juce::Justification::centredRight, 1, 0.85f);
+            }
         }
-        dragging = true;
-        setDbFromX(e.position.x);
+
+        // Stereo live meter lanes (scaled by Cue offset gain)
+        auto barArea = well.reduced(2.0f, capPad);
+        constexpr float laneGap = 2.0f;
+        const float laneW = juce::jmax(1.0f, (barArea.getWidth() - laneGap) * 0.5f);
+        const juce::Rectangle<float> lanes[2] = {
+            barArea.withWidth(laneW),
+            barArea.withLeft(barArea.getX() + laneW + laneGap).withWidth(laneW)
+        };
+
+        for (int ch = 0; ch < 2; ++ch) {
+            const auto& lane = lanes[ch];
+            const float db = juce::Decibels::gainToDecibels(level[ch], roomvca::kMinDb);
+            const float frac = fractionForDb(db);
+            if (frac > 0.001f) {
+                const float h = lane.getHeight() * frac;
+                auto fill = lane.withTop(lane.getBottom() - h);
+                juce::ColourGradient grad(juce::Colour(0xffe04a42), lane.getX(), lane.getY(),
+                                          juce::Colour(0xff3fbf6f), lane.getX(), lane.getBottom(), false);
+                grad.addColour(juce::jlimit(0.0, 1.0, 18.0 / 66.0), juce::Colour(0xffe0a53e));
+                g.setGradientFill(grad);
+                g.fillRect(fill);
+            }
+            const float peakDb = juce::Decibels::gainToDecibels(hold[ch], roomvca::kMinDb);
+            const float peakFrac = fractionForDb(peakDb);
+            if (peakFrac > 0.001f) {
+                const float py = lane.getBottom() - lane.getHeight() * peakFrac;
+                g.setColour(peakDb >= 0.0f ? juce::Colour(0xffff6a60) : console::textBright.withAlpha(0.85f));
+                g.fillRect(lane.getX(), py - 0.5f, lane.getWidth(), 1.5f);
+            }
+        }
+
+        // Subtle center lane divider
+        g.setColour(console::border.withAlpha(0.8f));
+        g.fillRect(lanes[0].getRight(), barArea.getY(), laneGap, barArea.getHeight());
+
+        // Reference tick lines inside the meter well
+        g.setColour(juce::Colour(0x22ffffff));
+        g.fillRect(barArea.getX(), yForDb(-12.0f) - 0.5f, barArea.getWidth(), 1.0f);
+        g.fillRect(barArea.getX(), yForDb(-24.0f) - 0.5f, barArea.getWidth(), 1.0f);
+        g.setColour(juce::Colour(0x66ffffff));
+        g.fillRect(barArea.getX(), yForDb(0.0f) - 0.5f, barArea.getWidth(), 1.0f);
+
+        // Translucent accent fader fill region up to the current Cue offset position
+        const float capY = yForDb(dbValue);
+        if (capY < trackBottom - 0.5f) {
+            g.setColour(accent.withAlpha(0.14f));
+            g.fillRect(well.getX() + 1.0f, capY, well.getWidth() - 2.0f, trackBottom - capY);
+        }
+
+        // Crisp integrated fader cap / horizontal unity-style indicator across meter lane
+        const float capH = 10.0f;
+        const auto cap = juce::Rectangle<float>(wellOuter.getX() - 1.0f, capY - capH * 0.5f,
+                                                wellOuter.getWidth() + 2.0f, capH);
+        const bool isUnity = std::abs(dbValue) < 0.05f;
+        g.setColour((isUnity ? juce::Colour(0xffffffff) : accent).withAlpha(0.92f));
+        g.fillRect(well.getX(), capY - 1.0f, well.getWidth(), 2.0f);
+
+        juce::ColourGradient capGrad(juce::Colour(0xe8eef4fa), cap.getX(), cap.getY(),
+                                     juce::Colour(0xcc8b94a4), cap.getX(), cap.getBottom(), false);
+        g.setGradientFill(capGrad);
+        g.fillRoundedRectangle(cap, 2.0f);
+        g.setColour(isUnity ? accent : console::border);
+        g.drawRoundedRectangle(cap, 2.0f, 1.0f);
+        // Center notch line matching StudioFader
+        g.setColour(juce::Colour(0xff181b22));
+        g.fillRect(cap.getX() + 2.0f, capY - 0.75f, cap.getWidth() - 4.0f, 1.5f);
+
+        if (roomstyle::shouldDrawFocusRing(*this)) {
+            g.setColour(console::blue);
+            g.drawRect(getLocalBounds().toFloat().reduced(1.0f), 2.0f);
+        }
     }
 
-    void CueMixBar::mouseDrag(const juce::MouseEvent& e)
+    void CueVerticalMeterFader::mouseDown(const juce::MouseEvent& e)
+    {
+        grabKeyboardFocus();
+        if (e.getNumberOfClicks() >= 2)
+            return;
+        dragging = true;
+        setDbFromY(e.position.y);
+    }
+
+    void CueVerticalMeterFader::mouseDrag(const juce::MouseEvent& e)
     {
         if (!dragging)
             return;
-        setDbFromX(e.position.x);
+        setDbFromY(e.position.y);
     }
 
-    void CueMixBar::mouseUp(const juce::MouseEvent&)
+    void CueVerticalMeterFader::mouseUp(const juce::MouseEvent&)
     {
         dragging = false;
     }
 
-    void CueMixBar::mouseDoubleClick(const juce::MouseEvent& e)
+    void CueVerticalMeterFader::mouseDoubleClick(const juce::MouseEvent&)
     {
-        if (e.x < kToggleWidth)
-            return;
-        dbValue = 0.0f;
-        repaint();
-        if (onDbChange)
-            onDbChange(0.0f);
+        dragging = false;
+        setDbInternal(0.0f, true);
     }
 
-    void CueMixBar::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+    void CueVerticalMeterFader::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
     {
-        const float next = juce::jlimit(roomvca::kMinDb, roomvca::kMaxDb,
-                                        dbValue + std::round(wheel.deltaY * 8.0f) * 0.5f);
-        if (std::abs(next - dbValue) > 0.04f) {
-            dbValue = next;
-            repaint();
-            if (onDbChange)
-                onDbChange(dbValue);
+        const float step = std::round(wheel.deltaY * 8.0f) * 0.5f;
+        if (step != 0.0f)
+            setDbInternal(dbValue + step, true);
+    }
+
+    bool CueVerticalMeterFader::keyPressed(const juce::KeyPress& key)
+    {
+        const auto mods = key.getModifiers();
+        if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown())
+            return false;
+        const float step = mods.isShiftDown() ? 0.5f : 1.0f;
+        if (key == juce::KeyPress::upKey) {
+            setDbInternal(dbValue + step, true);
+            return true;
         }
+        if (key == juce::KeyPress::downKey) {
+            setDbInternal(dbValue - step, true);
+            return true;
+        }
+        if (key == juce::KeyPress::homeKey) {
+            setDbInternal(0.0f, true);
+            return true;
+        }
+        return false;
     }
 
     PeerStrip::PeerStrip(SonobusAudioProcessor& p, const PeerStrip::Peer& peer,
@@ -2685,22 +2809,39 @@ namespace roommixer
         mute.setButtonText("M");
         mute.setIcon(StudioButton::Icon::mute);
         mute.setTooltip(TRANS("Main Receive Mute"));
-        cueMixBar.setTooltip(TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)"));
         muteAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             p.getValueTreeState(), SonobusAudioProcessor::paramMainRecvMute, mute);
         mute.onClick = [this] { processor.getUndoManager().beginNewTransaction(TRANS("Main Receive Mute")); };
         addAndMakeVisible(mute);
 
-        cueMixBar.setCueEnabled(processor.isCueMixModeEnabled());
-        cueMixBar.setDb(roomvca::gainToDb(processor.getCueMasterOffsetGain()));
-        cueMixBar.setTooltip(TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)"));
-        cueMixBar.onToggleEnabled = [this](bool on) {
-            processor.setCueMixModeEnabled(on);
+        cueButton.setButtonText("CUE");
+        cueButton.setClickingTogglesState(true);
+        cueButton.setToggleState(processor.isCueMixModeEnabled(), juce::dontSendNotification);
+        cueButton.setTooltip(TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)"));
+        cueButton.onClick = [this] {
+            processor.setCueMixModeEnabled(cueButton.getToggleState());
+            layoutContent();
+            repaint();
         };
-        cueMixBar.onDbChange = [this](float db) {
+        addAndMakeVisible(cueButton);
+
+        const float initialCueDb = roomvca::gainToDb(processor.getCueMasterOffsetGain());
+        cueDbPlate.setText(CueVerticalMeterFader::formatPlateText(initialCueDb));
+        cueDbPlate.setTooltip(TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)"));
+        cueDbPlate.onDoubleClick = [this] {
+            processor.setCueMasterOffsetGain(1.0f);
+            cueMeterFader.setDb(0.0f);
+            cueDbPlate.setText(CueVerticalMeterFader::formatPlateText(0.0f));
+        };
+        addChildComponent(cueDbPlate);
+
+        cueMeterFader.setDb(initialCueDb);
+        cueMeterFader.setTooltip(TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)"));
+        cueMeterFader.onDbChange = [this](float db) {
             processor.setCueMasterOffsetGain(roomvca::dbToGain(db));
+            cueDbPlate.setText(CueVerticalMeterFader::formatPlateText(db));
         };
-        addAndMakeVisible(cueMixBar);
+        addChildComponent(cueMeterFader);
 
         panBar.setEnabled(false);
         fader.setRange(0.0, 2.0);
@@ -2778,7 +2919,62 @@ namespace roommixer
         auto buttonsArea = buttonsRect.reduced(6, 3);
         mute.setBounds(buttonsArea.removeFromLeft(30));
         buttonsArea.removeFromLeft(4);
-        cueMixBar.setBounds(buttonsArea);
+        cueButton.setBounds(buttonsArea);
+
+        const bool cueOn = processor.isCueMixModeEnabled();
+        lastCueLayoutActive = cueOn;
+        cueDbPlate.setVisible(cueOn);
+        cueMeterFader.setVisible(cueOn);
+
+        // Layout pan plates + faderRect cleanly for Cue OFF (default StripBase) vs Cue ON (dual-column).
+        auto panArea = panRect.reduced(4, 0);
+        panArea.removeFromTop(15 + 2 + 17 + 2);
+        auto plates = panArea.removeFromTop(20);
+
+        auto faderArea = faderRect.reduced(4, 4);
+        const int lufsH = meter.isVisible()
+            ? (faderArea.getHeight() >= 120 ? 34 : (faderArea.getHeight() >= 80 ? 24 : 0))
+            : 0;
+        if (lufsH > 0) {
+            lufsPlate.setVisible(true);
+            lufsPlate.setBounds(faderArea.removeFromBottom(lufsH));
+            faderArea.removeFromBottom(4);
+        } else {
+            lufsPlate.setVisible(false);
+        }
+
+        if (!cueOn) {
+            dbPlate.setBounds(plates.removeFromLeft(plates.getWidth() / 2).reduced(1, 0));
+            panPlate.setBounds(plates.reduced(1, 0));
+            auto meterArea = faderArea.removeFromRight(56);
+            meter.setBounds(meterArea.reduced(0, 2));
+            faderArea.removeFromRight(2);
+            fader.setBounds(faderArea);
+        } else {
+            // Keep panRect balanced by letting panPlate span the full plates row.
+            panPlate.setBounds(plates.reduced(1, 0));
+
+            constexpr int colGap = 4;
+            const int totalW = juce::jmax(0, faderArea.getWidth() - colGap);
+            const int cueColW = juce::jlimit(46, 66, (totalW * 46) / 100);
+            auto leftCol = faderArea.removeFromLeft(juce::jmax(0, totalW - cueColW));
+            faderArea.removeFromLeft(colGap);
+            auto rightCol = faderArea;
+
+            constexpr int plateH = 18;
+            constexpr int plateGap = 3;
+            dbPlate.setBounds(leftCol.removeFromTop(plateH));
+            leftCol.removeFromTop(plateGap);
+            const int slimMeterW = juce::jlimit(14, 22, leftCol.getWidth() / 3);
+            auto meterArea = leftCol.removeFromRight(slimMeterW);
+            leftCol.removeFromRight(2);
+            meter.setBounds(meterArea.reduced(0, 2));
+            fader.setBounds(leftCol);
+
+            cueDbPlate.setBounds(rightCol.removeFromTop(plateH));
+            rightCol.removeFromTop(plateGap);
+            cueMeterFader.setBounds(rightCol.reduced(0, 2));
+        }
     }
 
     void MasterStrip::paintOverChildren(juce::Graphics& g)
@@ -2804,7 +3000,10 @@ namespace roommixer
         targetButton.setTooltip(TRANS("Master Insert Target"));
         monButton.setTooltip(TRANS("Monitor Stream Master"));
         mute.setTooltip(TRANS("Main Receive Mute"));
-        cueMixBar.setTooltip(TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)"));
+        const auto cueTip = TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)");
+        cueButton.setTooltip(cueTip);
+        cueDbPlate.setTooltip(cueTip);
+        cueMeterFader.setTooltip(cueTip);
         fader.setTitle(TRANS("Output Level"));
         preRack.refreshLocalizedText();
         postRack.refreshLocalizedText();
@@ -2841,9 +3040,18 @@ namespace roommixer
         const bool mon = processor.isMasterMonitorStreamMixEnabled();
         if (monButton.getToggleState() != mon)
             monButton.setToggleState(mon, juce::dontSendNotification);
-        cueMixBar.setCueEnabled(processor.isCueMixModeEnabled());
-        if (!cueMixBar.isDragging())
-            cueMixBar.setDb(roomvca::gainToDb(processor.getCueMasterOffsetGain()));
+        const bool cueOn = processor.isCueMixModeEnabled();
+        if (cueButton.getToggleState() != cueOn)
+            cueButton.setToggleState(cueOn, juce::dontSendNotification);
+        if (!cueMeterFader.isDragging()) {
+            const float cueDb = roomvca::gainToDb(processor.getCueMasterOffsetGain());
+            cueMeterFader.setDb(cueDb);
+            cueDbPlate.setText(CueVerticalMeterFader::formatPlateText(cueDb));
+        }
+        if (cueOn != lastCueLayoutActive) {
+            layoutContent();
+            repaint();
+        }
     }
 
     void MasterStrip::updateRackHeaderLabels()
@@ -2903,10 +3111,17 @@ namespace roommixer
         insertWindow->toFront(true);
     }
 
-    void MasterStrip::pollMeterState()
+    void MasterStrip::pollMeterState(double nowSec)
     {
         meter.setGainReductionDb(processor.getMasterGainReductionDb());
         meter.setClipLatched(processor.getMasterClipLatched());
+        if (cueMeterFader.isVisible()) {
+            auto& outSrc = processor.getOutputMeterSource();
+            const float cueGain = processor.getCueMasterOffsetGain();
+            const float peakL = outSrc.getNumChannels() > 0 ? outSrc.getRecentPeak(0) * cueGain : 0.0f;
+            const float peakR = outSrc.getNumChannels() > 1 ? outSrc.getRecentPeak(1) * cueGain : peakL;
+            cueMeterFader.pushStereoLevels(peakL, peakR, nowSec);
+        }
     }
 
     void MasterStrip::refresh()
@@ -3611,7 +3826,7 @@ namespace roommixer
             ++pollingStats.peakMeterTicks;
         }
         if (masterStrip) {
-            masterStrip->pollMeterState();
+            masterStrip->pollMeterState(nowSec);
             masterStrip->meter.tick(nowSec);
             ++pollingStats.peakMeterTicks;
         }
