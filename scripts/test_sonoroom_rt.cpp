@@ -129,6 +129,33 @@ int main()
     run(128, 0.25f);
     run(128, 0.25f);
     const float monoPeakBeforeGrowth = processor.getSendMeterSource().getMaxOverallLevel(0);
+
+    {
+        const juce::File recRoot =
+            juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("sonoroom_rt_rec_test");
+        recRoot.deleteRecursively();
+        recRoot.createDirectory();
+        juce::URL recUrl;
+        const uint32 recOpts = SonobusAudioProcessor::RecordMix | SonobusAudioProcessor::RecordSelf |
+                               SonobusAudioProcessor::RecordIndividualUsers | SonobusAudioProcessor::RecordSharedAux1 |
+                               SonobusAudioProcessor::RecordSharedAux2;
+        if (!processor.startRecordingToFile(juce::URL(recRoot), "take", recUrl, recOpts,
+                                            SonobusAudioProcessor::FileFormatWAV) ||
+            !processor.isRecordingToFile()) {
+            std::cerr << "Failed to start RT multitrack recording\n";
+            recRoot.deleteRecursively();
+            return 1;
+        }
+        run(128, 0.25f);
+        run(256, 0.1f);
+        if (!processor.stopRecordingToFile() || processor.isRecordingToFile()) {
+            std::cerr << "Failed to stop RT multitrack recording\n";
+            recRoot.deleteRecursively();
+            return 1;
+        }
+        recRoot.deleteRecursively();
+    }
+
     run(8192, 0.25f);
     if (audio.getMagnitude(4096, 4096) != 0.0f) {
         std::cerr << "Oversized callback did not clear the unprocessed output tail\n";

@@ -836,6 +836,8 @@ bool SonobusAudioProcessor::removeAllRemotePeers()
         
         commitCacheForPeer(remote);
 
+        unregisterPeerRecorderStem(remote->recorderId);
+
         if (remote->connected) {
             disconnectRemotePeer(index);
         }
@@ -873,7 +875,9 @@ bool SonobusAudioProcessor::removeRemotePeer(int index, bool sendblock)
             auto* remote = mRemotePeers.getUnchecked(index);
 
             commitCacheForPeer(remote);
-            
+
+            unregisterPeerRecorderStem(remote->recorderId);
+
             if (remote->connected) {
                 disconnectRemotePeer(index);
             }
@@ -1190,160 +1194,174 @@ void SonobusAudioProcessor::configurePeerAooStreams(RemotePeer& peer)
 
 SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId, const String & username, const String & groupname)
 {
-    const ScopedWriteLock sl (mCoreLock);
+    RemotePeer* retpeer = nullptr;
+    uint64_t pendingRecId = 0;
+    String pendingRecName;
+    int pendingRecChans = 2;
 
-    RemotePeer * retpeer = nullptr;
-    bool doadd = true;
+    {
+        const ScopedWriteLock sl(mCoreLock);
 
-    for (auto s : mRemotePeers) {
-        if (s->endpoint == endpoint
-            && (username.isEmpty() || s->userName.isEmpty() || (s->userName == username && s->groupName == groupname))) {
-            doadd = false;
-            retpeer = s;
-            break;
-        }
-    }
+        bool doadd = true;
 
-    
-    if (doadd) {
-        // find fresh id
-        const int32_t newid = RoomReconnectState::allocateFreshPeerId(mNextPeerId, AOO_ID_NONE,
-            [this](int32_t candidate) {
-                for (auto* s : mRemotePeers) {
-                    if (s && s->ourId == candidate)
-                        return true;
-                }
-                return false;
-            });
-        
-        adjustRemoteSendMatrix(mRemotePeers.size(), false);
-
-        retpeer = new RemotePeer(endpoint, newid);
-
-
-        retpeer->userName = username;
-        retpeer->groupName = groupname;
-        
-        retpeer->buffertimeMs = mBufferTime.get() * 1000.0f;
-        retpeer->formatIndex = mDefaultAudioFormatIndex;
-        retpeer->autosizeBufferMode = (AutoNetBufferMode) defaultAutoNetbufMode;
-
-        retpeer->resetDroptime = Time::getMillisecondCounterHiRes();
-        retpeer->fastDropRate.resetInitVal(0.0f);
-
-        // default
-        retpeer->numChanGroups = 1;
-        retpeer->chanGroups[0].params.numChannels = 0;
-        retpeer->chanGroups[0].params.gain = 1.0f;
-
-        retpeer->gain = mDefUserLevel.get();
-
-        retpeer->sendAllow = !mMainSendMute.get();
-        auto preserved = mPreservedPeerRebuildStates.take(groupname.toStdString(), username.toStdString());
-        if (preserved && preserved->receiveInsert)
-            retpeer->receiveInsert = std::move(preserved->receiveInsert);
-        findAndLoadCacheForPeer(retpeer);
-        if (preserved) {
-            retpeer->soloed = preserved->soloed;
-            retpeer->sharedReverbTapMode.store(preserved->sharedReverbTapMode, std::memory_order_relaxed);
-            retpeer->sharedAux2SendGain.store(roomsharedaux::clampSendGain(preserved->sharedAux2SendGain), std::memory_order_relaxed);
-            retpeer->autosizeBufferMode = static_cast<AutoNetBufferMode>(preserved->autosizeBufferMode);
+        for (auto s : mRemotePeers) {
+            if (s->endpoint == endpoint && (username.isEmpty() || s->userName.isEmpty() ||
+                                            (s->userName == username && s->groupName == groupname))) {
+                doadd = false;
+                retpeer = s;
+                break;
+            }
         }
 
-        retpeer->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
-        if (preserved) {
-            retpeer->buffertimeMs = RoomReconnectState::bufferTimeAfterRebuild(retpeer->netBufAutoBaseline,
-                retpeer->autosizeBufferMode == AutoNetBufferModeOff, preserved->fixedBufferTimeMs);
-        } else {
-            retpeer->buffertimeMs = (retpeer->autosizeBufferMode == AutoNetBufferModeInitAuto
-                                 || retpeer->autosizeBufferMode == AutoNetBufferModeAutoFull)
-                ? retpeer->netBufAutoBaseline
-                : jmax(retpeer->buffertimeMs, retpeer->netBufAutoBaseline);
-        }
+        if (doadd) {
+            // find fresh id
+            const int32_t newid =
+                RoomReconnectState::allocateFreshPeerId(mNextPeerId, AOO_ID_NONE, [this](int32_t candidate) {
+                    for (auto* s : mRemotePeers) {
+                        if (s && s->ourId == candidate)
+                            return true;
+                    }
+                    return false;
+                });
 
-        retpeer->resetSafetyMuted = retpeer->buffertimeMs < 3.0f;
-        retpeer->blockedUs = false;
+            adjustRemoteSendMatrix(mRemotePeers.size(), false);
 
-        retpeer->nominalSendChannels = mSendChannels.get();
-        retpeer->sendChannels = mSendChannels.get() <= 0 ? getActiveSendChannelCount() : mSendChannels.get() + (mSendMet.get() ? 1 : 0);
+            retpeer = new RemotePeer(endpoint, newid);
+            retpeer->recorderId = mNextPeerRecorderId.fetch_add(1, std::memory_order_relaxed);
 
-        configurePeerAooStreams(*retpeer);
-
-        //retpeer->latencyProcessor.reset(new MTDM(getSampleRate()));
-        retpeer->latencyMeasurer.reset(new LatencyMeasurer());
-
-        
-        retpeer->prepareWorkBuffer(getMainBusNumOutputChannels(), currSamplesPerBlock);
-        retpeer->receiveInsert->prepare(getSampleRate(), currSamplesPerBlock);
-
-        int outchannels = getMainBusNumOutputChannels();
-        
-        retpeer->recvMeterSource.resize (outchannels, meterRmsWindow);
-        retpeer->sendMeterSource.resize (retpeer->sendChannels, meterRmsWindow);
-        const double meterSampleRate = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
-        retpeer->mixerLoudnessMeter.prepare(
-            meterSampleRate,
-            roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(meterSampleRate, 5 + mRemotePeers.size()));
-
-        retpeer->recvAllow = preserved ? preserved->recvAllow : !mMainRecvMute.get();
-        retpeer->recvAllowCache = true;
-        
-        retpeer->lastSendPingTimeMs = Time::getMillisecondCounterHiRes() - PEER_PING_INTERVAL_MS/2; // so that first ping doesn't happen immediately
-        retpeer->haveSentFirstPeerInfo = false;
-
-        // SonoRoom: apply active session profile (Chat raises jitter baseline, disables reserve drain).
-        applySessionModeProfileToPeer(retpeer, RoomSessionMode::profileFor(getSessionMode()),
-                                      getSessionMode() == RoomSessionMode::Mode::Chat, false, false);
-
-        //retpeer->chanGroups[0].init(getSampleRate());
-        for (auto chgrpi = 0; /*chgrpi < s->numChanGroups && */ chgrpi < MAX_CHANGROUPS; ++chgrpi) {
-            retpeer->chanGroups[chgrpi].init(getSampleRate());
-        };
-
-
-        // now add it, once initialized
-        mRemotePeers.add(retpeer);
-        markSharedReverbDestinationsDirty();
-
-        if (preserved) {
-            mAnythingSoloed = hasActiveSolo();
-        }
-
-        //updateRemotePeerUserFormat(mRemotePeers.size()-1);
-
-    }
-    else if (retpeer) {
-        DBG("Remote peer already exists, setting name and group");
-        if (username.isNotEmpty() && retpeer->userName.isEmpty()) {
-            // but set it's name and group
             retpeer->userName = username;
             retpeer->groupName = groupname;
-            markSharedReverbDestinationsDirty();
-            
-            if (findAndLoadCacheForPeer(retpeer)) {
-                retpeer->updatePlayoutDrain();
-                
-                setupSourceFormat(retpeer, retpeer->oursource.get());
-                setupSourceFormat(retpeer, retpeer->latencysource.get(), true);
-                setupSourceFormat(retpeer, retpeer->echosource.get(), true);
 
-                retpeer->oursink->set_buffersize(retpeer->buffertimeMs);
-                retpeer->latencysink->set_buffersize(retpeer->buffertimeMs);
-                retpeer->echosink->set_buffersize(retpeer->buffertimeMs);
+            retpeer->buffertimeMs = mBufferTime.get() * 1000.0f;
+            retpeer->formatIndex = mDefaultAudioFormatIndex;
+            retpeer->autosizeBufferMode = (AutoNetBufferMode)defaultAutoNetbufMode;
 
-                applySessionModeProfileToPeer(retpeer, RoomSessionMode::profileFor(getSessionMode()),
-                                              getSessionMode() == RoomSessionMode::Mode::Chat, false, false);
-                
-                for (auto i=0; i < retpeer->numChanGroups && i < MAX_CHANGROUPS; ++i) {
-                    retpeer->chanGroups[i].commitCompressorParams();
-                    retpeer->chanGroups[i].commitExpanderParams();
-                    retpeer->chanGroups[i].commitEqParams();
-                }
+            retpeer->resetDroptime = Time::getMillisecondCounterHiRes();
+            retpeer->fastDropRate.resetInitVal(0.0f);
+
+            // default
+            retpeer->numChanGroups = 1;
+            retpeer->chanGroups[0].params.numChannels = 0;
+            retpeer->chanGroups[0].params.gain = 1.0f;
+
+            retpeer->gain = mDefUserLevel.get();
+
+            retpeer->sendAllow = !mMainSendMute.get();
+            auto preserved = mPreservedPeerRebuildStates.take(groupname.toStdString(), username.toStdString());
+            if (preserved && preserved->receiveInsert)
+                retpeer->receiveInsert = std::move(preserved->receiveInsert);
+            findAndLoadCacheForPeer(retpeer);
+            if (preserved) {
+                retpeer->soloed = preserved->soloed;
+                retpeer->sharedReverbTapMode.store(preserved->sharedReverbTapMode, std::memory_order_relaxed);
+                retpeer->sharedAux2SendGain.store(roomsharedaux::clampSendGain(preserved->sharedAux2SendGain),
+                                                  std::memory_order_relaxed);
+                retpeer->autosizeBufferMode = static_cast<AutoNetBufferMode>(preserved->autosizeBufferMode);
             }
 
+            retpeer->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
+            if (preserved) {
+                retpeer->buffertimeMs = RoomReconnectState::bufferTimeAfterRebuild(
+                    retpeer->netBufAutoBaseline, retpeer->autosizeBufferMode == AutoNetBufferModeOff,
+                    preserved->fixedBufferTimeMs);
+            } else {
+                retpeer->buffertimeMs = (retpeer->autosizeBufferMode == AutoNetBufferModeInitAuto ||
+                                         retpeer->autosizeBufferMode == AutoNetBufferModeAutoFull)
+                                            ? retpeer->netBufAutoBaseline
+                                            : jmax(retpeer->buffertimeMs, retpeer->netBufAutoBaseline);
+            }
+
+            retpeer->resetSafetyMuted = retpeer->buffertimeMs < 3.0f;
+            retpeer->blockedUs = false;
+
+            retpeer->nominalSendChannels = mSendChannels.get();
+            retpeer->sendChannels =
+                mSendChannels.get() <= 0 ? getActiveSendChannelCount() : mSendChannels.get() + (mSendMet.get() ? 1 : 0);
+
+            configurePeerAooStreams(*retpeer);
+
+            // retpeer->latencyProcessor.reset(new MTDM(getSampleRate()));
+            retpeer->latencyMeasurer.reset(new LatencyMeasurer());
+
+            retpeer->prepareWorkBuffer(getMainBusNumOutputChannels(), currSamplesPerBlock);
+            retpeer->receiveInsert->prepare(getSampleRate(), currSamplesPerBlock);
+
+            int outchannels = getMainBusNumOutputChannels();
+
+            retpeer->recvMeterSource.resize(outchannels, meterRmsWindow);
+            retpeer->sendMeterSource.resize(retpeer->sendChannels, meterRmsWindow);
+            const double meterSampleRate = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
+            retpeer->mixerLoudnessMeter.prepare(
+                meterSampleRate,
+                roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(meterSampleRate, 5 + mRemotePeers.size()));
+
+            retpeer->recvAllow = preserved ? preserved->recvAllow : !mMainRecvMute.get();
+            retpeer->recvAllowCache = true;
+
+            retpeer->lastSendPingTimeMs = Time::getMillisecondCounterHiRes() -
+                                          PEER_PING_INTERVAL_MS / 2; // so that first ping doesn't happen immediately
+            retpeer->haveSentFirstPeerInfo = false;
+
+            // SonoRoom: apply active session profile (Chat raises jitter baseline, disables reserve drain).
+            applySessionModeProfileToPeer(retpeer, RoomSessionMode::profileFor(getSessionMode()),
+                                          getSessionMode() == RoomSessionMode::Mode::Chat, false, false);
+
+            // retpeer->chanGroups[0].init(getSampleRate());
+            for (auto chgrpi = 0; /*chgrpi < s->numChanGroups && */ chgrpi < MAX_CHANGROUPS; ++chgrpi) {
+                retpeer->chanGroups[chgrpi].init(getSampleRate());
+            };
+
+            // now add it, once initialized
+            mRemotePeers.add(retpeer);
+            markSharedReverbDestinationsDirty();
+
+            pendingRecId = retpeer->recorderId;
+            pendingRecName = retpeer->userName;
+            pendingRecChans = retpeer->recvChannels > 0 ? retpeer->recvChannels : 2;
+
+            if (preserved) {
+                mAnythingSoloed = hasActiveSolo();
+            }
+
+            // updateRemotePeerUserFormat(mRemotePeers.size()-1);
+
+        } else if (retpeer) {
+            DBG("Remote peer already exists, setting name and group");
+            if (username.isNotEmpty() && retpeer->userName.isEmpty()) {
+                // but set it's name and group
+                retpeer->userName = username;
+                retpeer->groupName = groupname;
+                markSharedReverbDestinationsDirty();
+
+                if (findAndLoadCacheForPeer(retpeer)) {
+                    retpeer->updatePlayoutDrain();
+
+                    setupSourceFormat(retpeer, retpeer->oursource.get());
+                    setupSourceFormat(retpeer, retpeer->latencysource.get(), true);
+                    setupSourceFormat(retpeer, retpeer->echosource.get(), true);
+
+                    retpeer->oursink->set_buffersize(retpeer->buffertimeMs);
+                    retpeer->latencysink->set_buffersize(retpeer->buffertimeMs);
+                    retpeer->echosink->set_buffersize(retpeer->buffertimeMs);
+
+                    applySessionModeProfileToPeer(retpeer, RoomSessionMode::profileFor(getSessionMode()),
+                                                  getSessionMode() == RoomSessionMode::Mode::Chat, false, false);
+
+                    for (auto i = 0; i < retpeer->numChanGroups && i < MAX_CHANGROUPS; ++i) {
+                        retpeer->chanGroups[i].commitCompressorParams();
+                        retpeer->chanGroups[i].commitExpanderParams();
+                        retpeer->chanGroups[i].commitEqParams();
+                    }
+                }
+            }
         }
+
+    } // release mCoreLock before any recorder file creation
+
+    if (pendingRecId != 0 && isRecordingToFile()) {
+        registerPeerRecorderStem(pendingRecId, pendingRecName, pendingRecChans);
     }
-    
+
     return retpeer;    
 }
 
@@ -1513,6 +1531,7 @@ bool SonobusAudioProcessor::doRemoveRemotePeerIfNecessary(EndpointState * endpoi
         if (s->endpoint == endpoint && s->ourId == ourId) {
             didremove = true;
             commitCacheForPeer(s);
+            unregisterPeerRecorderStem(s->recorderId);
 
             {
                 const ScopedWriteLock slw (mCoreLock);

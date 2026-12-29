@@ -9,8 +9,6 @@ using namespace SonoAudio;
 // XXX
 // all of this should be refactored into its own class
 
-
-
 enum {
     SONOBUS_MSGTYPE_UNKNOWN = 0,
     SONOBUS_MSGTYPE_PEERINFO,
@@ -24,9 +22,9 @@ enum {
     SONOBUS_MSGTYPE_BLOCKEDINFO,
     SONOBUS_MSGTYPE_SUGGESTGROUP,
     SONOBUS_MSGTYPE_SESSIONMODE,
-    SONOBUS_MSGTYPE_ROOMTITLE
+    SONOBUS_MSGTYPE_ROOMTITLE,
+    SONOBUS_MSGTYPE_ROOMLOCK
 };
-
 
 static int32_t sonobusOscParsePattern(const char *msg, int32_t n, int32_t & rettype)
 {
@@ -119,8 +117,12 @@ static int32_t sonobusOscParsePattern(const char *msg, int32_t n, int32_t & rett
             rettype = SONOBUS_MSGTYPE_ROOMTITLE;
             offset += SONOBUS_MSG_ROOMTITLE_LEN;
             return offset;
-        }
-        else {
+        } else if (n >= (offset + SONOBUS_MSG_ROOMLOCK_LEN) &&
+                   !memcmp(msg + offset, SONOBUS_MSG_ROOMLOCK, SONOBUS_MSG_ROOMLOCK_LEN)) {
+            rettype = SONOBUS_MSGTYPE_ROOMLOCK;
+            offset += SONOBUS_MSG_ROOMLOCK_LEN;
+            return offset;
+        } else {
             return 0;
         }
     }
@@ -332,6 +334,155 @@ void SonobusAudioProcessor::setRoomTitle(const String& title, bool broadcastToPe
         broadcastRoomTitle(sanitized);
 }
 
+bool SonobusAudioProcessor::isRoomLocked() const
+{
+    const ScopedLock sl(mRoomLockMutex);
+    return mRoomLock.isLocked();
+}
+
+String SonobusAudioProcessor::getRoomLockHost() const
+{
+    const ScopedLock sl(mRoomLockMutex);
+    return String::fromUTF8(mRoomLock.hostName().c_str());
+}
+
+bool SonobusAudioProcessor::canToggleRoomLock() const
+{
+    const std::string localUser = getCurrentUsername().toStdString();
+    const ScopedLock sl(mRoomLockMutex);
+    return mRoomLock.canToggle(localUser);
+}
+
+bool SonobusAudioProcessor::setRoomLocked(bool locked)
+{
+    const String localUser = getCurrentUsername();
+    const std::string localUserStd = localUser.toStdString();
+
+    String notifyHost;
+    bool notifyLocked = false;
+
+    if (locked) {
+        std::vector<std::string> currentUsers;
+        {
+            const ScopedReadLock rl(mCoreLock);
+            currentUsers.reserve(static_cast<size_t>(mRemotePeers.size()));
+            for (int i = 0; i < mRemotePeers.size(); ++i) {
+                const auto* peer = mRemotePeers.getUnchecked(i);
+                if (peer && peer->userName.isNotEmpty())
+                    currentUsers.push_back(peer->userName.toStdString());
+            }
+        }
+        {
+            const ScopedLock sl(mRoomLockMutex);
+            if (mRoomLock.isLocked() && !mRoomLock.canToggle(localUserStd))
+                return false;
+            mRoomLock.lock(localUserStd, currentUsers);
+            notifyLocked = mRoomLock.isLocked();
+            notifyHost = String::fromUTF8(mRoomLock.hostName().c_str());
+        }
+    } else {
+        const ScopedLock sl(mRoomLockMutex);
+        if (!mRoomLock.unlock(localUserStd))
+            return false;
+        notifyLocked = mRoomLock.isLocked();
+        notifyHost = String::fromUTF8(mRoomLock.hostName().c_str());
+    }
+
+    broadcastRoomLock();
+    clientListeners.call(&SonobusAudioProcessor::ClientListener::roomLockStateChanged, this, notifyLocked, notifyHost);
+    return true;
+}
+
+bool SonobusAudioProcessor::allowUserIntoLockedRoom(const String& userName)
+{
+    const String localUser = getCurrentUsername();
+    const std::string localUserStd = localUser.toStdString();
+    const std::string targetStd = userName.trim().toStdString();
+    if (targetStd.empty())
+        return false;
+
+    bool added = false;
+    {
+        const ScopedLock sl(mRoomLockMutex);
+        if (!mRoomLock.isLocked() || !mRoomLock.canToggle(localUserStd))
+            return false;
+        added = mRoomLock.allowUser(targetStd);
+    }
+    if (added)
+        broadcastRoomLock();
+    return added;
+}
+
+void SonobusAudioProcessor::resetRoomLock(bool notifyListeners)
+{
+    bool wasLocked = false;
+    {
+        const ScopedLock sl(mRoomLockMutex);
+        wasLocked = mRoomLock.isLocked();
+        mRoomLock.reset();
+    }
+    if (notifyListeners && wasLocked) {
+        clientListeners.call(&SonobusAudioProcessor::ClientListener::roomLockStateChanged, this, false, String());
+    }
+}
+
+void SonobusAudioProcessor::sendRoomLockToEndpoint(EndpointState* endpoint, bool locked, const String& hostName,
+                                                   uint64_t revision, const String& encodedAllowedUsers, bool rejected)
+{
+    if (!endpoint)
+        return;
+    char buf[AOO_MAXPACKETSIZE];
+    osc::OutboundPacketStream msg(buf, sizeof(buf));
+    try {
+        msg << osc::BeginMessage(SONOBUS_FULLMSG_ROOMLOCK) << static_cast<osc::int32>(locked ? 1 : 0)
+            << hostName.toRawUTF8() << static_cast<osc::int64>(revision) << encodedAllowedUsers.toRawUTF8()
+            << static_cast<osc::int32>(rejected ? 1 : 0) << osc::EndMessage;
+    } catch (const osc::Exception& e) {
+        DBG("exception in ROOMLOCK message construction: " << e.what());
+        return;
+    }
+    endpoint_send(endpoint, msg.Data(), static_cast<int32_t>(msg.Size()));
+}
+
+void SonobusAudioProcessor::sendRoomLockToPeer(RemotePeer* peer)
+{
+    if (!peer || !peer->endpoint)
+        return;
+    bool locked = false;
+    String hostName;
+    uint64_t revision = 0;
+    String encodedAllowed;
+    {
+        const ScopedLock sl(mRoomLockMutex);
+        locked = mRoomLock.isLocked();
+        hostName = String::fromUTF8(mRoomLock.hostName().c_str());
+        revision = mRoomLock.revision();
+        encodedAllowed = String::fromUTF8(roomlock::encodeAllowedUsers(mRoomLock.allowedUsers()).c_str());
+    }
+    sendRoomLockToEndpoint(peer->endpoint, locked, hostName, revision, encodedAllowed, false);
+}
+
+void SonobusAudioProcessor::broadcastRoomLock()
+{
+    bool locked = false;
+    String hostName;
+    uint64_t revision = 0;
+    String encodedAllowed;
+    {
+        const ScopedLock sl(mRoomLockMutex);
+        locked = mRoomLock.isLocked();
+        hostName = String::fromUTF8(mRoomLock.hostName().c_str());
+        revision = mRoomLock.revision();
+        encodedAllowed = String::fromUTF8(roomlock::encodeAllowedUsers(mRoomLock.allowedUsers()).c_str());
+    }
+
+    const ScopedReadLock rl(mCoreLock);
+    for (int i = 0; i < mRemotePeers.size(); ++i) {
+        auto* peer = mRemotePeers.getUnchecked(i);
+        if (peer && peer->endpoint)
+            sendRoomLockToEndpoint(peer->endpoint, locked, hostName, revision, encodedAllowed, false);
+    }
+}
 
 bool SonobusAudioProcessor::handleOtherMessage(EndpointState * endpoint, const char *msg, int32_t n)
 {
@@ -634,6 +785,40 @@ bool SonobusAudioProcessor::handleOtherMessage(EndpointState * endpoint, const c
 
             if (!isAddressBlocked(endpoint->ipaddr) && rawTitle != nullptr) {
                 setRoomTitle(String::fromUTF8(rawTitle), false);
+            }
+        } else if (type == SONOBUS_MSGTYPE_ROOMLOCK) {
+            // args: i:locked s:hostName h:revision s:encodedAllowedUsers i:rejectedFlag
+            auto it = message.ArgumentsBegin();
+            const int32_t lockedVal = (it++)->AsInt32();
+            const char* rawHost = (it++)->AsString();
+            const int64_t revVal = (it++)->AsInt64();
+            const char* rawAllowed = (it++)->AsString();
+            const int32_t rejectedFlag = (it++)->AsInt32();
+
+            if (!isAddressBlocked(endpoint->ipaddr)) {
+                const String hostName = rawHost ? String::fromUTF8(rawHost) : String();
+                if (rejectedFlag == 1) {
+                    clientListeners.call(&SonobusAudioProcessor::ClientListener::roomLockBlockedJoin, this, hostName,
+                                         true);
+                    const auto group = getCurrentJoinedGroup();
+                    if (group.isNotEmpty())
+                        leaveServerGroup(group);
+                } else {
+                    const std::string hostStd = rawHost ? std::string(rawHost) : std::string();
+                    const std::string allowedStd = rawAllowed ? std::string(rawAllowed) : std::string();
+                    const auto allowedUsers = roomlock::decodeAllowedUsers(allowedStd);
+                    const uint64_t revision = revVal > 0 ? static_cast<uint64_t>(revVal) : 0;
+                    const bool locked = (lockedVal != 0);
+                    bool changed = false;
+                    {
+                        const ScopedLock sl(mRoomLockMutex);
+                        changed = mRoomLock.applyRemoteUpdate(locked, hostStd, revision, allowedUsers);
+                    }
+                    if (changed) {
+                        clientListeners.call(&SonobusAudioProcessor::ClientListener::roomLockStateChanged, this, locked,
+                                             locked ? hostName : String());
+                    }
+                }
             }
         }
         return true;
@@ -1028,6 +1213,8 @@ void SonobusAudioProcessor::sendRemotePeerInfoUpdate(int index, RemotePeer * top
         const auto currentRoomTitle = getRoomTitle();
         if (currentRoomTitle.isNotEmpty())
             sendRoomTitleToPeer(peer, currentRoomTitle);
+        if (isRoomLocked())
+            sendRoomLockToPeer(peer);
 
         if (index == i || topeer == peer) break;
     }

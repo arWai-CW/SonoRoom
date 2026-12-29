@@ -445,6 +445,50 @@ private:
 };
 
 // ---------------------------------------------------------------------------
+// RecordingSettingsPanel: Studio One dark popover for P3-3 multitrack
+// recording folder, stem toggles, lossless format, and self/stop behavior.
+// ---------------------------------------------------------------------------
+class RecordingSettingsPanel final : public juce::Component
+{
+public:
+    explicit RecordingSettingsPanel(SonobusAudioProcessor& p);
+
+    std::function<void()> onSettingsChanged;
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    void syncFromProcessor();
+    void updateFolderDisplay();
+    void toggleStemOption(uint32 bit, StudioButton& button);
+    void chooseFolder();
+    void openFolder();
+
+    SonobusAudioProcessor& processor;
+    juce::Label title;
+    juce::Label liveTakeNote;
+    juce::Label folderHeader;
+    juce::Label folderPath;
+    juce::TextButton chooseButton;
+    juce::TextButton openButton;
+    juce::Label stemsHeader;
+    StudioButton stemMix{"Master Mix", console::blue};
+    StudioButton stemSelf{"Self", console::blue};
+    StudioButton stemPeers{"Remote Peers", console::blue};
+    StudioButton stemAux1{"Shared Aux 1", console::blue};
+    StudioButton stemAux2{"Shared Aux 2", console::blue};
+    StudioButton stemMixMinus{"Mix-Minus Self", console::blue};
+    juce::Label formatLabel;
+    juce::ComboBox formatBox;
+    juce::Label behaviorHeader;
+    StudioButton selfPreFxButton{"Self Pre-FX", console::amberSolo};
+    StudioButton selfMuteSilenceButton{"Mute Self -> Silence", console::amberSolo};
+    StudioButton openOnStopButton{"Open folder on stop", console::blue};
+    std::unique_ptr<juce::FileChooser> fileChooser;
+};
+
+// ---------------------------------------------------------------------------
 // MasterStrip: Pre-Limiter + Post-Limiter insert racks, Soft Limiter module,
 // GR/CLIP metering and INT LUFS readout.
 // ---------------------------------------------------------------------------
@@ -616,6 +660,8 @@ public:
     // Re-applies every localizable static string after a language change.
     void refreshLocalizedText();
 
+    std::function<void(const juce::String&)> onRecordingMessage;
+
     bool keyPressed(const juce::KeyPress& key) override;
 
     void paint(juce::Graphics& g) override;
@@ -680,6 +726,12 @@ private:
 
     void syncToolbarFromProcessor();
 
+    void openRecordingSettingsPanel();
+
+    void handleRecordButtonClick();
+
+    void handleRecordFolderClick();
+
     int currentInsertWellHeight() const;
 
     void setInsertWellHeight(int h);
@@ -721,6 +773,11 @@ private:
     ToolbarIconButton insertHeightDown { ToolbarIconButton::Icon::minus };
     ToolbarIconButton insertHeightUp { ToolbarIconButton::Icon::plus };
     StudioButton vcaToggleButton { "VCA", juce::Colour(0xffe87d43) };
+    StudioButton snapshotsButton{"Snaps", console::blue};
+    bool snapshotIncludeSelfAndBuses = true;
+    RecordToolbarButton recButton;
+    ToolbarIconButton recFolderButton{ToolbarIconButton::Icon::folder};
+    ToolbarIconButton recSettingsButton{ToolbarIconButton::Icon::gear};
     juce::Component vcaBay;
     bool vcaBayVisible = false;
     struct VcaStripUi
@@ -734,6 +791,9 @@ private:
     std::array<VcaStripUi, roomvca::kNumGroups> vcaStrips;
     void layoutVcaBay();
     void syncVcaFromProcessor();
+    void showMixSnapshotsMenu();
+    void promptSaveMixSnapshot();
+    void applyMixSnapshotWithUndo(const juce::String& name);
     std::vector<std::unique_ptr<PeerStrip>> strips;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
     std::function<juce::StringArray()> getInputChannelNamesFn;

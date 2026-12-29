@@ -2666,6 +2666,306 @@ namespace roommixer
         grLabel.setText("GR: " + juce::String(gr, 1) + " dB", juce::dontSendNotification);
     }
 
+    namespace
+    {
+    uint32 effectiveRecordingOptions(uint32 opts)
+    {
+        if (opts == SonobusAudioProcessor::RecordDefaultOptions) {
+            return SonobusAudioProcessor::RecordMix | SonobusAudioProcessor::RecordSelf |
+                   SonobusAudioProcessor::RecordIndividualUsers | SonobusAudioProcessor::RecordSharedAux1 |
+                   SonobusAudioProcessor::RecordSharedAux2;
+        }
+        return opts;
+    }
+
+    juce::File configuredRecordingDir(const SonobusAudioProcessor& p)
+    {
+        const auto url = p.getDefaultRecordingDirectory();
+        return url.isLocalFile() ? url.getLocalFile() : juce::File();
+    }
+
+    juce::File fallbackRecordingDir()
+    {
+        return juce::File::getSpecialLocation(juce::File::userMusicDirectory)
+            .getChildFile("SonoRoom")
+            .getChildFile("Recordings");
+    }
+    } // namespace
+
+    RecordingSettingsPanel::RecordingSettingsPanel(SonobusAudioProcessor& p) : processor(p)
+    {
+        title.setText(TRANS("Multitrack Recording"), juce::dontSendNotification);
+        title.setFont(console::stripFont(13.0f, juce::Font::bold));
+        title.setColour(juce::Label::textColourId, console::textBright);
+        addAndMakeVisible(title);
+
+        liveTakeNote.setText(TRANS("Changes apply to next take"), juce::dontSendNotification);
+        liveTakeNote.setFont(console::stripFont(10.0f, juce::Font::italic));
+        liveTakeNote.setColour(juce::Label::textColourId, console::amberSolo);
+        liveTakeNote.setJustificationType(juce::Justification::centredRight);
+        addAndMakeVisible(liveTakeNote);
+
+        folderHeader.setText(TRANS("Output Folder"), juce::dontSendNotification);
+        folderHeader.setFont(console::stripFont(10.5f, juce::Font::bold));
+        folderHeader.setColour(juce::Label::textColourId, console::textDim);
+        addAndMakeVisible(folderHeader);
+
+        folderPath.setFont(console::stripFont(11.0f));
+        folderPath.setColour(juce::Label::backgroundColourId, console::well);
+        folderPath.setColour(juce::Label::outlineColourId, console::border);
+        folderPath.setColour(juce::Label::textColourId, console::textBright);
+        folderPath.setBorderSize(juce::BorderSize<int>(2, 6, 2, 6));
+        folderPath.setMinimumHorizontalScale(0.75f);
+        addAndMakeVisible(folderPath);
+
+        chooseButton.setButtonText(TRANS("Choose..."));
+        chooseButton.setTooltip(TRANS("Choose default recording folder"));
+        chooseButton.onClick = [this] { chooseFolder(); };
+        addAndMakeVisible(chooseButton);
+
+        openButton.setButtonText(TRANS("Open"));
+        openButton.setTooltip(TRANS("Open recording folder"));
+        openButton.onClick = [this] { openFolder(); };
+        addAndMakeVisible(openButton);
+
+        stemsHeader.setText(TRANS("Stems"), juce::dontSendNotification);
+        stemsHeader.setFont(console::stripFont(10.5f, juce::Font::bold));
+        stemsHeader.setColour(juce::Label::textColourId, console::textDim);
+        addAndMakeVisible(stemsHeader);
+
+        auto configureStem = [this](StudioButton& btn, const juce::String& text, uint32 bit) {
+            btn.setButtonText(text);
+            btn.setTooltip(text);
+            btn.onClick = [this, bit, &btn] { toggleStemOption(bit, btn); };
+            addAndMakeVisible(btn);
+        };
+        configureStem(stemMix, TRANS("Master Mix"), SonobusAudioProcessor::RecordMix);
+        configureStem(stemSelf, TRANS("Self"), SonobusAudioProcessor::RecordSelf);
+        configureStem(stemPeers, TRANS("Remote Peers"), SonobusAudioProcessor::RecordIndividualUsers);
+        configureStem(stemAux1, TRANS("Shared Aux 1"), SonobusAudioProcessor::RecordSharedAux1);
+        configureStem(stemAux2, TRANS("Shared Aux 2"), SonobusAudioProcessor::RecordSharedAux2);
+        configureStem(stemMixMinus, TRANS("Mix-Minus Self"), SonobusAudioProcessor::RecordMixMinusSelf);
+
+        formatLabel.setText(TRANS("Format"), juce::dontSendNotification);
+        formatLabel.setFont(console::stripFont(11.0f));
+        formatLabel.setColour(juce::Label::textColourId, console::textDim);
+        addAndMakeVisible(formatLabel);
+
+        formatBox.addItem(TRANS("WAV 24-bit (Lossless)"), 1);
+        formatBox.addItem(TRANS("WAV 16-bit (Lossless)"), 2);
+        formatBox.addItem(TRANS("FLAC 24-bit (Lossless)"), 3);
+        formatBox.addItem(TRANS("FLAC 16-bit (Lossless)"), 4);
+        formatBox.setTitle(TRANS("Recording Format"));
+        formatBox.setTooltip(TRANS("Recording Format"));
+        formatBox.onChange = [this] {
+            const int id = formatBox.getSelectedId();
+            if (id == 1) {
+                processor.setDefaultRecordingFormat(SonobusAudioProcessor::FileFormatWAV);
+                processor.setDefaultRecordingBitsPerSample(24);
+            } else if (id == 2) {
+                processor.setDefaultRecordingFormat(SonobusAudioProcessor::FileFormatWAV);
+                processor.setDefaultRecordingBitsPerSample(16);
+            } else if (id == 3) {
+                processor.setDefaultRecordingFormat(SonobusAudioProcessor::FileFormatFLAC);
+                processor.setDefaultRecordingBitsPerSample(24);
+            } else if (id == 4) {
+                processor.setDefaultRecordingFormat(SonobusAudioProcessor::FileFormatFLAC);
+                processor.setDefaultRecordingBitsPerSample(16);
+            }
+            if (onSettingsChanged)
+                onSettingsChanged();
+        };
+        addAndMakeVisible(formatBox);
+
+        behaviorHeader.setText(TRANS("Behavior"), juce::dontSendNotification);
+        behaviorHeader.setFont(console::stripFont(10.5f, juce::Font::bold));
+        behaviorHeader.setColour(juce::Label::textColourId, console::textDim);
+        addAndMakeVisible(behaviorHeader);
+
+        selfPreFxButton.setButtonText(TRANS("Self Pre-FX"));
+        selfPreFxButton.setTooltip(TRANS("Record your dry input before inserts"));
+        selfPreFxButton.onClick = [this] {
+            processor.setSelfRecordingPreFX(selfPreFxButton.getToggleState());
+            if (onSettingsChanged)
+                onSettingsChanged();
+        };
+        addAndMakeVisible(selfPreFxButton);
+
+        selfMuteSilenceButton.setButtonText(TRANS("Mute Self -> Silence"));
+        selfMuteSilenceButton.setTooltip(TRANS("Write silence to Self stem while muted"));
+        selfMuteSilenceButton.onClick = [this] {
+            processor.setSelfRecordingSilenceWhenMuted(selfMuteSilenceButton.getToggleState());
+            if (onSettingsChanged)
+                onSettingsChanged();
+        };
+        addAndMakeVisible(selfMuteSilenceButton);
+
+        openOnStopButton.setButtonText(TRANS("Open folder on stop"));
+        openOnStopButton.setTooltip(TRANS("Reveal the take folder when recording stops"));
+        openOnStopButton.onClick = [this] {
+            processor.setRecordFinishOpens(openOnStopButton.getToggleState());
+            if (onSettingsChanged)
+                onSettingsChanged();
+        };
+        addAndMakeVisible(openOnStopButton);
+
+        setSize(348, 326);
+        syncFromProcessor();
+    }
+
+    void RecordingSettingsPanel::paint(juce::Graphics& g)
+    {
+        g.fillAll(console::stripSurface);
+        g.setColour(console::border);
+        g.drawRect(getLocalBounds());
+    }
+
+    void RecordingSettingsPanel::resized()
+    {
+        auto area = getLocalBounds().reduced(12);
+        auto headerRow = area.removeFromTop(24);
+        liveTakeNote.setBounds(headerRow.removeFromRight(156));
+        title.setBounds(headerRow);
+        area.removeFromTop(8);
+
+        folderHeader.setBounds(area.removeFromTop(16));
+        area.removeFromTop(2);
+        auto folderRow = area.removeFromTop(24);
+        openButton.setBounds(folderRow.removeFromRight(50));
+        folderRow.removeFromRight(4);
+        chooseButton.setBounds(folderRow.removeFromRight(76));
+        folderRow.removeFromRight(6);
+        folderPath.setBounds(folderRow);
+        area.removeFromTop(10);
+
+        stemsHeader.setBounds(area.removeFromTop(16));
+        area.removeFromTop(4);
+        const int colGap = 6;
+        const int colW = (area.getWidth() - colGap) / 2;
+        auto layoutPair = [&](StudioButton& left, StudioButton& right) {
+            auto row = area.removeFromTop(24);
+            left.setBounds(row.removeFromLeft(colW));
+            row.removeFromLeft(colGap);
+            right.setBounds(row);
+            area.removeFromTop(4);
+        };
+        layoutPair(stemMix, stemSelf);
+        layoutPair(stemPeers, stemAux1);
+        layoutPair(stemAux2, stemMixMinus);
+        area.removeFromTop(6);
+
+        auto fmtRow = area.removeFromTop(24);
+        formatLabel.setBounds(fmtRow.removeFromLeft(62));
+        formatBox.setBounds(fmtRow);
+        area.removeFromTop(10);
+
+        behaviorHeader.setBounds(area.removeFromTop(16));
+        area.removeFromTop(4);
+        auto behRow1 = area.removeFromTop(24);
+        selfPreFxButton.setBounds(behRow1.removeFromLeft(colW));
+        behRow1.removeFromLeft(colGap);
+        selfMuteSilenceButton.setBounds(behRow1);
+        area.removeFromTop(4);
+        openOnStopButton.setBounds(area.removeFromTop(24));
+    }
+
+    void RecordingSettingsPanel::syncFromProcessor()
+    {
+        liveTakeNote.setVisible(processor.isRecordingToFile());
+        updateFolderDisplay();
+
+        const uint32 opts = effectiveRecordingOptions(processor.getDefaultRecordingOptions());
+        stemMix.setToggleState((opts & SonobusAudioProcessor::RecordMix) != 0, juce::dontSendNotification);
+        stemSelf.setToggleState((opts & SonobusAudioProcessor::RecordSelf) != 0, juce::dontSendNotification);
+        stemPeers.setToggleState((opts & SonobusAudioProcessor::RecordIndividualUsers) != 0,
+                                 juce::dontSendNotification);
+        stemAux1.setToggleState((opts & SonobusAudioProcessor::RecordSharedAux1) != 0, juce::dontSendNotification);
+        stemAux2.setToggleState((opts & SonobusAudioProcessor::RecordSharedAux2) != 0, juce::dontSendNotification);
+        stemMixMinus.setToggleState((opts & SonobusAudioProcessor::RecordMixMinusSelf) != 0,
+                                    juce::dontSendNotification);
+
+        const auto fmt = processor.getDefaultRecordingFormat();
+        const int bits = processor.getDefaultRecordingBitsPerSample();
+        int id = 1;
+        if (fmt == SonobusAudioProcessor::FileFormatFLAC)
+            id = (bits <= 16) ? 4 : 3;
+        else
+            id = (bits <= 16) ? 2 : 1;
+        formatBox.setSelectedId(id, juce::dontSendNotification);
+
+        selfPreFxButton.setToggleState(processor.getSelfRecordingPreFX(), juce::dontSendNotification);
+        selfMuteSilenceButton.setToggleState(processor.getSelfRecordingSilenceWhenMuted(), juce::dontSendNotification);
+        openOnStopButton.setToggleState(processor.getRecordFinishOpens(), juce::dontSendNotification);
+    }
+
+    void RecordingSettingsPanel::updateFolderDisplay()
+    {
+        const auto dir = configuredRecordingDir(processor);
+        if (dir != juce::File()) {
+            const auto full = dir.getFullPathName();
+            folderPath.setText(full, juce::dontSendNotification);
+            folderPath.setTooltip(full);
+            openButton.setEnabled(dir.exists() || processor.getLastRecordingDirectory().exists());
+        } else {
+            const auto fb = fallbackRecordingDir();
+            folderPath.setText(fb.getFullPathName(), juce::dontSendNotification);
+            folderPath.setTooltip(fb.getFullPathName());
+            openButton.setEnabled(fb.exists() || processor.getLastRecordingDirectory().exists());
+        }
+    }
+
+    void RecordingSettingsPanel::toggleStemOption(uint32 bit, StudioButton& button)
+    {
+        const uint32 current = effectiveRecordingOptions(processor.getDefaultRecordingOptions());
+        const uint32 next = button.getToggleState() ? (current | bit) : (current & ~bit);
+        if (next == 0) {
+            button.setToggleState(true, juce::dontSendNotification);
+            return;
+        }
+        processor.setDefaultRecordingOptions(next);
+        if (onSettingsChanged)
+            onSettingsChanged();
+    }
+
+    void RecordingSettingsPanel::chooseFolder()
+    {
+        auto initialDir = configuredRecordingDir(processor);
+        if (initialDir == juce::File() || !initialDir.exists()) {
+            const auto fb = fallbackRecordingDir();
+            initialDir = fb.exists() ? fb : juce::File::getSpecialLocation(juce::File::userMusicDirectory);
+        }
+        fileChooser = std::make_unique<juce::FileChooser>(TRANS("Select Recording Folder"), initialDir, juce::String());
+        auto safe = juce::Component::SafePointer<RecordingSettingsPanel>(this);
+        fileChooser->launchAsync(juce::FileBrowserComponent::openMode |
+                                     juce::FileBrowserComponent::canSelectDirectories,
+                                 [safe](const juce::FileChooser& fc) {
+                                     if (!safe)
+                                         return;
+                                     const auto result = fc.getResult();
+                                     if (result != juce::File() && result.isDirectory()) {
+                                         safe->processor.setDefaultRecordingDirectory(juce::URL(result));
+                                         safe->updateFolderDisplay();
+                                         if (safe->onSettingsChanged)
+                                             safe->onSettingsChanged();
+                                     }
+                                 });
+    }
+
+    void RecordingSettingsPanel::openFolder()
+    {
+        const auto lastDir = processor.getLastRecordingDirectory();
+        const auto defDir = configuredRecordingDir(processor);
+        if (defDir.exists())
+            defDir.revealToUser();
+        else if (lastDir.exists())
+            lastDir.revealToUser();
+        else {
+            const auto fb = fallbackRecordingDir();
+            if (fb.exists())
+                fb.revealToUser();
+        }
+    }
+
     MasterStrip::MasterStrip(SonobusAudioProcessor& p,
                              std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn): StripBase(juce::Colour(0xffb83c45), width),
               processor(p),
@@ -3537,6 +3837,30 @@ namespace roommixer
         };
         addAndMakeVisible(vcaToggleButton);
 
+        // P3-1: Member Mix Ratio Snapshots menu button
+        snapshotsButton.setButtonText(TRANS("Snaps"));
+        snapshotsButton.setTitle(TRANS("Mix Snapshots"));
+        snapshotsButton.setTooltip(TRANS("Save or recall member mix ratio snapshots"));
+        snapshotsButton.setClickingTogglesState(false);
+        snapshotsButton.onClick = [this] { showMixSnapshotsMenu(); };
+        addAndMakeVisible(snapshotsButton);
+
+        recButton.setButtonText(TRANS("REC"));
+        recButton.setTitle(TRANS("Record"));
+        recButton.setTooltip(TRANS("Start one-click multitrack recording"));
+        recButton.onClick = [this] { handleRecordButtonClick(); };
+        addAndMakeVisible(recButton);
+
+        recFolderButton.setTitle(TRANS("Open Recording Folder"));
+        recFolderButton.setTooltip(TRANS("Open recording folder"));
+        recFolderButton.onClick = [this] { handleRecordFolderClick(); };
+        addAndMakeVisible(recFolderButton);
+
+        recSettingsButton.setTitle(TRANS("Recording Settings"));
+        recSettingsButton.setTooltip(TRANS("Multitrack recording settings"));
+        recSettingsButton.onClick = [this] { openRecordingSettingsPanel(); };
+        addAndMakeVisible(recSettingsButton);
+
         for (int g = 0; g < roomvca::kNumGroups; ++g) {
             auto& vs = vcaStrips[(size_t)g];
             vs.groupIndex = g;
@@ -3614,6 +3938,15 @@ namespace roommixer
         insertHeightUp.setTitle(TRANS("Increase Inserts Height"));
         insertDivider.setTooltip(TRANS("Resize Inserts Height"));
         insertDivider.setTitle(TRANS("Resize Inserts Height"));
+        vcaToggleButton.setTooltip(TRANS("Show / Hide VCA group faders (A / B / C / D)"));
+        snapshotsButton.setButtonText(TRANS("Snaps"));
+        snapshotsButton.setTitle(TRANS("Mix Snapshots"));
+        snapshotsButton.setTooltip(TRANS("Save or recall member mix ratio snapshots"));
+        recButton.setButtonText(TRANS("REC"));
+        recButton.setTitle(TRANS("Record"));
+        recFolderButton.setTitle(TRANS("Open Recording Folder"));
+        recSettingsButton.setTitle(TRANS("Recording Settings"));
+        recSettingsButton.setTooltip(TRANS("Multitrack recording settings"));
         inputBayResizer.setCollapsed(inputsStrip && inputsStrip->isCollapsed());
         syncToolbarFromProcessor();
         repaint();
@@ -3967,6 +4300,23 @@ namespace roommixer
         insertHeightUp.setBounds(x, y, 26, h);
         x += 36;
         vcaToggleButton.setBounds(x, y, 42, h);
+        x += 42 + 6;
+        constexpr int snapsW = 60;
+        snapshotsButton.setBounds(x, y, snapsW, h);
+
+        // Right-aligned P3-3 multitrack recording cluster (total ~156px).
+        constexpr int iconW = 26;
+        constexpr int iconH = 22;
+        const int iconY = toolbarArea.getY() + (toolbarArea.getHeight() - iconH) / 2;
+        const int recW = 86;
+        int rx = toolbarArea.getRight() - 8;
+        rx -= iconW;
+        recSettingsButton.setBounds(rx, iconY, iconW, iconH);
+        rx -= 4 + iconW;
+        recFolderButton.setBounds(rx, iconY, iconW, iconH);
+        rx -= 6 + recW;
+        const int minRx = x + snapsW + 8;
+        recButton.setBounds(juce::jmax(minRx, rx), y, recW, h);
     }
 
     void View::layoutVcaBay()
@@ -3998,6 +4348,130 @@ namespace roommixer
                 vs.dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(gain), 1));
             }
         }
+    }
+
+    void View::showMixSnapshotsMenu()
+    {
+        auto safe = juce::Component::SafePointer<View>(this);
+        juce::PopupMenu menu;
+        menu.addItem(TRANS("Save Mix Snapshot..."), true, false, [safe] {
+            if (safe)
+                safe->promptSaveMixSnapshot();
+        });
+        menu.addItem(TRANS("Include Self & Aux Buses"), true, snapshotIncludeSelfAndBuses, [safe] {
+            if (safe)
+                safe->snapshotIncludeSelfAndBuses = !safe->snapshotIncludeSelfAndBuses;
+        });
+        menu.addSeparator();
+
+        const auto names = processor.listMixSnapshots();
+        if (names.isEmpty()) {
+            menu.addItem(TRANS("(No saved snapshots)"), false, false, nullptr);
+        } else {
+            for (const auto& name : names) {
+                menu.addItem(name, true, false, [safe, name] {
+                    if (safe)
+                        safe->applyMixSnapshotWithUndo(name);
+                });
+            }
+            menu.addSeparator();
+
+            juce::PopupMenu overwriteSub;
+            juce::PopupMenu deleteSub;
+            for (const auto& name : names) {
+                overwriteSub.addItem(name, true, false, [safe, name] {
+                    if (!safe)
+                        return;
+                    const auto snap = safe->processor.captureMixSnapshot(name);
+                    if (safe->processor.saveMixSnapshotToFile(snap)) {
+                        if (safe->onRecordingMessage)
+                            safe->onRecordingMessage(TRANS("Saved mix snapshot: ") + name);
+                    } else if (safe->onRecordingMessage) {
+                        safe->onRecordingMessage(TRANS("Failed to save mix snapshot: ") + name);
+                    }
+                });
+                deleteSub.addItem(name, true, false, [safe, name] {
+                    if (!safe)
+                        return;
+                    if (safe->processor.deleteMixSnapshotFile(name)) {
+                        if (safe->onRecordingMessage)
+                            safe->onRecordingMessage(TRANS("Deleted mix snapshot: ") + name);
+                    } else if (safe->onRecordingMessage) {
+                        safe->onRecordingMessage(TRANS("Failed to delete mix snapshot: ") + name);
+                    }
+                });
+            }
+            menu.addSubMenu(TRANS("Overwrite"), overwriteSub);
+            menu.addSubMenu(TRANS("Delete"), deleteSub);
+        }
+
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&snapshotsButton));
+    }
+
+    void View::promptSaveMixSnapshot()
+    {
+        auto safe = juce::Component::SafePointer<View>(this);
+        auto* aw = new juce::AlertWindow(TRANS("Save Mix Snapshot"), TRANS("Enter a name for this mix ratio snapshot:"),
+                                         juce::MessageBoxIconType::NoIcon, this);
+        const int existingCount = processor.listMixSnapshots().size();
+        aw->addTextEditor("name", TRANS("Mix") + " " + juce::String(existingCount + 1));
+        aw->addButton(TRANS("Save"), 1, juce::KeyPress(juce::KeyPress::returnKey));
+        aw->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([safe, aw](int result) {
+                                if (result != 1 || !safe)
+                                    return;
+                                const auto name = aw->getTextEditorContents("name").trim();
+                                if (name.isEmpty())
+                                    return;
+                                const auto snap = safe->processor.captureMixSnapshot(name);
+                                if (safe->processor.saveMixSnapshotToFile(snap)) {
+                                    if (safe->onRecordingMessage)
+                                        safe->onRecordingMessage(TRANS("Saved mix snapshot: ") + name);
+                                } else if (safe->onRecordingMessage) {
+                                    safe->onRecordingMessage(TRANS("Failed to save mix snapshot: ") + name);
+                                }
+                            }),
+                            true);
+    }
+
+    void View::applyMixSnapshotWithUndo(const juce::String& name)
+    {
+        roommixsnapshot::MixSnapshotData targetSnap;
+        if (!processor.loadMixSnapshotFromFile(name, targetSnap)) {
+            if (onRecordingMessage)
+                onRecordingMessage(TRANS("Failed to load mix snapshot: ") + name);
+            return;
+        }
+
+        const auto beforeSnap = processor.captureMixSnapshot("__undo_before");
+        const bool includeSelf = snapshotIncludeSelfAndBuses;
+        auto safe = juce::Component::SafePointer<View>(this);
+        auto appliedPeers = std::make_shared<int>(0);
+
+        auto& um = processor.getUndoManager();
+        um.beginNewTransaction(TRANS("Apply Mix Snapshot") + ": " + name);
+        um.perform(new roomundo::LambdaUndoAction(
+            [safe, targetSnap, includeSelf, appliedPeers]() -> bool {
+                if (!safe)
+                    return false;
+                *appliedPeers = safe->processor.applyMixSnapshot(targetSnap, includeSelf);
+                safe->syncAllStrips();
+                safe->syncVcaFromProcessor();
+                return true;
+            },
+            [safe, beforeSnap, includeSelf]() -> bool {
+                if (!safe)
+                    return false;
+                safe->processor.applyMixSnapshot(beforeSnap, includeSelf);
+                safe->syncAllStrips();
+                safe->syncVcaFromProcessor();
+                return true;
+            },
+            1024));
+
+        if (onRecordingMessage)
+            onRecordingMessage(TRANS("Applied snapshot: ") + name + " (" + juce::String(*appliedPeers) + " " +
+                               TRANS("peers") + ")");
     }
 
     void View::applyLiveSmoothSettings()
@@ -4037,7 +4511,87 @@ namespace roommixer
         const auto redoDesc = um.getRedoDescription();
         undoButton.setTooltip(undoDesc.isNotEmpty() ? TRANS("Undo") + ": " + undoDesc : TRANS("Undo"));
         redoButton.setTooltip(redoDesc.isNotEmpty() ? TRANS("Redo") + ": " + redoDesc : TRANS("Redo"));
+
+        const bool isRec = processor.isRecordingToFile();
+        const double elapsed = isRec ? processor.getElapsedRecordTime() : 0.0;
+        const uint64_t dropped = isRec ? processor.getRecordingDroppedSamples() : 0;
+        recButton.setRecordingState(isRec, elapsed, dropped);
+        if (isRec) {
+            juce::String tip = TRANS("Stop multitrack recording");
+            const int stems = processor.getActiveRecordingStemCount();
+            if (stems > 0)
+                tip << " (" << juce::String(stems) << " " << TRANS("stems") << ")";
+            if (dropped > 0)
+                tip << " - " << TRANS("Dropped samples:") << " " << juce::String(dropped);
+            recButton.setTooltip(tip);
+        } else {
+            recButton.setTooltip(TRANS("Start one-click multitrack recording"));
+        }
+
+        const auto lastDir = processor.getLastRecordingDirectory();
+        const auto defDir = configuredRecordingDir(processor);
+        const bool canOpen = lastDir.exists() || defDir.exists();
+        recFolderButton.setEnabled(canOpen);
+        if (lastDir.exists())
+            recFolderButton.setTooltip(TRANS("Open last recording folder: ") + lastDir.getFileName());
+        else if (defDir.exists())
+            recFolderButton.setTooltip(TRANS("Open recording folder: ") + defDir.getFullPathName());
+        else
+            recFolderButton.setTooltip(TRANS("No recording folder yet"));
+
         syncVcaFromProcessor();
+    }
+
+    void View::openRecordingSettingsPanel()
+    {
+        auto panel = std::make_unique<RecordingSettingsPanel>(processor);
+        juce::Component::SafePointer<View> safe(this);
+        panel->onSettingsChanged = [safe] {
+            if (safe)
+                safe->syncToolbarFromProcessor();
+        };
+        juce::CallOutBox::launchAsynchronously(std::move(panel), recSettingsButton.getScreenBounds(), nullptr);
+    }
+
+    void View::handleRecordButtonClick()
+    {
+        if (processor.isRecordingToFile()) {
+            const int stems = processor.getActiveRecordingStemCount();
+            processor.stopRecordingToFile();
+            const auto dir = processor.getLastRecordingDirectory();
+            juce::String msg;
+            if (dir.exists()) {
+                if (stems > 0)
+                    msg = TRANS("Saved ") + juce::String(stems) + " " + TRANS("stems to ") + dir.getFileName();
+                else
+                    msg = TRANS("Saved stems to ") + dir.getFileName();
+                if (processor.getRecordFinishOpens())
+                    dir.revealToUser();
+            } else {
+                msg = TRANS("Recording stopped");
+            }
+            if (onRecordingMessage)
+                onRecordingMessage(msg);
+        } else {
+            if (!processor.startOneClickRecording()) {
+                auto err = processor.getLastErrorMessage();
+                if (err.isEmpty())
+                    err = TRANS("Could not start recording");
+                if (onRecordingMessage)
+                    onRecordingMessage(err);
+            }
+        }
+        syncToolbarFromProcessor();
+    }
+
+    void View::handleRecordFolderClick()
+    {
+        const auto lastDir = processor.getLastRecordingDirectory();
+        const auto defDir = configuredRecordingDir(processor);
+        if (lastDir.exists())
+            lastDir.revealToUser();
+        else if (defDir.exists())
+            defDir.revealToUser();
     }
 
     int View::currentInsertWellHeight() const

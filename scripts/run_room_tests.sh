@@ -33,6 +33,9 @@ TESTS=(
     "test_room_fx_chain_preset.cpp"
     "test_room_vca_group.cpp"
     "test_room_shared_aux_bus.cpp"
+    "test_room_multitrack_recorder.cpp"
+    "test_room_lock_state.cpp"
+    "test_room_mix_snapshot.cpp"
 )
 
 for test_file in "${TESTS[@]}"; do

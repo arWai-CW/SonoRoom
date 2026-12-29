@@ -119,12 +119,12 @@ private:
 
 // ---------------------------------------------------------------------------
 // ToolbarIconButton: crisp vector icon-only button for console toolbar
-// actions (Undo, Redo, Insert height +/-).
+// actions (Undo, Redo, Insert height +/-, Recording folder/settings).
 // ---------------------------------------------------------------------------
 class ToolbarIconButton final : public juce::Button
 {
 public:
-    enum class Icon { undo, redo, minus, plus };
+    enum class Icon { undo, redo, minus, plus, folder, gear };
 
     explicit ToolbarIconButton(Icon iconIn);
 
@@ -132,6 +132,30 @@ public:
 
 private:
     Icon icon;
+};
+
+// ---------------------------------------------------------------------------
+// RecordToolbarButton: compact one-click multitrack record button for the
+// console toolbar. Idle shows a subtle red dot + REC; recording shows solid
+// red active fill with a crisp stop square, elapsed MM:SS / H:MM:SS timer,
+// and an optional '!' suffix when dropped samples are detected.
+// ---------------------------------------------------------------------------
+class RecordToolbarButton final : public juce::Button
+{
+public:
+    RecordToolbarButton();
+
+    void setRecordingState(bool recording, double elapsedSec, uint64_t droppedSamples);
+    bool isRecordingActive() const noexcept { return recordingActive; }
+
+    static juce::String formatElapsedTime(double elapsedSec);
+
+    void paintButton(juce::Graphics& g, bool hovered, bool pressed) override;
+
+private:
+    bool recordingActive = false;
+    int64_t displayedSeconds = 0;
+    bool hasDroppedSamples = false;
 };
 
 // ---------------------------------------------------------------------------

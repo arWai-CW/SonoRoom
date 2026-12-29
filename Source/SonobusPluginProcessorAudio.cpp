@@ -1039,9 +1039,6 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     bool sendsoundboardaudio = mSendSoundboardAudio.get();
     bool sendmet = mSendMet.get();
 
-    bool userwritingpossible = userWritingPossible.load();
-    bool writingpossible = writingPossible.load();
-
     inGain = mMainInMute.get() ? 0.0f : inGain;
 
     drynow = (mAnythingSoloed.get() && !mMainMonitorSolo.get()) ? 0.0f : drynow;
@@ -1120,6 +1117,8 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         return false;
     };
 
+    const bool recordingBlock = mRecorderEngine.beginBlock();
+
     double useBpm = mMetTempo.get();
     bool syncmethost = mSyncMetToHost.get();
     bool syncmetplayback = mSyncMetStartToPlayback.get();
@@ -1188,7 +1187,8 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
 
     inputPostBuffer.clear(0, numSamples);
-    const bool recordPreFX = writingpossible && mRecordInputPreFX && fits(inputPreBuffer, 0);
+    const bool recordInputPreFx = mRecordInputPreFX.load(std::memory_order_relaxed);
+    const bool recordPreFX = recordingBlock && recordInputPreFx && fits(inputPreBuffer, inputChannels);
     if (recordPreFX) {
         inputPreBuffer.clear(0, numSamples);
     }
@@ -1604,23 +1604,15 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
             
             // record individual tracks pre-compressor/level/pan, ignoring muting/solo, raw material
-
-            if (userwritingpossible) {
-                const ScopedTryLock sl (writerLock);
-                if (sl.isLocked() && remote->fileWriter)
-                {
-                    float *tmpbuf[MAX_PANNERS];
-                    int numchan = remote->fileWriterChannels;
-                    for (int i = 0; i < numchan && i < MAX_PANNERS; ++i) {
-                        if (i < remote->recvChannels) {
-                            tmpbuf[i] = remote->workBuffer.getWritePointer(i);
-                        }
-                        else {
-                            tmpbuf[i] = silentBuffer.getWritePointer(0);
-                        }
-                    }
-                    remote->fileWriter->write (tmpbuf, numSamples);
+            if (recordingBlock && remote->recorderId != 0 && mRecorderEngine.isPeerActive(remote->recorderId)) {
+                const float* tmpbuf[MAX_PANNERS];
+                const int peerChans = jlimit(1, MAX_PANNERS, remote->recvChannels > 0 ? remote->recvChannels : 2);
+                const int workChans = remote->workBuffer.getNumChannels();
+                for (int i = 0; i < peerChans; ++i) {
+                    tmpbuf[i] = (i < remote->recvChannels && i < workChans) ? remote->workBuffer.getReadPointer(i)
+                                                                            : silentBuffer.getReadPointer(0);
                 }
+                mRecorderEngine.writePeer(remote->recorderId, tmpbuf, peerChans, numSamples);
             }
 
             // write out per-user output bus
@@ -2369,137 +2361,141 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     }
     applyOutputGain(buffer, mainBusOutputChannels);
 
-    
-    // output to file writer if necessary
-    if (writingpossible) {
-        const ScopedTryLock sl (writerLock);
-        if (sl.isLocked())
-        {
-            if ((activeMixWriter.load() != nullptr
-                || activeMixMinusWriter.load() != nullptr
-                || activeSelfWriters[0].load() != nullptr)
-                && fits(workBuffer, totalRecordingChannels) && fits(tempBuffer, totalRecordingChannels)
-                && (!hasmainfx || fits(mainFxBuffer, totalRecordingChannels)))
-            {
-                // write the raw (pre or post FX) input
-                if (activeSelfWriters[0].load() != nullptr && (!mRecordInputPreFX || recordPreFX)) {
-                    const auto& selfBuffer = recordPreFX ? inputPreBuffer : inputPostBuffer;
-                    const float * const* inbufs = selfBuffer.getArrayOfReadPointers();
-                    int chindex = 0;
-                    for (int i=0; i < mInputChannelGroupCount; ++i) {
-                        int chcnt = mInputChannelGroups[i].params.numChannels;
-                        const bool silenceIns = mRecordInputSilenceWhenMuted && (inGain == 0.0f || mInputChannelGroups[i].params.muted);
-                        if (activeSelfWriters[i].load() != nullptr) {
-                            // we need to make sure the writer has at least all the inputs it expects
-                            const float * useinbufs[MAX_PANNERS];
-                            for (int j=0; j < mSelfRecordChans[i] && j < MAX_PANNERS; ++j) {
-                                useinbufs[j] = (j < chcnt && chindex + j < selfBuffer.getNumChannels() && !silenceIns)
-                                    ? inbufs[chindex+j] : silentBuffer.getReadPointer(0);
-                            }
-                            activeSelfWriters[i].load()->write (useinbufs, numSamples);
-                        }
-                        chindex += chcnt;
+    // output to lock-free multitrack recorder if active
+    if (recordingBlock) {
+        const bool recSelf = mRecorderEngine.isBusActive(roomrecorder::BusStem::Self);
+        const bool recMixMinus = mRecorderEngine.isBusActive(roomrecorder::BusStem::MixMinus);
+        const bool recMaster = mRecorderEngine.isBusActive(roomrecorder::BusStem::Master);
+        const bool recAux1 = mRecorderEngine.isBusActive(roomrecorder::BusStem::SharedAux1);
+        const bool recAux2 = mRecorderEngine.isBusActive(roomrecorder::BusStem::SharedAux2);
+
+        if (recSelf && (!recordInputPreFx || recordPreFX)) {
+            const auto& selfBuffer = recordPreFX ? inputPreBuffer : inputPostBuffer;
+            const float* const* inbufs = selfBuffer.getArrayOfReadPointers();
+            const bool silenceWhenMuted = mRecordInputSilenceWhenMuted.load(std::memory_order_relaxed);
+            const float* useinbufs[MAX_PANNERS];
+            int outIdx = 0;
+            int chindex = 0;
+            for (int i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
+                const int chcnt = mInputChannelGroups[i].params.numChannels;
+                const bool silenceIns = silenceWhenMuted && (inGain == 0.0f || mInputChannelGroups[i].params.muted);
+                const int groupRecChans = mSelfRecordChans[i];
+                for (int j = 0; j < groupRecChans && outIdx < MAX_PANNERS; ++j) {
+                    useinbufs[outIdx++] = (j < chcnt && chindex + j < selfBuffer.getNumChannels() && !silenceIns)
+                                              ? inbufs[chindex + j]
+                                              : silentBuffer.getReadPointer(0);
+                }
+                chindex += chcnt;
+            }
+            while (outIdx < mSelfRecordChannels && outIdx < MAX_PANNERS)
+                useinbufs[outIdx++] = silentBuffer.getReadPointer(0);
+
+            if (outIdx > 0)
+                mRecorderEngine.writeBus(roomrecorder::BusStem::Self, useinbufs, outIdx, numSamples);
+        }
+
+        if (recAux1 && sharedReverbReadyForMix && fits(sharedReverbBuffer, 2)) {
+            mRecorderEngine.writeBus(roomrecorder::BusStem::SharedAux1, sharedReverbBuffer.getArrayOfReadPointers(), 2,
+                                     numSamples);
+        }
+
+        if (recAux2 && aux2HasOutput && aux2BufferOk) {
+            mRecorderEngine.writeBus(roomrecorder::BusStem::SharedAux2, sharedAux2BusBuffer.getArrayOfReadPointers(), 2,
+                                     numSamples);
+        }
+
+        if ((recMixMinus || recMaster) && fits(workBuffer, totalRecordingChannels) &&
+            fits(tempBuffer, totalRecordingChannels) && (!hasmainfx || fits(mainFxBuffer, totalRecordingChannels))) {
+            // we need to mix the input, audio from remote peers, and the file playback together here
+            workBuffer.clear(0, numSamples);
+
+            const bool rampit = (fabsf(wetnow - mLastWet) > 0.00001f);
+
+            for (int channel = 0; channel < totalRecordingChannels; ++channel) {
+                if (rampit) {
+                    workBuffer.addFromWithRamp(channel, 0, tempBuffer.getReadPointer(channel), numSamples, mLastWet,
+                                               wetnow);
+                    if (hasmainfx)
+                        workBuffer.addFromWithRamp(channel, 0, mainFxBuffer.getReadPointer(channel), numSamples,
+                                                   mLastWet, wetnow);
+                } else {
+                    workBuffer.addFrom(channel, 0, tempBuffer, channel, 0, numSamples, wetnow);
+                    if (hasmainfx)
+                        workBuffer.addFrom(channel, 0, mainFxBuffer, channel, 0, numSamples, wetnow);
+                }
+            }
+
+            if (hasfiledata) {
+                const int dstch = mRecFilePlaybackChannelGroup.params.monDestStartIndex;
+                const int dstcnt = jmin(totalOutputChannels, mRecFilePlaybackChannelGroup.params.monDestChannels);
+                const auto fgain = mRecFilePlaybackChannelGroup.params.gain * wetnow;
+                mRecFilePlaybackChannelGroup.processMonitor(fileBuffer, 0, workBuffer, dstch, dstcnt, numSamples,
+                                                            fgain);
+            }
+
+            if (hassoundboarddata) {
+                soundboardChannelProcessor->processMonitor(workBuffer, numSamples, totalOutputChannels, wetnow);
+            }
+
+            if (hasAnyMet && !metmuted && metrecorded && hasMetMixBuffer) {
+                const int dstch = mRecMetChannelGroup.params.monDestStartIndex;
+                const int dstcnt = jmin(totalOutputChannels, mRecMetChannelGroup.params.monDestChannels);
+                const auto fgain = mRecMetChannelGroup.params.gain * wetnow;
+                mRecMetChannelGroup.processMonitor(metMixBuffer, 0, workBuffer, dstch, dstcnt, numSamples, fgain);
+            }
+
+            if (recMixMinus) {
+                mRecorderEngine.writeBus(roomrecorder::BusStem::MixMinus, workBuffer.getArrayOfReadPointers(),
+                                         totalRecordingChannels, numSamples);
+            }
+
+            // mix in input
+            for (int channel = 0; channel < totalRecordingChannels; ++channel) {
+                if (channel >= inputBuffer.getNumChannels())
+                    continue;
+                const auto usechan = channel;
+
+                if (mDry.get() > 0.0f) {
+                    if (dryrampit) {
+                        workBuffer.addFromWithRamp(channel, 0, inputBuffer.getReadPointer(usechan), numSamples,
+                                                   mLastDry, drynow);
+                        if (doinreverb && channel < 2)
+                            workBuffer.addFromWithRamp(channel, 0, inputRevBuffer.getReadPointer(channel), numSamples,
+                                                       mLastDry, drynow);
+                    } else {
+                        workBuffer.addFrom(channel, 0, inputBuffer.getReadPointer(usechan), numSamples, drynow);
+                        if (doinreverb && channel < 2)
+                            workBuffer.addFrom(channel, 0, inputRevBuffer.getReadPointer(usechan), numSamples, drynow);
                     }
+                } else if (!anysoloed || mMainMonitorSolo.get()) {
+                    workBuffer.addFrom(channel, 0, inputBuffer.getReadPointer(usechan), numSamples);
+                    if (doinreverb && channel < 2)
+                        workBuffer.addFrom(channel, 0, inputRevBuffer.getReadPointer(usechan), numSamples);
                 }
+            }
 
-                // we need to mix the input, audio from remote peers, and the file playback together here
-                workBuffer.clear(0, numSamples);
-
-
-                bool rampit =  (fabsf(wetnow - mLastWet) > 0.00001);
-                
-                for (int channel = 0; channel < totalRecordingChannels; ++channel) {
-                    
-                    // apply Main out gain to audio from remote peers and file playback (should we?)
-                    if (rampit) {
-                        workBuffer.addFromWithRamp(channel, 0, tempBuffer.getReadPointer(channel), numSamples, mLastWet, wetnow);
-                        if (hasmainfx) {
-                            workBuffer.addFromWithRamp(channel, 0, mainFxBuffer.getReadPointer(channel), numSamples, mLastWet, wetnow);
-                        }
-                   }
-                    else {
-                        workBuffer.addFrom(channel, 0, tempBuffer, channel, 0, numSamples, wetnow);
-
-                        if (hasmainfx) {
-                            workBuffer.addFrom(channel, 0, mainFxBuffer, channel, 0, numSamples, wetnow);
-                        }
-                    }
+            if (recMaster) {
+                if (sharedReverbReadyForMix && (sharedWetLevel != 0.0f || mLastSharedReverbLevel != 0.0f)) {
+                    for (int channel = 0; channel < jmin(2, jmin(mainBusOutputChannels, totalRecordingChannels));
+                         ++channel)
+                        workBuffer.addFrom(channel, 0, sharedReverbBuffer, channel, 0, numSamples);
                 }
-
-                if (hasfiledata) {
-                    int dstch = mRecFilePlaybackChannelGroup.params.monDestStartIndex;
-                    int dstcnt = jmin(totalOutputChannels, mRecFilePlaybackChannelGroup.params.monDestChannels);
-                    auto fgain = mRecFilePlaybackChannelGroup.params.gain * wetnow;
-                    // process the monitor part of the metchannelgroup
-                    mRecFilePlaybackChannelGroup.processMonitor(fileBuffer, 0, workBuffer, dstch, dstcnt, numSamples, fgain);
+                if (aux2HasOutput && aux2BufferOk &&
+                    (roomsharedaux::shouldOutputToMonitor(aux2State,
+                                                          sharedAux2ToMonitor.load(std::memory_order_acquire)) ||
+                     roomsharedaux::shouldOutputToStream(aux2State,
+                                                         sharedAux2ToStream.load(std::memory_order_acquire)))) {
+                    for (int channel = 0; channel < jmin(2, jmin(mainBusOutputChannels, totalRecordingChannels));
+                         ++channel)
+                        workBuffer.addFrom(channel, 0, sharedAux2BusBuffer, channel, 0, numSamples);
                 }
-
-                if (hassoundboarddata) {
-                    soundboardChannelProcessor->processMonitor(workBuffer, numSamples, totalOutputChannels, wetnow);
-                }
-
-                if (hasAnyMet && !metmuted && metrecorded && hasMetMixBuffer) {
-                    int dstch = mRecMetChannelGroup.params.monDestStartIndex;
-                    int dstcnt = jmin(totalOutputChannels, mRecMetChannelGroup.params.monDestChannels);
-                    auto fgain = mRecMetChannelGroup.params.gain * wetnow;
-
-                    // process the monitor part of the metchannelgroup
-                    mRecMetChannelGroup.processMonitor(metMixBuffer, 0, workBuffer, dstch, dstcnt, numSamples, fgain);
-                }
-
-                if (activeMixMinusWriter.load() != nullptr) {
-                    activeMixMinusWriter.load()->write (workBuffer.getArrayOfReadPointers(), numSamples);
-                }
-
-                // mix in input
-                for (int channel = 0; channel < totalRecordingChannels; ++channel) {
-                    if (channel >= inputBuffer.getNumChannels()) continue;
-                    //int usechan = channel < mainBusInputChannels ? channel : channel > 0 ? channel-1 : 0;
-                    auto usechan = channel;
-
-                    if (mDry.get() > 0.0f) {
-                        // copy input with monitor gain if > 0
-                        if (dryrampit) {
-                            workBuffer.addFromWithRamp(channel, 0, inputBuffer.getReadPointer(usechan), numSamples, mLastDry, drynow);
-
-                            if (doinreverb && channel < 2) {
-                                workBuffer.addFromWithRamp(channel, 0, inputRevBuffer.getReadPointer(channel), numSamples, mLastDry, drynow);
-                            }
-                        }
-                        else {
-                            workBuffer.addFrom(channel, 0, inputBuffer.getReadPointer(usechan), numSamples, drynow);
-
-                            if (doinreverb && channel < 2) {
-                                workBuffer.addFrom(channel, 0, inputRevBuffer.getReadPointer(usechan), numSamples, drynow);
-                            }
-                        }
-                    }
-                    else if (!anysoloed || mMainMonitorSolo.get()) {
-                        // monitoring is off, we just mix it into written file at full volume, as long as no one else is soloed
-                        workBuffer.addFrom(channel, 0, inputBuffer.getReadPointer(usechan), numSamples);
-
-                        if (doinreverb && channel < 2) {
-                            workBuffer.addFrom(channel, 0, inputRevBuffer.getReadPointer(usechan), numSamples);
-                        }
-                    }
-
-                }
-
-                if (activeMixWriter.load() != nullptr) {
-                    if (sharedReverbReadyForMix && (sharedWetLevel != 0.0f || mLastSharedReverbLevel != 0.0f)) {
-                        for (int channel = 0; channel < jmin(2, jmin(mainBusOutputChannels, totalRecordingChannels)); ++channel)
-                            workBuffer.addFrom(channel, 0, sharedReverbBuffer, channel, 0, numSamples);
-                    }
-                    // write out full mix
-                    activeMixWriter.load()->write (workBuffer.getArrayOfReadPointers(), numSamples);
-                }
-                
+                mRecorderEngine.writeBus(roomrecorder::BusStem::Master, workBuffer.getArrayOfReadPointers(),
+                                         totalRecordingChannels, numSamples);
             }
         }
-    }
 
-    if (writingpossible || userwritingpossible) {
-        mElapsedRecordSamples += numSamples;
+        // Advance every active stem by exactly numSamples (auto-pads silence for any skipped slot).
+        mRecorderEngine.commitBlock(numSamples);
     }
 
     if (micTestLoopback) {

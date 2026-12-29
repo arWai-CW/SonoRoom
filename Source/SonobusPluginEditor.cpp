@@ -398,6 +398,32 @@ void SonobusAudioProcessorEditor::peerBlockedInfoChanged(SonobusAudioProcessor *
     triggerAsyncUpdate();
 }
 
+void SonobusAudioProcessorEditor::roomLockStateChanged(SonobusAudioProcessor* comp, bool locked, const String& hostName)
+{
+    juce::ignoreUnused(comp, locked, hostName);
+    auto safe = juce::Component::SafePointer<SonobusAudioProcessorEditor>(this);
+    juce::MessageManager::callAsync([safe] {
+        if (safe)
+            safe->notifyRoomLockStateChanged();
+    });
+}
+
+void SonobusAudioProcessorEditor::roomLockBlockedJoin(SonobusAudioProcessor* comp, const String& userName,
+                                                      bool isLocalBlocked)
+{
+    juce::ignoreUnused(comp);
+    auto safe = juce::Component::SafePointer<SonobusAudioProcessorEditor>(this);
+    juce::MessageManager::callAsync([safe, userName, isLocalBlocked] {
+        if (!safe)
+            return;
+        const String display = userName.isNotEmpty() ? userName : TRANS("Unknown");
+        if (isLocalBlocked)
+            safe->showRoomChip(TRANS("Room is locked by ") + display);
+        else
+            safe->showRoomChip(TRANS("Room locked — blocked ") + display);
+    });
+}
+
 void SonobusAudioProcessorEditor::timerCallback(int timerid)
 {
     if (timerid == PeriodicUpdateTimerId) {

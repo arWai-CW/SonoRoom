@@ -83,6 +83,8 @@ public:
     void aooClientPeerChangedState(SonobusAudioProcessor *comp, const String & mesg) override;
     void sbChatEventReceived(SonobusAudioProcessor *comp, const SBChatEvent & mesg) override;
     void peerBlockedInfoChanged(SonobusAudioProcessor *comp, const String & username, bool blocked) override;
+    void roomLockStateChanged(SonobusAudioProcessor* comp, bool locked, const String& hostName) override;
+    void roomLockBlockedJoin(SonobusAudioProcessor* comp, const String& userName, bool isLocalBlocked) override;
 
     // standalone app hooks
     std::function<AudioDeviceManager*()> getAudioDeviceManager;
@@ -161,6 +163,7 @@ private:
     bool isPiPModeActive() const { return pipActive; }
     void toggleSimpleRoomChat();
     void notifySimpleRoomChatEvents();
+    void notifyRoomLockStateChanged();
     void showSimpleRoom(bool show);
     Component::SafePointer<DialogWindow> micTestDialog;
     void setupSimpleRoom();

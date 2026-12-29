@@ -239,6 +239,141 @@ namespace roommixer
         } else if (icon == Icon::plus) {
             g.drawLine(x + w * 0.18f, cy, x + w * 0.82f, cy, 1.7f);
             g.drawLine(cx, y + h * 0.18f, cx, y + h * 0.82f, 1.7f);
+        } else if (icon == Icon::folder) {
+            juce::Path folder;
+            folder.startNewSubPath(x + w * 0.10f, y + h * 0.30f);
+            folder.lineTo(x + w * 0.10f, y + h * 0.24f);
+            folder.quadraticTo(x + w * 0.10f, y + h * 0.16f, x + w * 0.18f, y + h * 0.16f);
+            folder.lineTo(x + w * 0.40f, y + h * 0.16f);
+            folder.lineTo(x + w * 0.50f, y + h * 0.30f);
+            folder.lineTo(x + w * 0.82f, y + h * 0.30f);
+            folder.quadraticTo(x + w * 0.90f, y + h * 0.30f, x + w * 0.90f, y + h * 0.38f);
+            folder.lineTo(x + w * 0.90f, y + h * 0.78f);
+            folder.quadraticTo(x + w * 0.90f, y + h * 0.86f, x + w * 0.82f, y + h * 0.86f);
+            folder.lineTo(x + w * 0.18f, y + h * 0.86f);
+            folder.quadraticTo(x + w * 0.10f, y + h * 0.86f, x + w * 0.10f, y + h * 0.78f);
+            folder.closeSubPath();
+            g.strokePath(folder,
+                         juce::PathStrokeType(1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        } else if (icon == Icon::gear) {
+            const float outerR = w * 0.46f;
+            const float innerR = w * 0.31f;
+            const float holeR = w * 0.15f;
+            juce::Path cog;
+            constexpr int teeth = 8;
+            for (int i = 0; i < teeth; ++i) {
+                const float a0 = juce::MathConstants<float>::twoPi * (float)i / (float)teeth;
+                const float step = juce::MathConstants<float>::twoPi / (float)teeth;
+                const float p1x = cx + std::cos(a0 - step * 0.16f) * outerR;
+                const float p1y = cy + std::sin(a0 - step * 0.16f) * outerR;
+                const float p2x = cx + std::cos(a0 + step * 0.16f) * outerR;
+                const float p2y = cy + std::sin(a0 + step * 0.16f) * outerR;
+                const float p3x = cx + std::cos(a0 + step * 0.28f) * innerR;
+                const float p3y = cy + std::sin(a0 + step * 0.28f) * innerR;
+                const float p4x = cx + std::cos(a0 + step * 0.72f) * innerR;
+                const float p4y = cy + std::sin(a0 + step * 0.72f) * innerR;
+                if (i == 0)
+                    cog.startNewSubPath(p1x, p1y);
+                else
+                    cog.lineTo(p1x, p1y);
+                cog.lineTo(p2x, p2y);
+                cog.lineTo(p3x, p3y);
+                cog.lineTo(p4x, p4y);
+            }
+            cog.closeSubPath();
+            g.strokePath(cog, juce::PathStrokeType(1.2f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+            g.drawEllipse(cx - holeR, cy - holeR, holeR * 2.0f, holeR * 2.0f, 1.2f);
+        }
+
+        if (roomstyle::shouldDrawFocusRing(*this)) {
+            g.setColour(console::blue);
+            g.drawRoundedRectangle(b.reduced(1.0f), 3.0f, 2.0f);
+        }
+    }
+
+    RecordToolbarButton::RecordToolbarButton() : juce::Button("REC")
+    {
+        setButtonText(TRANS("REC"));
+        setWantsKeyboardFocus(true);
+        setMouseClickGrabsKeyboardFocus(false);
+    }
+
+    juce::String RecordToolbarButton::formatElapsedTime(double elapsedSec)
+    {
+        const int64_t total = (int64_t)std::floor(std::max(0.0, elapsedSec));
+        const int64_t hours = total / 3600;
+        const int64_t mins = (total % 3600) / 60;
+        const int64_t secs = total % 60;
+        if (hours > 0) {
+            return juce::String::formatted("%lld:%02lld:%02lld", (long long)hours, (long long)mins, (long long)secs);
+        }
+        return juce::String::formatted("%02lld:%02lld", (long long)mins, (long long)secs);
+    }
+
+    void RecordToolbarButton::setRecordingState(bool recording, double elapsedSec, uint64_t droppedSamples)
+    {
+        const int64_t nextSecs = recording ? (int64_t)std::floor(std::max(0.0, elapsedSec)) : 0;
+        const bool nextDropped = recording && (droppedSamples > 0);
+        if (recordingActive == recording && displayedSeconds == nextSecs && hasDroppedSamples == nextDropped)
+            return;
+        recordingActive = recording;
+        displayedSeconds = nextSecs;
+        hasDroppedSamples = nextDropped;
+        repaint();
+    }
+
+    void RecordToolbarButton::paintButton(juce::Graphics& g, bool hovered, bool pressed)
+    {
+        auto b = getLocalBounds().toFloat().reduced(0.5f);
+        juce::Colour fill = recordingActive ? console::redMute : console::well.brighter(0.05f);
+        if (!isEnabled())
+            fill = fill.withMultipliedAlpha(0.45f);
+        else if (pressed)
+            fill = recordingActive ? fill.darker(0.16f) : console::sectionHeader.brighter(0.14f);
+        else if (hovered)
+            fill = recordingActive ? fill.brighter(0.10f) : console::sectionHeader.brighter(0.08f);
+
+        g.setColour(fill);
+        g.fillRoundedRectangle(b, 4.0f);
+        g.setColour(recordingActive ? fill.darker(0.45f)
+                                    : (hovered && isEnabled() ? console::blue.withAlpha(0.75f) : console::border));
+        g.drawRoundedRectangle(b, 4.0f, 1.0f);
+        g.setColour(juce::Colour(0x16ffffff));
+        g.drawLine(b.getX() + 2.0f, b.getY() + 1.0f, b.getRight() - 2.0f, b.getY() + 1.0f, 1.0f);
+
+        const juce::Colour fg = !isEnabled()      ? console::textFaint.withAlpha(0.5f)
+                                : recordingActive ? juce::Colour(0xfff1eef8)
+                                                  : console::textBright;
+        const auto font = console::stripFont(11.0f, juce::Font::bold);
+        g.setFont(font);
+
+        if (recordingActive) {
+            juce::String label = formatElapsedTime((double)displayedSeconds);
+            if (hasDroppedSamples)
+                label << "!";
+            const float sq = 6.5f;
+            const float gap = 5.0f;
+            const float textW = (float)juce::GlyphArrangement::getStringWidthInt(font, label);
+            const float totalW = sq + gap + textW;
+            const float startX = b.getCentreX() - totalW * 0.5f;
+            g.setColour(fg);
+            g.fillRoundedRectangle(startX, b.getCentreY() - sq * 0.5f, sq, sq, 1.0f);
+            g.drawText(label,
+                       juce::Rectangle<float>(startX + sq + gap, b.getY(), textW + 4.0f, b.getHeight()).toNearestInt(),
+                       juce::Justification::centredLeft, false);
+        } else {
+            const juce::String label = getButtonText().isNotEmpty() ? getButtonText() : juce::String("REC");
+            const float dot = 7.0f;
+            const float gap = 5.0f;
+            const float textW = (float)juce::GlyphArrangement::getStringWidthInt(font, label);
+            const float totalW = dot + gap + textW;
+            const float startX = b.getCentreX() - totalW * 0.5f;
+            g.setColour(isEnabled() ? juce::Colour(0xffe0585f) : console::textFaint);
+            g.fillEllipse(startX, b.getCentreY() - dot * 0.5f, dot, dot);
+            g.setColour(fg);
+            g.drawText(label,
+                       juce::Rectangle<float>(startX + dot + gap, b.getY(), textW + 4.0f, b.getHeight()).toNearestInt(),
+                       juce::Justification::centredLeft, false);
         }
 
         if (roomstyle::shouldDrawFocusRing(*this)) {

@@ -21,12 +21,12 @@
 - [x] 將 3 個大型 header-only Mixer 檔（`RoomMixerView`、`RoomMixerControls`、`RoomMixerInsertRack`）拆分為 `.h` / `.cpp`。
 - [x] 清理 73 個零引用舊 `SBData` 圖檔。
 - [x] 驗證 CTest 28/28、`run_room_tests.sh` 20/20、`llvm@22` RealtimeSanitizer（10,000 次隨機 block size）全數通過。
-- [ ] （可選・低優）按需清理 `mobile/` 與舊 `release/` 廢棄腳本；暫不硬改 `juce_add_gui_app`，維持目前穩定的 Standalone 打包與 CI 目標路徑。
+- [x] （可選・低優）按需清理 `mobile/` 與舊 `release/` 廢棄腳本；暫不硬改 `juce_add_gui_app`，維持目前穩定的 Standalone 打包與 CI 目標路徑。
 
 ## Phase 3：排練與後製閉環（聚焦高價值項目）
 
-- [ ] **P3-3（高優・核心賣點）**：一鍵多軌無損分軌錄音（每個成員獨立 WAV stem + Master 混音 + 自動對齊時間軸），排練完可直接拖入 Studio One 混音，零手動對軌。
-- [ ] **P3-1（補齊小缺口）**：房主已記憶 Shared Reverb & Insert，後續視需求補齊房間鎖定與成員比例快照。
+- [x] **P3-3（高優・核心賣點）**：一鍵多軌無損分軌錄音（每個成員獨立 WAV stem + Master 混音 + 自動對齊時間軸），排練完可直接拖入 Studio One 混音，零手動對軌。
+- [x] **P3-1（補齊小缺口）**：房主已記憶 Shared Reverb & Insert，後續視需求補齊房間鎖定與成員比例快照。
 - [x] ~~P3-2（多點 Relay）~~：降優先，專注維護日台雙向穩定。
 - [x] ~~P3-4（大流量加密公用中繼）~~：不列入計畫（配合 OCI Free Tier 自用定位）。
 

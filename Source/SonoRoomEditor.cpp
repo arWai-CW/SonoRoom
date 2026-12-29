@@ -839,6 +839,22 @@ public:
         audioSettings.setIconOnly(true);
         rebuildRoom.setIcon(RoomButton::Icon::refresh);
         rebuildRoom.setIconOnly(true);
+        lockRoomButton.setIcon(RoomButton::Icon::unlock);
+        lockRoomButton.setIconOnly(true);
+        lockRoomButton.setVisible(false);
+        lockRoomButton.onClick = [this] {
+            if (!processor.canToggleRoomLock())
+                return;
+            const bool nextLocked = !processor.isRoomLocked();
+            if (processor.setRoomLocked(nextLocked)) {
+                syncRoomLockButton(true);
+                showChip(nextLocked ? TRANS("Room locked — new members blocked") : TRANS("Room unlocked"));
+            } else {
+                syncRoomLockButton(true);
+                const auto host = processor.getRoomLockHost();
+                showChip(host.isNotEmpty() ? TRANS("Room locked by ") + host : TRANS("Unable to change room lock"));
+            }
+        };
         copy.setIcon(RoomButton::Icon::link);
         copy.setIconOnly(true);
         copyCode.setIcon(RoomButton::Icon::copy);
@@ -874,15 +890,43 @@ public:
         rebuildRoom.setVisible(false);
         pipButton.setVisible(false);
 
+        recIndicatorButton.setTitle(TRANS("Recording active — click to stop"));
+        recIndicatorButton.setTooltip(TRANS("Recording active — click to stop"));
+        recIndicatorButton.onClick = [this] {
+            if (!processor.isRecordingToFile()) {
+                recIndicatorButton.setVisible(false);
+                resized();
+                return;
+            }
+            const int stems = processor.getActiveRecordingStemCount();
+            processor.stopRecordingToFile();
+            const auto dir = processor.getLastRecordingDirectory();
+            String msg;
+            if (dir.exists()) {
+                if (stems > 0)
+                    msg = TRANS("Saved ") + String(stems) + " " + TRANS("stems to ") + dir.getFileName();
+                else
+                    msg = TRANS("Saved stems to ") + dir.getFileName();
+                if (processor.getRecordFinishOpens())
+                    dir.revealToUser();
+            } else {
+                msg = TRANS("Recording stopped");
+            }
+            showChip(msg);
+            recIndicatorButton.setVisible(false);
+            resized();
+        };
+        addChildComponent(recIndicatorButton);
+
         language.setTitle(TRANS("Language"));
         language.setTooltip(TRANS("Language"));
 
-        for (auto* item : std::initializer_list<Component*> { &intro, &title, &subtitle, &nameLabel,
-                            &serverLabel, &codeLabel, &roomNameLabel, &roomLink, &waiting,
-                            &name, &server, &code, &roomNameInput,
-                            &micTest, &join, &create, &lobby, &copy,
-                            &copyCode, &sessionModeToggle, &rebuildRoom, &pipButton, &peers,
-                            &controls, &chip, &language, &uiScale, &mixer, &chatButton })
+        for (auto* item : std::initializer_list<Component*>{
+                 &intro,       &title,     &subtitle, &nameLabel, &serverLabel, &codeLabel,         &roomNameLabel,
+                 &roomLink,    &waiting,   &name,     &server,    &code,        &roomNameInput,     &micTest,
+                 &join,        &create,    &lobby,    &copy,      &copyCode,    &sessionModeToggle, &lockRoomButton,
+                 &rebuildRoom, &pipButton, &peers,    &controls,  &chip,        &language,          &uiScale,
+                 &mixer,       &chatButton})
             addAndMakeVisible(item);
 
         chatButton.setVisible(false);
@@ -937,6 +981,7 @@ public:
                 }
                 return {};
             });
+        embeddedMixer->onRecordingMessage = [this](const String& msg) { showChip(msg); };
         mixer.setVisible(false);
         mixerViewport.setViewedComponent(embeddedMixer.get(), false);
         mixerViewport.setScrollBarsShown(true, true);
@@ -1456,8 +1501,11 @@ public:
         for (auto* item : std::initializer_list<Component*> { &intro, &subtitle, &nameLabel, &serverLabel, &codeLabel,
                             &roomNameLabel, &name, &server, &code, &roomNameInput, &join, &create, &lobby, &micTest })
             item->setVisible(!inRoom);
-        for (auto* item : std::initializer_list<Component*> { &roomLink, &controls, &sessionModeToggle, &rebuildRoom })
+        for (auto* item :
+             std::initializer_list<Component*>{&roomLink, &controls, &sessionModeToggle, &lockRoomButton, &rebuildRoom})
             item->setVisible(inRoom);
+        syncRoomLockButton(true);
+        recIndicatorButton.setVisible(inRoom && !pipMode && processor.isRecordingToFile());
         mixer.setVisible(inRoom);
         chatButton.setVisible(inRoom);
         chatBubble.setVisible(inRoom && chatBubbleOpen);
@@ -1476,6 +1524,7 @@ public:
             chatButton.setActiveState(false);
             pipOverlay.setUnreadCount(0);
             chip.setVisible(false);
+            recIndicatorButton.setVisible(false);
         } else if (!wasInRoom) {
             lastSeenChatEventCount = processor.getAllChatEvents().size();
             chatUnreadCount = 0;
@@ -1524,6 +1573,20 @@ public:
             const bool chatMode = processor.getSessionMode() == RoomSessionMode::Mode::Chat;
             if (chatMode != sessionModeToggle.isChatMode())
                 sessionModeToggle.setChatMode(chatMode);
+            syncRoomLockButton(false);
+            const bool recActive = !pipMode && processor.isRecordingToFile();
+            const int prevRecW = recIndicatorButton.preferredWidth();
+            if (recActive != recIndicatorButton.isVisible()) {
+                recIndicatorButton.setVisible(recActive);
+                if (recActive)
+                    recIndicatorButton.setElapsed(processor.getElapsedRecordTime(),
+                                                  processor.getRecordingDroppedSamples());
+                resized();
+            } else if (recActive) {
+                recIndicatorButton.setElapsed(processor.getElapsedRecordTime(), processor.getRecordingDroppedSamples());
+                if (recIndicatorButton.preferredWidth() != prevRecW)
+                    resized();
+            }
             const uint32_t titleRev = processor.getRoomTitleRevision();
             if (titleRev != lastRoomTitleRevision) {
                 lastRoomTitleRevision = titleRev;
@@ -1658,20 +1721,29 @@ public:
         pipButton.setBounds(topBar.removeFromRight(34).reduced(0, 6));
 
         rebuildRoom.setVisible(inRoom);
+        lockRoomButton.setVisible(inRoom && !pipMode);
         sessionModeToggle.setVisible(inRoom);
         if (inRoom) {
             // Header row in-room: left group [editable title] [copy link icon]
-            // [copy code icon]; right group [Session mode] [Rebuild icon]
+            // [copy code icon]; right group [Session mode] [Lock] [Rebuild icon]
             // beside [PiP] [uiScale] [language].
             const bool compactHeader = topBar.getWidth() < 760;
             sessionModeToggle.setCompact(compactHeader);
             sessionModeToggle.setChatMode(processor.getSessionMode() == RoomSessionMode::Mode::Chat);
             rebuildRoom.setIconOnly(true);
+            lockRoomButton.setIconOnly(true);
             const int toggleW = sessionModeToggle.preferredWidth();
             topBar.removeFromRight(6);
             rebuildRoom.setBounds(topBar.removeFromRight(34).reduced(0, 6));
             topBar.removeFromRight(6);
+            lockRoomButton.setBounds(topBar.removeFromRight(34).reduced(0, 6));
+            topBar.removeFromRight(6);
             sessionModeToggle.setBounds(topBar.removeFromRight(toggleW).reduced(0, 6));
+            if (recIndicatorButton.isVisible()) {
+                const int recW = recIndicatorButton.preferredWidth();
+                topBar.removeFromRight(6);
+                recIndicatorButton.setBounds(topBar.removeFromRight(recW).reduced(0, 6));
+            }
             topBar.removeFromRight(8);
             auto leftZone = topBar;
             const bool showCopy = copy.isVisible();
@@ -3551,8 +3623,11 @@ public:
         rebuildRoom.setButtonText(TRANS("Rebuild room"));
         rebuildRoom.setTitle(TRANS("Rebuild room"));
         rebuildRoom.setTooltip(TRANS("Rebuild room connection in place"));
+        syncRoomLockButton(true);
         pipButton.setTitle(TRANS("Picture-in-Picture"));
         pipButton.setTooltip(TRANS("Picture-in-Picture"));
+        recIndicatorButton.setTitle(TRANS("Recording active — click to stop"));
+        recIndicatorButton.setTooltip(TRANS("Recording active — click to stop"));
         sessionModeToggle.refreshLocalizedText();
         for (auto* tile : participantTiles)
             if (tile)
@@ -3637,8 +3712,109 @@ public:
     RoomButton copyCode { RoomButton::Style::pill };
     RoomButton leave { RoomButton::Style::danger };
     RoomButton mute { RoomButton::Style::pill };
+    void syncRoomLockButton(bool force = false)
+    {
+        const bool locked = processor.isRoomLocked();
+        const bool canToggle = processor.canToggleRoomLock();
+        const String host = processor.getRoomLockHost();
+        if (!force && locked == lastRoomLockState && canToggle == lastRoomLockCanToggle && host == lastRoomLockHost) {
+            return;
+        }
+        lastRoomLockState = locked;
+        lastRoomLockCanToggle = canToggle;
+        lastRoomLockHost = host;
+        lockRoomButton.setIcon(locked ? RoomButton::Icon::lock : RoomButton::Icon::unlock);
+        lockRoomButton.setActiveWarning(locked);
+        lockRoomButton.setEnabled(inRoom && canToggle);
+        String tip;
+        if (!locked)
+            tip = TRANS("Lock room (prevent new members from joining)");
+        else if (canToggle)
+            tip = TRANS("Room locked — click to unlock");
+        else
+            tip = host.isNotEmpty() ? (TRANS("Room locked by ") + host) : TRANS("Room locked");
+        lockRoomButton.setTitle(tip);
+        lockRoomButton.setTooltip(tip);
+    }
+
     RoomButton rebuildRoom { RoomButton::Style::pill };
+    RoomButton lockRoomButton{RoomButton::Style::pill};
+    bool lastRoomLockState = false;
+    bool lastRoomLockCanToggle = true;
+    String lastRoomLockHost;
     RoomButton pipButton { RoomButton::Style::pill };
+    struct RecIndicatorButton final : public juce::Button {
+        RecIndicatorButton() : juce::Button("recIndicator")
+        {
+            setWantsKeyboardFocus(true);
+            setMouseClickGrabsKeyboardFocus(false);
+            setMouseCursor(MouseCursor::PointingHandCursor);
+        }
+
+        void setElapsed(double elapsedSec, uint64_t droppedSamples)
+        {
+            const int64_t nextSecs = (int64_t)std::floor(std::max(0.0, elapsedSec));
+            const bool nextDropped = droppedSamples > 0;
+            if (displayedSecs == nextSecs && hasDropped == nextDropped)
+                return;
+            displayedSecs = nextSecs;
+            hasDropped = nextDropped;
+            repaint();
+        }
+
+        juce::String labelText() const
+        {
+            String t = TRANS("REC") + " " + roommixer::RecordToolbarButton::formatElapsedTime((double)displayedSecs);
+            if (hasDropped)
+                t << "!";
+            return t;
+        }
+
+        int preferredWidth() const
+        {
+            const auto font = roomFont(12.0f, Font::bold);
+            const String sample = displayedSecs >= 3600 ? TRANS("REC") + " 0:00:00" + (hasDropped ? "!" : "")
+                                                        : TRANS("REC") + " 00:00" + (hasDropped ? "!" : "");
+            return jmax(88, GlyphArrangement::getStringWidthInt(font, sample) + 28);
+        }
+
+        void paintButton(Graphics& g, bool hovered, bool pressed) override
+        {
+            auto b = getLocalBounds().toFloat().reduced(0.5f);
+            Colour fill(0xffb43238);
+            if (pressed)
+                fill = fill.darker(0.16f);
+            else if (hovered)
+                fill = fill.brighter(0.10f);
+            const float radius = b.getHeight() * 0.5f;
+            g.setColour(fill);
+            g.fillRoundedRectangle(b, radius);
+            g.setColour(Colour(0xffde686e).withAlpha(0.75f));
+            g.drawRoundedRectangle(b, radius, 1.0f);
+
+            const auto font = roomFont(12.0f, Font::bold);
+            g.setFont(font);
+            const String text = labelText();
+            const float dot = 7.0f;
+            const float gap = 6.0f;
+            const float textW = (float)GlyphArrangement::getStringWidthInt(font, text);
+            const float totalW = dot + gap + textW;
+            const float startX = b.getCentreX() - totalW * 0.5f;
+            g.setColour(Colour(0xfff1eef8));
+            g.fillEllipse(startX, b.getCentreY() - dot * 0.5f, dot, dot);
+            g.drawText(text, Rectangle<float>(startX + dot + gap, b.getY(), textW + 4.0f, b.getHeight()).toNearestInt(),
+                       Justification::centredLeft, false);
+
+            if (roomstyle::shouldDrawFocusRing(*this)) {
+                g.setColour(focusRing);
+                g.drawRoundedRectangle(b.reduced(1.0f), radius, 2.0f);
+            }
+        }
+
+        int64_t displayedSecs = 0;
+        bool hasDropped = false;
+    };
+    RecIndicatorButton recIndicatorButton;
     SessionModeToggle sessionModeToggle;
     MixerToggleButton mixer { *this };
     ChatToggleButton chatButton { *this };
@@ -4085,6 +4261,12 @@ void SonobusAudioProcessorEditor::notifySimpleRoomChatEvents()
 {
     if (roomHome)
         roomHome->onChatEventsUpdated();
+}
+
+void SonobusAudioProcessorEditor::notifyRoomLockStateChanged()
+{
+    if (roomHome)
+        roomHome->syncRoomLockButton(true);
 }
 
 void SonobusAudioProcessorEditor::showSimpleRoom(bool show)

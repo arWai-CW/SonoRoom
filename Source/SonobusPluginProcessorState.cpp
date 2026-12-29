@@ -3,6 +3,8 @@
 
 
 #include "SonobusPluginProcessorInternal.h"
+#include "RoomPluginScan.h"
+#include <unordered_map>
 
 using namespace SonoAudio;
 
@@ -573,8 +575,9 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     extraTree.setProperty(defRecordOptionsKey, var((int)mDefaultRecordingOptions), nullptr);
     extraTree.setProperty(defRecordFormatKey, var((int)mDefaultRecordingFormat), nullptr);
     extraTree.setProperty(defRecordBitsKey, var((int)mDefaultRecordingBitsPerSample), nullptr);
-    extraTree.setProperty(recordSelfPreFxKey, mRecordInputPreFX, nullptr);
-    extraTree.setProperty(recordSelfSilenceMutedKey, mRecordInputSilenceWhenMuted, nullptr);
+    extraTree.setProperty(recordSelfPreFxKey, mRecordInputPreFX.load(std::memory_order_relaxed), nullptr);
+    extraTree.setProperty(recordSelfSilenceMutedKey, mRecordInputSilenceWhenMuted.load(std::memory_order_relaxed),
+                          nullptr);
     extraTree.setProperty(recordFinishOpenKey, mRecordFinishOpens, nullptr);
 
     if (mDefaultRecordDir.isLocalFile()) {
@@ -983,10 +986,11 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
             bool linkmon = extraTree.getProperty(linkMonitoringDelayTimesKey, mLinkMonitoringDelayTimes);
             setLinkMonitoringDelayTimes(linkmon);
 
-            bool prefx = extraTree.getProperty(recordSelfPreFxKey, mRecordInputPreFX);
+            bool prefx = extraTree.getProperty(recordSelfPreFxKey, mRecordInputPreFX.load(std::memory_order_relaxed));
             setSelfRecordingPreFX(prefx);
 
-            bool silmute = extraTree.getProperty(recordSelfSilenceMutedKey, mRecordInputSilenceWhenMuted);
+            bool silmute = extraTree.getProperty(recordSelfSilenceMutedKey,
+                                                 mRecordInputSilenceWhenMuted.load(std::memory_order_relaxed));
             setSelfRecordingSilenceWhenMuted(silmute);
 
 
@@ -1460,4 +1464,250 @@ StringArray SonobusAudioProcessor::getAllBlockedAddresses() const
     return retlist;
 }
 
+namespace
+{
+File mixSnapshotsDir()
+{
+    return roomplugins::dataDirectory().getChildFile(roommixsnapshot::kDirectoryName);
+}
+} // namespace
 
+roommixsnapshot::MixSnapshotData SonobusAudioProcessor::captureMixSnapshot(const String& name) const
+{
+    roommixsnapshot::MixSnapshotData data;
+    data.version = roommixsnapshot::kFormatVersion;
+    data.name = name.trim().toStdString();
+    data.roomHint = getCurrentJoinedGroup().toStdString();
+    data.savedAtEpochMs = Time::currentTimeMillis();
+
+    data.self.streamGain = getSelfStreamGain();
+    data.self.streamPan = getSelfStreamPan();
+    data.self.streamMuted = getSelfStreamMuted();
+    data.self.streamAudition = getSelfStreamAudition();
+    data.self.streamVcaGroup = getSelfStreamVcaGroup();
+    data.self.sharedAux2SendGain = getSelfSharedAux2SendGain();
+
+    data.buses.sharedReverbLevel = sharedReverbLevel.get();
+    data.buses.sharedReverbHearEnabled = isSharedReverbHearEnabled();
+    data.buses.sharedReverbSendMuted = isSharedReverbSendMuted();
+    data.buses.sharedReverbBypassed = isSharedReverbBypassed();
+    data.buses.sharedReverbPreFader = isSharedReverbPreFader();
+    data.buses.sharedAux2ReturnGain = getSharedAux2ReturnGain();
+    data.buses.sharedAux2Muted = isSharedAux2Muted();
+    data.buses.sharedAux2Soloed = isSharedAux2Soloed();
+    data.buses.sharedAux2Bypassed = isSharedAux2Bypassed();
+    data.buses.sharedAux2ToMonitor = isSharedAux2ToMonitor();
+    data.buses.sharedAux2ToStream = isSharedAux2ToStream();
+
+    for (int i = 0; i < roommixsnapshot::kNumVcaGroups; ++i) {
+        const auto idx = static_cast<size_t>(i);
+        data.vca.gains[idx] = getVcaGroupGain(i);
+        data.vca.mutes[idx] = isVcaGroupMuted(i);
+    }
+
+    const ScopedReadLock lock(mCoreLock);
+    data.peers.reserve(static_cast<size_t>(mRemotePeers.size()));
+    for (int i = 0; i < mRemotePeers.size(); ++i) {
+        const auto* peer = mRemotePeers.getUnchecked(i);
+        if (!peer || peer->awaitingRoomRoster || peer->userName.isEmpty())
+            continue;
+
+        const bool canPan = peer->recvChannels > 0 && peer->numChanGroups > 0;
+        const float pan =
+            canPan ? roommixer::getParticipantPan(
+                         peer->numChanGroups, [&](int group) { return peer->chanGroups[group].params.numChannels; },
+                         [&](int group, int channel) { return getRemotePeerChannelPan(i, group, channel); })
+                   : 0.0f;
+
+        roommixsnapshot::PeerMixEntry entry;
+        entry.userName = peer->userName.toStdString();
+        entry.levelGain = peer->gain;
+        entry.pan = pan;
+        entry.muted = !peer->recvAllow;
+        entry.soloed = peer->soloed;
+        entry.sharedReverbTapMode = static_cast<int>(peer->sharedReverbTapMode.load(std::memory_order_relaxed));
+        entry.sharedAux2SendGain = peer->sharedAux2SendGain.load(std::memory_order_relaxed);
+        entry.vcaGroup = static_cast<int>(peer->vcaGroup.load(std::memory_order_relaxed));
+        data.peers.push_back(std::move(entry));
+    }
+
+    return data;
+}
+
+int SonobusAudioProcessor::applyMixSnapshot(const roommixsnapshot::MixSnapshotData& snapshot, bool includeSelfAndBuses)
+{
+    if (includeSelfAndBuses) {
+        setSelfStreamGain(snapshot.self.streamGain);
+        setSelfStreamPan(snapshot.self.streamPan);
+        setSelfStreamMuted(snapshot.self.streamMuted);
+        setSelfStreamAudition(snapshot.self.streamAudition);
+        setSelfStreamVcaGroup(snapshot.self.streamVcaGroup);
+        setSelfSharedAux2SendGain(snapshot.self.sharedAux2SendGain);
+
+        sharedReverbLevel = jlimit(0.0f, 1.0f, snapshot.buses.sharedReverbLevel);
+        setSharedReverbHearEnabled(snapshot.buses.sharedReverbHearEnabled);
+        setSharedReverbSendMuted(snapshot.buses.sharedReverbSendMuted);
+        setSharedReverbBypassed(snapshot.buses.sharedReverbBypassed);
+        setSharedReverbPreFader(snapshot.buses.sharedReverbPreFader);
+        setSharedAux2ReturnGain(snapshot.buses.sharedAux2ReturnGain);
+        setSharedAux2Muted(snapshot.buses.sharedAux2Muted);
+        setSharedAux2Soloed(snapshot.buses.sharedAux2Soloed);
+        setSharedAux2Bypassed(snapshot.buses.sharedAux2Bypassed);
+        setSharedAux2ToMonitor(snapshot.buses.sharedAux2ToMonitor);
+        setSharedAux2ToStream(snapshot.buses.sharedAux2ToStream);
+
+        for (int i = 0; i < roommixsnapshot::kNumVcaGroups; ++i) {
+            const auto idx = static_cast<size_t>(i);
+            setVcaGroupGain(i, snapshot.vca.gains[idx]);
+            setVcaGroupMuted(i, snapshot.vca.mutes[idx]);
+        }
+    }
+
+    std::unordered_map<std::string, const roommixsnapshot::PeerMixEntry*> byUser;
+    byUser.reserve(snapshot.peers.size());
+    for (const auto& entry : snapshot.peers) {
+        if (!entry.userName.empty())
+            byUser.emplace(entry.userName, &entry);
+    }
+
+    std::vector<std::pair<std::weak_ptr<roompeerreceive::Insert>, const roommixsnapshot::PeerMixEntry*>> targets;
+    {
+        const ScopedReadLock lock(mCoreLock);
+        targets.reserve(static_cast<size_t>(mRemotePeers.size()));
+        for (int i = 0; i < mRemotePeers.size(); ++i) {
+            const auto* peer = mRemotePeers.getUnchecked(i);
+            if (!peer || peer->awaitingRoomRoster || peer->userName.isEmpty())
+                continue;
+            const auto it = byUser.find(peer->userName.toStdString());
+            if (it != byUser.end())
+                targets.emplace_back(peer->receiveInsert, it->second);
+        }
+    }
+
+    int appliedCount = 0;
+    for (const auto& [insertWeak, entry] : targets) {
+        setMixerPeerControl(insertWeak, MixerControl::gain, static_cast<double>(entry->levelGain));
+        setMixerPeerControl(insertWeak, MixerControl::pan, static_cast<double>(entry->pan));
+        setMixerPeerControl(insertWeak, MixerControl::mute, entry->muted ? 1.0 : 0.0);
+        setMixerPeerControl(insertWeak, MixerControl::solo, entry->soloed ? 1.0 : 0.0);
+        setMixerPeerControl(insertWeak, MixerControl::vcaGroup, static_cast<double>(entry->vcaGroup));
+        setMixerPeerControl(insertWeak, MixerControl::sharedAux2Send, static_cast<double>(entry->sharedAux2SendGain));
+
+        const int clampedTap = jlimit(0, 2, entry->sharedReverbTapMode);
+        {
+            const ScopedReadLock lock(mCoreLock);
+            for (int i = 0; i < mRemotePeers.size(); ++i) {
+                auto* peer = mRemotePeers.getUnchecked(i);
+                const auto& insert = peer->receiveInsert;
+                if (!insertWeak.owner_before(insert) && !insert.owner_before(insertWeak)) {
+                    peer->sharedReverbTapMode.store(static_cast<uint8_t>(clampedTap), std::memory_order_relaxed);
+                    if (peer->userName.isNotEmpty()) {
+                        const ScopedLock cacheLock(mPeerStateCacheLock);
+                        auto found = mPeerStateCacheMap.find(peer->userName);
+                        if (found != mPeerStateCacheMap.end()) {
+                            found->second.sharedReverbTapMode = clampedTap;
+                            found->second.lastUsedTimeMs = Time::currentTimeMillis();
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        ++appliedCount;
+    }
+
+    if (includeSelfAndBuses || appliedCount > 0)
+        markPersistentStateDirty();
+
+    return appliedCount;
+}
+
+StringArray SonobusAudioProcessor::listMixSnapshots() const
+{
+    StringArray names;
+    const File dir = mixSnapshotsDir();
+    if (!dir.isDirectory())
+        return names;
+
+    for (const auto& file : dir.findChildFiles(File::findFiles, false, "*.xml")) {
+        roommixsnapshot::MixSnapshotData data;
+        if (roommixsnapshot::deserializeXml(file.loadFileAsString().toStdString(), data)) {
+            const String n = String::fromUTF8(data.name.c_str()).trim();
+            if (n.isNotEmpty())
+                names.addIfNotAlreadyThere(n);
+        }
+    }
+    names.sort(true);
+    return names;
+}
+
+bool SonobusAudioProcessor::saveMixSnapshotToFile(const roommixsnapshot::MixSnapshotData& snapshot)
+{
+    const auto trimmedName = roommixsnapshot::trim(snapshot.name);
+    if (trimmedName.empty())
+        return false;
+
+    const File dir = mixSnapshotsDir();
+    if (!dir.isDirectory() && !dir.createDirectory())
+        return false;
+
+    roommixsnapshot::MixSnapshotData copy = snapshot;
+    copy.name = trimmedName;
+    if (copy.savedAtEpochMs <= 0)
+        copy.savedAtEpochMs = Time::currentTimeMillis();
+
+    const std::string xml = roommixsnapshot::serializeXml(copy);
+    const String baseName = String::fromUTF8(roommixsnapshot::sanitizeFileName(trimmedName).c_str());
+    const File target = dir.getChildFile(baseName + ".xml");
+    return target.replaceWithText(String::fromUTF8(xml.c_str()), false, false, "\n");
+}
+
+bool SonobusAudioProcessor::loadMixSnapshotFromFile(const String& name,
+                                                    roommixsnapshot::MixSnapshotData& outSnapshot) const
+{
+    const auto trimmed = roommixsnapshot::trim(name.toStdString());
+    if (trimmed.empty())
+        return false;
+
+    const File dir = mixSnapshotsDir();
+    if (!dir.isDirectory())
+        return false;
+
+    const File direct = dir.getChildFile(String::fromUTF8(roommixsnapshot::sanitizeFileName(trimmed).c_str()) + ".xml");
+    if (direct.existsAsFile()) {
+        if (roommixsnapshot::deserializeXml(direct.loadFileAsString().toStdString(), outSnapshot))
+            return true;
+    }
+
+    for (const auto& file : dir.findChildFiles(File::findFiles, false, "*.xml")) {
+        roommixsnapshot::MixSnapshotData data;
+        if (roommixsnapshot::deserializeXml(file.loadFileAsString().toStdString(), data) && data.name == trimmed) {
+            outSnapshot = std::move(data);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SonobusAudioProcessor::deleteMixSnapshotFile(const String& name)
+{
+    const auto trimmed = roommixsnapshot::trim(name.toStdString());
+    if (trimmed.empty())
+        return false;
+
+    const File dir = mixSnapshotsDir();
+    if (!dir.isDirectory())
+        return false;
+
+    const File direct = dir.getChildFile(String::fromUTF8(roommixsnapshot::sanitizeFileName(trimmed).c_str()) + ".xml");
+    if (direct.existsAsFile())
+        return direct.deleteFile();
+
+    for (const auto& file : dir.findChildFiles(File::findFiles, false, "*.xml")) {
+        roommixsnapshot::MixSnapshotData data;
+        if (roommixsnapshot::deserializeXml(file.loadFileAsString().toStdString(), data) && data.name == trimmed) {
+            return file.deleteFile();
+        }
+    }
+    return false;
+}

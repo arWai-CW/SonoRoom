@@ -39,6 +39,9 @@
 #include "RoomReconnectState.h"
 #include "RoomSafetyGuard.h"
 #include "RoomVcaGroup.h"
+#include "RoomMultitrackRecorder.h"
+#include "RoomLockState.h"
+#include "RoomMixSnapshot.h"
 
 typedef MVerb<float> MVerbFloat;
 
@@ -163,9 +166,11 @@ public:
         RecordMix = 1,
         RecordSelf = 2,
         RecordMixMinusSelf = 4,
-        RecordIndividualUsers = 8
+        RecordIndividualUsers = 8,
+        RecordSharedAux1 = 16,
+        RecordSharedAux2 = 32
     };
-    
+
     enum RecordFileFormat {
         FileFormatDefault = 0,
         FileFormatAuto,
@@ -883,7 +888,22 @@ public:
     {
         return mRoomTitleRevision.load(std::memory_order_acquire);
     }
-    
+
+    // SonoRoom P3-1: Room Lock (host-controlled admission lock).
+    bool setRoomLocked(bool locked);
+    bool isRoomLocked() const;
+    String getRoomLockHost() const;
+    bool canToggleRoomLock() const;
+    bool allowUserIntoLockedRoom(const String& userName);
+
+    // SonoRoom P3-1: Member Mix Ratio Snapshots.
+    roommixsnapshot::MixSnapshotData captureMixSnapshot(const String& name) const;
+    int applyMixSnapshot(const roommixsnapshot::MixSnapshotData& snapshot, bool includeSelfAndBuses = true);
+    StringArray listMixSnapshots() const;
+    bool saveMixSnapshotToFile(const roommixsnapshot::MixSnapshotData& snapshot);
+    bool loadMixSnapshotFromFile(const String& name, roommixsnapshot::MixSnapshotData& outSnapshot) const;
+    bool deleteMixSnapshotFile(const String& name);
+
     bool getSendingFilePlaybackAudio() const { return mSendPlaybackAudio.get(); }
 
     bool getAutoReconnectToLast() const { return mAutoReconnectLast.get(); }
@@ -994,7 +1014,11 @@ public:
     void broadcastSessionMode(RoomSessionMode::Mode mode);
     void sendRoomTitleToPeer(RemotePeer* peer, const String& title);
     void broadcastRoomTitle(const String& title);
-
+    void sendRoomLockToEndpoint(EndpointState* endpoint, bool locked, const String& hostName, uint64_t revision,
+                                const String& encodedAllowedUsers, bool rejected);
+    void sendRoomLockToPeer(RemotePeer* peer);
+    void broadcastRoomLock();
+    void resetRoomLock(bool notifyListeners = true);
 
     // danger
     foleys::LevelMeterSource * getRemotePeerRecvMeterSource(int index);
@@ -1089,6 +1113,13 @@ public:
         virtual void peerRequestedLatencyMatch(SonobusAudioProcessor *comp, const String & username, float latency) {}
         virtual void peerBlockedInfoChanged(SonobusAudioProcessor *comp, const String & username, bool blocked) {}
         virtual void peerSuggestedNewGroup(SonobusAudioProcessor *comp, const String & username, const String & newgroup, const String & grouppass, bool isPublic, const StringArray & others) {}
+        virtual void roomLockStateChanged(SonobusAudioProcessor* /*comp*/, bool /*locked*/, const String& /*hostName*/)
+        {
+        }
+        virtual void roomLockBlockedJoin(SonobusAudioProcessor* /*comp*/, const String& /*userName*/,
+                                         bool /*isLocalBlocked*/)
+        {
+        }
     };
     
     void addClientListener(ClientListener * l) {
@@ -1157,9 +1188,13 @@ public:
     // recording stuff, if record options are RecordMixOnly, or RecordSelf  (only) the file refers to the name of the file
     //   otherwise it refers to a directory where the files will be recorded (and also the prefix for the recorded files)
     bool startRecordingToFile(const URL & recordLocation, const String & filename, URL & mainreturl, uint32 recordOptions=RecordDefaultOptions, RecordFileFormat fileformat=FileFormatDefault);
+    bool startOneClickRecording();
     bool stopRecordingToFile();
-    bool isRecordingToFile();
-    double getElapsedRecordTime() const { return mElapsedRecordSamples / getSampleRate(); }
+    bool isRecordingToFile() const;
+    double getElapsedRecordTime() const;
+    juce::File getLastRecordingDirectory() const;
+    uint64_t getRecordingDroppedSamples() const;
+    int getActiveRecordingStemCount() const;
     String getLastErrorMessage() const { return mLastError; }
 
     void setDefaultRecordingDirectory(const URL & recdir)  { mDefaultRecordDir = recdir; }
@@ -1177,11 +1212,17 @@ public:
     int getDefaultRecordingBitsPerSample() const { return mDefaultRecordingBitsPerSample; }
     void setDefaultRecordingBitsPerSample(int fmt) { mDefaultRecordingBitsPerSample = fmt; }
 
-    bool getSelfRecordingPreFX() const { return mRecordInputPreFX; }
-    void setSelfRecordingPreFX(bool flag) { mRecordInputPreFX = flag; }
+    bool getSelfRecordingPreFX() const { return mRecordInputPreFX.load(std::memory_order_relaxed); }
+    void setSelfRecordingPreFX(bool flag) { mRecordInputPreFX.store(flag, std::memory_order_relaxed); }
 
-    bool getSelfRecordingSilenceWhenMuted() const { return mRecordInputSilenceWhenMuted; }
-    void setSelfRecordingSilenceWhenMuted(bool flag) { mRecordInputSilenceWhenMuted = flag; }
+    bool getSelfRecordingSilenceWhenMuted() const
+    {
+        return mRecordInputSilenceWhenMuted.load(std::memory_order_relaxed);
+    }
+    void setSelfRecordingSilenceWhenMuted(bool flag)
+    {
+        mRecordInputSilenceWhenMuted.store(flag, std::memory_order_relaxed);
+    }
 
     bool getRecordFinishOpens() const { return mRecordFinishOpens; }
     void setRecordFinishOpens(bool flag) { mRecordFinishOpens = flag; }
@@ -1743,6 +1784,8 @@ private:
     mutable CriticalSection mRoomTitleLock;
     String mRoomTitle;
     std::atomic<uint32_t> mRoomTitleRevision { 0 };
+    mutable CriticalSection mRoomLockMutex;
+    roomlock::RoomLockController mRoomLock;
     std::atomic<bool> mInPlaceRoomRebuildActive { false };
     int getSafeCodecFormat(int formatIndex) const;
     // SonoRoom: RT heartbeat and safety telemetry
@@ -1806,12 +1849,15 @@ private:
 
     
     // recording stuff
-    
-    uint32 mDefaultRecordingOptions = RecordMix;
-    RecordFileFormat mDefaultRecordingFormat = FileFormatFLAC;
-    int mDefaultRecordingBitsPerSample = 16;
-    bool mRecordInputPreFX = true;
-    bool mRecordInputSilenceWhenMuted = true;
+    bool registerPeerRecorderStem(uint64_t recorderId, const String& userName, int recvChannels);
+    void unregisterPeerRecorderStem(uint64_t recorderId);
+
+    uint32 mDefaultRecordingOptions =
+        RecordMix | RecordSelf | RecordIndividualUsers | RecordSharedAux1 | RecordSharedAux2;
+    RecordFileFormat mDefaultRecordingFormat = FileFormatWAV;
+    int mDefaultRecordingBitsPerSample = 24;
+    std::atomic<bool> mRecordInputPreFX{true};
+    std::atomic<bool> mRecordInputSilenceWhenMuted{true};
     bool mRecordFinishOpens = true;
     URL mDefaultRecordDir;
     String mLastError;
@@ -1819,20 +1865,22 @@ private:
     std::atomic<int> mActiveInputChannels { 2 };
     String mLastBrowseDir;
 
-    std::atomic<bool> writingPossible = { false };
-    std::atomic<bool> userWritingPossible = { false };
     int totalRecordingChannels = 2;
-    int64 mElapsedRecordSamples = 0;
-    std::unique_ptr<TimeSliceThread> recordingThread;
-    std::unique_ptr<AudioFormatWriter::ThreadedWriter> threadedMixWriter;
-    std::unique_ptr<AudioFormatWriter::ThreadedWriter> threadedMixMinusWriter;
-    OwnedArray<AudioFormatWriter::ThreadedWriter> threadedSelfWriters;
-    int  mSelfRecordChans[MAX_CHANGROUPS] { 0 };
+    int mSelfRecordChans[MAX_CHANGROUPS]{0};
+    std::atomic<uint64_t> mNextPeerRecorderId{1};
+    roomrecorder::MultitrackRecorderEngine mRecorderEngine;
 
-    CriticalSection writerLock;
-    std::atomic<AudioFormatWriter::ThreadedWriter*> activeMixWriter { nullptr };
-    std::atomic<AudioFormatWriter::ThreadedWriter*> activeMixMinusWriter { nullptr };
-    std::atomic<AudioFormatWriter::ThreadedWriter*> activeSelfWriters[MAX_CHANGROUPS] { nullptr };
+    mutable std::mutex mRecordingMetaMutex;
+    juce::File mLastRecordingDir;
+    URL mActiveRecordDirUrl;
+    RecordFileFormat mActiveRecordFormat = FileFormatWAV;
+    int mActiveRecordBitsPerSample = 24;
+    int mActiveRecordQualityIndex = 0;
+    double mActiveRecordSampleRate = 48000.0;
+    uint32 mActiveRecordOptions = 0;
+    String mActiveRecordExt{".wav"};
+    String mActiveRecordMime{"audio/wav"};
+    std::unordered_set<std::string> mActiveRecordUsedNames;
 
     // playing stuff
     AudioTransportSource mTransportSource;

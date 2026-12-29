@@ -675,6 +675,9 @@ if(SONOROOM_BUILD_TESTS)
         room_fx_chain_preset
         room_vca_group
         room_shared_aux_bus
+        room_multitrack_recorder
+        room_lock_state
+        room_mix_snapshot
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
@@ -692,6 +695,7 @@ if(SONOROOM_BUILD_TESTS)
 
     find_package(Threads REQUIRED)
     target_link_libraries(room_shared_reverb_sync_test PRIVATE Threads::Threads)
+    target_link_libraries(room_multitrack_recorder_test PRIVATE Threads::Threads)
     add_executable(aoo_sink_detach_test
         scripts/test_aoo_sink_detach.cpp
         deps/aoo/lib/src/sink.cpp

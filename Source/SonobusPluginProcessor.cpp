@@ -255,7 +255,7 @@ mState (*this, &mUndoManager, "SonoBusAoO",
     // LEAVE EMPTY by default
 #else
     auto parentDir = File::getSpecialLocation (File::userMusicDirectory);
-    parentDir = parentDir.getChildFile("SonoBus");
+    parentDir = parentDir.getChildFile("SonoRoom").getChildFile("Recordings");
     mDefaultRecordDir = URL(parentDir);
     mLastBrowseDir = mDefaultRecordDir.getLocalFile().getFullPathName();
 #endif
@@ -355,6 +355,7 @@ SonobusAudioProcessor::~SonobusAudioProcessor()
     mTransportSource.setSource(nullptr);
     mTransportSource.removeChangeListener(this);
 
+    stopRecordingToFile();
     cleanupAoo();
 }
 

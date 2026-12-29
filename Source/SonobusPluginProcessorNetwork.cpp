@@ -204,6 +204,10 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
         mUdpSocket.reset();
         mServerEndpoint.reset();
         mAooDummySource.reset();
+        for (auto* peer : mRemotePeers) {
+            if (peer)
+                unregisterPeerRecorderStem(peer->recorderId);
+        }
         mRemotePeers.clear();
         mEndpoints.clear();
         for (int i = 0; i < MAX_PEERS; ++i)
@@ -241,6 +245,7 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
 
 void SonobusAudioProcessor::cleanupAoo()
 {
+    resetRoomLock(false);
     disconnectFromServer();
     resetAooClientEngine(false);
     stopAooServer();    
@@ -366,6 +371,7 @@ bool SonobusAudioProcessor::disconnectFromServer()
     // SonoRoom: leaving the room returns to LowLatency without broadcasting.
     setSessionMode(RoomSessionMode::Mode::LowLatency, false);
     setRoomTitle({}, false);
+    resetRoomLock(true);
 
     if (mMetEnabled.get()) {
         mMetEnabled = false;
@@ -618,6 +624,7 @@ bool SonobusAudioProcessor::leaveServerGroup(const String & group)
     if (retval >= 0 && !wasInPlaceRebuild) {
         setSessionMode(RoomSessionMode::Mode::LowLatency, false);
         setRoomTitle({}, false);
+        resetRoomLock(true);
     }
     
     if (retval < 0) {
@@ -1311,6 +1318,7 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                 if (!isInPlaceRoomRebuildActive()) {
                     setSessionMode(RoomSessionMode::Mode::LowLatency, false);
                     setRoomTitle({}, false);
+                    resetRoomLock(true);
                 }
 
                 //aoo_node_remove_group(x->x_node, gensym(e->name));
@@ -1414,8 +1422,46 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                         Timer::callAfterDelay(400, [this, endpoint] {
                             sendBlockedInfoMessage(endpoint, true);
                         });
-                    }
-                    else {
+                    } else if ([&]() -> bool {
+                                   bool lockedNow = false;
+                                   bool admitted = true;
+                                   String hostName;
+                                   uint64_t revision = 0;
+                                   String encodedAllowed;
+                                   {
+                                       const ScopedLock sl(mRoomLockMutex);
+                                       lockedNow = mRoomLock.isLocked();
+                                       if (lockedNow) {
+                                           admitted =
+                                               mRoomLock.isAdmitted(e->user ? std::string(e->user) : std::string());
+                                           if (!admitted) {
+                                               hostName = String::fromUTF8(mRoomLock.hostName().c_str());
+                                               revision = mRoomLock.revision();
+                                               encodedAllowed = String::fromUTF8(
+                                                   roomlock::encodeAllowedUsers(mRoomLock.allowedUsers()).c_str());
+                                           }
+                                       }
+                                   }
+                                   if (lockedNow && !admitted) {
+                                       const String userStr = CharPointer_UTF8(e->user);
+                                       clientListeners.call(
+                                           &SonobusAudioProcessor::ClientListener::aooClientPeerJoinBlocked, this,
+                                           CharPointer_UTF8(e->group), userStr, endpoint->ipaddr, endpoint->port);
+                                       clientListeners.call(&SonobusAudioProcessor::ClientListener::roomLockBlockedJoin,
+                                                            this, userStr, false);
+                                       sendRoomLockToEndpoint(endpoint, true, hostName, revision, encodedAllowed, true);
+                                       sendBlockedInfoMessage(endpoint, true);
+                                       Timer::callAfterDelay(400, [this, endpoint, hostName, revision, encodedAllowed] {
+                                           sendRoomLockToEndpoint(endpoint, true, hostName, revision, encodedAllowed,
+                                                                  true);
+                                           sendBlockedInfoMessage(endpoint, true);
+                                       });
+                                       return true;
+                                   }
+                                   return false;
+                               }()) {
+                        // Rejected by active room lock; do not connect peer.
+                    } else {
                         if (mAutoconnectGroupPeers) {
                             connectRemotePeerRaw(e->address, CharPointer_UTF8 (e->user), CharPointer_UTF8 (e->group),
                                                  !mMainRecvMute.get(), e->relay_id);
@@ -1478,7 +1524,18 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event ** events, int
                             removeRemotePeer(index, false);
                     }
                 }
-                
+
+                // If the lock host leaves, auto-unlock to prevent orphaned deadlocked rooms.
+                bool autoUnlocked = false;
+                {
+                    const ScopedLock sl(mRoomLockMutex);
+                    autoUnlocked = mRoomLock.handlePeerLeft(e->user ? std::string(e->user) : std::string());
+                }
+                if (autoUnlocked) {
+                    clientListeners.call(&SonobusAudioProcessor::ClientListener::roomLockStateChanged, this, false,
+                                         String());
+                }
+
                 //aoo_node_remove_peer(x->x_node, gensym(e->group), gensym(e->user));
                 clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerLeft, this, CharPointer_UTF8 (e->group), CharPointer_UTF8 (e->user));
 

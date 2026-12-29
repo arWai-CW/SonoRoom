@@ -103,6 +103,10 @@ typedef int socklen_t;
 #define SONOBUS_MSG_ROOMTITLE_LEN 10
 #define SONOBUS_FULLMSG_ROOMTITLE SONOBUS_MSG_DOMAIN SONOBUS_MSG_ROOMTITLE
 
+#define SONOBUS_MSG_ROOMLOCK "/roomlock"
+#define SONOBUS_MSG_ROOMLOCK_LEN 9
+#define SONOBUS_FULLMSG_ROOMLOCK SONOBUS_MSG_DOMAIN SONOBUS_MSG_ROOMLOCK
+
 #define MAX_DELAY_SAMPLES 192000
 #define SENDBUFSIZE_SCALAR 2.0f
 #define PEER_PING_INTERVAL_MS 2000.0
@@ -550,8 +554,7 @@ struct SonobusAudioProcessor::RemotePeer {
     bool hasRemoteInfo = false;
     bool blockedUs = false;
 
-    std::unique_ptr<AudioFormatWriter::ThreadedWriter> fileWriter;
-    int fileWriterChannels = 0;
+    uint64_t recorderId = 0;
 
     ReadWriteLock    sinkLock;
 };
