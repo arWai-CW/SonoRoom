@@ -262,8 +262,7 @@ private:
 };
 
 class PeakMeter final : public juce::Component,
-                        public juce::SettableTooltipClient,
-                        private juce::Timer
+                        public juce::SettableTooltipClient
 {
 public:
     PeakMeter();
@@ -279,6 +278,11 @@ public:
     void setRawPeakMode(int numChannels);
     void pushRawPeak(float peak);
     void pushRawPeak(float left, float right);
+    void resetPendingPeaks();
+
+    void tick();
+    void tick(double timestampSec);
+    uint64_t getTickCount() const noexcept { return tickCount; }
 
     void setShowGainReduction(bool show);
     bool isShowingGainReduction() const;
@@ -322,9 +326,6 @@ private:
 
     void drawChannel(juce::Graphics& g, juce::Rectangle<float> lane, int ch);
 
-    void updateOnVBlank(double timestampSec);
-    void timerCallback() override { updateOnVBlank(juce::Time::getMillisecondCounterHiRes() * 0.001); }
-
     foleys::LevelMeterSource* source = nullptr;
     int sourceStartChannel = 0;
     int channels = 1;
@@ -338,6 +339,7 @@ private:
     bool clipLatched = false;
     bool lastClipVisible = false;
     double lastVBlankSec = -1.0;
+    uint64_t tickCount = 0;
 };
 
 // ---------------------------------------------------------------------------

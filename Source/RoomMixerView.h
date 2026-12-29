@@ -121,7 +121,7 @@ private:
 // Drives the processor's dedicated stream-output insert chain so the OBS
 // virtual device carries your effected voice, with local audition on 'S'.
 // ---------------------------------------------------------------------------
-class SelfStreamStrip final : public StripBase, private juce::Timer
+class SelfStreamStrip final : public StripBase
 {
 public:
     static constexpr int width = 100;
@@ -137,12 +137,14 @@ public:
 
     void refreshLocalizedText() override;
 
+    void pollPeak();
+
+    void refresh();
+
 private:
     void syncStreamOutputState(bool muted);
 
     void openInsertWindow();
-
-    void timerCallback() override;
 
     SonobusAudioProcessor& processor;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
@@ -154,13 +156,12 @@ private:
     StudioButton streamToggle { "Stream Output", juce::Colour(0xff2ea67a) };
     StudioButton mute { "M", console::redMute };
     StudioButton audition { "S", console::amberSolo };
-    MeterFrameTimer meterTimer;
 };
 
 // ---------------------------------------------------------------------------
 // MetronomeStrip
 // ---------------------------------------------------------------------------
-class MetronomeStrip final : public StripBase, private juce::Timer
+class MetronomeStrip final : public StripBase
 {
 public:
     static constexpr int width = 100;
@@ -172,8 +173,9 @@ public:
 public:
     void refreshLocalizedText() override;
 
+    void refresh();
+
 private:
-    void timerCallback() override;
 
     // ---------------------------------------------------------------------
     // BpmEntry: prominent direct-numeric tempo input. Large bold BPM number
@@ -234,7 +236,7 @@ private:
 // ---------------------------------------------------------------------------
 // SharedReverbStrip
 // ---------------------------------------------------------------------------
-class SharedReverbStrip final : public StripBase, private juce::Timer
+class SharedReverbStrip final : public StripBase
 {
 public:
     static constexpr int width = 100;
@@ -247,6 +249,8 @@ public:
 
 public:
     void refreshLocalizedText() override;
+
+    void refresh();
 
 private:
     class ReverbEditorWindow final : public juce::DocumentWindow
@@ -266,8 +270,6 @@ private:
     void handleHostButton();
 
     void showReverbContextMenu(juce::Point<int> screenPos);
-
-    void timerCallback() override;
 
     void syncMeterSource();
 
@@ -323,7 +325,7 @@ private:
 // MasterStrip: Pre-Limiter + Post-Limiter insert racks, Soft Limiter module,
 // GR/CLIP metering and INT LUFS readout.
 // ---------------------------------------------------------------------------
-class MasterStrip final : public StripBase, private juce::Timer
+class MasterStrip final : public StripBase
 {
 public:
     static constexpr int width = 148;
@@ -354,11 +356,13 @@ private:
     void openInsertWindow();
 
 public:
+    void pollMeterState();
+
     void refresh();
 
-private:
-    void timerCallback() override;
+    uint64_t getRefreshCount() const noexcept { return refreshCount; }
 
+private:
     SonobusAudioProcessor& processor;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
     std::unique_ptr<roompeerreceive::Window> insertWindow;
@@ -373,7 +377,7 @@ private:
     StudioButton mute { "M", console::redMute };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> wetAttach;
-    MeterFrameTimer meterTimer;
+    uint64_t refreshCount = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -444,13 +448,29 @@ private:
 // ---------------------------------------------------------------------------
 class View final : public juce::Component,
                    public juce::DragAndDropContainer,
-                   private juce::Timer
+                   private juce::MultiTimer
 {
 public:
     static constexpr int toolbarHeight = 32;
     static constexpr int defaultInputBayWidth = 116;
     static constexpr int busWidth = 12 + MetronomeStrip::width + 5 + SharedReverbStrip::width + 5 + MasterStrip::width;
     static constexpr int embeddedMinWidth = LocalInputsStrip::collapsedWidth + 6 + busWidth + 4 + 5 + SelfStreamStrip::width + 5;
+    static constexpr int kMeterTimerId = 1;
+    static constexpr int kControlTimerId = 2;
+    static constexpr int kMeterTimerHz = 60;
+    static constexpr int kControlTimerHz = 10;
+
+    struct PollingStats
+    {
+        uint64_t meterTicks = 0;
+        uint64_t controlTicks = 0;
+        uint64_t selfStripRefreshes = 0;
+        uint64_t metStripRefreshes = 0;
+        uint64_t reverbStripRefreshes = 0;
+        uint64_t masterStripRefreshes = 0;
+        uint64_t inputsStripRefreshes = 0;
+        uint64_t peakMeterTicks = 0;
+    };
 
     explicit View(SonobusAudioProcessor& p, std::function<void()> openSharedReverbFn = {},
                   std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {},
@@ -467,12 +487,55 @@ public:
 
     void resized() override;
 
+    void visibilityChanged() override;
+
+    void parentHierarchyChanged() override;
+
+    PollingStats getPollingStats() const noexcept { return pollingStats; }
+    void resetPollingStats() noexcept { pollingStats = {}; }
+    bool isPollingActive() const noexcept { return pollingActive; }
+    bool isMeterTimerRunning() const noexcept { return isTimerRunning(kMeterTimerId); }
+    bool isControlTimerRunning() const noexcept { return isTimerRunning(kControlTimerId); }
+    uint64_t getMasterStripRefreshCount() const noexcept { return masterStrip ? masterStrip->getRefreshCount() : 0; }
+    uint64_t getTotalPeakMeterTickCount() const noexcept;
+
 private:
+    struct AncestorVisibilityListener final : public juce::ComponentListener
+    {
+        explicit AncestorVisibilityListener(View& ownerIn) : owner(ownerIn) {}
+        void componentVisibilityChanged(juce::Component&) override { owner.updatePollingState(); }
+        void componentParentHierarchyChanged(juce::Component&) override
+        {
+            owner.rebuildAncestorListeners();
+            owner.updatePollingState();
+        }
+        void componentBroughtToFront(juce::Component&) override { owner.updatePollingState(); }
+        void componentMovedOrResized(juce::Component&, bool, bool) override { owner.updatePollingState(); }
+        void componentBeingDeleted(juce::Component& c) override { owner.onObservedAncestorDeleted(c); }
+        View& owner;
+    };
+
     int maxInputBayWidth() const;
 
     bool isAnyGhostGliding() const;
 
-    void timerCallback() override;
+    void timerCallback(int timerID) override;
+
+    void detachAncestorListeners();
+
+    void rebuildAncestorListeners();
+
+    void onObservedAncestorDeleted(juce::Component& component);
+
+    void updatePollingState();
+
+    void stopPollingTimers();
+
+    void tickMeters();
+
+    void tickControls();
+
+    void syncAllStrips();
 
     void refresh();
 
@@ -530,6 +593,9 @@ private:
     int inputResizeStartWidth = defaultInputBayWidth;
     bool inputResizeStartCollapsed = false;
     int dividerDragStartHeight = bands::insertWell;
-    MeterFrameTimer meterTimer;
+    bool pollingActive = false;
+    AncestorVisibilityListener ancestorListener { *this };
+    std::vector<juce::Component::SafePointer<juce::Component>> observedAncestors;
+    PollingStats pollingStats;
 };
 } // namespace roommixer

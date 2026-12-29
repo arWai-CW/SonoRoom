@@ -11,7 +11,7 @@
 namespace roommixer
 {
 
-class LocalInputsStrip final : public juce::Component, private juce::Timer
+class LocalInputsStrip final : public juce::Component
 {
 public:
     static constexpr int channelWidth = 66;
@@ -65,18 +65,10 @@ public:
         addAndMakeVisible(laneViewport);
 
         syncCollapsedUi();
-        startTimerHz(10);
         refreshNow();
-        meterTimer.start([this](double timestampSec) {
-            onVBlankMeters(timestampSec);
-        });
     }
 
-    ~LocalInputsStrip() override
-    {
-        meterTimer.stop();
-        stopTimer();
-    }
+    ~LocalInputsStrip() override = default;
 
     std::function<void(bool)> onCollapsedChanged;
 
@@ -206,6 +198,41 @@ public:
     {
         g.setColour(console::border);
         g.drawRect(getLocalBounds());
+    }
+
+    void tickMeters(double timestampSec)
+    {
+        const double dtSec = (lastVBlankSec >= 0.0 && timestampSec > lastVBlankSec)
+            ? juce::jlimit(0.001, 0.1, timestampSec - lastVBlankSec)
+            : (1.0 / 60.0);
+        lastVBlankSec = timestampSec;
+        for (int ch = 0; ch < (int) channels.size(); ++ch)
+            channels[(size_t) ch]->pushLevel(processor.getInputMeterSource().getRecentPeak(ch), dtSec);
+        updateCombinedLevel(dtSec);
+    }
+
+    void resetMeterTimestamp()
+    {
+        lastVBlankSec = -1.0;
+    }
+
+    void refreshNow()
+    {
+        const int numInputs = processor.getMixerInputChannelCount();
+        if (numInputs != rowCount) {
+            rowCount = numInputs;
+            lastNumInputs = juce::jmax(1, numInputs);
+            rebuildChannels(numInputs);
+            resized();
+            inputNames = getInputChannelNamesFn ? getInputChannelNamesFn() : juce::StringArray {};
+            refreshLabels();
+            nameRefreshTick = 0;
+        } else if (++nameRefreshTick >= 5) {
+            nameRefreshTick = 0;
+            inputNames = getInputChannelNamesFn ? getInputChannelNamesFn() : juce::StringArray {};
+            refreshLabels();
+        }
+        refreshStateOnly();
     }
 
 private:
@@ -900,47 +927,6 @@ private:
             repaint();
     }
 
-    void onVBlankMeters(double timestampSec)
-    {
-        if (!isShowing()) {
-            lastVBlankSec = -1.0;
-            return;
-        }
-        const double dtSec = (lastVBlankSec >= 0.0 && timestampSec > lastVBlankSec)
-            ? juce::jlimit(0.001, 0.1, timestampSec - lastVBlankSec)
-            : (1.0 / 60.0);
-        lastVBlankSec = timestampSec;
-        for (int ch = 0; ch < (int) channels.size(); ++ch)
-            channels[(size_t) ch]->pushLevel(processor.getInputMeterSource().getRecentPeak(ch), dtSec);
-        updateCombinedLevel(dtSec);
-    }
-
-    void refreshNow()
-    {
-        const int numInputs = processor.getMixerInputChannelCount();
-        if (numInputs != rowCount) {
-            rowCount = numInputs;
-            lastNumInputs = juce::jmax(1, numInputs);
-            rebuildChannels(numInputs);
-            resized();
-            inputNames = getInputChannelNamesFn ? getInputChannelNamesFn() : juce::StringArray {};
-            refreshLabels();
-            nameRefreshTick = 0;
-        } else if (++nameRefreshTick >= 5) {
-            nameRefreshTick = 0;
-            inputNames = getInputChannelNamesFn ? getInputChannelNamesFn() : juce::StringArray {};
-            refreshLabels();
-        }
-        refreshStateOnly();
-    }
-
-    void timerCallback() override
-    {
-        if (!isShowing())
-            return;
-        refreshNow();
-    }
-
     SonobusAudioProcessor& processor;
     std::function<juce::StringArray()> getInputChannelNamesFn;
     juce::StringArray inputNames;
@@ -960,7 +946,6 @@ private:
     CollapseButton collapseButton;
     juce::Component laneContainer;
     juce::Viewport laneViewport;
-    MeterFrameTimer meterTimer;
 };
 
 } // namespace roommixer
