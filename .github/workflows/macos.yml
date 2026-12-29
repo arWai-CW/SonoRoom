@@ -42,6 +42,25 @@ permissions:
   contents: read
 
 jobs:
+  unit-tests:
+    name: Standalone unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Run standalone unit tests
+        run: |
+          if command -v clang++ >/dev/null 2>&1; then
+            export CXX=clang++
+          elif command -v g++ >/dev/null 2>&1; then
+            export CXX=g++
+          else
+            echo "No C++ compiler found (expected clang++ or g++)." >&2
+            exit 1
+          fi
+          echo "Using CXX=$CXX ($("$CXX" --version | head -n 1))"
+          bash scripts/run_room_tests.sh
+
   build:
     # Build single-arch natively on Apple Silicon (macos-15) for PRs/main.
     # Release tags (or workflow_dispatch build_universal=true) build x86_64 in
@@ -116,8 +135,6 @@ jobs:
           chmod +x "$bin_dir/ninja"
           "$bin_dir/ninja" --version
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
-      - name: Run SonoRoom unit tests
-        run: bash scripts/run_room_tests.sh
       - name: Build single-arch Release
         id: build
         env:
@@ -650,7 +667,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build, package-mac-universal, windows]
+    needs: [build, package-mac-universal, windows, unit-tests]
     runs-on: ubuntu-latest
     permissions:
       contents: write
