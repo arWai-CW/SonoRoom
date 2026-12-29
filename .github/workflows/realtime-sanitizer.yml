@@ -2,10 +2,23 @@ name: Audio realtime sanitizer
 
 on:
   pull_request:
+    paths:
+      - 'Source/**'
+      - 'deps/**'
+      - 'scripts/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - '.github/workflows/realtime-sanitizer.yml'
   push:
     branches:
       - main
-      - arWai-CW/sonobus-overhaul-assessment
+    paths:
+      - 'Source/**'
+      - 'deps/**'
+      - 'scripts/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - '.github/workflows/realtime-sanitizer.yml'
   workflow_dispatch:
 
 concurrency:
