@@ -125,6 +125,16 @@ struct stream_state {
         auto expected = UNINVITE;
         return invite_.compare_exchange_strong(expected, NONE);
     }
+
+    bool has_pending_send(bool detached) const {
+        if (detached){
+            return invite_.load(std::memory_order_acquire) == UNINVITE;
+        }
+        return format_.load(std::memory_order_acquire)
+            || codecchange_.load(std::memory_order_acquire)
+            || pingtime2_.load(std::memory_order_acquire) != 0
+            || invite_.load(std::memory_order_acquire) != NONE;
+    }
 private:
     std::atomic<int32_t> lost_since_ping_{0};
     std::atomic<int32_t> lost_{0};
@@ -137,8 +147,8 @@ private:
     std::atomic<bool> recover_{false};
     std::atomic<bool> format_{false};
     std::atomic<bool> codecchange_{false};
-    std::atomic<uint64_t> pingtime1_;
-    std::atomic<uint64_t> pingtime2_;
+    std::atomic<uint64_t> pingtime1_{0};
+    std::atomic<uint64_t> pingtime2_{0};
     
     aoo_format_storage codecchange_format_;
     int32_t codecchange_datasize_ = 0;
@@ -207,6 +217,14 @@ public:
     int32_t handle_events(aoo_eventhandler fn, void *user);
 
     bool send(const sink& s);
+
+    bool needs_send() const {
+        const bool detached = is_detached();
+        if (streamstate_.has_pending_send(detached)){
+            return true;
+        }
+        return !detached && resendqueue_.read_available() > 0;
+    }
 
     bool process(const sink& s, aoo_sample *buffer, int32_t stride, int32_t numsampleframes);
 
@@ -332,6 +350,8 @@ public:
                            void *endpoint, aoo_replyfn fn) override;
 
     int32_t send() override;
+
+    int32_t needs_send() override;
 
     int32_t process(aoo_sample **data, int32_t nsampframes, uint64_t t) override;
 

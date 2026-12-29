@@ -14,6 +14,7 @@ void SonobusAudioProcessor::setRemoteSendSink(RemotePeer& peer, EndpointState* e
     peer.oursource->add_sink(endpoint, id, endpoint_send);
     peer.oursource->set_sinkoption(endpoint, id, aoo_opt_protocol_flags, &flags, sizeof(flags));
     peer.sharedReverbSinkReady = id >= 0 && id < sharedWetSinkOffset;
+    markSharedReverbDestinationsDirty();
 }
 
 
@@ -185,6 +186,7 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event ** events, int
                         const ScopedReadLock sl (mCoreLock);
                         peer->oursource->remove_sink(es, e->id);
                         peer->sharedReverbSinkReady = false;
+                        markSharedReverbDestinationsDirty();
                         peer->sendActive = false;
                         peer->dataPacketsSent = 0;
 
@@ -843,6 +845,7 @@ bool SonobusAudioProcessor::removeAllRemotePeers()
 
 
     mRemotePeers.clearQuick(false);
+    markSharedReverbDestinationsDirty();
     mSendDisabledRoomPeers.clear();
     mAnythingSoloed = mMainMonitorSolo.get();
     
@@ -882,6 +885,7 @@ bool SonobusAudioProcessor::removeRemotePeer(int index, bool sendblock)
             adjustRemoteSendMatrix(index, true);
             
             removed.reset(mRemotePeers.removeAndReturn(index));
+            markSharedReverbDestinationsDirty();
             mAnythingSoloed = hasActiveSolo();
 
         }
@@ -1006,6 +1010,7 @@ bool SonobusAudioProcessor::reconnectRemotePeer(int index)
         peer->remoteSourceId = AOO_ID_NONE;
         peer->remoteSinkId = AOO_ID_NONE;
         peer->sharedReverbSinkReady = false;
+        markSharedReverbDestinationsDirty();
         peer->haveSentFirstPeerInfo = false;
         peer->lastFormatRetryMs = -3000.0;
         peer->recvChannels = 0;
@@ -1297,6 +1302,7 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
 
         // now add it, once initialized
         mRemotePeers.add(retpeer);
+        markSharedReverbDestinationsDirty();
 
         if (preserved) {
             mAnythingSoloed = hasActiveSolo();
@@ -1311,6 +1317,7 @@ SonobusAudioProcessor::RemotePeer * SonobusAudioProcessor::doAddRemotePeerIfNece
             // but set it's name and group
             retpeer->userName = username;
             retpeer->groupName = groupname;
+            markSharedReverbDestinationsDirty();
             
             if (findAndLoadCacheForPeer(retpeer)) {
                 retpeer->updatePlayoutDrain();
@@ -1401,6 +1408,7 @@ bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer * retpeer)
     
     if (retpeer->groupName.isNotEmpty() && mSendDisabledRoomPeers.count(getRoomPeerKey(*retpeer)) != 0) {
         retpeer->sendAllowCache = false;
+        markSharedReverbDestinationsDirty();
         retpeer->sendAllow = false;
         retpeer->sendActive = false;
         retpeer->oursource->stop();
@@ -1504,6 +1512,7 @@ bool SonobusAudioProcessor::doRemoveRemotePeerIfNecessary(EndpointState * endpoi
             {
                 const ScopedWriteLock slw (mCoreLock);
                 removed.add(mRemotePeers.removeAndReturn(i));
+                markSharedReverbDestinationsDirty();
             }
             break;
         }

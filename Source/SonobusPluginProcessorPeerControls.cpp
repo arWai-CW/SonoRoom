@@ -1139,6 +1139,7 @@ void SonobusAudioProcessor::setRemotePeerSendAllow(int index, bool allow)
     if (index < mRemotePeers.size() && index >= 0) {
         RemotePeer * remote = mRemotePeers.getUnchecked(index);
         remote->sendAllowCache = allow;
+        markSharedReverbDestinationsDirty();
         remote->sendAllow = allow && !mMainSendMute.get();
         if (!remote->sendAllow) {
             remote->sendActive = false;
@@ -1563,6 +1564,7 @@ void SonobusAudioProcessor::setRemotePeerSendActive(int index, bool active)
         RemotePeer * remote = mRemotePeers.getUnchecked(index);
         if (active) {
             remote->sendAllowCache = true;
+            markSharedReverbDestinationsDirty();
             remote->sendAllow = !mMainSendMute.get();
         }
         remote->sendActive = active && remote->sendAllow;
