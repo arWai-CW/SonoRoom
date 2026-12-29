@@ -164,6 +164,45 @@ int main()
         ok &= check(scalar == 9, "performScalarChange redo reapplies new value");
     }
 
+    // 7b. performValueChange helper (scalar and composite values)
+    {
+        double level = 0.5;
+        int applyCount = 0;
+        juce::UndoManager um;
+        roomundo::performValueChange(um, "Channel Level", 0.5, 1.25, [&level, &applyCount](double v) {
+            level = v;
+            ++applyCount;
+        });
+        ok &= check(std::abs(level - 1.25) < 1.0e-9, "performValueChange applies new scalar");
+        ok &= check(applyCount == 1, "performValueChange invokes apply once on perform");
+        ok &= check(um.getUndoDescription() == "Channel Level", "performValueChange records transaction name");
+        ok &= check(um.undo(), "performValueChange scalar undo");
+        ok &= check(std::abs(level - 0.5) < 1.0e-9 && applyCount == 2, "performValueChange undo restores old scalar");
+        ok &= check(um.redo(), "performValueChange scalar redo");
+        ok &= check(std::abs(level - 1.25) < 1.0e-9 && applyCount == 3, "performValueChange redo reapplies new scalar");
+
+        std::vector<bool> mask = {false, false, false};
+        const std::vector<bool> beforeMask = {false, false, false};
+        const std::vector<bool> afterMask = {false, true, false};
+        roomundo::performValueChange(um, "Mute Input", beforeMask, afterMask,
+                                     [&mask](const std::vector<bool>& m) { mask = m; });
+        ok &= check(mask == afterMask, "performValueChange applies vector value");
+        ok &= check(um.undo() && mask == beforeMask, "performValueChange undo restores vector value");
+        ok &= check(um.redo() && mask == afterMask, "performValueChange redo reapplies vector value");
+
+        std::pair<float, float> limiter{-3.0f, -0.5f};
+        roomundo::performValueChange(um, "Reset Limiter Defaults", limiter, std::pair<float, float>{-1.0f, -0.2f},
+                                     [&limiter](const std::pair<float, float>& p) { limiter = p; });
+        ok &= check(std::abs(limiter.first - (-1.0f)) < 1.0e-6f && std::abs(limiter.second - (-0.2f)) < 1.0e-6f,
+                    "performValueChange applies pair value");
+        ok &= check(um.undo() && std::abs(limiter.first - (-3.0f)) < 1.0e-6f &&
+                        std::abs(limiter.second - (-0.5f)) < 1.0e-6f,
+                    "performValueChange undo restores pair value");
+        ok &= check(um.redo() && std::abs(limiter.first - (-1.0f)) < 1.0e-6f &&
+                        std::abs(limiter.second - (-0.2f)) < 1.0e-6f,
+                    "performValueChange redo reapplies pair value");
+    }
+
     // 8. SharedReverbPluginUndoAction with skipFirstPerform
     {
         roomeffectpresets::SlotSnapshot slot;

@@ -679,79 +679,43 @@ private:
         repaint();
     }
 
-    void requestMuteChange(int channel, bool newMuted)
+    template <typename MutateFn> void performMuteMaskChange(const juce::String& actionName, MutateFn&& mutate)
     {
         const int count = juce::jmax(1, (int) channels.size());
         auto before = captureMuteMask(&processor, count);
         auto* proc = &processor;
         auto safe = juce::Component::SafePointer<LocalInputsStrip>(this);
-        proc->setInputChannelMuted(channel, newMuted);
+        mutate(*proc);
         auto after = captureMuteMask(proc, count);
         if (before == after) {
             refreshAfterUndo();
             return;
         }
-        roomundo::performScalarChange(proc->getUndoManager(), TRANS("Mute Input"),
-            [proc, after, safe] {
-                applyMuteMask(proc, after);
-                if (safe)
-                    safe->refreshAfterUndo();
-            },
-            [proc, before, safe] {
-                applyMuteMask(proc, before);
-                if (safe)
-                    safe->refreshAfterUndo();
-            });
+        roomundo::performValueChange(proc->getUndoManager(), actionName, std::move(before), std::move(after),
+                                     [proc, safe](const std::vector<bool>& mask) {
+                                         applyMuteMask(proc, mask);
+                                         if (safe)
+                                             safe->refreshAfterUndo();
+                                     });
+    }
+
+    void requestMuteChange(int channel, bool newMuted)
+    {
+        performMuteMaskChange(TRANS("Mute Input"), [channel, newMuted](SonobusAudioProcessor& proc) {
+            proc.setInputChannelMuted(channel, newMuted);
+        });
     }
 
     void requestSoloChange(int channel)
     {
-        const int count = juce::jmax(1, (int) channels.size());
-        auto before = captureMuteMask(&processor, count);
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<LocalInputsStrip>(this);
-        proc->toggleInputChannelOnly(channel);
-        auto after = captureMuteMask(proc, count);
-        if (before == after) {
-            refreshAfterUndo();
-            return;
-        }
-        roomundo::performScalarChange(proc->getUndoManager(), TRANS("Solo Input"),
-            [proc, after, safe] {
-                applyMuteMask(proc, after);
-                if (safe)
-                    safe->refreshAfterUndo();
-            },
-            [proc, before, safe] {
-                applyMuteMask(proc, before);
-                if (safe)
-                    safe->refreshAfterUndo();
-            });
+        performMuteMaskChange(TRANS("Solo Input"),
+                              [channel](SonobusAudioProcessor& proc) { proc.toggleInputChannelOnly(channel); });
     }
 
     void requestUnmuteAll()
     {
-        const int count = juce::jmax(1, (int) channels.size());
-        auto before = captureMuteMask(&processor, count);
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<LocalInputsStrip>(this);
-        proc->unmuteAllInputChannels();
-        auto after = captureMuteMask(proc, count);
-        if (before == after) {
-            refreshAfterUndo();
-            return;
-        }
-        roomundo::performScalarChange(proc->getUndoManager(), TRANS("Unmute All Inputs"),
-            [proc, after, safe] {
-                applyMuteMask(proc, after);
-                if (safe)
-                    safe->refreshAfterUndo();
-            },
-            [proc, before, safe] {
-                applyMuteMask(proc, before);
-                if (safe)
-                    safe->refreshAfterUndo();
-            });
+        performMuteMaskChange(TRANS("Unmute All Inputs"),
+                              [](SonobusAudioProcessor& proc) { proc.unmuteAllInputChannels(); });
     }
 
     void syncCollapsedUi()

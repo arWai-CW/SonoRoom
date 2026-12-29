@@ -427,6 +427,10 @@ public:
     void resized() override;
 
 private:
+    void wireSliderUndo(juce::Slider& slider, std::optional<double>& dragStart, double& committedValue,
+                        const juce::String& actionName, std::function<void(SonobusAudioProcessor&, float)> setter,
+                        std::function<float(const SonobusAudioProcessor&)> getter);
+
     void timerCallback() override;
 
     void syncFromProcessor();

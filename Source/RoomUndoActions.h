@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -144,6 +145,15 @@ inline void performScalarChange(juce::UndoManager& um,
             return true;
         },
         64));
+}
+
+template <typename T, typename ApplyFn>
+inline void performValueChange(juce::UndoManager& um, const juce::String& name, T oldValue, T newValue, ApplyFn&& apply)
+{
+    auto sharedApply = std::make_shared<std::decay_t<ApplyFn>>(std::forward<ApplyFn>(apply));
+    performScalarChange(
+        um, name, [sharedApply, newValue = std::move(newValue)] { (*sharedApply)(newValue); },
+        [sharedApply, oldValue = std::move(oldValue)] { (*sharedApply)(oldValue); });
 }
 
 // ---------------------------------------------------------------------------

@@ -43,6 +43,128 @@ static void syncAbButton(StudioButton& btn, const InsertRack& rack)
                        : TRANS("Insert A/B (A active — click to switch to B)"));
 }
 
+template <typename Owner, typename T, typename ApplyProcessorFn, typename ApplyUiFn>
+static void performOwnedValueChange(Owner* owner, SonobusAudioProcessor& processor, const juce::String& actionName,
+                                    T oldValue, T newValue, ApplyProcessorFn&& applyProcessor, ApplyUiFn&& applyUi)
+{
+    auto* proc = &processor;
+    juce::Component::SafePointer<Owner> safe(owner);
+    roomundo::performValueChange(proc->getUndoManager(), actionName, std::move(oldValue), std::move(newValue),
+                                 [proc, safe, applyProcessor = std::forward<ApplyProcessorFn>(applyProcessor),
+                                  applyUi = std::forward<ApplyUiFn>(applyUi)](const T& v) {
+                                     applyProcessor(*proc, v);
+                                     if (safe)
+                                         applyUi(*safe, v);
+                                 });
+}
+
+template <typename Owner, typename ButtonT, typename ApplyProcessorFn>
+static void bindUndoToggleButton(Owner* owner, SonobusAudioProcessor& processor, ButtonT& button,
+                                 const juce::String& actionName, ApplyProcessorFn&& applyProcessor,
+                                 bool invertState = false)
+{
+    button.onClick = [owner, &processor, &button, actionName,
+                      applyProcessor = std::forward<ApplyProcessorFn>(applyProcessor), invertState] {
+        const bool newState = invertState ? !button.getToggleState() : button.getToggleState();
+        performOwnedValueChange(owner, processor, actionName, !newState, newState, applyProcessor,
+                                [&button, invertState](Owner&, bool v) {
+                                    button.setToggleState(invertState ? !v : v, juce::dontSendNotification);
+                                });
+    };
+}
+
+template <typename ValueT, typename Owner, typename ControlT, typename ApplyProcessorFn, typename ApplyUiFn>
+static void bindCommittedUndoControl(Owner* owner, SonobusAudioProcessor& processor, ControlT& control,
+                                     const juce::String& actionName, ApplyProcessorFn&& applyProcessor,
+                                     ApplyUiFn&& applyUi)
+{
+    control.onUserChangeCommitted = [owner, &processor, actionName,
+                                     applyProcessor = std::forward<ApplyProcessorFn>(applyProcessor),
+                                     applyUi = std::forward<ApplyUiFn>(applyUi)](ValueT startValue, ValueT endValue) {
+        performOwnedValueChange(owner, processor, actionName, startValue, endValue, applyProcessor, applyUi);
+    };
+}
+
+template <typename Owner, typename FaderT, typename PlateT, typename ApplyProcessorFn>
+static void bindCommittedFaderUndo(Owner* owner, SonobusAudioProcessor& processor, FaderT& fader, PlateT& dbPlate,
+                                   const juce::String& actionName, ApplyProcessorFn&& applyProcessor)
+{
+    bindCommittedUndoControl<double>(
+        owner, processor, fader, actionName, std::forward<ApplyProcessorFn>(applyProcessor),
+        [&fader, &dbPlate](Owner&, double v) {
+            if (!fader.isMouseButtonDown(true))
+                fader.setValue(v, juce::dontSendNotification);
+            dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(v), 1));
+        });
+}
+
+template <typename Owner, typename PanBarT, typename PlateT, typename ApplyProcessorFn>
+static void bindCommittedPanUndo(Owner* owner, SonobusAudioProcessor& processor, PanBarT& panBar, PlateT& panPlate,
+                                 const juce::String& actionName, ApplyProcessorFn&& applyProcessor)
+{
+    bindCommittedUndoControl<double>(owner, processor, panBar, actionName,
+                                     std::forward<ApplyProcessorFn>(applyProcessor),
+                                     [&panBar, &panPlate](Owner&, double v) {
+                                         if (!panBar.isMouseButtonDown(true))
+                                             panBar.setValue(v, juce::dontSendNotification);
+                                         panPlate.setText(panText(v));
+                                     });
+}
+
+template <typename Owner, typename AuxBarT, typename ApplyProcessorFn>
+static void bindCommittedAuxSendUndo(Owner* owner, SonobusAudioProcessor& processor, AuxBarT& auxBar,
+                                     const juce::String& actionName, ApplyProcessorFn&& applyProcessor)
+{
+    bindCommittedUndoControl<float>(owner, processor, auxBar, actionName,
+                                    std::forward<ApplyProcessorFn>(applyProcessor), [&auxBar](Owner&, float v) {
+                                        if (!auxBar.isMouseButtonDown(true))
+                                            auxBar.setValue(v);
+                                    });
+}
+
+template <typename Owner>
+static void configureInsertRackHeader(Owner& owner, SonobusAudioProcessor& processor,
+                                      std::weak_ptr<roompeerreceive::Insert> target, const juce::String& channelName,
+                                      PowerIcon& bypassAll, PresetIcon& presetButton, AddIcon& addButton,
+                                      StudioButton& abButton, InsertRack& insertRack,
+                                      std::function<void()> openInsertWindow)
+{
+    presetButton.setTooltip(TRANS("Channel effect presets..."));
+    presetButton.onClick = [&owner, target, &channelName, &presetButton, &insertRack, openInsertWindow] {
+        juce::PopupMenu menu;
+        juce::Component::SafePointer<Owner> safe(&owner);
+        roomplugins::populatePresetMenu(
+            menu, target, channelName, &owner,
+            [safe, &insertRack] {
+                if (safe)
+                    insertRack.refresh();
+            },
+            [safe, openInsertWindow] {
+                if (safe && openInsertWindow)
+                    openInsertWindow();
+            });
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetButton));
+    };
+    owner.addAndMakeVisible(presetButton);
+    addButton.setTooltip(TRANS("Add insert plugin"));
+    addButton.setTitle(TRANS("Add insert plugin"));
+    addButton.onClick = [&insertRack, &addButton] { insertRack.openAddPicker(addButton); };
+    owner.addAndMakeVisible(addButton);
+    insertRack.onOpenPanel = openInsertWindow;
+    insertRack.onStateChanged = [&bypassAll, &addButton, &abButton, &insertRack](int occupied, bool anyActive) {
+        bypassAll.setEnabled(occupied > 0);
+        bypassAll.setToggleState(anyActive, juce::dontSendNotification);
+        addButton.setEnabled(occupied < roompeerreceive::Insert::capacity);
+        syncAbButton(abButton, insertRack);
+    };
+    insertRack.onABStateChanged = [&abButton, &insertRack] { syncAbButton(abButton, insertRack); };
+    abButton.setClickingTogglesState(false);
+    abButton.onClick = [&insertRack] { insertRack.toggleAB(); };
+    owner.addChildComponent(abButton);
+    wireInsertRackUndo(insertRack, processor, target);
+    owner.addAndMakeVisible(insertRack);
+}
+
 LatencyBadgeInfo latencyBadgeFor(int samples, double sampleRate)
 {
     LatencyBadgeInfo info;
@@ -648,38 +770,6 @@ PeerStrip::PeerStrip(SonobusAudioProcessor& p, const PeerStrip::Peer& peer,
                                       });
     };
     addAndMakeVisible(bypassAll);
-    presetButton.setTooltip(TRANS("Channel effect presets..."));
-    presetButton.onClick = [this] {
-        juce::PopupMenu menu;
-        juce::Component::SafePointer<PeerStrip> safe(this);
-        roomplugins::populatePresetMenu(
-            menu, target, footerName, this,
-            [safe] {
-                if (safe)
-                    safe->insertRack.refresh();
-            },
-            [safe] {
-                if (safe)
-                    safe->openInsertWindow();
-            });
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetButton));
-    };
-    addAndMakeVisible(presetButton);
-    addButton.setTooltip(TRANS("Add insert plugin"));
-    addButton.setTitle(TRANS("Add insert plugin"));
-    addButton.onClick = [this] { insertRack.openAddPicker(addButton); };
-    addAndMakeVisible(addButton);
-    insertRack.onOpenPanel = [this] { openInsertWindow(); };
-    insertRack.onStateChanged = [this](int occupied, bool anyActive) {
-        bypassAll.setEnabled(occupied > 0);
-        bypassAll.setToggleState(anyActive, juce::dontSendNotification);
-        addButton.setEnabled(occupied < roompeerreceive::Insert::capacity);
-        detail::syncAbButton(abButton, insertRack);
-    };
-    insertRack.onABStateChanged = [this] { detail::syncAbButton(abButton, insertRack); };
-    abButton.setClickingTogglesState(false);
-    abButton.onClick = [this] { insertRack.toggleAB(); };
-    addChildComponent(abButton);
     detail::styleVcaBadge(vcaBadge, currentVcaGroup);
     vcaBadge.onClick = [this] {
         juce::Component::SafePointer<PeerStrip> safe(this);
@@ -692,8 +782,8 @@ PeerStrip::PeerStrip(SonobusAudioProcessor& p, const PeerStrip::Peer& peer,
         });
     };
     addAndMakeVisible(vcaBadge);
-    detail::wireInsertRackUndo(insertRack, processor, target);
-    addAndMakeVisible(insertRack);
+    detail::configureInsertRackHeader(*this, processor, target, footerName, bypassAll, presetButton, addButton,
+                                      abButton, insertRack, [this] { openInsertWindow(); });
     // read-only status indicator: lit while shared reverb is active in the
     // room. Per-peer sends into the shared reverb are not a mixer control.
     sendPower.setClickingTogglesState(false);
@@ -706,71 +796,32 @@ PeerStrip::PeerStrip(SonobusAudioProcessor& p, const PeerStrip::Peer& peer,
     addChildComponent(sendStatus);
     preFaderButton.setButtonText(TRANS("Pre-Fader"));
     preFaderButton.setTooltip(TRANS("Pre-fader send to shared reverb"));
-    preFaderButton.onClick = [this] {
-        const bool newState = preFaderButton.getToggleState();
-        auto* proc = &processor;
-        auto targetKey = target;
-        auto safe = juce::Component::SafePointer<PeerStrip>(this);
-        auto apply = [proc, targetKey, safe](bool v) {
-            proc->setMixerPeerControl(targetKey, Control::reverbPreFader, v ? 1.0 : 0.0);
-            if (safe)
-                safe->preFaderButton.setToggleState(v, juce::dontSendNotification);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Pre-Fader Send"), [apply, newState] { apply(newState); },
-            [apply, oldState = !newState] { apply(oldState); });
-    };
+    detail::bindUndoToggleButton(this, processor, preFaderButton, TRANS("Pre-Fader Send"),
+                                 [targetKey = target](SonobusAudioProcessor& proc, bool v) {
+                                     proc.setMixerPeerControl(targetKey, Control::reverbPreFader, v ? 1.0 : 0.0);
+                                 });
     addChildComponent(preFaderButton);
 
     aux2SendBar.onValueChange = [this](float g) { change(Control::sharedAux2Send, g); };
-    aux2SendBar.onUserChangeCommitted = [this](float startVal, float endVal) {
-        auto* proc = &processor;
-        auto targetKey = target;
-        auto safe = juce::Component::SafePointer<PeerStrip>(this);
-        auto apply = [proc, targetKey, safe](float v) {
-            proc->setMixerPeerControl(targetKey, Control::sharedAux2Send, v);
-            if (safe && !safe->aux2SendBar.isMouseButtonDown(true))
-                safe->aux2SendBar.setValue(v);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Aux 2 Send"), [apply, endVal] { apply(endVal); },
-            [apply, startVal] { apply(startVal); });
-    };
+    detail::bindCommittedAuxSendUndo(this, processor, aux2SendBar, TRANS("Aux 2 Send"),
+                                     [targetKey = target](SonobusAudioProcessor& proc, float v) {
+                                         proc.setMixerPeerControl(targetKey, Control::sharedAux2Send, v);
+                                     });
     addAndMakeVisible(aux2SendBar);
 
     mute.setButtonText("M");
     mute.setIcon(StudioButton::Icon::mute);
     mute.setTooltip(TRANS("Mute"));
-    mute.onClick = [this] {
-        const bool newState = mute.getToggleState();
-        auto* proc = &processor;
-        auto targetKey = target;
-        auto safe = juce::Component::SafePointer<PeerStrip>(this);
-        auto apply = [proc, targetKey, safe](bool v) {
-            proc->setMixerPeerControl(targetKey, Control::mute, v ? 1.0 : 0.0);
-            if (safe)
-                safe->mute.setToggleState(v, juce::dontSendNotification);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Mute"), [apply, newState] { apply(newState); },
-            [apply, oldState = !newState] { apply(oldState); });
-    };
+    detail::bindUndoToggleButton(this, processor, mute, TRANS("Mute"),
+                                 [targetKey = target](SonobusAudioProcessor& proc, bool v) {
+                                     proc.setMixerPeerControl(targetKey, Control::mute, v ? 1.0 : 0.0);
+                                 });
     solo.setButtonText("S");
     solo.setTooltip(TRANS("Solo"));
-    solo.onClick = [this] {
-        const bool newState = solo.getToggleState();
-        auto* proc = &processor;
-        auto targetKey = target;
-        auto safe = juce::Component::SafePointer<PeerStrip>(this);
-        auto apply = [proc, targetKey, safe](bool v) {
-            proc->setMixerPeerControl(targetKey, Control::solo, v ? 1.0 : 0.0);
-            if (safe)
-                safe->solo.setToggleState(v, juce::dontSendNotification);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Solo"), [apply, newState] { apply(newState); },
-            [apply, oldState = !newState] { apply(oldState); });
-    };
+    detail::bindUndoToggleButton(this, processor, solo, TRANS("Solo"),
+                                 [targetKey = target](SonobusAudioProcessor& proc, bool v) {
+                                     proc.setMixerPeerControl(targetKey, Control::solo, v ? 1.0 : 0.0);
+                                 });
     for (auto* b : {&mute, &solo})
         addAndMakeVisible(b);
 
@@ -779,39 +830,15 @@ PeerStrip::PeerStrip(SonobusAudioProcessor& p, const PeerStrip::Peer& peer,
     fader.setDoubleClickReturnValue(true, 1.0);
     fader.setTitle(TRANS("Level"));
     fader.onValueChange = [this] { change(Control::gain, fader.getValue()); };
-    fader.onUserChangeCommitted = [this](double startValue, double endValue) {
-        auto* proc = &processor;
-        auto targetKey = target;
-        auto safe = juce::Component::SafePointer<PeerStrip>(this);
-        auto apply = [proc, targetKey, safe](double v) {
-            proc->setMixerPeerControl(targetKey, Control::gain, v);
-            if (safe) {
-                if (!safe->fader.isMouseButtonDown(true))
-                    safe->fader.setValue(v, juce::dontSendNotification);
-                safe->dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(v), 1));
-            }
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Channel Level"), [apply, endValue] { apply(endValue); },
-            [apply, startValue] { apply(startValue); });
-    };
+    detail::bindCommittedFaderUndo(this, processor, fader, dbPlate, TRANS("Channel Level"),
+                                   [targetKey = target](SonobusAudioProcessor& proc, double v) {
+                                       proc.setMixerPeerControl(targetKey, Control::gain, v);
+                                   });
     panBar.onValueChange = [this] { change(Control::pan, panBar.getValue()); };
-    panBar.onUserChangeCommitted = [this](double startValue, double endValue) {
-        auto* proc = &processor;
-        auto targetKey = target;
-        auto safe = juce::Component::SafePointer<PeerStrip>(this);
-        auto apply = [proc, targetKey, safe](double v) {
-            proc->setMixerPeerControl(targetKey, Control::pan, v);
-            if (safe) {
-                if (!safe->panBar.isMouseButtonDown(true))
-                    safe->panBar.setValue(v, juce::dontSendNotification);
-                safe->panPlate.setText(panText(v));
-            }
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Channel Pan"), [apply, endValue] { apply(endValue); },
-            [apply, startValue] { apply(startValue); });
-    };
+    detail::bindCommittedPanUndo(this, processor, panBar, panPlate, TRANS("Channel Pan"),
+                                 [targetKey = target](SonobusAudioProcessor& proc, double v) {
+                                     proc.setMixerPeerControl(targetKey, Control::pan, v);
+                                 });
     meter.setRawPeakMode();
     lufsPlate.onResetLufs = [this] { processor.resetMixerPeerLoudness(target); };
     refresh(peer, 0);
@@ -1014,38 +1041,6 @@ SelfStreamStrip::SelfStreamStrip(
                                       });
     };
     addAndMakeVisible(bypassAll);
-    presetButton.setTooltip(TRANS("Channel effect presets..."));
-    presetButton.onClick = [this] {
-        juce::PopupMenu menu;
-        juce::Component::SafePointer<SelfStreamStrip> safe(this);
-        roomplugins::populatePresetMenu(
-            menu, processor.getSelfStreamInsert(), footerName, this,
-            [safe] {
-                if (safe)
-                    safe->insertRack.refresh();
-            },
-            [safe] {
-                if (safe)
-                    safe->openInsertWindow();
-            });
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetButton));
-    };
-    addAndMakeVisible(presetButton);
-    addButton.setTooltip(TRANS("Add insert plugin"));
-    addButton.setTitle(TRANS("Add insert plugin"));
-    addButton.onClick = [this] { insertRack.openAddPicker(addButton); };
-    addAndMakeVisible(addButton);
-    insertRack.onOpenPanel = [this] { openInsertWindow(); };
-    insertRack.onStateChanged = [this](int occupied, bool anyActive) {
-        bypassAll.setEnabled(occupied > 0);
-        bypassAll.setToggleState(anyActive, juce::dontSendNotification);
-        addButton.setEnabled(occupied < roompeerreceive::Insert::capacity);
-        detail::syncAbButton(abButton, insertRack);
-    };
-    insertRack.onABStateChanged = [this] { detail::syncAbButton(abButton, insertRack); };
-    abButton.setClickingTogglesState(false);
-    abButton.onClick = [this] { insertRack.toggleAB(); };
-    addChildComponent(abButton);
     currentVcaGroup = processor.getSelfStreamVcaGroup();
     detail::styleVcaBadge(vcaBadge, currentVcaGroup);
     vcaBadge.onClick = [this] {
@@ -1059,21 +1054,15 @@ SelfStreamStrip::SelfStreamStrip(
         });
     };
     addAndMakeVisible(vcaBadge);
-    detail::wireInsertRackUndo(insertRack, processor, processor.getSelfStreamInsert());
-    addAndMakeVisible(insertRack);
+    detail::configureInsertRackHeader(*this, processor, processor.getSelfStreamInsert(), footerName, bypassAll,
+                                      presetButton, addButton, abButton, insertRack, [this] { openInsertWindow(); });
 
     // Clickable Stream Output toggle + power icon synced with selfStreamMuted.
     auto toggleSelfStreamMuted = [this](bool makeMuted, const juce::String& actionName) {
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SelfStreamStrip>(this);
-        auto apply = [proc, safe](bool v) {
-            proc->setSelfStreamMuted(v);
-            if (safe)
-                safe->syncStreamOutputState(v);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), actionName, [apply, makeMuted] { apply(makeMuted); },
-            [apply, oldState = !makeMuted] { apply(oldState); });
+        detail::performOwnedValueChange(
+            this, processor, actionName, !makeMuted, makeMuted,
+            [](SonobusAudioProcessor& proc, bool v) { proc.setSelfStreamMuted(v); },
+            [](SelfStreamStrip& strip, bool v) { strip.syncStreamOutputState(v); });
     };
 
     streamToggle.setButtonText(TRANS("Stream Output"));
@@ -1085,18 +1074,8 @@ SelfStreamStrip::SelfStreamStrip(
     addAndMakeVisible(streamToggle);
 
     aux2SendBar.onValueChange = [this](float g) { processor.setSelfSharedAux2SendGain(g); };
-    aux2SendBar.onUserChangeCommitted = [this](float startVal, float endVal) {
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SelfStreamStrip>(this);
-        auto apply = [proc, safe](float v) {
-            proc->setSelfSharedAux2SendGain(v);
-            if (safe && !safe->aux2SendBar.isMouseButtonDown(true))
-                safe->aux2SendBar.setValue(v);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Aux 2 Send"), [apply, endVal] { apply(endVal); },
-            [apply, startVal] { apply(startVal); });
-    };
+    detail::bindCommittedAuxSendUndo(this, processor, aux2SendBar, TRANS("Aux 2 Send"),
+                                     [](SonobusAudioProcessor& proc, float v) { proc.setSelfSharedAux2SendGain(v); });
     addAndMakeVisible(aux2SendBar);
 
     sendPower.setClickingTogglesState(false);
@@ -1115,19 +1094,8 @@ SelfStreamStrip::SelfStreamStrip(
     };
     audition.setButtonText("S");
     audition.setTooltip(TRANS("Audition your stream effects locally"));
-    audition.onClick = [this] {
-        const bool newState = audition.getToggleState();
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SelfStreamStrip>(this);
-        auto apply = [proc, safe](bool v) {
-            proc->setSelfStreamAudition(v);
-            if (safe)
-                safe->audition.setToggleState(v, juce::dontSendNotification);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Audition your stream effects locally"),
-            [apply, newState] { apply(newState); }, [apply, oldState = !newState] { apply(oldState); });
-    };
+    detail::bindUndoToggleButton(this, processor, audition, TRANS("Audition your stream effects locally"),
+                                 [](SonobusAudioProcessor& proc, bool v) { proc.setSelfStreamAudition(v); });
     for (auto* b : {&mute, &audition})
         addAndMakeVisible(b);
 
@@ -1140,41 +1108,15 @@ SelfStreamStrip::SelfStreamStrip(
         processor.setSelfStreamGain((float)fader.getValue());
         dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels((float)fader.getValue()), 1));
     };
-    fader.onUserChangeCommitted = [this](double startValue, double endValue) {
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SelfStreamStrip>(this);
-        auto apply = [proc, safe](double v) {
-            proc->setSelfStreamGain((float)v);
-            if (safe) {
-                if (!safe->fader.isMouseButtonDown(true))
-                    safe->fader.setValue(v, juce::dontSendNotification);
-                safe->dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(v), 1));
-            }
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Stream Level"), [apply, endValue] { apply(endValue); },
-            [apply, startValue] { apply(startValue); });
-    };
+    detail::bindCommittedFaderUndo(this, processor, fader, dbPlate, TRANS("Stream Level"),
+                                   [](SonobusAudioProcessor& proc, double v) { proc.setSelfStreamGain((float)v); });
     panBar.setValue(processor.getSelfStreamPan(), juce::dontSendNotification);
     panBar.onValueChange = [this] {
         processor.setSelfStreamPan((float)panBar.getValue());
         panPlate.setText(panText(panBar.getValue()));
     };
-    panBar.onUserChangeCommitted = [this](double startValue, double endValue) {
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SelfStreamStrip>(this);
-        auto apply = [proc, safe](double v) {
-            proc->setSelfStreamPan((float)v);
-            if (safe) {
-                if (!safe->panBar.isMouseButtonDown(true))
-                    safe->panBar.setValue(v, juce::dontSendNotification);
-                safe->panPlate.setText(panText(v));
-            }
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Stream Pan"), [apply, endValue] { apply(endValue); },
-            [apply, startValue] { apply(startValue); });
-    };
+    detail::bindCommittedPanUndo(this, processor, panBar, panPlate, TRANS("Stream Pan"),
+                                 [](SonobusAudioProcessor& proc, double v) { proc.setSelfStreamPan((float)v); });
     meter.setRawPeakMode(2);
     lufsPlate.onResetLufs = [this] { processor.resetSelfStreamLoudness(); };
     setChannelMode(2);
@@ -1403,21 +1345,8 @@ MetronomeStrip::MetronomeStrip(SonobusAudioProcessor& p) : StripBase(juce::Colou
         processor.setMetronomePan((float)panBar.getValue());
         panPlate.setText(panText(panBar.getValue()));
     };
-    panBar.onUserChangeCommitted = [this](double startValue, double endValue) {
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<MetronomeStrip>(this);
-        auto apply = [proc, safe](double v) {
-            proc->setMetronomePan((float)v);
-            if (safe) {
-                if (!safe->panBar.isMouseButtonDown(true))
-                    safe->panBar.setValue(v, juce::dontSendNotification);
-                safe->panPlate.setText(panText(v));
-            }
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Metronome Pan"), [apply, endValue] { apply(endValue); },
-            [apply, startValue] { apply(startValue); });
-    };
+    detail::bindCommittedPanUndo(this, processor, panBar, panPlate, TRANS("Metronome Pan"),
+                                 [](SonobusAudioProcessor& proc, double v) { proc.setMetronomePan((float)v); });
     meter.setMeterSource(&processor.getMetronomeMeterSource(), 1);
     lufsPlate.onResetLufs = [this] { processor.resetMetronomeLoudness(); };
     setChannelMode(1);
@@ -1636,16 +1565,10 @@ SharedReverbStrip::SharedReverbStrip(SonobusAudioProcessor& p, std::function<voi
             refresh();
             return;
         }
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SharedReverbStrip>(this);
-        auto apply = [proc, safe](bool v) {
-            proc->setSharedReverbBypassed(v);
-            if (safe)
-                safe->refresh();
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Bypass Shared Reverb"), [apply, state] { apply(state); },
-            [apply, oldState] { apply(oldState); });
+        detail::performOwnedValueChange(
+            this, processor, TRANS("Bypass Shared Reverb"), oldState, state,
+            [](SonobusAudioProcessor& proc, bool v) { proc.setSharedReverbBypassed(v); },
+            [](SharedReverbStrip& strip, bool) { strip.refresh(); });
     };
     reverbSlot.onContextMenu = [this](int, juce::Point<int> screenPos) { showReverbContextMenu(screenPos); };
     addAndMakeVisible(reverbSlot);
@@ -1665,36 +1588,14 @@ SharedReverbStrip::SharedReverbStrip(SonobusAudioProcessor& p, std::function<voi
     // Role-aware Sends section: host controls vs listener status
     sendMuteButton.setButtonText(TRANS("Mute Send"));
     sendMuteButton.setTooltip(TRANS("Mute shared reverb send to the room"));
-    sendMuteButton.onClick = [this] {
-        const bool newState = sendMuteButton.getToggleState();
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SharedReverbStrip>(this);
-        auto apply = [proc, safe](bool v) {
-            proc->setSharedReverbSendMuted(v);
-            if (safe)
-                safe->sendMuteButton.setToggleState(v, juce::dontSendNotification);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Mute Send"), [apply, newState] { apply(newState); },
-            [apply, oldState = !newState] { apply(oldState); });
-    };
+    detail::bindUndoToggleButton(this, processor, sendMuteButton, TRANS("Mute Send"),
+                                 [](SonobusAudioProcessor& proc, bool v) { proc.setSharedReverbSendMuted(v); });
     addChildComponent(sendMuteButton);
 
     preFaderButton.setButtonText(TRANS("Pre-Fader"));
     preFaderButton.setTooltip(TRANS("Default Pre-Fader send to shared reverb"));
-    preFaderButton.onClick = [this] {
-        const bool newState = preFaderButton.getToggleState();
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SharedReverbStrip>(this);
-        auto apply = [proc, safe](bool v) {
-            proc->setSharedReverbPreFader(v);
-            if (safe)
-                safe->preFaderButton.setToggleState(v, juce::dontSendNotification);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Pre-Fader Send"), [apply, newState] { apply(newState); },
-            [apply, oldState = !newState] { apply(oldState); });
-    };
+    detail::bindUndoToggleButton(this, processor, preFaderButton, TRANS("Pre-Fader Send"),
+                                 [](SonobusAudioProcessor& proc, bool v) { proc.setSharedReverbPreFader(v); });
     addChildComponent(preFaderButton);
 
     listenerStatus.setFont(console::stripFont(10.0f));
@@ -1706,19 +1607,9 @@ SharedReverbStrip::SharedReverbStrip(SonobusAudioProcessor& p, std::function<voi
     mute.setButtonText("M");
     mute.setIcon(StudioButton::Icon::mute);
     mute.setTooltip(TRANS("Mute local shared reverb return"));
-    mute.onClick = [this] {
-        const bool newState = !mute.getToggleState();
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SharedReverbStrip>(this);
-        auto apply = [proc, safe](bool hearEnabled) {
-            proc->setSharedReverbHearEnabled(hearEnabled);
-            if (safe)
-                safe->mute.setToggleState(!hearEnabled, juce::dontSendNotification);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Mute Shared Reverb Return"), [apply, newState] { apply(newState); },
-            [apply, oldState = !newState] { apply(oldState); });
-    };
+    detail::bindUndoToggleButton(
+        this, processor, mute, TRANS("Mute Shared Reverb Return"),
+        [](SonobusAudioProcessor& proc, bool hearEnabled) { proc.setSharedReverbHearEnabled(hearEnabled); }, true);
     addAndMakeVisible(mute);
 
     panBar.setEnabled(false);
@@ -1730,21 +1621,8 @@ SharedReverbStrip::SharedReverbStrip(SonobusAudioProcessor& p, std::function<voi
         processor.sharedReverbLevel = (float)fader.getValue();
         dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels((float)fader.getValue()), 1));
     };
-    fader.onUserChangeCommitted = [this](double startValue, double endValue) {
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SharedReverbStrip>(this);
-        auto apply = [proc, safe](double v) {
-            proc->sharedReverbLevel = (float)v;
-            if (safe) {
-                if (!safe->fader.isMouseButtonDown(true))
-                    safe->fader.setValue(v, juce::dontSendNotification);
-                safe->dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(v), 1));
-            }
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Shared Reverb Wet"), [apply, endValue] { apply(endValue); },
-            [apply, startValue] { apply(startValue); });
-    };
+    detail::bindCommittedFaderUndo(this, processor, fader, dbPlate, TRANS("Shared Reverb Wet"),
+                                   [](SonobusAudioProcessor& proc, double v) { proc.sharedReverbLevel = (float)v; });
     lufsPlate.onResetLufs = [this] {
         processor.resetSharedReverbLoudness(processor.isSharedReverbHosting() && meterPreButton.getToggleState());
     };
@@ -1972,20 +1850,13 @@ void SharedReverbStrip::showReverbContextMenu(juce::Point<int> screenPos)
                            case 1:
                                safe->openSharedReverbPluginEditor();
                                break;
-                           case 2: {
-                               auto* proc = &safe->processor;
-                               auto strip = safe;
-                               auto apply = [proc, strip](bool v) {
-                                   proc->setSharedReverbBypassed(v);
-                                   if (strip)
-                                       strip->refresh();
-                               };
-                               roomundo::performScalarChange(
-                                   proc->getUndoManager(), TRANS("Bypass Shared Reverb"),
-                                   [apply, target = !wasBypassed] { apply(target); },
-                                   [apply, old = wasBypassed] { apply(old); });
+                           case 2:
+                               detail::performOwnedValueChange(
+                                   safe.getComponent(), safe->processor, TRANS("Bypass Shared Reverb"), wasBypassed,
+                                   !wasBypassed,
+                                   [](SonobusAudioProcessor& proc, bool v) { proc.setSharedReverbBypassed(v); },
+                                   [](SharedReverbStrip& strip, bool) { strip.refresh(); });
                                break;
-                           }
                            case 3:
                                safe->openReverbPicker(safe->reverbSlot);
                                break;
@@ -2126,19 +1997,9 @@ SharedAux2Strip::SharedAux2Strip(
 
     bypassAll.setTooltip(TRANS("Bypass Aux 2 bus"));
     bypassAll.setToggleState(!processor.isSharedAux2Bypassed(), juce::dontSendNotification);
-    bypassAll.onClick = [this] {
-        const bool bypassed = !bypassAll.getToggleState();
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SharedAux2Strip>(this);
-        auto apply = [proc, safe](bool bp) {
-            proc->setSharedAux2Bypassed(bp);
-            if (safe)
-                safe->bypassAll.setToggleState(!bp, juce::dontSendNotification);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Bypass Aux 2"), [apply, bypassed] { apply(bypassed); },
-            [apply, old = !bypassed] { apply(old); });
-    };
+    detail::bindUndoToggleButton(
+        this, processor, bypassAll, TRANS("Bypass Aux 2"),
+        [](SonobusAudioProcessor& proc, bool bp) { proc.setSharedAux2Bypassed(bp); }, true);
     addAndMakeVisible(bypassAll);
 
     abButton.setClickingTogglesState(false);
@@ -2216,37 +2077,15 @@ SharedAux2Strip::SharedAux2Strip(
     mute.setIcon(StudioButton::Icon::mute);
     mute.setTooltip(TRANS("Mute Aux 2 bus"));
     mute.setToggleState(processor.isSharedAux2Muted(), juce::dontSendNotification);
-    mute.onClick = [this] {
-        const bool newState = mute.getToggleState();
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SharedAux2Strip>(this);
-        auto apply = [proc, safe](bool v) {
-            proc->setSharedAux2Muted(v);
-            if (safe)
-                safe->mute.setToggleState(v, juce::dontSendNotification);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Mute Aux 2"), [apply, newState] { apply(newState); },
-            [apply, old = !newState] { apply(old); });
-    };
+    detail::bindUndoToggleButton(this, processor, mute, TRANS("Mute Aux 2"),
+                                 [](SonobusAudioProcessor& proc, bool v) { proc.setSharedAux2Muted(v); });
     addAndMakeVisible(mute);
 
     solo.setButtonText("S");
     solo.setTooltip(TRANS("Solo Aux 2 return"));
     solo.setToggleState(processor.isSharedAux2Soloed(), juce::dontSendNotification);
-    solo.onClick = [this] {
-        const bool newState = solo.getToggleState();
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SharedAux2Strip>(this);
-        auto apply = [proc, safe](bool v) {
-            proc->setSharedAux2Soloed(v);
-            if (safe)
-                safe->solo.setToggleState(v, juce::dontSendNotification);
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Solo Aux 2"), [apply, newState] { apply(newState); },
-            [apply, old = !newState] { apply(old); });
-    };
+    detail::bindUndoToggleButton(this, processor, solo, TRANS("Solo Aux 2"),
+                                 [](SonobusAudioProcessor& proc, bool v) { proc.setSharedAux2Soloed(v); });
     addAndMakeVisible(solo);
 
     fader.setRange(0.0, 2.0);
@@ -2259,21 +2098,9 @@ SharedAux2Strip::SharedAux2Strip(
         processor.setSharedAux2ReturnGain(g);
         dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(g), 1));
     };
-    fader.onUserChangeCommitted = [this](double startValue, double endValue) {
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<SharedAux2Strip>(this);
-        auto apply = [proc, safe](double v) {
-            proc->setSharedAux2ReturnGain(static_cast<float>(v));
-            if (safe) {
-                if (!safe->fader.isMouseButtonDown(true))
-                    safe->fader.setValue(v, juce::dontSendNotification);
-                safe->dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(v), 1));
-            }
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Aux 2 Return"), [apply, endValue] { apply(endValue); },
-            [apply, startValue] { apply(startValue); });
-    };
+    detail::bindCommittedFaderUndo(
+        this, processor, fader, dbPlate, TRANS("Aux 2 Return"),
+        [](SonobusAudioProcessor& proc, double v) { proc.setSharedAux2ReturnGain(static_cast<float>(v)); });
     meter.setRawPeakMode(2);
     lufsPlate.onResetLufs = [this] { processor.resetSharedAux2Loudness(); };
     setChannelMode(2);
@@ -2379,21 +2206,15 @@ MasterLimiterPanel::MasterLimiterPanel(SonobusAudioProcessor& p) : processor(p)
     enableButton.setClickingTogglesState(true);
     enableButton.onClick = [this] {
         const bool newState = enableButton.getToggleState();
-        const bool oldState = !newState;
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<MasterLimiterPanel>(this);
-        auto apply = [proc, safe](bool v) {
-            proc->setMasterLimiterEnabled(v);
-            if (safe) {
-                if (safe->enableButton.getToggleState() != v)
-                    safe->enableButton.setToggleState(v, juce::dontSendNotification);
-                if (safe->onChanged)
-                    safe->onChanged();
-            }
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Soft Limiter"), [apply, newState] { apply(newState); },
-            [apply, oldState] { apply(oldState); });
+        detail::performOwnedValueChange(
+            this, processor, TRANS("Soft Limiter"), !newState, newState,
+            [](SonobusAudioProcessor& proc, bool v) { proc.setMasterLimiterEnabled(v); },
+            [](MasterLimiterPanel& panel, bool v) {
+                if (panel.enableButton.getToggleState() != v)
+                    panel.enableButton.setToggleState(v, juce::dontSendNotification);
+                if (panel.onChanged)
+                    panel.onChanged();
+            });
     };
     addAndMakeVisible(enableButton);
 
@@ -2406,63 +2227,10 @@ MasterLimiterPanel::MasterLimiterPanel(SonobusAudioProcessor& p) : processor(p)
     threshold.setDoubleClickReturnValue(true, -1.0);
     threshold.setTitle(TRANS("Limiter Threshold"));
     threshold.setTooltip(TRANS("Limiter Threshold"));
-    threshold.onDragStart = [this] { thresholdDragStart = threshold.getValue(); };
-    threshold.onValueChange = [this] {
-        if (syncing)
-            return;
-        const double v = threshold.getValue();
-        processor.setMasterLimiterThresholdDb((float)v);
-        if (onChanged)
-            onChanged();
-        if (thresholdDragStart.has_value())
-            return;
-        if (std::abs(v - thresholdCommitted) > 0.001) {
-            const double oldValue = thresholdCommitted;
-            auto* proc = &processor;
-            auto safe = juce::Component::SafePointer<MasterLimiterPanel>(this);
-            auto apply = [proc, safe](double target) {
-                proc->setMasterLimiterThresholdDb((float)target);
-                if (safe) {
-                    const double actual = proc->getMasterLimiterThresholdDb();
-                    safe->syncing = true;
-                    safe->threshold.setValue(actual, juce::dontSendNotification);
-                    safe->syncing = false;
-                    safe->thresholdCommitted = actual;
-                    if (safe->onChanged)
-                        safe->onChanged();
-                }
-            };
-            roomundo::performScalarChange(
-                proc->getUndoManager(), TRANS("Limiter Threshold"), [apply, v] { apply(v); },
-                [apply, oldValue] { apply(oldValue); });
-        }
-    };
-    threshold.onDragEnd = [this] {
-        if (!thresholdDragStart.has_value())
-            return;
-        const double start = *thresholdDragStart;
-        thresholdDragStart.reset();
-        const double end = threshold.getValue();
-        if (std::abs(end - start) <= 0.001)
-            return;
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<MasterLimiterPanel>(this);
-        auto apply = [proc, safe](double target) {
-            proc->setMasterLimiterThresholdDb((float)target);
-            if (safe) {
-                const double actual = proc->getMasterLimiterThresholdDb();
-                safe->syncing = true;
-                safe->threshold.setValue(actual, juce::dontSendNotification);
-                safe->syncing = false;
-                safe->thresholdCommitted = actual;
-                if (safe->onChanged)
-                    safe->onChanged();
-            }
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Limiter Threshold"), [apply, end] { apply(end); },
-            [apply, start] { apply(start); });
-    };
+    wireSliderUndo(
+        threshold, thresholdDragStart, thresholdCommitted, TRANS("Limiter Threshold"),
+        [](SonobusAudioProcessor& proc, float v) { proc.setMasterLimiterThresholdDb(v); },
+        [](const SonobusAudioProcessor& proc) { return proc.getMasterLimiterThresholdDb(); });
     addAndMakeVisible(threshold);
 
     ceilingLabel.setText(TRANS("Ceiling"), juce::dontSendNotification);
@@ -2474,63 +2242,10 @@ MasterLimiterPanel::MasterLimiterPanel(SonobusAudioProcessor& p) : processor(p)
     ceiling.setDoubleClickReturnValue(true, -0.2);
     ceiling.setTitle(TRANS("Limiter Ceiling"));
     ceiling.setTooltip(TRANS("Limiter Ceiling"));
-    ceiling.onDragStart = [this] { ceilingDragStart = ceiling.getValue(); };
-    ceiling.onValueChange = [this] {
-        if (syncing)
-            return;
-        const double v = ceiling.getValue();
-        processor.setMasterLimiterCeilingDb((float)v);
-        if (onChanged)
-            onChanged();
-        if (ceilingDragStart.has_value())
-            return;
-        if (std::abs(v - ceilingCommitted) > 0.001) {
-            const double oldValue = ceilingCommitted;
-            auto* proc = &processor;
-            auto safe = juce::Component::SafePointer<MasterLimiterPanel>(this);
-            auto apply = [proc, safe](double target) {
-                proc->setMasterLimiterCeilingDb((float)target);
-                if (safe) {
-                    const double actual = proc->getMasterLimiterCeilingDb();
-                    safe->syncing = true;
-                    safe->ceiling.setValue(actual, juce::dontSendNotification);
-                    safe->syncing = false;
-                    safe->ceilingCommitted = actual;
-                    if (safe->onChanged)
-                        safe->onChanged();
-                }
-            };
-            roomundo::performScalarChange(
-                proc->getUndoManager(), TRANS("Limiter Ceiling"), [apply, v] { apply(v); },
-                [apply, oldValue] { apply(oldValue); });
-        }
-    };
-    ceiling.onDragEnd = [this] {
-        if (!ceilingDragStart.has_value())
-            return;
-        const double start = *ceilingDragStart;
-        ceilingDragStart.reset();
-        const double end = ceiling.getValue();
-        if (std::abs(end - start) <= 0.001)
-            return;
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<MasterLimiterPanel>(this);
-        auto apply = [proc, safe](double target) {
-            proc->setMasterLimiterCeilingDb((float)target);
-            if (safe) {
-                const double actual = proc->getMasterLimiterCeilingDb();
-                safe->syncing = true;
-                safe->ceiling.setValue(actual, juce::dontSendNotification);
-                safe->syncing = false;
-                safe->ceilingCommitted = actual;
-                if (safe->onChanged)
-                    safe->onChanged();
-            }
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Limiter Ceiling"), [apply, end] { apply(end); },
-            [apply, start] { apply(start); });
-    };
+    wireSliderUndo(
+        ceiling, ceilingDragStart, ceilingCommitted, TRANS("Limiter Ceiling"),
+        [](SonobusAudioProcessor& proc, float v) { proc.setMasterLimiterCeilingDb(v); },
+        [](const SonobusAudioProcessor& proc) { return proc.getMasterLimiterCeilingDb(); });
     addAndMakeVisible(ceiling);
 
     prePeakLabel.setFont(console::stripFont(11.0f));
@@ -2544,28 +2259,70 @@ MasterLimiterPanel::MasterLimiterPanel(SonobusAudioProcessor& p) : processor(p)
     resetButton.setButtonText(TRANS("Reset Defaults"));
     resetButton.setTooltip(TRANS("Reset Limiter Defaults"));
     resetButton.onClick = [this] {
-        const float oldT = processor.getMasterLimiterThresholdDb();
-        const float oldC = processor.getMasterLimiterCeilingDb();
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<MasterLimiterPanel>(this);
-        auto apply = [proc, safe](float t, float c) {
-            proc->setMasterLimiterThresholdDb(t);
-            proc->setMasterLimiterCeilingDb(c);
-            if (safe) {
-                safe->syncFromProcessor();
-                if (safe->onChanged)
-                    safe->onChanged();
-            }
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Reset Limiter Defaults"), [apply] { apply(-1.0f, -0.2f); },
-            [apply, oldT, oldC] { apply(oldT, oldC); });
+        const std::pair<float, float> oldValues{processor.getMasterLimiterThresholdDb(),
+                                                processor.getMasterLimiterCeilingDb()};
+        detail::performOwnedValueChange(
+            this, processor, TRANS("Reset Limiter Defaults"), oldValues, std::pair<float, float>{-1.0f, -0.2f},
+            [](SonobusAudioProcessor& proc, const std::pair<float, float>& values) {
+                proc.setMasterLimiterThresholdDb(values.first);
+                proc.setMasterLimiterCeilingDb(values.second);
+            },
+            [](MasterLimiterPanel& panel, const std::pair<float, float>&) {
+                panel.syncFromProcessor();
+                if (panel.onChanged)
+                    panel.onChanged();
+            });
     };
     addAndMakeVisible(resetButton);
 
     setSize(320, 204);
     startTimerHz(10);
     syncFromProcessor();
+}
+
+void MasterLimiterPanel::wireSliderUndo(juce::Slider& slider, std::optional<double>& dragStart, double& committedValue,
+                                        const juce::String& actionName,
+                                        std::function<void(SonobusAudioProcessor&, float)> setter,
+                                        std::function<float(const SonobusAudioProcessor&)> getter)
+{
+    auto commitChange = [this, &slider, &committedValue, actionName, setter, getter](double oldValue, double newValue) {
+        detail::performOwnedValueChange(
+            this, processor, actionName, oldValue, newValue,
+            [setter](SonobusAudioProcessor& proc, double target) { setter(proc, static_cast<float>(target)); },
+            [&slider, &committedValue, getter](MasterLimiterPanel& panel, double) {
+                const double actual = getter(panel.processor);
+                panel.syncing = true;
+                slider.setValue(actual, juce::dontSendNotification);
+                panel.syncing = false;
+                committedValue = actual;
+                if (panel.onChanged)
+                    panel.onChanged();
+            });
+    };
+
+    slider.onDragStart = [&slider, &dragStart] { dragStart = slider.getValue(); };
+    slider.onValueChange = [this, &slider, &dragStart, &committedValue, setter, commitChange] {
+        if (syncing)
+            return;
+        const double v = slider.getValue();
+        setter(processor, static_cast<float>(v));
+        if (onChanged)
+            onChanged();
+        if (dragStart.has_value())
+            return;
+        if (std::abs(v - committedValue) > 0.001)
+            commitChange(committedValue, v);
+    };
+    slider.onDragEnd = [&slider, &dragStart, commitChange] {
+        if (!dragStart.has_value())
+            return;
+        const double start = *dragStart;
+        dragStart.reset();
+        const double end = slider.getValue();
+        if (std::abs(end - start) <= 0.001)
+            return;
+        commitChange(start, end);
+    };
 }
 
 MasterLimiterPanel::~MasterLimiterPanel()
@@ -3007,21 +2764,15 @@ MasterStrip::MasterStrip(
     limiterPower.setClickingTogglesState(false);
     limiterPower.onClick = [this] {
         const bool newState = !processor.isMasterLimiterEnabled();
-        const bool oldState = !newState;
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<MasterStrip>(this);
-        auto apply = [proc, safe](bool v) {
-            proc->setMasterLimiterEnabled(v);
-            if (safe) {
-                if (safe->limiterPower.getToggleState() != v)
-                    safe->limiterPower.setToggleState(v, juce::dontSendNotification);
-                safe->updateLimiterSummary();
-                safe->repaint();
-            }
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Soft Limiter"), [apply, newState] { apply(newState); },
-            [apply, oldState] { apply(oldState); });
+        detail::performOwnedValueChange(
+            this, processor, TRANS("Soft Limiter"), !newState, newState,
+            [](SonobusAudioProcessor& proc, bool v) { proc.setMasterLimiterEnabled(v); },
+            [](MasterStrip& strip, bool v) {
+                if (strip.limiterPower.getToggleState() != v)
+                    strip.limiterPower.setToggleState(v, juce::dontSendNotification);
+                strip.updateLimiterSummary();
+                strip.repaint();
+            });
     };
     addAndMakeVisible(limiterPower);
 
@@ -3034,22 +2785,17 @@ MasterStrip::MasterStrip(
     targetButton.setTooltip(TRANS("Master Insert Target"));
     targetButton.onClick = [this] {
         const bool newStream = targetButton.getToggleState();
-        const bool oldStream = !newStream;
         if (newStream == (processor.getMasterInsertTarget() == SonobusAudioProcessor::MasterInsertTarget::StreamMix)) {
             syncMasterControls();
             return;
         }
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<MasterStrip>(this);
-        auto apply = [proc, safe](bool stream) {
-            proc->setMasterInsertTarget(stream ? SonobusAudioProcessor::MasterInsertTarget::StreamMix
-                                               : SonobusAudioProcessor::MasterInsertTarget::LocalOutput);
-            if (safe)
-                safe->syncMasterControls();
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Master Insert Target"), [apply, newStream] { apply(newStream); },
-            [apply, oldStream] { apply(oldStream); });
+        detail::performOwnedValueChange(
+            this, processor, TRANS("Master Insert Target"), !newStream, newStream,
+            [](SonobusAudioProcessor& proc, bool stream) {
+                proc.setMasterInsertTarget(stream ? SonobusAudioProcessor::MasterInsertTarget::StreamMix
+                                                  : SonobusAudioProcessor::MasterInsertTarget::LocalOutput);
+            },
+            [](MasterStrip& strip, bool) { strip.syncMasterControls(); });
     };
     addAndMakeVisible(targetButton);
 
@@ -3057,17 +2803,10 @@ MasterStrip::MasterStrip(
     monButton.setTooltip(TRANS("Monitor Stream Master"));
     monButton.onClick = [this] {
         const bool newState = monButton.getToggleState();
-        const bool oldState = !newState;
-        auto* proc = &processor;
-        auto safe = juce::Component::SafePointer<MasterStrip>(this);
-        auto apply = [proc, safe](bool v) {
-            proc->setMasterMonitorStreamMixEnabled(v);
-            if (safe)
-                safe->syncMasterControls();
-        };
-        roomundo::performScalarChange(
-            proc->getUndoManager(), TRANS("Monitor Stream Master"), [apply, newState] { apply(newState); },
-            [apply, oldState] { apply(oldState); });
+        detail::performOwnedValueChange(
+            this, processor, TRANS("Monitor Stream Master"), !newState, newState,
+            [](SonobusAudioProcessor& proc, bool v) { proc.setMasterMonitorStreamMixEnabled(v); },
+            [](MasterStrip& strip, bool) { strip.syncMasterControls(); });
     };
     addAndMakeVisible(monButton);
 
