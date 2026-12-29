@@ -452,11 +452,16 @@ class MasterStrip final : public StripBase
 {
 public:
     static constexpr int width = 148;
+    static constexpr int cueExtraWidth = 40; // 4px column gap + 36px Cue plate/meter column
 
     explicit MasterStrip(SonobusAudioProcessor& p,
                          std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {});
 
     ~MasterStrip() override;
+
+    int getEffectiveWidth() const noexcept;
+
+    std::function<void()> onWidthChanged;
 
     void layoutContent() override;
 
@@ -581,8 +586,10 @@ class View final : public juce::Component,
 public:
     static constexpr int toolbarHeight = 32;
     static constexpr int defaultInputBayWidth = 116;
-    static constexpr int busWidth = 12 + MetronomeStrip::width + 5 + SharedReverbStrip::width + 5 + SharedAux2Strip::width + 5 + MasterStrip::width;
-    static constexpr int embeddedMinWidth = LocalInputsStrip::collapsedWidth + 6 + busWidth + 4 + 5 + SelfStreamStrip::width + 5;
+    static constexpr int embeddedMinWidth = LocalInputsStrip::collapsedWidth + 6
+        + (12 + MetronomeStrip::width + 5 + SharedReverbStrip::width + 5 + SharedAux2Strip::width + 5 + MasterStrip::width)
+        + 4 + 5 + SelfStreamStrip::width + 5;
+    int getBusBayWidth() const noexcept;
     static constexpr int kMeterTimerId = 1;
     static constexpr int kControlTimerId = 2;
     static constexpr int kMeterTimerHz = 60;

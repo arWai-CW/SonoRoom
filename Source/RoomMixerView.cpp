@@ -2820,8 +2820,17 @@ namespace roommixer
         cueButton.setTooltip(TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)"));
         cueButton.onClick = [this] {
             processor.setCueMixModeEnabled(cueButton.getToggleState());
-            layoutContent();
-            repaint();
+            const int nextWidth = getEffectiveWidth();
+            const bool widthChanged = (stripWidth != nextWidth);
+            stripWidth = nextWidth;
+            if (widthChanged && onWidthChanged) {
+                lastMonVisible = processor.isMasterMonitorStreamMixEnabled();
+                lastCueLayoutActive = lastMonVisible && cueButton.getToggleState();
+                onWidthChanged();
+            } else {
+                layoutContent();
+                repaint();
+            }
         };
         addChildComponent(cueButton);
 
@@ -2868,6 +2877,13 @@ namespace roommixer
     MasterStrip::~MasterStrip()
     {
         insertWindow.reset();
+    }
+
+    int MasterStrip::getEffectiveWidth() const noexcept
+    {
+        const bool cueOn = processor.isMasterMonitorStreamMixEnabled()
+                        && processor.isCueMixModeEnabled();
+        return cueOn ? (width + cueExtraWidth) : width;
     }
 
     void MasterStrip::layoutContent()
@@ -3055,7 +3071,14 @@ namespace roommixer
             cueDbPlate.setText(CueVerticalMeterFader::formatPlateText(cueDb));
         }
         const bool cueActive = mon && cueMode;
-        if (mon != lastMonVisible || cueActive != lastCueLayoutActive) {
+        const int nextWidth = cueActive ? (width + cueExtraWidth) : width;
+        const bool widthChanged = (stripWidth != nextWidth);
+        stripWidth = nextWidth;
+        if (widthChanged && onWidthChanged) {
+            lastMonVisible = mon;
+            lastCueLayoutActive = cueActive;
+            onWidthChanged();
+        } else if (mon != lastMonVisible || cueActive != lastCueLayoutActive) {
             layoutContent();
             repaint();
         }
@@ -3437,6 +3460,10 @@ namespace roommixer
         reverbStrip = std::make_unique<SharedReverbStrip>(processor, std::move(openSharedReverbFn));
         aux2Strip = std::make_unique<SharedAux2Strip>(processor, openInsertsFn);
         masterStrip = std::make_unique<MasterStrip>(processor, openInsertsFn);
+        masterStrip->onWidthChanged = [this] {
+            resized();
+            repaint();
+        };
         for (auto* strip : { (StripBase*)metStrip.get(), (StripBase*)reverbStrip.get(), (StripBase*)aux2Strip.get(), (StripBase*)masterStrip.get() })
             busBay.addAndMakeVisible(*strip);
         addAndMakeVisible(busBay);
@@ -3644,7 +3671,7 @@ namespace roommixer
             inputBayResizer.setVisible(false);
         }
 
-        auto busArea = area.removeFromRight(busWidth);
+        auto busArea = area.removeFromRight(getBusBayWidth());
         if (vcaBayVisible) {
             constexpr int vcaBayWidth = 4 * 46 + 10;
             vcaBay.setBounds(area.removeFromRight(vcaBayWidth));
@@ -3691,11 +3718,17 @@ namespace roommixer
         return total;
     }
 
+    int View::getBusBayWidth() const noexcept
+    {
+        const int masterW = masterStrip ? masterStrip->getEffectiveWidth() : MasterStrip::width;
+        return 12 + MetronomeStrip::width + 5 + SharedReverbStrip::width + 5 + SharedAux2Strip::width + 5 + masterW;
+    }
+
     int View::maxInputBayWidth() const
     {
         const int resizerW = (inputsStrip && !inputsStrip->isCollapsed()) ? 6 : 0;
         // collapsed input bay leaves the 12px drawer tab on the far left
-        const int reserved = busWidth + 4 + resizerW + (SelfStreamStrip::width + 16);
+        const int reserved = getBusBayWidth() + 4 + resizerW + (SelfStreamStrip::width + 16);
         return juce::jmin(280, juce::jmax(68, getWidth() - reserved));
     }
 
@@ -4117,6 +4150,6 @@ namespace roommixer
         x += SharedReverbStrip::width + gap;
         aux2Strip->setBounds(x, 0, SharedAux2Strip::width, stripHeight);
         x += SharedAux2Strip::width + gap;
-        masterStrip->setBounds(x, 0, MasterStrip::width, stripHeight);
+        masterStrip->setBounds(x, 0, masterStrip->getEffectiveWidth(), stripHeight);
     }
 }
