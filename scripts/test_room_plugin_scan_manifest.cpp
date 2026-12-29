@@ -62,8 +62,8 @@ void setMtimeSeconds(const fs::path& file, int64_t sec)
 #else
     // Offset by +500 ms so C++17 file_time_type <-> system_clock conversion jitter
     // cannot flip duration_cast<seconds> across a whole-second boundary.
-    const auto targetSys = std::chrono::system_clock::time_point(
-        std::chrono::seconds(sec) + std::chrono::milliseconds(500));
+    const auto targetSys =
+        std::chrono::system_clock::time_point(std::chrono::seconds(sec) + std::chrono::milliseconds(500));
     const auto targetFile = std::chrono::time_point_cast<fs::file_time_type::duration>(
         targetSys - std::chrono::system_clock::now() + fs::file_time_type::clock::now());
     std::error_code ec;
