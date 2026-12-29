@@ -9,25 +9,52 @@
 namespace
 {
 
-int maxPixelChannelDiff(const juce::Image& a, const juce::Image& b)
+struct PixelDiffStats {
+    int maxDiff = 0;
+    int mismatchCount = 0;
+    int firstX = -1;
+    int firstY = -1;
+    juce::Colour firstA;
+    juce::Colour firstB;
+};
+
+PixelDiffStats compareImagePixels(const juce::Image& a, const juce::Image& b)
 {
-    if (a.getWidth() != b.getWidth() || a.getHeight() != b.getHeight())
-        return 255;
+    PixelDiffStats stats;
+    if (a.getWidth() != b.getWidth() || a.getHeight() != b.getHeight()) {
+        stats.maxDiff = 255;
+        stats.mismatchCount = 1;
+        return stats;
+    }
 
     const juce::Image::BitmapData dataA(a, juce::Image::BitmapData::readOnly);
     const juce::Image::BitmapData dataB(b, juce::Image::BitmapData::readOnly);
-    int maxDiff = 0;
     for (int y = 0; y < a.getHeight(); ++y) {
         for (int x = 0; x < a.getWidth(); ++x) {
             const auto ca = dataA.getPixelColour(x, y);
             const auto cb = dataB.getPixelColour(x, y);
-            maxDiff = juce::jmax(maxDiff, std::abs((int)ca.getRed() - (int)cb.getRed()));
-            maxDiff = juce::jmax(maxDiff, std::abs((int)ca.getGreen() - (int)cb.getGreen()));
-            maxDiff = juce::jmax(maxDiff, std::abs((int)ca.getBlue() - (int)cb.getBlue()));
-            maxDiff = juce::jmax(maxDiff, std::abs((int)ca.getAlpha() - (int)cb.getAlpha()));
+            int d = std::abs((int)ca.getRed() - (int)cb.getRed());
+            d = juce::jmax(d, std::abs((int)ca.getGreen() - (int)cb.getGreen()));
+            d = juce::jmax(d, std::abs((int)ca.getBlue() - (int)cb.getBlue()));
+            d = juce::jmax(d, std::abs((int)ca.getAlpha() - (int)cb.getAlpha()));
+            if (d > 0) {
+                if (stats.mismatchCount == 0) {
+                    stats.firstX = x;
+                    stats.firstY = y;
+                    stats.firstA = ca;
+                    stats.firstB = cb;
+                }
+                ++stats.mismatchCount;
+                stats.maxDiff = juce::jmax(stats.maxDiff, d);
+            }
         }
     }
-    return maxDiff;
+    return stats;
+}
+
+int maxPixelChannelDiff(const juce::Image& a, const juce::Image& b)
+{
+    return compareImagePixels(a, b).maxDiff;
 }
 
 } // namespace
@@ -131,8 +158,16 @@ int main()
                     cache.drawShadow(gCached, tileW, tileH, radius, rise, shadowColour);
                 }
 
-                const int diff = maxPixelChannelDiff(refImg, cachedImg);
-                ok &= check(diff == 0, "cached tile shadow matches DropShadow::drawForPath pixel-for-pixel");
+                const auto diffStats = compareImagePixels(refImg, cachedImg);
+                if (diffStats.maxDiff != 0) {
+                    std::cerr << "FAIL detail: radius=" << radius << " rise=" << rise
+                              << " maxDiff=" << diffStats.maxDiff << " mismatches=" << diffStats.mismatchCount
+                              << " first=(" << diffStats.firstX << "," << diffStats.firstY << ") ref=0x"
+                              << diffStats.firstA.toDisplayString(true) << " cached=0x"
+                              << diffStats.firstB.toDisplayString(true) << '\n';
+                }
+                ok &=
+                    check(diffStats.maxDiff == 0, "cached tile shadow matches DropShadow::drawForPath pixel-for-pixel");
             }
         }
     }
