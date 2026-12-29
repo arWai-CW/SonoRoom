@@ -30,8 +30,8 @@
 - [x] ~~P3-2（多點 Relay）~~：降優先，專注維護日台雙向穩定。
 - [x] ~~P3-4（大流量加密公用中繼）~~：不列入計畫（配合 OCI Free Tier 自用定位）。
 
-## Phase 4：Studio One 級 Console 手感與 60fps 儀表（下一步）
+## Phase 4：Studio One 級 Console 手感與 60fps 儀表（已完成）
 
-- [ ] **P4-3**：藉 JUCE 8（Windows Direct2D GPU + 原生 `VBlankAttachment`）將分散的 20Hz / 30Hz Mixer & Room Meter 升級為統一 **60fps**（dirty-rect 局部重繪，降低 UI CPU 佔用）。
-- [ ] **P4-1（規劃中）**：DAW 級 Console 效率（成員軌之間拖放複製 Insert / FX Chain Preset、A/B 對比、VCA / 群組推子、獨立 Cue Mix 個人監聽偏好）。
-- [ ] **P4-2（規劃中）**：多組 Shared Aux Send（例如 Room Reverb + Delay / Glue Bus），全房共用聲學空間。
+- [x] **P4-3**：藉 JUCE 8（Windows Direct2D GPU + 原生 `VBlankAttachment`）將分散的 20Hz / 30Hz Mixer & Room Meter 升級為統一 **60fps**（dirty-rect 局部重繪，降低 UI CPU 佔用）。
+- [x] **P4-1**：DAW 級 Console 效率（成員軌之間拖放複製 Insert / FX Chain Preset、A/B 對比、VCA / 群組推子、獨立 Cue Mix 個人監聽偏好）。
+- [x] **P4-2**：多組 Shared Aux Send（例如 Room Reverb + Delay / Glue Bus），全房共用聲學空間。

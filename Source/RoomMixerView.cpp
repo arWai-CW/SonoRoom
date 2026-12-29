@@ -236,6 +236,132 @@ namespace roommixer
         }
     }
 
+    // -----------------------------------------------------------------------
+    // AuxSendBar: compact horizontal send slider for Aux 2
+    // -----------------------------------------------------------------------
+    AuxSendBar::AuxSendBar(juce::Colour accentIn)
+        : accent(accentIn)
+    {
+        setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+        setTooltip(TRANS("Drag left/right to adjust Aux 2 send level (double-click resets to OFF)"));
+    }
+
+    void AuxSendBar::setLabel(const juce::String& labelIn)
+    {
+        if (label != labelIn) {
+            label = labelIn;
+            repaint();
+        }
+    }
+
+    void AuxSendBar::setValue(float gainLinear)
+    {
+        const float clamped = roomsharedaux::clampSendGain(gainLinear);
+        if (std::abs(value - clamped) > 0.0005f) {
+            value = clamped;
+            repaint();
+        }
+    }
+
+    void AuxSendBar::setFromX(float x)
+    {
+        const float w = juce::jmax(1.0f, static_cast<float>(getWidth()));
+        const float norm = juce::jlimit(0.0f, 1.0f, x / w);
+        const float next = norm * roomsharedaux::kMaxSendGain;
+        if (std::abs(value - next) > 0.0005f) {
+            value = next;
+            repaint();
+            if (onValueChange)
+                onValueChange(value);
+        }
+    }
+
+    void AuxSendBar::paint(juce::Graphics& g)
+    {
+        const auto bounds = getLocalBounds().toFloat().reduced(0.5f);
+        g.setColour(juce::Colour(0xff14171c));
+        g.fillRoundedRectangle(bounds, 3.0f);
+
+        const float frac = juce::jlimit(0.0f, 1.0f, value / roomsharedaux::kMaxSendGain);
+        if (frac > 0.002f) {
+            auto fill = bounds.reduced(1.0f);
+            fill.setWidth(fill.getWidth() * frac);
+            g.setColour(accent.withAlpha(0.55f));
+            g.fillRoundedRectangle(fill, 2.0f);
+            g.setColour(accent);
+            g.fillRect(bounds.getX() + 1.0f, bounds.getY() + 2.0f, 2.0f, bounds.getHeight() - 4.0f);
+        }
+
+        g.setColour(frac > 0.002f ? accent.withAlpha(0.65f) : console::border);
+        g.drawRoundedRectangle(bounds, 3.0f, 1.0f);
+
+        const auto textBounds = getLocalBounds().reduced(5, 0);
+        g.setFont(console::stripFont(8.5f, juce::Font::bold));
+        g.setColour(frac > 0.002f ? console::textBright : console::textFaint);
+        g.drawText(label, textBounds, juce::Justification::centredLeft, true);
+
+        const juce::String pct = (value <= roomsharedaux::kSilenceThreshold)
+            ? juce::String("OFF")
+            : juce::String(static_cast<int>(std::lround(roomsharedaux::linearToPercent(value)))) + "%";
+        g.setFont(console::stripFont(8.5f));
+        g.setColour(frac > 0.002f ? console::textBright : console::textDim);
+        g.drawText(pct, textBounds, juce::Justification::centredRight, false);
+    }
+
+    void AuxSendBar::mouseDown(const juce::MouseEvent& e)
+    {
+        if (!isEnabled())
+            return;
+        dragging = true;
+        dragStartValue = value;
+        setFromX(e.position.x);
+    }
+
+    void AuxSendBar::mouseDrag(const juce::MouseEvent& e)
+    {
+        if (!dragging || !isEnabled())
+            return;
+        setFromX(e.position.x);
+    }
+
+    void AuxSendBar::mouseUp(const juce::MouseEvent&)
+    {
+        if (!dragging)
+            return;
+        dragging = false;
+        if (std::abs(value - dragStartValue) > 0.0005f && onUserChangeCommitted)
+            onUserChangeCommitted(dragStartValue, value);
+    }
+
+    void AuxSendBar::mouseDoubleClick(const juce::MouseEvent&)
+    {
+        if (!isEnabled())
+            return;
+        const float startVal = value;
+        value = 0.0f;
+        repaint();
+        if (onValueChange)
+            onValueChange(0.0f);
+        if (std::abs(startVal) > 0.0005f && onUserChangeCommitted)
+            onUserChangeCommitted(startVal, 0.0f);
+    }
+
+    void AuxSendBar::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+    {
+        if (!isEnabled())
+            return;
+        const float startVal = value;
+        const float next = roomsharedaux::clampSendGain(value + wheel.deltaY * 0.15f);
+        if (std::abs(next - startVal) > 0.0005f) {
+            value = next;
+            repaint();
+            if (onValueChange)
+                onValueChange(value);
+            if (onUserChangeCommitted)
+                onUserChangeCommitted(startVal, value);
+        }
+    }
+
     PeerStrip::PeerStrip(SonobusAudioProcessor& p, const PeerStrip::Peer& peer,
                   std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn): StripBase(juce::Colour(0xffd8be4e), width),
               processor(p),
@@ -346,6 +472,21 @@ namespace roommixer
                 [apply, newState] { apply(newState); }, [apply, oldState = !newState] { apply(oldState); });
         };
         addChildComponent(preFaderButton);
+
+        aux2SendBar.onValueChange = [this](float g) { change(Control::sharedAux2Send, g); };
+        aux2SendBar.onUserChangeCommitted = [this](float startVal, float endVal) {
+            auto* proc = &processor;
+            auto targetKey = target;
+            auto safe = juce::Component::SafePointer<PeerStrip>(this);
+            auto apply = [proc, targetKey, safe](float v) {
+                proc->setMixerPeerControl(targetKey, Control::sharedAux2Send, v);
+                if (safe && !safe->aux2SendBar.isMouseButtonDown(true))
+                    safe->aux2SendBar.setValue(v);
+            };
+            roomundo::performScalarChange(proc->getUndoManager(), TRANS("Aux 2 Send"),
+                [apply, endVal] { apply(endVal); }, [apply, startVal] { apply(startVal); });
+        };
+        addAndMakeVisible(aux2SendBar);
 
         mute.setButtonText("M");
         mute.setIcon(StudioButton::Icon::mute);
@@ -489,6 +630,9 @@ namespace roommixer
         preFaderButton.setTooltip(peer.reverbPreFaderOverridden
             ? TRANS("Pre-fader send to shared reverb (channel override)")
             : TRANS("Pre-fader send to shared reverb"));
+        aux2SendBar.setLabel(processor.getSharedAux2Name());
+        if (!aux2SendBar.isMouseButtonDown(true))
+            aux2SendBar.setValue(peer.sharedAux2SendGain);
         insertRack.setChannelName(peer.name);
         insertRack.refresh(processor.getSampleRate());
         detail::syncAbButton(abButton, insertRack);
@@ -510,11 +654,17 @@ namespace roommixer
         sendPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getCentreY() - 12, 24, 24);
         sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 29, sendsHeaderRect.getY(),
                                    juce::jmax(0, sendsHeaderRect.getWidth() - 32), bands::sendsHeader);
-        // sends well content
-        if (sendStatus.isVisible())
-            sendStatus.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(4).withHeight(20));
-        if (preFaderButton.isVisible())
-            preFaderButton.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(30).withHeight(24));
+        // sends well content: Aux 1 (REV) top, Aux 2 send bar bottom
+        if (sendStatus.isVisible() && preFaderButton.isVisible()) {
+            auto topRow = sendsWellRect.reduced(6, 0).withTrimmedTop(4).withHeight(22);
+            preFaderButton.setBounds(topRow.removeFromRight(28).reduced(0, 1));
+            sendStatus.setBounds(topRow.withTrimmedRight(2));
+        } else if (sendStatus.isVisible()) {
+            sendStatus.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(4).withHeight(22));
+        } else if (preFaderButton.isVisible()) {
+            preFaderButton.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(4).withHeight(22));
+        }
+        aux2SendBar.setBounds(sendsWellRect.reduced(6, 0).withTrimmedTop(30).withHeight(24));
         // buttons: compact M | S | VCA badge row inside 30px band
         auto buttonsArea = buttonsRect.reduced(4, 3);
         auto row1 = buttonsArea.removeFromTop(24);
@@ -681,6 +831,20 @@ namespace roommixer
         };
         addAndMakeVisible(streamToggle);
 
+        aux2SendBar.onValueChange = [this](float g) { processor.setSelfSharedAux2SendGain(g); };
+        aux2SendBar.onUserChangeCommitted = [this](float startVal, float endVal) {
+            auto* proc = &processor;
+            auto safe = juce::Component::SafePointer<SelfStreamStrip>(this);
+            auto apply = [proc, safe](float v) {
+                proc->setSelfSharedAux2SendGain(v);
+                if (safe && !safe->aux2SendBar.isMouseButtonDown(true))
+                    safe->aux2SendBar.setValue(v);
+            };
+            roomundo::performScalarChange(proc->getUndoManager(), TRANS("Aux 2 Send"),
+                [apply, endVal] { apply(endVal); }, [apply, startVal] { apply(startVal); });
+        };
+        addAndMakeVisible(aux2SendBar);
+
         sendPower.setClickingTogglesState(false);
         sendPower.setToggleState(!processor.getSelfStreamMuted(), juce::dontSendNotification);
         sendPower.setTooltip(TRANS("Toggle your voice in stream output"));
@@ -775,7 +939,8 @@ namespace roommixer
         sendPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getCentreY() - 12, 24, 24);
         sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 29, sendsHeaderRect.getY(),
                                    juce::jmax(0, sendsHeaderRect.getWidth() - 32), bands::sendsHeader);
-        streamToggle.setBounds(sendsWellRect.reduced(8, 0).withTrimmedTop(16).withHeight(26));
+        streamToggle.setBounds(sendsWellRect.reduced(6, 0).withTrimmedTop(4).withHeight(22));
+        aux2SendBar.setBounds(sendsWellRect.reduced(6, 0).withTrimmedTop(30).withHeight(24));
         auto buttonsArea = buttonsRect.reduced(4, 3);
         auto row1 = buttonsArea.removeFromTop(24);
         const auto vcaArea = row1.removeFromRight(22).reduced(1, 1);
@@ -854,6 +1019,9 @@ namespace roommixer
         panPlate.setText(panText(panBar.getValue()));
         syncStreamOutputState(processor.getSelfStreamMuted());
         audition.setToggleState(processor.getSelfStreamAudition(), juce::dontSendNotification);
+        aux2SendBar.setLabel(processor.getSharedAux2Name());
+        if (!aux2SendBar.isMouseButtonDown(true))
+            aux2SendBar.setValue(processor.getSelfSharedAux2SendGain());
         insertRack.refresh(processor.getSampleRate());
         detail::syncAbButton(abButton, insertRack);
         const int vca = processor.getSelfStreamVcaGroup();
@@ -1690,6 +1858,265 @@ namespace roommixer
 
     void SharedReverbStrip::updateFxLatencyBadge(int, double, bool)
     {}
+
+    // -----------------------------------------------------------------------
+    // SharedAux2Strip: Aux 2 (Shared Delay / Glue Bus)
+    // -----------------------------------------------------------------------
+    SharedAux2Strip::SharedAux2Strip(
+        SonobusAudioProcessor& p,
+        std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn)
+        : StripBase(juce::Colour(0xff9b6bff), width),
+          processor(p),
+          openInsertsFn(std::move(openInsertsFnIn)),
+          insertRack(p.getSharedAux2Insert(), p.getSharedAux2Name())
+    {
+        insertHeaderLabel.setText(TRANS("Inserts"), juce::dontSendNotification);
+        sendsHeaderLabel.setText(TRANS("Route"), juce::dontSendNotification);
+        routingLabel.setText(TRANS("Aux Bus"), juce::dontSendNotification);
+        footerTag = "AUX 2";
+        footerName = processor.getSharedAux2Name();
+
+        bypassAll.setTooltip(TRANS("Bypass Aux 2 bus"));
+        bypassAll.setToggleState(!processor.isSharedAux2Bypassed(), juce::dontSendNotification);
+        bypassAll.onClick = [this] {
+            const bool bypassed = !bypassAll.getToggleState();
+            auto* proc = &processor;
+            auto safe = juce::Component::SafePointer<SharedAux2Strip>(this);
+            auto apply = [proc, safe](bool bp) {
+                proc->setSharedAux2Bypassed(bp);
+                if (safe)
+                    safe->bypassAll.setToggleState(!bp, juce::dontSendNotification);
+            };
+            roomundo::performScalarChange(proc->getUndoManager(), TRANS("Bypass Aux 2"),
+                [apply, bypassed] { apply(bypassed); }, [apply, old = !bypassed] { apply(old); });
+        };
+        addAndMakeVisible(bypassAll);
+
+        abButton.setClickingTogglesState(false);
+        abButton.setTooltip(TRANS("Toggle A/B insert comparison snapshot"));
+        abButton.onClick = [this] { insertRack.toggleAB(); };
+        addChildComponent(abButton);
+
+        presetButton.setTooltip(TRANS("Open Aux 2 inserts / FX chain presets"));
+        presetButton.onClick = [this] {
+            juce::PopupMenu menu;
+            juce::Component::SafePointer<SharedAux2Strip> safe(this);
+            roomplugins::populatePresetMenu(
+                menu, processor.getSharedAux2Insert(), footerName, this,
+                [safe] {
+                    if (safe)
+                        safe->insertRack.refresh(safe->processor.getSampleRate());
+                },
+                [safe] {
+                    if (safe)
+                        safe->openInsertWindow();
+                });
+            menu.addSeparator();
+            menu.addItem(9001, TRANS("Reset Bus Label"));
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetButton),
+                [safe](int res) {
+                    if (safe && res == 9001) {
+                        safe->processor.setSharedAux2Name(roomsharedaux::kDefaultAux2Label);
+                        safe->refresh();
+                    }
+                });
+        };
+        addAndMakeVisible(presetButton);
+
+        addButton.setTooltip(TRANS("Add insert plugin to Aux 2"));
+        addButton.onClick = [this] { insertRack.openAddPicker(addButton); };
+        addAndMakeVisible(addButton);
+
+        insertRack.onOpenPanel = [this] { openInsertWindow(); };
+        insertRack.onStateChanged = [this](int occupied, bool) {
+            addButton.setEnabled(occupied < roompeerreceive::Insert::capacity);
+            detail::syncAbButton(abButton, insertRack);
+        };
+        insertRack.onABStateChanged = [this] {
+            detail::syncAbButton(abButton, insertRack);
+        };
+        detail::wireInsertRackUndo(insertRack, processor, processor.getSharedAux2Insert());
+        addAndMakeVisible(insertRack);
+
+        busNameLabel.setJustificationType(juce::Justification::centred);
+        busNameLabel.setFont(console::stripFont(10.0f, juce::Font::bold));
+        busNameLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xff14171c));
+        busNameLabel.setColour(juce::Label::outlineColourId, console::border);
+        busNameLabel.setColour(juce::Label::textColourId, console::textBright);
+        busNameLabel.setEditable(false, true, false);
+        busNameLabel.setTooltip(TRANS("Double-click to rename Aux 2 bus (clear to reset)"));
+        busNameLabel.setText(processor.getSharedAux2Name(), juce::dontSendNotification);
+        busNameLabel.onTextChange = [this] {
+            processor.setSharedAux2Name(busNameLabel.getText());
+            const auto clean = processor.getSharedAux2Name();
+            busNameLabel.setText(clean, juce::dontSendNotification);
+            footerName = clean;
+            insertRack.setChannelName(clean);
+            repaint();
+        };
+        addAndMakeVisible(busNameLabel);
+
+        monButton.setTooltip(TRANS("Route Aux 2 return to local monitor"));
+        monButton.setToggleState(processor.isSharedAux2ToMonitor(), juce::dontSendNotification);
+        monButton.onClick = [this] { processor.setSharedAux2ToMonitor(monButton.getToggleState()); };
+        addAndMakeVisible(monButton);
+
+        strButton.setTooltip(TRANS("Route Aux 2 return to OBS stream mix"));
+        strButton.setToggleState(processor.isSharedAux2ToStream(), juce::dontSendNotification);
+        strButton.onClick = [this] { processor.setSharedAux2ToStream(strButton.getToggleState()); };
+        addAndMakeVisible(strButton);
+
+        mute.setButtonText("M");
+        mute.setIcon(StudioButton::Icon::mute);
+        mute.setTooltip(TRANS("Mute Aux 2 bus"));
+        mute.setToggleState(processor.isSharedAux2Muted(), juce::dontSendNotification);
+        mute.onClick = [this] {
+            const bool newState = mute.getToggleState();
+            auto* proc = &processor;
+            auto safe = juce::Component::SafePointer<SharedAux2Strip>(this);
+            auto apply = [proc, safe](bool v) {
+                proc->setSharedAux2Muted(v);
+                if (safe)
+                    safe->mute.setToggleState(v, juce::dontSendNotification);
+            };
+            roomundo::performScalarChange(proc->getUndoManager(), TRANS("Mute Aux 2"),
+                [apply, newState] { apply(newState); }, [apply, old = !newState] { apply(old); });
+        };
+        addAndMakeVisible(mute);
+
+        solo.setButtonText("S");
+        solo.setTooltip(TRANS("Solo Aux 2 return"));
+        solo.setToggleState(processor.isSharedAux2Soloed(), juce::dontSendNotification);
+        solo.onClick = [this] {
+            const bool newState = solo.getToggleState();
+            auto* proc = &processor;
+            auto safe = juce::Component::SafePointer<SharedAux2Strip>(this);
+            auto apply = [proc, safe](bool v) {
+                proc->setSharedAux2Soloed(v);
+                if (safe)
+                    safe->solo.setToggleState(v, juce::dontSendNotification);
+            };
+            roomundo::performScalarChange(proc->getUndoManager(), TRANS("Solo Aux 2"),
+                [apply, newState] { apply(newState); }, [apply, old = !newState] { apply(old); });
+        };
+        addAndMakeVisible(solo);
+
+        fader.setRange(0.0, 2.0);
+        fader.setSkewFactor(0.4);
+        fader.setDoubleClickReturnValue(true, 1.0);
+        fader.setTitle(TRANS("Aux 2 Return"));
+        fader.setValue(processor.getSharedAux2ReturnGain(), juce::dontSendNotification);
+        fader.onValueChange = [this] {
+            const float g = static_cast<float>(fader.getValue());
+            processor.setSharedAux2ReturnGain(g);
+            dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(g), 1));
+        };
+        fader.onUserChangeCommitted = [this](double startValue, double endValue) {
+            auto* proc = &processor;
+            auto safe = juce::Component::SafePointer<SharedAux2Strip>(this);
+            auto apply = [proc, safe](double v) {
+                proc->setSharedAux2ReturnGain(static_cast<float>(v));
+                if (safe) {
+                    if (!safe->fader.isMouseButtonDown(true))
+                        safe->fader.setValue(v, juce::dontSendNotification);
+                    safe->dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(v), 1));
+                }
+            };
+            roomundo::performScalarChange(proc->getUndoManager(), TRANS("Aux 2 Return"),
+                [apply, endValue] { apply(endValue); }, [apply, startValue] { apply(startValue); });
+        };
+        meter.setRawPeakMode(2);
+        lufsPlate.onResetLufs = [this] { processor.resetSharedAux2Loudness(); };
+        setChannelMode(2);
+        refresh();
+    }
+
+    SharedAux2Strip::~SharedAux2Strip()
+    {
+        insertWindow.reset();
+    }
+
+    void SharedAux2Strip::openInsertWindow()
+    {
+        const auto title = processor.getSharedAux2Name();
+        if (openInsertsFn) {
+            openInsertsFn(processor.getSharedAux2Insert(), title);
+            return;
+        }
+        if (!insertWindow) {
+            insertWindow = std::make_unique<roompeerreceive::Window>(title + " - " + TRANS("Inserts"));
+            insertWindow->setContentOwned(new roompeerreceive::View(processor.getSharedAux2Insert()), true);
+            insertWindow->centreWithSize(insertWindow->getWidth(), insertWindow->getHeight());
+        }
+        insertWindow->setVisible(true);
+        insertWindow->toFront(true);
+    }
+
+    void SharedAux2Strip::layoutContent()
+    {
+        bypassAll.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 1, 24, 24);
+        abButton.setBounds(insertHeaderRect.getRight() - 72, insertHeaderRect.getY() + 4, 19, 18);
+        presetButton.setBounds(insertHeaderRect.getRight() - 51, insertHeaderRect.getY() + 1, 24, 24);
+        addButton.setBounds(insertHeaderRect.getRight() - 26, insertHeaderRect.getY() + 1, 24, 24);
+        insertRack.setBounds(insertWellRect.withTrimmedTop(2));
+
+        sendsHeaderLabel.setBounds(sendsHeaderRect.reduced(6, 0));
+        busNameLabel.setBounds(sendsWellRect.reduced(6, 0).withTrimmedTop(4).withHeight(22));
+        auto routeRow = sendsWellRect.reduced(6, 0).withTrimmedTop(31).withHeight(22);
+        monButton.setBounds(routeRow.removeFromLeft(routeRow.getWidth() / 2).reduced(1, 0));
+        strButton.setBounds(routeRow.reduced(1, 0));
+
+        auto buttonsArea = buttonsRect.reduced(4, 3);
+        auto row1 = buttonsArea.removeFromTop(24);
+        mute.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
+        solo.setBounds(row1.reduced(1, 0));
+    }
+
+    void SharedAux2Strip::refreshLocalizedText()
+    {
+        StripBase::refreshLocalizedText();
+        insertHeaderLabel.setText(TRANS("Inserts"), juce::dontSendNotification);
+        sendsHeaderLabel.setText(TRANS("Route"), juce::dontSendNotification);
+        routingLabel.setText(TRANS("Aux Bus"), juce::dontSendNotification);
+        bypassAll.setTooltip(TRANS("Bypass Aux 2 bus"));
+        monButton.setTooltip(TRANS("Route Aux 2 return to local monitor"));
+        strButton.setTooltip(TRANS("Route Aux 2 return to OBS stream mix"));
+        mute.setTooltip(TRANS("Mute Aux 2 bus"));
+        solo.setTooltip(TRANS("Solo Aux 2 return"));
+    }
+
+    void SharedAux2Strip::pollPeak()
+    {
+        float left = 0.0f, right = 0.0f;
+        processor.getSharedAux2Peaks(left, right);
+        meter.pushRawPeak(left, right);
+    }
+
+    void SharedAux2Strip::refresh()
+    {
+        const auto name = processor.getSharedAux2Name();
+        if (!busNameLabel.isBeingEdited() && busNameLabel.getText() != name)
+            busNameLabel.setText(name, juce::dontSendNotification);
+        if (footerName != name) {
+            footerName = name;
+            insertRack.setChannelName(name);
+            repaint(footerRect);
+        }
+        bypassAll.setToggleState(!processor.isSharedAux2Bypassed(), juce::dontSendNotification);
+        monButton.setToggleState(processor.isSharedAux2ToMonitor(), juce::dontSendNotification);
+        strButton.setToggleState(processor.isSharedAux2ToStream(), juce::dontSendNotification);
+        mute.setToggleState(processor.isSharedAux2Muted(), juce::dontSendNotification);
+        solo.setToggleState(processor.isSharedAux2Soloed(), juce::dontSendNotification);
+        if (!fader.isMouseButtonDown(true) && !fader.isGhostGliding()) {
+            const float g = processor.getSharedAux2ReturnGain();
+            if (std::abs(static_cast<float>(fader.getValue()) - g) > 0.001f)
+                fader.setValue(g, juce::dontSendNotification);
+            dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels(g), 1));
+        }
+        lufsPlate.setIntegratedLufs(processor.getSharedAux2IntegratedLufs());
+        insertRack.refresh(processor.getSampleRate());
+        detail::syncAbButton(abButton, insertRack);
+    }
 
     MasterLimiterPanel::MasterLimiterPanel(SonobusAudioProcessor& p): processor(p)
         {
@@ -2612,8 +3039,9 @@ namespace roommixer
         desk.addAndMakeVisible(*selfStrip);
         metStrip = std::make_unique<MetronomeStrip>(processor);
         reverbStrip = std::make_unique<SharedReverbStrip>(processor, std::move(openSharedReverbFn));
+        aux2Strip = std::make_unique<SharedAux2Strip>(processor, openInsertsFn);
         masterStrip = std::make_unique<MasterStrip>(processor, openInsertsFn);
-        for (auto* strip : { (StripBase*)metStrip.get(), (StripBase*)reverbStrip.get(), (StripBase*)masterStrip.get() })
+        for (auto* strip : { (StripBase*)metStrip.get(), (StripBase*)reverbStrip.get(), (StripBase*)aux2Strip.get(), (StripBase*)masterStrip.get() })
             busBay.addAndMakeVisible(*strip);
         addAndMakeVisible(busBay);
 
@@ -2772,7 +3200,7 @@ namespace roommixer
         selfStrip->refreshLocalizedText();
         for (const auto& strip : strips)
             strip->refreshLocalizedText();
-        for (auto* strip : { (StripBase*)metStrip.get(), (StripBase*)reverbStrip.get(), (StripBase*)masterStrip.get() })
+        for (auto* strip : { (StripBase*)metStrip.get(), (StripBase*)reverbStrip.get(), (StripBase*)aux2Strip.get(), (StripBase*)masterStrip.get() })
             strip->refreshLocalizedText();
         liveSmoothButton.setButtonText(TRANS("Live Smooth"));
         liveSmoothButton.setTooltip(TRANS("Live Smooth glides fader changes to prevent accidental jumps"));
@@ -2883,6 +3311,8 @@ namespace roommixer
             total += metStrip->meter.getTickCount();
         if (reverbStrip)
             total += reverbStrip->meter.getTickCount();
+        if (aux2Strip)
+            total += aux2Strip->meter.getTickCount();
         if (masterStrip)
             total += masterStrip->meter.getTickCount();
         return total;
@@ -2904,7 +3334,7 @@ namespace roommixer
         for (const auto& strip : strips)
             if (gliding(strip.get()))
                 return true;
-        return gliding(metStrip.get()) || gliding(reverbStrip.get()) || gliding(masterStrip.get());
+        return gliding(metStrip.get()) || gliding(reverbStrip.get()) || gliding(aux2Strip.get()) || gliding(masterStrip.get());
     }
 
     void View::detachAncestorListeners()
@@ -2970,6 +3400,8 @@ namespace roommixer
             metStrip->meter.resetPendingPeaks();
         if (reverbStrip)
             reverbStrip->meter.resetPendingPeaks();
+        if (aux2Strip)
+            aux2Strip->meter.resetPendingPeaks();
         if (masterStrip)
             masterStrip->meter.resetPendingPeaks();
     }
@@ -3022,6 +3454,11 @@ namespace roommixer
             reverbStrip->meter.tick(nowSec);
             ++pollingStats.peakMeterTicks;
         }
+        if (aux2Strip) {
+            aux2Strip->pollPeak();
+            aux2Strip->meter.tick(nowSec);
+            ++pollingStats.peakMeterTicks;
+        }
         if (masterStrip) {
             masterStrip->pollMeterState();
             masterStrip->meter.tick(nowSec);
@@ -3048,6 +3485,8 @@ namespace roommixer
             reverbStrip->refresh();
             ++pollingStats.reverbStripRefreshes;
         }
+        if (aux2Strip)
+            aux2Strip->refresh();
         if (masterStrip) {
             masterStrip->refresh();
             ++pollingStats.masterStripRefreshes;
@@ -3184,6 +3623,7 @@ namespace roommixer
             apply(strip.get());
         apply(metStrip.get());
         apply(reverbStrip.get());
+        apply(aux2Strip.get());
         apply(masterStrip.get());
     }
 
@@ -3231,6 +3671,7 @@ namespace roommixer
             apply(strip.get());
         apply(metStrip.get());
         apply(reverbStrip.get());
+        apply(aux2Strip.get());
         apply(masterStrip.get());
         layoutInsertDivider();
     }
@@ -3261,6 +3702,7 @@ namespace roommixer
             cancel(strip.get());
         cancel(metStrip.get());
         cancel(reverbStrip.get());
+        cancel(aux2Strip.get());
         cancel(masterStrip.get());
     }
 
@@ -3313,6 +3755,8 @@ namespace roommixer
         x += MetronomeStrip::width + gap;
         reverbStrip->setBounds(x, 0, SharedReverbStrip::width, stripHeight);
         x += SharedReverbStrip::width + gap;
+        aux2Strip->setBounds(x, 0, SharedAux2Strip::width, stripHeight);
+        x += SharedAux2Strip::width + gap;
         masterStrip->setBounds(x, 0, MasterStrip::width, stripHeight);
     }
 }

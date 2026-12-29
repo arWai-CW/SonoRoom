@@ -32,6 +32,7 @@ TESTS=(
     "test_room_reconnect_state.cpp"
     "test_room_fx_chain_preset.cpp"
     "test_room_vca_group.cpp"
+    "test_room_shared_aux_bus.cpp"
 )
 
 for test_file in "${TESTS[@]}"; do

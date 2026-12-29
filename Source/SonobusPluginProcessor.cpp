@@ -896,15 +896,20 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     masterInsert->prepare(sampleRate, samplesPerBlock);
     masterPostInsert->prepare(sampleRate, samplesPerBlock);
     restoreSavedMasterInsertsIfReady();
+    mSharedAux2Rack->setReceiveChannels(2);
+    mSharedAux2Rack->prepare(sampleRate, samplesPerBlock);
+    restoreSharedAux2InsertIfReady();
     selfStreamLoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 0));
     metLoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 1));
     sharedReverbHostLoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 2));
     sharedReverbReturnLoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 3));
     outputLoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 4));
+    sharedAux2LoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 5));
     mLastSelfStreamGain = 1.0f;
     mLastSelfStreamPanL = 1.0f;
     mLastSelfStreamPanR = 1.0f;
     mLastSharedReverbLevel = 0.0f;
+    mLastSharedAux2ReturnGain = 0.0f;
     mLastMetGain = 0.0f;
     
     mMetronome->setSampleRate(sampleRate);
@@ -1041,6 +1046,7 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     sharedReverbHostMeter.resize(roomsharedreverb::maxAooSendChannels, meterRmsWindow);
     sharedReverbSendMeter.resize(2, meterRmsWindow);
     sharedReverbReturnMeter.resize(2, meterRmsWindow);
+    sharedAux2ReturnMeter.resize(2, meterRmsWindow);
 
     if (sendMeterSource.getNumChannels() < realsendchans) {
         sendMeterSource.resize (realsendchans, meterRmsWindow);
@@ -1357,6 +1363,10 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
     if (roomaudio::needsSharedReverbResize(sharedReverbBuffer.getNumChannels(),
                                            sharedReverbBuffer.getNumSamples(), 2, numSamples)) {
         sharedReverbBuffer.setSize(2, numSamples, false, false, true);
+    }
+    if (!roomaudio::fits(sharedAux2BusBuffer, 2, numSamples)) {
+        sharedAux2BusBuffer.setSize(2, numSamples, false, false, true);
+        sharedAux2BusBuffer.clear();
     }
     if (mainFxBuffer.getNumSamples() < numSamples || mainFxBuffer.getNumChannels() != maxchans) {
         mainFxBuffer.setSize(maxchans, numSamples, false, false, true);

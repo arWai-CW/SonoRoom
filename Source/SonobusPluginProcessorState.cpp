@@ -44,6 +44,8 @@ uint64_t SonobusAudioProcessor::computeInsertFingerprint() const
     }
     if (selfStreamInsert)
         mixInsert(*selfStreamInsert);
+    if (mSharedAux2Rack)
+        mixInsert(*mSharedAux2Rack);
     if (masterInsert)
         mixInsert(*masterInsert);
     if (masterPostInsert)
@@ -327,6 +329,37 @@ void SonobusAudioProcessor::restoreInsertChainAsync(std::weak_ptr<roompeerreceiv
 }
 
 
+void SonobusAudioProcessor::restoreSharedAux2InsertIfReady(bool forceReplace)
+{
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread()) {
+        auto alive = pluginRestoreAlive;
+        MessageManager::callAsync([this, alive, forceReplace] {
+            if (alive->load())
+                restoreSharedAux2InsertIfReady(forceReplace);
+        });
+        return;
+    }
+    if (forceReplace && mSharedAux2Rack) {
+        mSharedAux2Rack->clear();
+        sharedAux2Restoring->store(false);
+    }
+    if (getSampleRate() <= 0 || currSamplesPerBlock <= 0)
+        return;
+    if (sharedAux2Restoring->load())
+        return;
+    std::vector<roomeffectpresets::SlotSnapshot> slots;
+    {
+        std::lock_guard<std::mutex> guard(sharedAux2SnapshotMutex);
+        slots = savedSharedAux2Slots;
+    }
+    if (slots.empty() || !mSharedAux2Rack || (!forceReplace && mSharedAux2Rack->occupiedCount() > 0))
+        return;
+    sharedAux2Restoring->store(true);
+    restoreInsertChainAsync(mSharedAux2Rack, std::move(slots), pluginRestoreAlive,
+                            sharedAux2Generation, sharedAux2Restoring);
+}
+
+
 void SonobusAudioProcessor::restoreSelfStreamInsertIfReady(bool forceReplace)
 {
     if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread()) {
@@ -584,6 +617,38 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     extraTree.setProperty(selfStreamVcaGroupKey, getSelfStreamVcaGroup(), nullptr);
     extraTree.setProperty(cueMixModeEnabledKey, isCueMixModeEnabled(), nullptr);
     extraTree.setProperty(cueMasterOffsetGainKey, (double)getCueMasterOffsetGain(), nullptr);
+    extraTree.setProperty(sharedAux2NameKey, getSharedAux2Name(), nullptr);
+    extraTree.setProperty(sharedAux2ReturnGainKey, (double)getSharedAux2ReturnGain(), nullptr);
+    extraTree.setProperty(sharedAux2MutedKey, isSharedAux2Muted(), nullptr);
+    extraTree.setProperty(sharedAux2SoloedKey, isSharedAux2Soloed(), nullptr);
+    extraTree.setProperty(sharedAux2BypassedKey, isSharedAux2Bypassed(), nullptr);
+    extraTree.setProperty(sharedAux2ToMonitorKey, isSharedAux2ToMonitor(), nullptr);
+    extraTree.setProperty(sharedAux2ToStreamKey, isSharedAux2ToStream(), nullptr);
+    extraTree.setProperty(sharedAux2SelfSendGainKey, (double)getSelfSharedAux2SendGain(), nullptr);
+    {
+        std::vector<roomeffectpresets::SlotSnapshot> aux2Slots;
+        auto* mm = MessageManager::getInstanceWithoutCreating();
+        if (mm && mm->isThisTheMessageThread()) {
+            if (mSharedAux2Rack) {
+                auto captured = roomeffectpresets::captureInsert(*mSharedAux2Rack, {});
+                aux2Slots = captured.slots;
+            }
+            std::lock_guard<std::mutex> guard(sharedAux2SnapshotMutex);
+            savedSharedAux2Slots = aux2Slots;
+        } else {
+            std::lock_guard<std::mutex> guard(sharedAux2SnapshotMutex);
+            aux2Slots = savedSharedAux2Slots;
+        }
+        if (!aux2Slots.empty()) {
+            const auto xml = roomeffectpresets::slotsToXmlString(aux2Slots, "SharedAux2Rack");
+            if (xml.isNotEmpty())
+                extraTree.setProperty(sharedAux2RackKey, xml, nullptr);
+            else
+                extraTree.removeProperty(sharedAux2RackKey, nullptr);
+        } else {
+            extraTree.removeProperty(sharedAux2RackKey, nullptr);
+        }
+    }
     {
         std::optional<roomeffectpresets::SlotSnapshot> snapshot;
         auto* mm = MessageManager::getInstanceWithoutCreating();
@@ -967,6 +1032,25 @@ void SonobusAudioProcessor::setStateInformationWithOptions (const void* data, in
             selfStreamVcaGroup.store(roomvca::clampGroupIndex((int)extraTree.getProperty(selfStreamVcaGroupKey, roomvca::kUnassigned)), std::memory_order_release);
             cueMixModeEnabled.store((bool)extraTree.getProperty(cueMixModeEnabledKey, false), std::memory_order_release);
             cueMasterOffsetGain.store(juce::jlimit(0.0f, 2.0f, (float)(double)extraTree.getProperty(cueMasterOffsetGainKey, 1.0)), std::memory_order_release);
+            setSharedAux2Name(extraTree.getProperty(sharedAux2NameKey, String(roomsharedaux::kDefaultAux2Label)).toString());
+            sharedAux2ReturnGain.store(roomsharedaux::clampReturnGain((float)(double)extraTree.getProperty(sharedAux2ReturnGainKey, 1.0)), std::memory_order_release);
+            sharedAux2Muted.store((bool)extraTree.getProperty(sharedAux2MutedKey, false), std::memory_order_release);
+            sharedAux2Soloed.store((bool)extraTree.getProperty(sharedAux2SoloedKey, false), std::memory_order_release);
+            sharedAux2Bypassed.store((bool)extraTree.getProperty(sharedAux2BypassedKey, false), std::memory_order_release);
+            sharedAux2ToMonitor.store((bool)extraTree.getProperty(sharedAux2ToMonitorKey, true), std::memory_order_release);
+            sharedAux2ToStream.store((bool)extraTree.getProperty(sharedAux2ToStreamKey, true), std::memory_order_release);
+            selfSharedAux2SendGain.store(roomsharedaux::clampSendGain((float)(double)extraTree.getProperty(sharedAux2SelfSendGainKey, 0.0)), std::memory_order_release);
+            if (extraTree.hasProperty(sharedAux2RackKey)) {
+                const String aux2Xml = extraTree.getProperty(sharedAux2RackKey, String()).toString();
+                if (aux2Xml.isNotEmpty()) {
+                    auto loadedSlots = roomeffectpresets::slotsFromXmlString(aux2Xml);
+                    {
+                        std::lock_guard<std::mutex> guard(sharedAux2SnapshotMutex);
+                        savedSharedAux2Slots = std::move(loadedSlots);
+                    }
+                    restoreSharedAux2InsertIfReady(true);
+                }
+            }
             setDisableKeyboardShortcuts(extraTree.getProperty(disableShortcutsKey, mDisableKeyboardShortcuts));
             setPeerDisplayMode((PeerDisplayMode)(int)extraTree.getProperty(peerDisplayModeKey, (int)mPeerDisplayMode));
             setLastChatWidth((int)extraTree.getProperty(lastChatWidthKey, (int)mLastChatWidth));
@@ -1155,6 +1239,7 @@ ValueTree SonobusAudioProcessor::PeerStateCache::getValueTree() const
     item.appendChild(channelGroupsMultiTree, nullptr);
 
     item.setProperty(peerSharedReverbTapModeKey, sharedReverbTapMode, nullptr);
+    item.setProperty(peerSharedAux2SendGainKey, (double)sharedAux2SendGain, nullptr);
     item.setProperty(peerVcaGroupKey, vcaGroup, nullptr);
     item.setProperty(peerLastUsedTimeKey, lastUsedTimeMs, nullptr);
     if (!receiveInsertSlots.empty()) {
@@ -1224,6 +1309,7 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree & i
     }
 
     sharedReverbTapMode = (int)item.getProperty(peerSharedReverbTapModeKey, sharedReverbTapMode);
+    sharedAux2SendGain = roomsharedaux::clampSendGain((float)(double)item.getProperty(peerSharedAux2SendGainKey, (double)sharedAux2SendGain));
     vcaGroup = roomvca::clampGroupIndex((int)item.getProperty(peerVcaGroupKey, vcaGroup));
     lastUsedTimeMs = (int64)item.getProperty(peerLastUsedTimeKey, lastUsedTimeMs);
     receiveInsertSlots.clear();

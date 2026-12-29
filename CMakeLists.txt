@@ -674,6 +674,7 @@ if(SONOROOM_BUILD_TESTS)
         room_reconnect_state
         room_fx_chain_preset
         room_vca_group
+        room_shared_aux_bus
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)

@@ -445,6 +445,7 @@ bool SonobusAudioProcessor::beginInPlaceRoomRebuild(const AooServerConnectionInf
                 snapshot.recvAllow = peer->recvAllow;
                 snapshot.soloed = peer->soloed;
                 snapshot.sharedReverbTapMode = peer->sharedReverbTapMode.load(std::memory_order_relaxed);
+                snapshot.sharedAux2SendGain = peer->sharedAux2SendGain.load(std::memory_order_relaxed);
                 snapshot.autosizeBufferMode = static_cast<int>(peer->autosizeBufferMode);
                 snapshot.fixedBufferTimeMs = peer->buffertimeMs;
                 mPreservedPeerRebuildStates.save(peer->userName.toStdString(), std::move(snapshot));

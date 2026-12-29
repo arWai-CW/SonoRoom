@@ -44,6 +44,7 @@ namespace RoomReconnectState
         bool recvAllow = true;
         bool soloed = false;
         uint8_t sharedReverbTapMode = 0;
+        float sharedAux2SendGain = 0.0f;
         int autosizeBufferMode = 0;
         float fixedBufferTimeMs = 10.0f;
     };

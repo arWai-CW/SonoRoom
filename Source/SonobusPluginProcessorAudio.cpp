@@ -861,7 +861,8 @@ std::vector<SonobusAudioProcessor::MixerPeer> SonobusAudioProcessor::getMixerPee
                            peer->recvChannels,
                            peer->recvAllow ? peer->mixerLoudnessMeter.getIntegratedLufs()
                                            : -std::numeric_limits<float>::infinity(),
-                           static_cast<int>(peer->vcaGroup.load(std::memory_order_relaxed)) });
+                           static_cast<int>(peer->vcaGroup.load(std::memory_order_relaxed)),
+                           peer->sharedAux2SendGain.load(std::memory_order_relaxed) });
     }
     return result;
 }
@@ -950,6 +951,21 @@ void SonobusAudioProcessor::setMixerPeerControl(const std::weak_ptr<roompeerrece
                     auto found = mPeerStateCacheMap.find(peer->userName);
                     if (found != mPeerStateCacheMap.end()) {
                         found->second.vcaGroup = clamped;
+                        found->second.lastUsedTimeMs = Time::currentTimeMillis();
+                    }
+                }
+                markPersistentStateDirty();
+                break;
+            }
+            case MixerControl::sharedAux2Send: {
+                auto* peer = mRemotePeers.getUnchecked(i);
+                const float clamped = roomsharedaux::clampSendGain(static_cast<float>(value));
+                peer->sharedAux2SendGain.store(clamped, std::memory_order_relaxed);
+                if (peer->userName.isNotEmpty()) {
+                    const ScopedLock cacheLock(mPeerStateCacheLock);
+                    auto found = mPeerStateCacheMap.find(peer->userName);
+                    if (found != mPeerStateCacheMap.end()) {
+                        found->second.sharedAux2SendGain = clamped;
                         found->second.lastUsedTimeMs = Time::currentTimeMillis();
                     }
                 }
@@ -2232,6 +2248,76 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         mMetChannelGroup.processMonitor(metMixBuffer, 0, metOutBuffer, dstch, dstcnt, numSamples, metOutGain);
     }
 
+    // SonoRoom P4-2: Aux 2 (Shared Delay / Glue Bus) — strictly lock-free & allocation-free.
+    // Fast-path skips clearing/processing when bypassed, muted, empty rack, or all sends are zero.
+    bool aux2HasOutput = false;
+    roomsharedaux::BusRuntimeState aux2State {};
+    aux2State.bypassed = sharedAux2Bypassed.load(std::memory_order_acquire);
+    aux2State.muted = sharedAux2Muted.load(std::memory_order_acquire);
+    aux2State.soloed = sharedAux2Soloed.load(std::memory_order_acquire);
+    aux2State.hasPlugins = mSharedAux2Rack && mSharedAux2Rack->hasAnySlot();
+    aux2State.returnGain = roomsharedaux::clampReturnGain(sharedAux2ReturnGain.load(std::memory_order_acquire));
+    const bool aux2BufferOk = numSamples > 0 && fits(sharedAux2BusBuffer, 2);
+    if (!aux2State.bypassed && !aux2State.muted && aux2State.hasPlugins && aux2BufferOk) {
+        sharedAux2BusBuffer.clear(0, numSamples);
+        for (auto* peer : mRemotePeers) {
+            const float peerAux2Send = peer->sharedAux2SendGain.load(std::memory_order_relaxed);
+            if (!roomsharedaux::shouldRoutePeerToAux(peer->recvAllow, peer->recvActive,
+                                                     peer->resetSafetyMuted, mMainRecvMute.get(),
+                                                     peerAux2Send)) {
+                continue;
+            }
+            const ScopedTryReadLock sinkLock(peer->sinkLock);
+            if (!sinkLock.isLocked() || !peer->workBufferReady.load(std::memory_order_relaxed))
+                continue;
+            const int chans = jmin(peer->recvChannels, peer->workBuffer.getNumChannels());
+            if (chans <= 0)
+                continue;
+            for (int c = 0; c < chans; ++c)
+                sharedAux2BusBuffer.addFrom(c % 2, 0, peer->workBuffer, c, 0, numSamples, peerAux2Send);
+            if (chans == 1)
+                sharedAux2BusBuffer.addFrom(1, 0, peer->workBuffer, 0, 0, numSamples, peerAux2Send);
+            aux2State.anySendActive = true;
+        }
+        const float selfAux2Send = selfSharedAux2SendGain.load(std::memory_order_acquire);
+        if (selfStreamOk && roomsharedaux::shouldRouteSelfToAux(sendMuted, selfAux2Send)) {
+            for (int ch = 0; ch < 2; ++ch)
+                sharedAux2BusBuffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples, selfAux2Send);
+            aux2State.anySendActive = true;
+        }
+    }
+    if (roomsharedaux::shouldProcessBus(aux2State) && aux2BufferOk) {
+        RoomSafetyGuard::sanitizeBlock(sharedAux2BusBuffer.getArrayOfWritePointers(), 2, numSamples);
+        mSharedAux2Rack->withLocalAudio(sharedAux2BusBuffer, 2, numSamples, [&](auto& audio) {
+            const float retGain = aux2State.returnGain;
+            if (fabsf(retGain - mLastSharedAux2ReturnGain) > 0.00001f) {
+                for (int ch = 0; ch < 2 && ch < audio.getNumChannels(); ++ch)
+                    audio.applyGainRamp(ch, 0, numSamples, mLastSharedAux2ReturnGain, retGain);
+            } else {
+                for (int ch = 0; ch < 2 && ch < audio.getNumChannels(); ++ch)
+                    audio.applyGain(ch, 0, numSamples, retGain);
+            }
+            mLastSharedAux2ReturnGain = retGain;
+            RoomSafetyGuard::sanitizeBlock(audio.getArrayOfWritePointers(), jmin(2, audio.getNumChannels()), numSamples);
+            if (&audio != &sharedAux2BusBuffer) {
+                for (int ch = 0; ch < 2 && ch < audio.getNumChannels(); ++ch)
+                    sharedAux2BusBuffer.copyFrom(ch, 0, audio, ch, 0, numSamples);
+            }
+        });
+        const float peakL = sharedAux2BusBuffer.getMagnitude(0, 0, numSamples);
+        const float peakR = sharedAux2BusBuffer.getMagnitude(1, 0, numSamples);
+        sharedAux2PeakL.store(peakL, std::memory_order_relaxed);
+        sharedAux2PeakR.store(peakR, std::memory_order_relaxed);
+        sharedAux2ReturnMeter.measureBlock(sharedAux2BusBuffer, 0, numSamples);
+        sharedAux2LoudnessMeter.processBlock(sharedAux2BusBuffer.getArrayOfReadPointers(), 2, numSamples);
+        aux2HasOutput = true;
+    } else {
+        mLastSharedAux2ReturnGain = 0.0f;
+        sharedAux2PeakL.store(0.0f, std::memory_order_relaxed);
+        sharedAux2PeakR.store(0.0f, std::memory_order_relaxed);
+        sharedAux2LoudnessMeter.processSilence(numSamples);
+    }
+
     if (selfStreamOk) {
         const int streamChannels = jmin(2, totalOutputChannels);
         streamMixBuffer.clear(0, numSamples);
@@ -2242,6 +2328,10 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         if (!streamMuted) {
             for (int ch = 0; ch < 2; ++ch)
                 streamMixBuffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
+        }
+        if (aux2HasOutput && roomsharedaux::shouldOutputToStream(aux2State, sharedAux2ToStream.load(std::memory_order_acquire))) {
+            for (int ch = 0; ch < 2; ++ch)
+                streamMixBuffer.addFrom(ch, 0, sharedAux2BusBuffer, ch, 0, numSamples);
         }
         if (hasMetOut && metsendtostream) {
             const int metChannels = jmin(2, totalOutputChannels);
@@ -2268,6 +2358,10 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     if (selfStreamOk && !streamMuted && audition && !micTestLoopback) {
         for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
             buffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
+    }
+    if (aux2HasOutput && !micTestLoopback && roomsharedaux::shouldOutputToMonitor(aux2State, sharedAux2ToMonitor.load(std::memory_order_acquire))) {
+        for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
+            buffer.addFrom(ch, 0, sharedAux2BusBuffer, ch, 0, numSamples);
     }
     if (hasMetOut && !micTestLoopback) {
         for (int ch = 0; ch < totalOutputChannels; ++ch)

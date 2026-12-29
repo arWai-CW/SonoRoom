@@ -157,6 +157,7 @@ public:
                 slot.plugin.swap(replacement);
                 slot.channels = channels;
                 slot.bypassed = bypassed;
+                refreshAnySlotFlagLocked();
             }
             previous = std::move(replacement);
         }
@@ -180,6 +181,7 @@ public:
                 slots[i].bypassed = false;
                 latency[i].store(0, std::memory_order_release);
             }
+            refreshAnySlotFlagLocked();
         }
         for (int i = 0; i < capacity; ++i)
             if (previous[i] && wasPrepared[i])
@@ -203,6 +205,7 @@ public:
             latency[index].store(0, std::memory_order_release);
             for (int next = index + 1; next < capacity; ++next)
                 swapSlots(next - 1, next);
+            refreshAnySlotFlagLocked();
         }
         if (previous && wasPrepared)
             previous->releaseResources();
@@ -228,6 +231,11 @@ public:
         reorderRange(lastOccupied + 1, index, destination, [&](int a, int b) {
             swapSlots(a, b);
         });
+    }
+
+    bool hasAnySlot() const noexcept
+    {
+        return anyPluginInstalled.load(std::memory_order_acquire);
     }
 
     int occupiedCount() const
@@ -387,6 +395,18 @@ public:
     }
 
 private:
+    void refreshAnySlotFlagLocked() noexcept
+    {
+        bool found = false;
+        for (const auto& s : slots) {
+            if (s.plugin) {
+                found = true;
+                break;
+            }
+        }
+        anyPluginInstalled.store(found, std::memory_order_release);
+    }
+
     void swapSlots(int first, int second)
     {
         std::swap(slots[first], slots[second]);
@@ -412,5 +432,6 @@ private:
     std::atomic<double> rate { 0 };
     std::atomic<int> blockSize { 0 };
     std::atomic<bool> deviceActive { false };
+    std::atomic<bool> anyPluginInstalled { false };
 };
 }

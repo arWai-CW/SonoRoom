@@ -67,6 +67,40 @@ std::optional<roomeffectpresets::SlotSnapshot> captureSharedReverbSnapshot(Sonob
 } // namespace detail
 
 // ---------------------------------------------------------------------------
+// AuxSendBar: compact horizontal send slider placed in the Sends well for
+// Aux 2 (Shared Delay / Glue Bus). Drag horizontally to adjust 0..200%,
+// double-click to reset to OFF (0%), wheel to fine-tune.
+// ---------------------------------------------------------------------------
+class AuxSendBar final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit AuxSendBar(juce::Colour accentIn = juce::Colour(0xff9b6bff));
+
+    void setLabel(const juce::String& labelIn);
+    void setValue(float gainLinear);
+    float getValue() const noexcept { return value; }
+
+    std::function<void(float)> onValueChange;
+    std::function<void(float startVal, float endVal)> onUserChangeCommitted;
+
+    void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent&) override;
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override;
+
+private:
+    void setFromX(float x);
+
+    juce::Colour accent;
+    juce::String label { "AUX 2" };
+    float value = 0.0f;
+    float dragStartValue = 0.0f;
+    bool dragging = false;
+};
+
+// ---------------------------------------------------------------------------
 // PeerStrip
 // ---------------------------------------------------------------------------
 class PeerStrip final : public StripBase
@@ -112,6 +146,7 @@ private:
     InsertRack insertRack;
     juce::Label sendStatus { {}, TRANS("Shared Reverb") };
     StudioButton preFaderButton { "Pre", console::amberSolo };
+    AuxSendBar aux2SendBar;
     StudioButton mute { "M", console::redMute };
     StudioButton solo { "S", console::amberSolo };
     StudioButton abButton { "A", console::blue };
@@ -157,6 +192,7 @@ private:
     AddIcon addButton;
     InsertRack insertRack;
     StudioButton streamToggle { "Stream Output", juce::Colour(0xff2ea67a) };
+    AuxSendBar aux2SendBar;
     StudioButton mute { "M", console::redMute };
     StudioButton audition { "S", console::amberSolo };
     StudioButton abButton { "A", console::blue };
@@ -295,6 +331,44 @@ private:
     StudioButton meterPreButton { "PRE", console::amberSolo };
     bool preFaderMeterActive = false;
     bool meterSourceBound = false;
+};
+
+// ---------------------------------------------------------------------------
+// SharedAux2Strip: Aux 2 (Shared Delay / Glue Bus) with full 8-slot Insert
+// Rack (supporting P4-1 cross-strip drag/drop, FX Chain Presets, and A/B
+// Compare), editable bus label, MON/STR routing toggles, return fader, meter,
+// mute, solo, and bypass.
+// ---------------------------------------------------------------------------
+class SharedAux2Strip final : public StripBase
+{
+public:
+    static constexpr int width = 104;
+
+    explicit SharedAux2Strip(SonobusAudioProcessor& p,
+                             std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn = {});
+    ~SharedAux2Strip() override;
+
+    void layoutContent() override;
+    void refreshLocalizedText() override;
+    void pollPeak();
+    void refresh();
+
+private:
+    void openInsertWindow();
+
+    SonobusAudioProcessor& processor;
+    std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
+    std::unique_ptr<roompeerreceive::Window> insertWindow;
+    PowerIcon bypassAll;
+    StudioButton abButton { "A", console::blue };
+    PresetIcon presetButton;
+    AddIcon addButton;
+    InsertRack insertRack;
+    juce::Label busNameLabel;
+    StudioButton monButton { "MON", juce::Colour(0xff9b6bff) };
+    StudioButton strButton { "STR", juce::Colour(0xff2ea67a) };
+    StudioButton mute { "M", console::redMute };
+    StudioButton solo { "S", console::amberSolo };
 };
 
 // ---------------------------------------------------------------------------
@@ -459,7 +533,7 @@ class View final : public juce::Component,
 public:
     static constexpr int toolbarHeight = 32;
     static constexpr int defaultInputBayWidth = 116;
-    static constexpr int busWidth = 12 + MetronomeStrip::width + 5 + SharedReverbStrip::width + 5 + MasterStrip::width;
+    static constexpr int busWidth = 12 + MetronomeStrip::width + 5 + SharedReverbStrip::width + 5 + SharedAux2Strip::width + 5 + MasterStrip::width;
     static constexpr int embeddedMinWidth = LocalInputsStrip::collapsedWidth + 6 + busWidth + 4 + 5 + SelfStreamStrip::width + 5;
     static constexpr int kMeterTimerId = 1;
     static constexpr int kControlTimerId = 2;
@@ -581,6 +655,7 @@ private:
     std::unique_ptr<LocalInputsStrip> inputsStrip;
     std::unique_ptr<MetronomeStrip> metStrip;
     std::unique_ptr<SharedReverbStrip> reverbStrip;
+    std::unique_ptr<SharedAux2Strip> aux2Strip;
     std::unique_ptr<MasterStrip> masterStrip;
     InputBayResizer inputBayResizer;
     HorizontalInsertDivider insertDivider;

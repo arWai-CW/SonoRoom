@@ -13,6 +13,7 @@
 #include "RoomNetQos.h"
 #include "RoomSafetyGuard.h"
 #include "RoomSharedReverbSend.h"
+#include "RoomSharedAuxBus.h"
 #include "RoomPeerReceiveInsert.h"
 #include "RoomReconnectState.h"
 
@@ -173,6 +174,15 @@ inline constexpr const char* vcaGroupMutesKey = "vcaGroupMutes";
 inline constexpr const char* selfStreamVcaGroupKey = "selfStreamVcaGroup";
 inline constexpr const char* cueMixModeEnabledKey = "cueMixModeEnabled";
 inline constexpr const char* cueMasterOffsetGainKey = "cueMasterOffsetGain";
+inline constexpr const char* sharedAux2NameKey = "sharedAux2Name";
+inline constexpr const char* sharedAux2ReturnGainKey = "sharedAux2ReturnGain";
+inline constexpr const char* sharedAux2MutedKey = "sharedAux2Muted";
+inline constexpr const char* sharedAux2SoloedKey = "sharedAux2Soloed";
+inline constexpr const char* sharedAux2BypassedKey = "sharedAux2Bypassed";
+inline constexpr const char* sharedAux2ToMonitorKey = "sharedAux2ToMonitor";
+inline constexpr const char* sharedAux2ToStreamKey = "sharedAux2ToStream";
+inline constexpr const char* sharedAux2SelfSendGainKey = "sharedAux2SelfSendGain";
+inline constexpr const char* sharedAux2RackKey = "sharedAux2Rack";
 
 inline constexpr const char* blockedAddressesKey = "BlockedAddresses";
 inline constexpr const char* addressKey = "Address";
@@ -206,6 +216,7 @@ inline constexpr const char* peerSendFormatKey = "sendformat";
 inline constexpr const char* peerOrderPriorityKey = "orderpriority";
 inline constexpr const char* peerReceiveInsertKey = "receiveInsert";
 inline constexpr const char* peerSharedReverbTapModeKey = "sharedReverbTapMode";
+inline constexpr const char* peerSharedAux2SendGainKey = "sharedAux2SendGain";
 inline constexpr const char* peerVcaGroupKey = "vcaGroup";
 inline constexpr const char* peerLastUsedTimeKey = "lastUsedTimeMs";
 
@@ -414,6 +425,7 @@ struct SonobusAudioProcessor::RemotePeer {
     int sharedWetSinkBlockSize = 0;
     Atomic<bool> supportsSharedReverb { false };
     std::atomic<uint8_t> sharedReverbTapMode { static_cast<uint8_t>(roomsharedreverb::SendTapMode::inherit) };
+    std::atomic<float> sharedAux2SendGain { 0.0f };
     std::atomic<int8_t> vcaGroup { static_cast<int8_t>(roomvca::kUnassigned) };
     bool activeLatencyTest = false;
     std::unique_ptr<MTDM> latencyProcessor;
