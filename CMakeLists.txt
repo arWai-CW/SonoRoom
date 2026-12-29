@@ -603,11 +603,39 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
             opus
         PUBLIC
             juce::juce_recommended_config_flags
-            juce::juce_recommended_lto_flags
+            sonoroom_lto_flags
         #   juce::juce_recommended_warning_flags
         )
             
 endfunction()
+
+# Link-time optimization policy:
+# - AUTO: ThinLTO on Clang/AppleClang (5-10x faster parallel links with similar runtime perf), Full LTO on MSVC/GCC
+# - THIN: Clang/AppleClang ThinLTO
+# - FULL: JUCE recommended full LTO (-flto / -GL -LTCG)
+# - OFF:  Disable LTO (recommended for fast PR CI builds; keeps Xcode 15 workaround on AppleClang)
+set(SONOROOM_LTO "AUTO" CACHE STRING "LTO mode: AUTO, THIN, FULL, or OFF")
+set_property(CACHE SONOROOM_LTO PROPERTY STRINGS AUTO THIN FULL OFF)
+
+add_library(sonoroom_lto_flags INTERFACE)
+string(TOUPPER "${SONOROOM_LTO}" _sonoroom_lto_upper)
+if(_sonoroom_lto_upper STREQUAL "OFF")
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+        target_link_libraries(sonoroom_lto_flags INTERFACE
+            $<$<CONFIG:Release>:-Wl,-weak_reference_mismatches,weak>)
+    endif()
+elseif((_sonoroom_lto_upper STREQUAL "THIN" OR _sonoroom_lto_upper STREQUAL "AUTO")
+       AND (CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+       AND NOT (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"))
+    target_compile_options(sonoroom_lto_flags INTERFACE $<$<CONFIG:Release>:-flto=thin>)
+    target_link_libraries(sonoroom_lto_flags INTERFACE $<$<CONFIG:Release>:-flto=thin>)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+        target_link_libraries(sonoroom_lto_flags INTERFACE
+            $<$<CONFIG:Release>:-Wl,-weak_reference_mismatches,weak>)
+    endif()
+else()
+    target_link_libraries(sonoroom_lto_flags INTERFACE juce::juce_recommended_lto_flags)
+endif()
 
 # Primary Standalone target
 sono_add_custom_plugin_target(SonoBus SonoRoom "${FormatsToBuild}" FALSE  "NBus")
