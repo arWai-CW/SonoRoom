@@ -29,8 +29,6 @@
 #include "oscpack/osc/OscOutboundPacketStream.h"
 #include "oscpack/osc/OscReceivedElements.h"
 
-#include "mtdm.h"
-
 #include <algorithm>
 
 #include "LatencyMeasurer.h"
@@ -423,7 +421,6 @@ struct SonobusAudioProcessor::RemotePeer {
     std::atomic<float> sharedAux2SendGain{0.0f};
     std::atomic<int8_t> vcaGroup{static_cast<int8_t>(roomvca::kUnassigned)};
     bool activeLatencyTest = false;
-    std::unique_ptr<MTDM> latencyProcessor;
     std::unique_ptr<LatencyMeasurer> latencyMeasurer;
 
     float gain = 1.0f;

@@ -196,9 +196,6 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
         }
         mRemotePeers.clear();
         mEndpoints.clear();
-        for (int i = 0; i < MAX_PEERS; ++i)
-            for (int j = 0; j < MAX_PEERS; ++j)
-                mRemoteSendMatrix[i][j] = false;
 
         sharedReverbDestinations.clear();
         sharedReverbSourceRunning = false;

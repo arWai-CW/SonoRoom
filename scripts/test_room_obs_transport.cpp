@@ -422,6 +422,105 @@ static void testPosixSharedMemory()
 }
 #endif
 
+static void testEnsureInitializedContentionAndCorruption()
+{
+    const size_t bytes = requiredSharedMemoryBytes();
+
+    // 1. Fresh zeroed buffer initialized concurrently by many threads.
+    {
+        AlignedBuffer buffer(bytes);
+        std::memset(buffer.ptr, 0, buffer.size);
+
+        constexpr int kThreads = 8;
+        std::atomic<int> ready{0};
+        std::atomic<bool> go{false};
+        std::atomic<int> successes{0};
+        std::vector<std::thread> threads;
+        threads.reserve(kThreads);
+        for (int i = 0; i < kThreads; ++i) {
+            threads.emplace_back([&] {
+                ready.fetch_add(1, std::memory_order_release);
+                while (!go.load(std::memory_order_acquire))
+                    std::this_thread::yield();
+                if (RingBuffer::ensureInitialized(buffer.ptr, buffer.size))
+                    successes.fetch_add(1, std::memory_order_relaxed);
+            });
+        }
+        while (ready.load(std::memory_order_acquire) < kThreads)
+            std::this_thread::yield();
+        go.store(true, std::memory_order_release);
+        for (auto& t : threads)
+            t.join();
+
+        require(successes.load() == kThreads, "all threads succeed initializing fresh buffer");
+        RingBuffer ring(buffer.ptr, buffer.size);
+        require(ring.isCompatible(), "concurrently initialized fresh ring is compatible");
+    }
+
+    // 2. Corrupt kInitReady header (bad magic/capacity) repaired concurrently via CAS.
+    for (int round = 0; round < 32; ++round) {
+        AlignedBuffer buffer(bytes);
+        require(RingBuffer::initialize(buffer.ptr, buffer.size), "seed valid header");
+        auto* header = reinterpret_cast<RingHeader*>(buffer.ptr);
+        if ((round % 3) == 0)
+            header->magic = 0xDEADBEEFu;
+        else if ((round % 3) == 1)
+            header->capacityFrames = 0u;
+        else
+            header->initState.store(0xBAD00001u, std::memory_order_release);
+
+        constexpr int kThreads = 8;
+        std::atomic<int> ready{0};
+        std::atomic<bool> go{false};
+        std::atomic<int> successes{0};
+        std::vector<std::thread> threads;
+        threads.reserve(kThreads);
+        for (int i = 0; i < kThreads; ++i) {
+            threads.emplace_back([&] {
+                ready.fetch_add(1, std::memory_order_release);
+                while (!go.load(std::memory_order_acquire))
+                    std::this_thread::yield();
+                if (RingBuffer::ensureInitialized(buffer.ptr, buffer.size))
+                    successes.fetch_add(1, std::memory_order_relaxed);
+            });
+        }
+        while (ready.load(std::memory_order_acquire) < kThreads)
+            std::this_thread::yield();
+        go.store(true, std::memory_order_release);
+        for (auto& t : threads)
+            t.join();
+
+        require(successes.load() == kThreads, "all threads succeed repairing corrupt header");
+        RingBuffer ring(buffer.ptr, buffer.size);
+        require(ring.isCompatible(), "repaired ring is compatible");
+        require(ring.availableToRead() == 0, "repaired ring is empty");
+        require(ring.availableToWrite() == kCapacityFrames, "repaired ring has full capacity");
+    }
+
+    // 3. Invalid arguments fail cleanly without clobbering a header.
+    {
+        AlignedBuffer buffer(bytes);
+        std::memset(buffer.ptr, 0, buffer.size);
+        require(!RingBuffer::ensureInitialized(buffer.ptr, bytes, 300u), "non-power-of-two capacity rejected");
+        require(!RingBuffer::ensureInitialized(buffer.ptr, sizeof(RingHeader)), "undersized buffer rejected");
+        auto* header = reinterpret_cast<RingHeader*>(buffer.ptr);
+        require(header->initState.load(std::memory_order_acquire) == roomstream::obs::kInitUninitialized,
+                "rejected ensureInitialized leaves initState untouched");
+    }
+
+    // 4. Stuck kInitInProgress times out cleanly instead of running unlocked initialize().
+    {
+        AlignedBuffer buffer(bytes);
+        std::memset(buffer.ptr, 0, buffer.size);
+        auto* header = reinterpret_cast<RingHeader*>(buffer.ptr);
+        header->initState.store(roomstream::obs::kInitInProgress, std::memory_order_release);
+        require(!RingBuffer::ensureInitialized(buffer.ptr, buffer.size),
+                "stuck kInitInProgress returns false on timeout");
+        require(header->initState.load(std::memory_order_acquire) == roomstream::obs::kInitInProgress,
+                "timeout does not force-reset stuck kInitInProgress");
+    }
+}
+
 int main()
 {
     testInitializeAndValidation();
@@ -429,6 +528,7 @@ int main()
     testFullBufferAndDiscard();
     testHeartbeats();
     testChannelMutationAndZeroCapacity();
+    testEnsureInitializedContentionAndCorruption();
 #ifndef _WIN32
     testPosixSharedMemory();
     testPosixSharedMemoryHardening();

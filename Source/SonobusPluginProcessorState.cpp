@@ -806,14 +806,17 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
         setSharedReverbSendMuted((bool)extraTree.getProperty(sharedReverbSendMutedKey, false));
         setSharedReverbBypassed((bool)extraTree.getProperty(sharedReverbBypassedKey, false));
         setSharedReverbHearEnabled((bool)extraTree.getProperty(sharedReverbHearEnabledKey, true));
-        sharedReverbLevel = jlimit(0.0f, 1.0f, (float)(double)extraTree.getProperty(sharedReverbLevelKey, 0.5));
+        const float rawSharedReverbLevel = (float)(double)extraTree.getProperty(sharedReverbLevelKey, 0.5);
+        sharedReverbLevel = std::isfinite(rawSharedReverbLevel) ? jlimit(0.0f, 1.0f, rawSharedReverbLevel) : 0.5f;
         setSharedReverbWetOnlyConfirmed((bool)extraTree.getProperty(sharedReverbWetOnlyKey, false));
         setSharedReverbPreFader((bool)extraTree.getProperty(sharedReverbPreFaderKey, false));
         {
+            const float rawThresholdDb = (float)(double)extraTree.getProperty(masterLimiterThresholdDbKey, -1.0);
+            const float rawCeilingDb = (float)(double)extraTree.getProperty(masterLimiterCeilingDbKey, -0.2);
             const auto clamped = RoomSafetyGuard::SoftLimiter::clampParams(
                 {(bool)extraTree.getProperty(masterLimiterEnabledKey, true),
-                 (float)(double)extraTree.getProperty(masterLimiterThresholdDbKey, -1.0),
-                 (float)(double)extraTree.getProperty(masterLimiterCeilingDbKey, -0.2)});
+                 std::isfinite(rawThresholdDb) ? rawThresholdDb : -1.0f,
+                 std::isfinite(rawCeilingDb) ? rawCeilingDb : -0.2f});
             masterLimiterEnabled.store(clamped.enabled, std::memory_order_release);
             masterLimiterThresholdDb.store(clamped.thresholdDb, std::memory_order_release);
             masterLimiterCeilingDb.store(clamped.ceilingDb, std::memory_order_release);

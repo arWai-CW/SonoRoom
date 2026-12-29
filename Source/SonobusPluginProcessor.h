@@ -1058,9 +1058,6 @@ public:
     
     bool getRemotePeerAddressInfo(int index, String & rethost, int & retport) const;
 
-    bool getPatchMatrixValue(int srcindex, int destindex) const;
-    void setPatchMatrixValue(int srcindex, int destindex, bool value);
-
     int getActiveSendChannelCount() const { return mActiveSendChannels.get(); }
 
     // Per-input channel output mute (console mixer). Audio-thread safe.
@@ -1392,9 +1389,6 @@ private:
     void setRemoteSendSink(RemotePeer& peer, EndpointState* endpoint, int32_t id, int32_t flags);
     void detachRemoteReceiveSource(RemotePeer& peer, EndpointState* endpoint, int32_t id);
     bool hasActiveSolo() const;
-    
-
-    void adjustRemoteSendMatrix(int index, bool removed);
 
     void commitCompressorParams(RemotePeer * peer, int changroup);
     void commitInputCompressorParams(int changroup);
@@ -1831,9 +1825,6 @@ private:
 
 
     void initFormats();
-    
-    bool mRemoteSendMatrix[MAX_PEERS][MAX_PEERS];
-    
     
     void notifySendThread();
     

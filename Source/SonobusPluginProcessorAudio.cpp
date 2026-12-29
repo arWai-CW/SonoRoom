@@ -1688,65 +1688,15 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
             }
 
             // send out final outputs
-            int i = 0;
             for (auto& remote : mRemotePeers) {
                 if (remote->oursource && fits(workBuffer, jmax(1, remote->sendChannels))) {
 
                     workBuffer.clear(0, numSamples);
 
-                    int sendchans = jmin(workBuffer.getNumChannels(), remote->sendChannels);
-
                     for (int channel = 0; channel < remote->sendChannels && channel < sendWorkBuffer.getNumChannels() &&
                                           channel < workBuffer.getNumChannels();
                          ++channel) {
                         workBuffer.addFrom(channel, 0, sendWorkBuffer, channel, 0, numSamples);
-                    }
-
-                    // now add any cross-routed input
-                    int j = 0;
-                    for (auto& crossremote : mRemotePeers) {
-                        if (mRemoteSendMatrix[j++][i]) {
-                            const ScopedTryReadLock crossSinkSl(crossremote->sinkLock);
-                            if (!crossSinkSl.isLocked() ||
-                                !crossremote->workBufferReady.load(std::memory_order_relaxed))
-                                continue;
-                            for (int channel = 0; channel < sendchans; ++channel) {
-
-                                // now apply panning
-
-                                if (crossremote->recvChannels > 0 && remote->sendChannels > 1) {
-                                    for (int ch = 0; ch < crossremote->recvChannels; ++ch) {
-                                        const float pan = crossremote->recvChannels == 2
-                                                              ? crossremote->recvStereoPan[ch]
-                                                              : crossremote->recvPan[ch];
-                                        const float lastpan = crossremote->recvPanLast[ch];
-
-                                        // apply pan law
-                                        // -1 is left, 1 is right
-                                        float pgain = channel == 0 ? (pan >= 0.0f ? (1.0f - pan) : 1.0f)
-                                                                   : (pan >= 0.0f ? 1.0f : (1.0f + pan));
-
-                                        if (pan != lastpan) {
-                                            float plastgain = channel == 0
-                                                                  ? (lastpan >= 0.0f ? (1.0f - lastpan) : 1.0f)
-                                                                  : (lastpan >= 0.0f ? 1.0f : (1.0f + lastpan));
-
-                                            workBuffer.addFromWithRamp(channel, 0,
-                                                                       crossremote->workBuffer.getReadPointer(ch),
-                                                                       numSamples, plastgain, pgain);
-                                        } else {
-                                            workBuffer.addFrom(channel, 0, crossremote->workBuffer, ch, 0, numSamples,
-                                                               pgain);
-                                        }
-
-                                        // remote->recvPanLast[ch] = pan;
-                                    }
-                                } else if (channel < crossremote->workBuffer.getNumChannels()) {
-
-                                    workBuffer.addFrom(channel, 0, crossremote->workBuffer, channel, 0, numSamples);
-                                }
-                            }
-                        }
                     }
 
                     remote->oursource->process((const float**)workBuffer.getArrayOfReadPointers(), numSamples, t);
@@ -1756,7 +1706,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                     // now process echo and latency stuff
                     const ScopedTryReadLock sinkLock(remote->sinkLock);
                     if (!sinkLock.isLocked() || numSamples > remote->sharedWetSinkBlockSize) {
-                        ++i;
                         continue;
                     }
 
@@ -1778,14 +1727,9 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                             tempBuffer.addFrom(mainBusOutputChannels > 1 ? 1 : 0, 0, workBuffer, 0, 0, numSamples);
                         }
 
-#if 1
                         remote->latencyMeasurer->processInput(workBuffer.getWritePointer(0),
                                                               (int)lrint(getSampleRate()), numSamples);
                         remote->latencyMeasurer->processOutput(workBuffer.getWritePointer(0));
-#else
-                        remote->latencyProcessor->process(numSamples, workBuffer.getWritePointer(0),
-                                                          workBuffer.getWritePointer(0));
-#endif
 
                         // hear latency measure stuff (send into left channel)
                         if (hearlatencytest) {
@@ -1796,8 +1740,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                                                        t);
                     }
                 }
-
-                ++i;
             }
 
             // update last state

@@ -252,11 +252,9 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
 
    if (is_instrument)
         set (vst3cats Instrument Network)
-        set (vst2cat "kPlugCategSynth")
         set (bundle_id "com.Sonosaurus.SonoBus")
     else()
         set (vst3cats Fx Network)        
-        set (vst2cat "kPlugCategEffect")
         set (bundle_id "com.arwai.sonoroom")
    endif()
 
@@ -272,9 +270,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         ICON_BIG "images/sonobus_icon_mac_1024.png"
         ICON_SMALL "images/sonobus_icon_mac_256.png"
         NEEDS_WEB_BROWSER FALSE
-        VST2_CATEGORY "${vst2cat}"
         VST3_CATEGORIES "${vst3cats}"
-        AAX_CATEGORY "AAX_ePlugInCategory_None"
 
 	LV2URI "https://sonobus.net/lv2/sonobus"
 	
@@ -342,8 +338,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/AutoUpdater.h
         Source/ChannelGroup.cpp
         Source/ChannelGroup.h
-        Source/ChatView.cpp
-        Source/ChatView.h
         Source/ConnectView.cpp
         Source/ConnectView.h
         Source/DebugLogC.h
@@ -354,7 +348,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/LatencyMeasurer.cpp
         Source/LatencyMeasurer.h
         Source/LevelMeterLookAndFeelMethods.h
-        Source/LocalLatencyMeasurer.h
         Source/MVerb.h
         Source/Metronome.cpp
         Source/Metronome.h
@@ -402,9 +395,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/VersionInfo.h
         Source/faustCompressor.h
         Source/faustExpander.h
-        Source/faustLimiter.h
         Source/faustParametricEQ.h
-        Source/mtdm.h
         Source/zitaRev.h
     )
     set(AOOSourceFiles        
@@ -525,8 +516,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         $<$<PLATFORM_ID:Linux>:JUCE_JACK=1>
         NOMINMAX
         JUCE_ALSA=1
-        JUCE_USE_ANDROID_OBOE=1
-        JUCE_USE_OBOE_STABILIZED_CALLBACK=1
         JUCE_LOAD_CURL_SYMBOLS_LAZILY=1
         FF_AUDIO_ALLOW_ALLOCATIONS_IN_MEASURE_BLOCK=0
         SONOBUS_BUILD_VERSION="${VERSION}"
@@ -548,7 +537,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         localization/localized_ru.txt
         localization/localized_zh-hans.txt
         localization/localized_zh-hant.txt
-        images/dots.svg
         images/bar_click.wav
         images/beat_click.wav
         images/copy_icon.svg
@@ -556,11 +544,9 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         images/eye.svg
         images/eye-off.svg
         images/lgc_bar.wav
-        images/mesg-unread.svg
         images/paste_icon.svg
         images/people.png
         images/person.png
-        images/send.svg
         images/urei_main.wav
         images/x_icon.svg
     )
@@ -684,6 +670,7 @@ if(SONOROOM_BUILD_TESTS)
     enable_testing()
     foreach(_room_test_name IN ITEMS
         room_audio_gate
+        room_shared_reverb_host
         room_shared_reverb_send
         room_shared_reverb_sync
         room_device_buffer
@@ -779,7 +766,9 @@ if(SONOROOM_BUILD_TESTS)
     add_test(NAME room_invite COMMAND room_invite_test)
 
     find_package(Threads REQUIRED)
+    target_link_libraries(room_shared_reverb_host_test PRIVATE Threads::Threads)
     target_link_libraries(room_shared_reverb_sync_test PRIVATE Threads::Threads)
+    target_link_libraries(room_obs_transport_test PRIVATE Threads::Threads)
     target_link_libraries(room_multitrack_recorder_test PRIVATE Threads::Threads)
 
     add_library(sonoroom_test_aoo_pcm STATIC

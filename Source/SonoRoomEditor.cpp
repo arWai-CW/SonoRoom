@@ -2,7 +2,6 @@
 
 #include "SonobusPluginProcessor.h"
 #include "SonobusPluginEditor.h"
-#include "ChatView.h"
 #include "CrossPlatformUtils.h"
 #include "RoomMicTest.h"
 #include "RoomMixerView.h"

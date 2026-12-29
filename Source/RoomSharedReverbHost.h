@@ -2,7 +2,9 @@
 #pragma once
 
 #include "RoomAudioGate.h"
+#ifndef ROOM_SHARED_REVERB_HOST_CORE_ONLY
 #include <juce_audio_processors/juce_audio_processors.h>
+#endif
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -10,37 +12,49 @@
 namespace roomsharedreverb
 {
 
-// Hosts the single stereo shared-reverb AudioPluginInstance without holding an
-// audio-thread spinlock across prepareToPlay(), releaseResources(), or UI queries.
-class PluginHost
+// Hosts a single plugin instance without holding the audio-thread gate across
+// prepareToPlay(), releaseResources(), reset(), or UI metadata queries.
+// Control-plane mutations (swapPlugin, reprepare, resetIfPresent) are serialized
+// by controlMutex so they cannot race, lose a concurrently installed plugin,
+// destroy a plugin inside ScopedControlSwap, or split-brain metadata.
+// Lock order: controlMutex -> audioGate / metaMutex. Audio thread never locks.
+template <typename PluginT, typename StringT, typename MidiT, typename MetaExtractor>
+class PluginHostCore
 {
 public:
-    PluginHost() = default;
+    using PluginPtr = std::unique_ptr<PluginT>;
+    struct Metadata
+    {
+        StringT name;
+        StringT identifier;
+        int latencySamples = 0;
+    };
 
-    // Swaps in an already-prepared stereo plugin (or nullptr to clear).
-    // Returns the previous plugin so the caller can release/destroy it outside the gate.
-    std::unique_ptr<juce::AudioPluginInstance> swapPlugin(
-        std::unique_ptr<juce::AudioPluginInstance> replacement, int newBlockSize)
+    PluginHostCore() = default;
+
+    // Swaps in an already-prepared plugin (or nullptr to clear).
+    // Returns the previous plugin so the caller can release/destroy it outside the gate and mutex.
+    PluginPtr swapPlugin(PluginPtr replacement, int newBlockSize)
     {
         const bool nowPresent = replacement != nullptr;
-        const juce::String newName = nowPresent ? replacement->getName() : juce::String();
-        const juce::String newId = nowPresent
-            ? replacement->getPluginDescription().createIdentifierString()
-            : juce::String();
-        const int newLatency = nowPresent ? replacement->getLatencySamples() : 0;
+        const Metadata meta = nowPresent ? MetaExtractor::extract(*replacement) : Metadata {};
 
+        std::lock_guard<std::mutex> controlGuard(controlMutex);
         {
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
             plugin.swap(replacement);
             blockSize = nowPresent ? newBlockSize : 0;
         }
+        if (!nowPresent)
+            present.store(false, std::memory_order_release);
         {
             std::lock_guard<std::mutex> metaGuard(metaMutex);
-            cachedName = newName;
-            cachedIdentifier = newId;
+            cachedName = meta.name;
+            cachedIdentifier = meta.identifier;
         }
-        present.store(nowPresent, std::memory_order_release);
-        latencySamples.store(newLatency, std::memory_order_release);
+        latencySamples.store(meta.latencySamples, std::memory_order_release);
+        if (nowPresent)
+            present.store(true, std::memory_order_release);
         return replacement;
     }
 
@@ -48,7 +62,8 @@ public:
     // releaseResources() / prepareToPlay(). Returns true if a plugin was present.
     bool reprepare(double sampleRate, int newBlockSize)
     {
-        std::unique_ptr<juce::AudioPluginInstance> detached;
+        std::lock_guard<std::mutex> controlGuard(controlMutex);
+        PluginPtr detached;
         {
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
             detached = std::move(plugin);
@@ -73,7 +88,8 @@ public:
 
     void resetIfPresent()
     {
-        std::unique_ptr<juce::AudioPluginInstance> detached;
+        std::lock_guard<std::mutex> controlGuard(controlMutex);
+        PluginPtr detached;
         int savedBlockSize = 0;
         {
             roomaudio::AudioGate::ScopedControlSwap swap(audioGate);
@@ -93,9 +109,14 @@ public:
         }
     }
 
-    // Message-thread only: returns raw pointer for creating a plugin editor window.
-    juce::AudioPluginInstance* getForEditorOnMessageThread() const noexcept
+    // Message-thread only: returns raw pointer for creating a plugin editor window
+    // or reading/writing plugin state on the message thread. Locking controlMutex
+    // avoids observing a detached nullptr during concurrent reprepare()/resetIfPresent();
+    // swapPlugin() itself must only run on the message thread so the returned pointer
+    // remains valid for the duration of the message-thread call.
+    PluginT* getForEditorOnMessageThread() const
     {
+        std::lock_guard<std::mutex> controlGuard(controlMutex);
         return plugin.get();
     }
 
@@ -104,13 +125,13 @@ public:
         return present.load(std::memory_order_acquire);
     }
 
-    juce::String getName() const
+    StringT getName() const
     {
         std::lock_guard<std::mutex> metaGuard(metaMutex);
         return cachedName;
     }
 
-    juce::String getIdentifier() const
+    StringT getIdentifier() const
     {
         std::lock_guard<std::mutex> metaGuard(metaMutex);
         return cachedIdentifier;
@@ -121,7 +142,7 @@ public:
         return latencySamples.load(std::memory_order_acquire);
     }
 
-    // Audio-thread entry: lock-free try-enter. Calls `fillAndProcess(plugin, blockSize, midi)`
+    // Audio-thread entry: lock-free try-enter. Calls `fn(plugin, blockSize, midi)`
     // if a prepared plugin is available; returns false if unavailable or paused.
     template <typename Fn>
     bool tryProcessOnAudioThread(Fn&& fn)
@@ -135,16 +156,104 @@ public:
     }
 
 private:
+    mutable std::mutex controlMutex;
     roomaudio::AudioGate audioGate;
-    std::unique_ptr<juce::AudioPluginInstance> plugin;
+    PluginPtr plugin;
     int blockSize = 0;
-    juce::MidiBuffer midi;
+    MidiT midi;
 
     mutable std::mutex metaMutex;
-    juce::String cachedName;
-    juce::String cachedIdentifier;
+    StringT cachedName;
+    StringT cachedIdentifier;
     std::atomic<bool> present { false };
     std::atomic<int> latencySamples { 0 };
 };
+
+#ifndef ROOM_SHARED_REVERB_HOST_CORE_ONLY
+struct JucePluginMetadataExtractor
+{
+    struct Metadata
+    {
+        juce::String name;
+        juce::String identifier;
+        int latencySamples = 0;
+    };
+
+    static Metadata extract(const juce::AudioPluginInstance& instance)
+    {
+        return { instance.getName(),
+                 instance.getPluginDescription().createIdentifierString(),
+                 instance.getLatencySamples() };
+    }
+};
+
+// Hosts the single stereo shared-reverb AudioPluginInstance without holding an
+// audio-thread spinlock across prepareToPlay(), releaseResources(), or UI queries.
+class PluginHost
+{
+public:
+    PluginHost() = default;
+
+    std::unique_ptr<juce::AudioPluginInstance> swapPlugin(
+        std::unique_ptr<juce::AudioPluginInstance> replacement, int newBlockSize)
+    {
+        return core.swapPlugin(std::move(replacement), newBlockSize);
+    }
+
+    bool reprepare(double sampleRate, int newBlockSize)
+    {
+        return core.reprepare(sampleRate, newBlockSize);
+    }
+
+    void resetIfPresent()
+    {
+        core.resetIfPresent();
+    }
+
+    juce::AudioPluginInstance* getForEditorOnMessageThread() const
+    {
+        return core.getForEditorOnMessageThread();
+    }
+
+    bool hasPlugin() const noexcept
+    {
+        return core.hasPlugin();
+    }
+
+    juce::String getName() const
+    {
+        return core.getName();
+    }
+
+    juce::String getIdentifier() const
+    {
+        return core.getIdentifier();
+    }
+
+    int getLatencySamples() const noexcept
+    {
+        return core.getLatencySamples();
+    }
+
+    template <typename Fn>
+    bool tryProcessOnAudioThread(Fn&& fn)
+    {
+        return core.tryProcessOnAudioThread(std::forward<Fn>(fn));
+    }
+
+private:
+    struct Extractor
+    {
+        using Core = PluginHostCore<juce::AudioPluginInstance, juce::String, juce::MidiBuffer, Extractor>;
+        static typename Core::Metadata extract(const juce::AudioPluginInstance& instance)
+        {
+            const auto meta = JucePluginMetadataExtractor::extract(instance);
+            return { meta.name, meta.identifier, meta.latencySamples };
+        }
+    };
+
+    PluginHostCore<juce::AudioPluginInstance, juce::String, juce::MidiBuffer, Extractor> core;
+};
+#endif
 
 } // namespace roomsharedreverb

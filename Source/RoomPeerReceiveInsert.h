@@ -354,6 +354,12 @@ public:
     template <typename UseAudio>
     void withLocalAudio(juce::AudioBuffer<float>& networkAudio, int channels, int samples, UseAudio&& use)
     {
+        // Fast path: skip audioGate CAS, 8-slot scan, and virtual isSuspended() when no plugins exist.
+        // Relaxed is safe because when true, ScopedAudioTryEnter synchronizes with ScopedControlSwap.
+        if (!anyPluginInstalled.load(std::memory_order_relaxed)) {
+            use(networkAudio);
+            return;
+        }
         roomaudio::AudioGate::ScopedAudioTryEnter guard(audioGate);
         const auto enabled = [channels](const Slot& slot) {
             return slot.prepared && !slot.bypassed && slot.channels == channels && !slot.plugin->isSuspended();

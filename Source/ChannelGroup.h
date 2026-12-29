@@ -8,7 +8,6 @@
 #include "faustCompressor.h"
 #include "faustExpander.h"
 #include "faustParametricEQ.h"
-#include "faustLimiter.h"
 
 #include "EffectParams.h"
 

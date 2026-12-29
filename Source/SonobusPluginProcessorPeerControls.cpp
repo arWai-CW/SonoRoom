@@ -1258,7 +1258,6 @@ bool SonobusAudioProcessor::getRemotePeerLatencyInfo(int index, LatencyInfo& ret
     if (index < mRemotePeers.size()) {
         RemotePeer* remote = mRemotePeers.getUnchecked(index);
 
-#if 1
         if (remote->activeLatencyTest && remote->latencyMeasurer) {
             if (remote->latencyMeasurer->state > 1 /*remote->latencyMeasurer->measurementCount */) {
 
@@ -1273,49 +1272,6 @@ bool SonobusAudioProcessor::getRemotePeerLatencyInfo(int index, LatencyInfo& ret
                 DBG("Latency not calculated yet...");
             }
         }
-#else
-        if (remote->activeLatencyTest && remote->latencyProcessor) {
-            if (remote->latencyProcessor->resolve() < 0) {
-                DBG("Latency Signal below threshold...");
-
-            } else {
-                const bool excludeBuffer = false;
-
-                double d, dcapt, dplay, t;
-                bool inv = false;
-                bool quest = false;
-                t = 1000.0 / getSampleRate();
-                dcapt = currSamplesPerBlock;
-                dplay = currSamplesPerBlock;
-
-                if (remote->latencyProcessor->err() > 0.35f) {
-                    remote->latencyProcessor->invert();
-                    remote->latencyProcessor->resolve();
-                }
-
-                d = remote->latencyProcessor->del();
-
-                if (excludeBuffer) {
-                    d -= dcapt + dplay;
-                }
-                if (remote->latencyProcessor->err() > 0.30f) {
-                    // printf ("???  ");
-                    quest = true;
-                } else if (remote->latencyProcessor->inv()) {
-                    inv = true;
-                }
-
-                DBG("Peer " << index << ":  " << d << " frames " << d * t << " ms   - "
-                            << (quest ? "???" : (inv ? "Inv" : "")));
-
-                remote->totalLatency = d * t;
-                remote->hasRealLatency = true;
-                remote->latencyDirty = false;
-                estimated = false;
-                return remote->totalLatency;
-            }
-        }
-#endif
 
         retinfo.pingMs = remote->smoothPingTime.xbar;
 

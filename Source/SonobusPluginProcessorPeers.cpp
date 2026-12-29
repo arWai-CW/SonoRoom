@@ -743,71 +743,6 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event** events, int32_
     return 1;
 }
 
-bool SonobusAudioProcessor::getPatchMatrixValue(int srcindex, int destindex) const
-{
-    if (srcindex < MAX_PEERS && destindex < MAX_PEERS) {
-        return mRemoteSendMatrix[srcindex][destindex];
-    }
-    return false;
-}
-
-void SonobusAudioProcessor::setPatchMatrixValue(int srcindex, int destindex, bool value)
-{
-
-    if (srcindex < MAX_PEERS && destindex < MAX_PEERS) {
-        mRemoteSendMatrix[srcindex][destindex] = value;
-
-        const ScopedReadLock sl(mCoreLock);
-        if (destindex < mRemotePeers.size() && destindex >= 0) {
-            auto* peer = mRemotePeers.getUnchecked(destindex);
-
-            updateRemotePeerSendChannels(destindex, peer);
-        }
-    }
-}
-
-void SonobusAudioProcessor::adjustRemoteSendMatrix(int index, bool removed)
-{
-    if (removed) {
-        // adjust mRemoteSendMatrix
-        // shift rows
-        for (int i = index + 1; i < mRemotePeers.size(); ++i) {
-            // shift values up 1 from index+1 on
-            for (int j = 0; j < mRemotePeers.size(); ++j) {
-                mRemoteSendMatrix[i - 1][j] = mRemoteSendMatrix[i][j];
-            }
-        }
-        // shift cols (one less row
-        for (int i = 0; i < mRemotePeers.size() - 1; ++i) {
-            // shift values back 1 from index+1 on
-            for (int j = index + 1; j < mRemotePeers.size(); ++j) {
-                mRemoteSendMatrix[i][j - 1] = mRemoteSendMatrix[i][j];
-            }
-        }
-    } else {
-        // adjust mRemoteSendMatrix to insert a new row
-        // shift rows
-        for (int i = mRemotePeers.size(); i > index; --i) {
-            // shift values down 1 from index on
-            for (int j = 0; j < mRemotePeers.size(); ++j) {
-                mRemoteSendMatrix[i][j] = mRemoteSendMatrix[i - 1][j];
-            }
-        }
-        // shift cols (one more row)
-        for (int i = 0; i < mRemotePeers.size() + 1; ++i) {
-            // shift values forward 1 from index+1 on
-            for (int j = mRemotePeers.size(); j > index; --j) {
-                mRemoteSendMatrix[i][j] = mRemoteSendMatrix[i][j - 1];
-            }
-        }
-        // now put in default crossroutings
-        for (int i = 0; i < mRemotePeers.size() + 1; ++i) {
-            mRemoteSendMatrix[i][index] = false;
-            mRemoteSendMatrix[index][i] = false;
-        }
-    }
-}
-
 bool SonobusAudioProcessor::removeAllRemotePeers()
 {
     OwnedArray<RemotePeer> removed;
@@ -831,13 +766,6 @@ bool SonobusAudioProcessor::removeAllRemotePeers()
     markSharedReverbDestinationsDirty();
     mSendDisabledRoomPeers.clear();
     mAnythingSoloed = mMainMonitorSolo.get();
-
-    // reset matrix
-    for (int i = 0; i < MAX_PEERS; ++i) {
-        for (int j = 0; j < MAX_PEERS; ++j) {
-            mRemoteSendMatrix[i][j] = false;
-        }
-    }
 
     // they will be cleaned up when removed list goes out of scope
 
@@ -865,8 +793,6 @@ bool SonobusAudioProcessor::removeRemotePeer(int index, bool sendblock)
             if (sendblock) {
                 sendBlockedInfoMessage(remote->endpoint, true);
             }
-
-            adjustRemoteSendMatrix(index, true);
 
             removed.reset(mRemotePeers.removeAndReturn(index));
             markSharedReverbDestinationsDirty();
@@ -1202,8 +1128,6 @@ SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::doAddRemotePeerIfNeces
                     return false;
                 });
 
-            adjustRemoteSendMatrix(mRemotePeers.size(), false);
-
             retpeer = new RemotePeer(endpoint, newid);
             retpeer->recorderId = mNextPeerRecorderId.fetch_add(1, std::memory_order_relaxed);
 
@@ -1258,7 +1182,6 @@ SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::doAddRemotePeerIfNeces
 
             configurePeerAooStreams(*retpeer);
 
-            // retpeer->latencyProcessor.reset(new MTDM(getSampleRate()));
             retpeer->latencyMeasurer.reset(new LatencyMeasurer());
 
             retpeer->prepareWorkBuffer(getMainBusNumOutputChannels(), currSamplesPerBlock);
@@ -1523,16 +1446,8 @@ bool SonobusAudioProcessor::doRemoveRemotePeerIfNecessary(EndpointState* endpoin
 
 bool SonobusAudioProcessor::isAnythingRoutedToPeer(int index) const
 {
-    bool ret = false;
-
-    for (int i = 0; i < mRemotePeers.size(); ++i) {
-        if (mRemoteSendMatrix[i][index]) {
-            ret = true;
-            break;
-        }
-    }
-
-    return ret;
+    juce::ignoreUnused(index);
+    return false;
 }
 
 ////

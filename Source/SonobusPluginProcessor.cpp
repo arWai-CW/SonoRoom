@@ -394,14 +394,6 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mState.addParameterListener (paramInputReverbDamping, this);
     mState.addParameterListener (paramInputReverbPreDelay, this);
 
-    for (int i=0; i < MAX_PEERS; ++i) {
-        for (int j=0; j < MAX_PEERS; ++j) {
-            mRemoteSendMatrix[i][j] = false;
-        }
-    }
-
-   
-    
     // SonoRoom: the self stream-output insert chain is always stereo
     // (our send mix is folded into 2 channels for the stream device).
     selfStreamInsert->setReceiveChannels(2);
@@ -1247,7 +1239,6 @@ void SonobusAudioProcessor::setupSourceFormatsForAll()
             s->latencysink->setup(sampleRate, blockSize, 1);
             s->echosink->setup(sampleRate, blockSize, 1);
 
-            // s->latencyProcessor.reset(new MTDM(sampleRate));
             // s->latencyMeasurer.reset(new LatencyMeasurer());
         }
 

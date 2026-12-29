@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
 TESTS=(
     "test_room_audio_gate.cpp"
+    "test_room_shared_reverb_host.cpp"
     "test_room_shared_reverb_send.cpp"
     "test_room_shared_reverb_sync.cpp"
     "test_room_device_buffer.cpp"

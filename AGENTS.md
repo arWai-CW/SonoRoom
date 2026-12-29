@@ -33,11 +33,19 @@ git-clang-format --style=file --diff "$base_sha" HEAD -- Source/ scripts/ plugin
 
 ## Quick Standalone Header Unit Tests
 
-Run the 20 standalone C++17 header tests (compiled with `-Wall -Wextra -Werror`):
+Run the 28 standalone C++17 header tests in parallel with content-hash binary caching (compiled with `-O1 -std=c++17 -pthread -Wall -Wextra -Werror`):
 
 ```bash
 bash scripts/run_room_tests.sh
 ```
+
+Set `SONOROOM_NO_CACHE=1` to force a cold rebuild (bypassing `${SONOROOM_TEST_CACHE_DIR:-${TMPDIR:-/tmp}/sonoroom-room-tests-cache}`):
+
+```bash
+SONOROOM_NO_CACHE=1 bash scripts/run_room_tests.sh
+```
+
+Optionally override concurrency with `SONOROOM_TEST_JOBS=<n>` (defaults to CPU count, capped at 8).
 
 To also run the VST3 plugin scan worker integration test (`scripts/test_room_plugin_scan.py`) against a built standalone binary:
 
@@ -57,7 +65,7 @@ python3 scripts/test_room_plugin_scan.py build/SonoBus_artefacts/Release/Standal
 
 ## Full CTest Suite (`SONOROOM_BUILD_TESTS=ON`)
 
-All 20 header tests plus JUCE, AOO, and Opus CTest targets are registered in `CMakeLists.txt` behind `-DSONOROOM_BUILD_TESTS=ON` (29 targets on macOS/Linux including `aoo_transport_mode`, and 28 cross-platform targets on Windows).
+All 28 header tests plus JUCE, AOO, and Opus CTest targets are registered in `CMakeLists.txt` behind `-DSONOROOM_BUILD_TESTS=ON` (40 targets on macOS/Linux including `aoo_transport_mode`, and 39 cross-platform targets on Windows).
 
 ### macOS
 
@@ -91,6 +99,16 @@ ctest --test-dir build -C Release --output-on-failure
 cmake --preset rt-sanitize
 cmake --build build/rt-sanitize --target sonoroom_rt_test
 xvfb-run -a ctest --test-dir build/rt-sanitize --output-on-failure -R '^sonoroom_rt$'
+```
+
+## DSP Hot-Path Micro-Benchmark
+
+Build and run the zero-dependency C++17 RT hot-path benchmark (`128` and `256` sample blocks at 48 kHz; supports `--json`):
+
+```bash
+clang++ -O2 -std=c++17 -Wall -Wextra -Werror -ISource -Ideps/aoo/lib/src scripts/bench_room_dsp.cpp -o /tmp/bench_room_dsp
+/tmp/bench_room_dsp
+/tmp/bench_room_dsp --json
 ```
 
 ## Notes

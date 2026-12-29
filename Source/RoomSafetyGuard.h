@@ -129,6 +129,11 @@ namespace RoomSafetyGuard
 
         static SoftLimiterParams clampParams(SoftLimiterParams p) noexcept
         {
+            constexpr SoftLimiterParams kDefaults;
+            if (!std::isfinite(p.thresholdDb))
+                p.thresholdDb = kDefaults.thresholdDb;
+            if (!std::isfinite(p.ceilingDb))
+                p.ceilingDb = kDefaults.ceilingDb;
             p.thresholdDb = std::clamp(p.thresholdDb, kMinThresholdDb, kMaxThresholdDb);
             p.ceilingDb = std::clamp(p.ceilingDb, kMinCeilingDb, kMaxCeilingDb);
             if (p.ceilingDb < p.thresholdDb + kMinHeadroomDb)
