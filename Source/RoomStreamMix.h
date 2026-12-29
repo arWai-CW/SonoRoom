@@ -21,8 +21,7 @@ public:
     }
 
 private:
-    static_assert(std::atomic<int>::is_always_lock_free,
-                  "FreshMix requires lock-free int atomics for RT audio safety");
+    static_assert(std::atomic<int>::is_always_lock_free, "FreshMix requires lock-free int atomics for RT audio safety");
     std::atomic<int> frames { 0 };
 };
 

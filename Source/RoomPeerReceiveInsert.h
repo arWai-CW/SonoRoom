@@ -98,8 +98,8 @@ public:
 
     bool isDeviceActive() const { return deviceActive.load(std::memory_order_acquire); }
 
-    bool install(int index, std::unique_ptr<juce::AudioPluginInstance> candidate,
-                 bool bypassed = false, const juce::MemoryBlock* state = nullptr) ROOM_REQUIRES(!stateMutex)
+    bool install(int index, std::unique_ptr<juce::AudioPluginInstance> candidate, bool bypassed = false,
+                 const juce::MemoryBlock* state = nullptr) ROOM_REQUIRES(!stateMutex)
     {
         if (index < 0 || index >= capacity || !candidate || candidate->getBusCount(true) == 0 || candidate->getBusCount(false) == 0)
             return false;
@@ -231,9 +231,8 @@ public:
         if (index == destination)
             return;
         // Synchronous callback executed while stateGuard is held above.
-        reorderRange(lastOccupied + 1, index, destination, [&](int a, int b) ROOM_NO_THREAD_SAFETY_ANALYSIS {
-            swapSlots(a, b);
-        });
+        reorderRange(lastOccupied + 1, index, destination,
+                     [&](int a, int b) ROOM_NO_THREAD_SAFETY_ANALYSIS { swapSlots(a, b); });
     }
 
     bool hasAnySlot() const noexcept { return anyPluginInstalled.load(std::memory_order_acquire); }
@@ -359,8 +358,8 @@ public:
     // instead of stateMutex. Every control-plane mutation of `slots` is bracketed by
     // ScopedControlSwap(audioGate), ensuring mutual exclusion with any entered audio block.
     template <typename UseAudio>
-    void withLocalAudio(juce::AudioBuffer<float>& networkAudio, int channels, int samples, UseAudio&& use)
-        ROOM_NO_THREAD_SAFETY_ANALYSIS
+    void withLocalAudio(juce::AudioBuffer<float>& networkAudio, int channels, int samples,
+                        UseAudio&& use) ROOM_NO_THREAD_SAFETY_ANALYSIS
     {
         // Fast path: skip audioGate CAS, 8-slot scan, and virtual isSuspended() when no plugins exist.
         // Relaxed is safe because when true, ScopedAudioTryEnter synchronizes with ScopedControlSwap.
@@ -380,15 +379,16 @@ public:
         }
 
         juce::AudioBuffer<float> localBlock(scratch.getArrayOfWritePointers(), networkAudio.getNumChannels(), samples);
-        use(localAudio(networkAudio, localBlock, channels, samples, [&](auto& audio, int chans, int count) ROOM_NO_THREAD_SAFETY_ANALYSIS
-        {
-            juce::AudioBuffer<float> block(audio.getArrayOfWritePointers(), chans, count);
-            processChain(slots, enabled, [&](auto& slot) ROOM_NO_THREAD_SAFETY_ANALYSIS {
-                midi.clear();
-                slot.plugin->processBlock(block, midi);
-                latency[&slot - slots.data()].store(slot.plugin->getLatencySamples(), std::memory_order_relaxed);
-            });
-        }));
+        use(localAudio(networkAudio, localBlock, channels, samples,
+                       [&](auto& audio, int chans, int count) ROOM_NO_THREAD_SAFETY_ANALYSIS {
+                           juce::AudioBuffer<float> block(audio.getArrayOfWritePointers(), chans, count);
+                           processChain(slots, enabled, [&](auto& slot) ROOM_NO_THREAD_SAFETY_ANALYSIS {
+                               midi.clear();
+                               slot.plugin->processBlock(block, midi);
+                               latency[&slot - slots.data()].store(slot.plugin->getLatencySamples(),
+                                                                   std::memory_order_relaxed);
+                           });
+                       }));
     }
 
     // Destructor runs after all external callers and audio callbacks have stopped.

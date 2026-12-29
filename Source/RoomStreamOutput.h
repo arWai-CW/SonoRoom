@@ -241,21 +241,21 @@ private:
     // Formats published from device lifecycle callbacks, without locks.
     struct DeviceFormat
     {
-        static_assert (std::atomic<std::uint64_t>::is_always_lock_free);
-        std::atomic<std::uint64_t> packed {0};
-        std::atomic<unsigned> epoch {0};
+        static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+        std::atomic<std::uint64_t> packed{0};
+        std::atomic<unsigned> epoch{0};
 
         Format get() const noexcept
         {
             const auto value = packed.load (std::memory_order_acquire);
-            return {static_cast<int> (value >> 32), static_cast<int> (value & 0xFFFFFFFFu)};
+            return {static_cast<int>(value >> 32), static_cast<int>(value & 0xFFFFFFFFu)};
         }
 
         void set (Format format) noexcept
         {
-            const auto rate = static_cast<std::uint64_t> (static_cast<std::uint32_t> (juce::jmax (0, format.rate)));
-            const auto block = static_cast<std::uint64_t> (static_cast<std::uint32_t> (juce::jmax (0, format.block)));
-            packed.store ((rate << 32) | block, std::memory_order_release);
+            const auto rate = static_cast<std::uint64_t>(static_cast<std::uint32_t>(juce::jmax(0, format.rate)));
+            const auto block = static_cast<std::uint64_t>(static_cast<std::uint32_t>(juce::jmax(0, format.block)));
+            packed.store((rate << 32) | block, std::memory_order_release);
             epoch.fetch_add (1, std::memory_order_release);
         }
     };
@@ -264,8 +264,8 @@ private:
     {
         if (audioDevice == nullptr)
             return {};
-        return {juce::jlimit (0, 524287, juce::roundToInt (audioDevice->getCurrentSampleRate())),
-                juce::jlimit (0, 1048575, audioDevice->getCurrentBufferSizeSamples())};
+        return {juce::jlimit(0, 524287, juce::roundToInt(audioDevice->getCurrentSampleRate())),
+                juce::jlimit(0, 1048575, audioDevice->getCurrentBufferSizeSamples())};
     }
 
     juce::OwnedArray<juce::AudioIODeviceType>& deviceTypes()
@@ -365,7 +365,7 @@ private:
 
     void stop()
     {
-        producing.store (0, std::memory_order_release);
+        producing.store(0, std::memory_order_release);
         stopObsDirect();
         if (device != nullptr)
             device->stop();
@@ -383,15 +383,15 @@ private:
 
     juce::String startObsDirect (Format source)
     {
-        producing.store (0, std::memory_order_release);
+        producing.store(0, std::memory_order_release);
         stopObsDirect();
 
         if (source.rate < 8000 || source.rate > 384000)
-            return TRANS ("Stream output needs a stereo device and supported sample rates.");
+            return TRANS("Stream output needs a stereo device and supported sample rates.");
 
         const auto bytes = obs::requiredSharedMemoryBytes (obs::kCapacityFrames, obs::kChannels);
         const auto shmName = obs::defaultSharedMemoryName();
-        auto shm = obs::SharedMemory::openOrCreate (shmName.c_str(), bytes);
+        auto shm = obs::SharedMemory::openOrCreate(shmName.c_str(), bytes);
 
         if (! shm.isOpen())
             return TRANS ("Could not open OBS Direct shared memory.");

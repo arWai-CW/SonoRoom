@@ -19,13 +19,11 @@ namespace roomsharedreverb
 // by controlMutex so they cannot race, lose a concurrently installed plugin,
 // destroy a plugin inside ScopedControlSwap, or split-brain metadata.
 // Lock order: controlMutex -> audioGate / metaMutex. Audio thread never locks.
-template <typename PluginT, typename StringT, typename MidiT, typename MetaExtractor>
-class PluginHostCore
+template <typename PluginT, typename StringT, typename MidiT, typename MetaExtractor> class PluginHostCore
 {
 public:
     using PluginPtr = std::unique_ptr<PluginT>;
-    struct Metadata
-    {
+    struct Metadata {
         StringT name;
         StringT identifier;
         int latencySamples = 0;
@@ -38,7 +36,7 @@ public:
     PluginPtr swapPlugin(PluginPtr replacement, int newBlockSize) ROOM_REQUIRES(!controlMutex, !metaMutex)
     {
         const bool nowPresent = replacement != nullptr;
-        const Metadata meta = nowPresent ? MetaExtractor::extract(*replacement) : Metadata {};
+        const Metadata meta = nowPresent ? MetaExtractor::extract(*replacement) : Metadata{};
 
         roomts::LockGuard controlGuard(controlMutex);
         {
@@ -149,8 +147,7 @@ public:
     // instead of controlMutex. Every control-plane write to `plugin` or `blockSize` is
     // bracketed by ScopedControlSwap(audioGate), which guarantees mutual exclusion with
     // any entered audio block.
-    template <typename Fn>
-    bool tryProcessOnAudioThread(Fn&& fn) ROOM_NO_THREAD_SAFETY_ANALYSIS
+    template <typename Fn> bool tryProcessOnAudioThread(Fn&& fn) ROOM_NO_THREAD_SAFETY_ANALYSIS
     {
         roomaudio::AudioGate::ScopedAudioTryEnter guard(audioGate);
         if (!guard.isEntered() || !plugin || blockSize <= 0)
@@ -175,10 +172,8 @@ private:
 };
 
 #ifndef ROOM_SHARED_REVERB_HOST_CORE_ONLY
-struct JucePluginMetadataExtractor
-{
-    struct Metadata
-    {
+struct JucePluginMetadataExtractor {
+    struct Metadata {
         juce::String name;
         juce::String identifier;
         int latencySamples = 0;
@@ -186,9 +181,8 @@ struct JucePluginMetadataExtractor
 
     static Metadata extract(const juce::AudioPluginInstance& instance)
     {
-        return { instance.getName(),
-                 instance.getPluginDescription().createIdentifierString(),
-                 instance.getLatencySamples() };
+        return {instance.getName(), instance.getPluginDescription().createIdentifierString(),
+                instance.getLatencySamples()};
     }
 };
 
@@ -199,61 +193,38 @@ class PluginHost
 public:
     PluginHost() = default;
 
-    std::unique_ptr<juce::AudioPluginInstance> swapPlugin(
-        std::unique_ptr<juce::AudioPluginInstance> replacement, int newBlockSize)
+    std::unique_ptr<juce::AudioPluginInstance> swapPlugin(std::unique_ptr<juce::AudioPluginInstance> replacement,
+                                                          int newBlockSize)
     {
         return core.swapPlugin(std::move(replacement), newBlockSize);
     }
 
-    bool reprepare(double sampleRate, int newBlockSize)
-    {
-        return core.reprepare(sampleRate, newBlockSize);
-    }
+    bool reprepare(double sampleRate, int newBlockSize) { return core.reprepare(sampleRate, newBlockSize); }
 
-    void resetIfPresent()
-    {
-        core.resetIfPresent();
-    }
+    void resetIfPresent() { core.resetIfPresent(); }
 
-    juce::AudioPluginInstance* getForEditorOnMessageThread() const
-    {
-        return core.getForEditorOnMessageThread();
-    }
+    juce::AudioPluginInstance* getForEditorOnMessageThread() const { return core.getForEditorOnMessageThread(); }
 
-    bool hasPlugin() const noexcept
-    {
-        return core.hasPlugin();
-    }
+    bool hasPlugin() const noexcept { return core.hasPlugin(); }
 
-    juce::String getName() const
-    {
-        return core.getName();
-    }
+    juce::String getName() const { return core.getName(); }
 
-    juce::String getIdentifier() const
-    {
-        return core.getIdentifier();
-    }
+    juce::String getIdentifier() const { return core.getIdentifier(); }
 
-    int getLatencySamples() const noexcept
-    {
-        return core.getLatencySamples();
-    }
+    int getLatencySamples() const noexcept { return core.getLatencySamples(); }
 
-    template <typename Fn>
-    bool tryProcessOnAudioThread(Fn&& fn)
+    template <typename Fn> bool tryProcessOnAudioThread(Fn&& fn)
     {
         return core.tryProcessOnAudioThread(std::forward<Fn>(fn));
     }
 
 private:
-    struct Extractor
-    {
+    struct Extractor {
         using Core = PluginHostCore<juce::AudioPluginInstance, juce::String, juce::MidiBuffer, Extractor>;
         static typename Core::Metadata extract(const juce::AudioPluginInstance& instance)
         {
             const auto meta = JucePluginMetadataExtractor::extract(instance);
-            return { meta.name, meta.identifier, meta.latencySamples };
+            return {meta.name, meta.identifier, meta.latencySamples};
         }
     };
 

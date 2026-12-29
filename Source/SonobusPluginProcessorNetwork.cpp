@@ -657,9 +657,9 @@ String SonobusAudioProcessor::getCurrentJoinedGroup() const
     return mCurrentJoinedGroup;
 }
 
-namespace {
-template <typename KeyT>
-bool makeEndpointKey(const struct sockaddr* sa, KeyT& out) noexcept
+namespace
+{
+template <typename KeyT> bool makeEndpointKey(const struct sockaddr* sa, KeyT& out) noexcept
 {
     if (!sa)
         return false;
@@ -681,21 +681,22 @@ bool makeEndpointKey(const struct sockaddr* sa, KeyT& out) noexcept
     return false;
 }
 
-template <typename KeyT>
-bool tryParseIpEndpointKey(const String& host, int port, KeyT& out) noexcept
+template <typename KeyT> bool tryParseIpEndpointKey(const String& host, int port, KeyT& out) noexcept
 {
     if (host.isEmpty() || port < 0 || port > 65535)
         return false;
     out = {};
     const char* utf8 = host.toRawUTF8();
-    struct in_addr v4 {};
+    struct in_addr v4 {
+    };
     if (inet_pton(AF_INET, utf8, &v4) == 1) {
         out.family = 1;
         out.port = static_cast<uint16_t>(port);
         std::memcpy(out.addr, &v4, sizeof(v4));
         return true;
     }
-    struct in6_addr v6 {};
+    struct in6_addr v6 {
+    };
     if (inet_pton(AF_INET6, utf8, &v6) == 1) {
         out.family = 2;
         out.port = static_cast<uint16_t>(port);
@@ -830,12 +831,12 @@ void SonobusAudioProcessor::doReceiveData()
         if (packetIdx > 0 && mUdpSocket->waitUntilReady(true, 0) != 1)
             break;
 #endif
-        struct sockaddr_storage senderAddr {};
+        struct sockaddr_storage senderAddr {
+        };
         socklen_t senderAddrLen = sizeof(senderAddr);
 #if JUCE_WINDOWS
-        const int nbytesRaw =
-            static_cast<int>(::recvfrom(sock, buf, AOO_MAXPACKETSIZE, 0,
-                                        reinterpret_cast<struct sockaddr*>(&senderAddr), &senderAddrLen));
+        const int nbytesRaw = static_cast<int>(::recvfrom(
+            sock, buf, AOO_MAXPACKETSIZE, 0, reinterpret_cast<struct sockaddr*>(&senderAddr), &senderAddrLen));
         if (nbytesRaw <= 0)
             break;
 #else

@@ -803,10 +803,10 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
         {
             const float rawThresholdDb = (float)(double)extraTree.getProperty(masterLimiterThresholdDbKey, -1.0);
             const float rawCeilingDb = (float)(double)extraTree.getProperty(masterLimiterCeilingDbKey, -0.2);
-            const auto clamped = RoomSafetyGuard::SoftLimiter::clampParams(
-                {(bool)extraTree.getProperty(masterLimiterEnabledKey, true),
-                 std::isfinite(rawThresholdDb) ? rawThresholdDb : -1.0f,
-                 std::isfinite(rawCeilingDb) ? rawCeilingDb : -0.2f});
+            const auto clamped =
+                RoomSafetyGuard::SoftLimiter::clampParams({(bool)extraTree.getProperty(masterLimiterEnabledKey, true),
+                                                           std::isfinite(rawThresholdDb) ? rawThresholdDb : -1.0f,
+                                                           std::isfinite(rawCeilingDb) ? rawCeilingDb : -0.2f});
             masterLimiterEnabled.store(clamped.enabled, std::memory_order_release);
             masterLimiterThresholdDb.store(clamped.thresholdDb, std::memory_order_release);
             masterLimiterCeilingDb.store(clamped.ceilingDb, std::memory_order_release);

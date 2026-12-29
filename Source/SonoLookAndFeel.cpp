@@ -18,11 +18,11 @@ float SonoLookAndFeel::fontScale = 1.0f;
 
 #else
 
- #if JUCE_WINDOWS
- float SonoLookAndFeel::fontScale = 1.35f;
- #else
- float SonoLookAndFeel::fontScale = 1.25f;
- #endif
+#if JUCE_WINDOWS
+float SonoLookAndFeel::fontScale = 1.35f;
+#else
+float SonoLookAndFeel::fontScale = 1.25f;
+#endif
 
 #endif
 
@@ -290,19 +290,18 @@ Font SonoLookAndFeel::getMenuBarFont (MenuBarComponent& menuBar, int /*itemIndex
 void SonoLookAndFeel::drawCallOutBoxBackground (CallOutBox& box, Graphics& g,
                                                const Path& path, Image& cachedImage)
 {
-    juce::ignoreUnused (box, cachedImage);
+    juce::ignoreUnused(box, cachedImage);
 
     // Lightweight 3-layer soft stroke shadow (zero ARGB allocation, zero CPU blur).
-    const auto shadowColour = Colours::black.withAlpha (0.7f);
-    const float widths[3] = { 12.0f, 7.0f, 3.0f };
-    const float alphas[3] = { 0.14f, 0.24f, 0.36f };
+    const auto shadowColour = Colours::black.withAlpha(0.7f);
+    const float widths[3] = {12.0f, 7.0f, 3.0f};
+    const float alphas[3] = {0.14f, 0.24f, 0.36f};
     {
-        Graphics::ScopedSaveState ss (g);
-        g.addTransform (AffineTransform::translation (0.0f, 2.0f));
-        for (int i = 0; i < 3; ++i)
-        {
-            g.setColour (shadowColour.withMultipliedAlpha (alphas[i]));
-            g.strokePath (path, PathStrokeType (widths[i], PathStrokeType::curved, PathStrokeType::rounded));
+        Graphics::ScopedSaveState ss(g);
+        g.addTransform(AffineTransform::translation(0.0f, 2.0f));
+        for (int i = 0; i < 3; ++i) {
+            g.setColour(shadowColour.withMultipliedAlpha(alphas[i]));
+            g.strokePath(path, PathStrokeType(widths[i], PathStrokeType::curved, PathStrokeType::rounded));
         }
     }
 

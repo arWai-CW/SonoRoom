@@ -20,14 +20,12 @@ namespace roomaudio
 // - Control thread may also call withControlSwap() for O(1) in-place pointer swaps
 //   (e.g., replacing a peer's AOO sink/source or sharedReverbSource) while guaranteeing
 //   no audio callback is concurrently executing inside withPeers().
-template <typename PeerT>
-class PeerRoster
+template <typename PeerT> class PeerRoster
 {
 public:
     void publish(const std::vector<PeerT*>& nextPeers) { publishFrom(nextPeers); }
 
-    template <typename Container>
-    void publishFrom(const Container& container)
+    template <typename Container> void publishFrom(const Container& container)
     {
         auto writerLock = gate.lockControl();
         const int currentIdx = activeIndex.load(std::memory_order_relaxed);
@@ -54,15 +52,13 @@ public:
         publish(empty);
     }
 
-    template <typename Fn>
-    void withControlSwap(Fn&& fn)
+    template <typename Fn> void withControlSwap(Fn&& fn)
     {
         AudioGate::ScopedControlSwap swap(gate);
         fn();
     }
 
-    template <typename Fn>
-    bool withPeers(Fn&& fn) const noexcept
+    template <typename Fn> bool withPeers(Fn&& fn) const noexcept
     {
         AudioGate::ScopedAudioTryEnter enter(gate);
         if (!enter.isEntered())
@@ -82,7 +78,7 @@ public:
 private:
     mutable AudioGate gate;
     std::vector<PeerT*> snapshots[2];
-    std::atomic<int> activeIndex { 0 };
+    std::atomic<int> activeIndex{0};
 };
 
 } // namespace roomaudio

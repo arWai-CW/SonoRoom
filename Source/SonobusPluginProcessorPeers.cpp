@@ -525,8 +525,7 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event** events, int32_
                                                                          : peer->buffertimeMs);
                             if (desired > peer->buffertimeMs) {
                                 peer->buffertimeMs = desired;
-                                peer->totalEstLatency =
-                                    peer->smoothPingTime.xbar + 2 * peer->buffertimeMs + adjms;
+                                peer->totalEstLatency = peer->smoothPingTime.xbar + 2 * peer->buffertimeMs + adjms;
                                 peer->oursink->set_buffersize(peer->buffertimeMs);
                                 peer->latencyDirty = true;
                                 peer->fillRatioSlow.reset();

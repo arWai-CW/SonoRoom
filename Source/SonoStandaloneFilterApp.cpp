@@ -65,7 +65,7 @@ namespace juce
 {
 
 //==============================================================================
-class SonobusStandaloneFilterApp  : public JUCEApplication
+class SonobusStandaloneFilterApp : public JUCEApplication
 {
 public:
     SonobusStandaloneFilterApp()
@@ -688,7 +688,6 @@ public:
         return retval;
     }
 
-
     void shutdown() override
     {
         if (pluginScanDirectory.isNotEmpty())
@@ -781,7 +780,7 @@ public:
                     // shutdown audio engine
                     DBG("no connections shutting down audio");
                     mainWindow->getDeviceManager().closeAudioDevice();
-                    sonoproc->setPlayHead (nullptr);
+                    sonoproc->setPlayHead(nullptr);
                 }
             }
 
@@ -861,7 +860,6 @@ public:
     }
 
 protected:
-
     std::unique_ptr<InterProcessLock> instanceSettingsLock;
     const String pluginScanDirectory;
     String crashSentinelName = "SENTINEL";

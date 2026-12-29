@@ -33,13 +33,12 @@ namespace RoomServerAddress
             if (closeBracket <= 1)
                 return {};
             const auto host = address.substring(1, closeBracket).trim();
-            if (host.isEmpty() || !host.containsChar(':')
-                || !host.containsOnly("0123456789abcdefABCDEF:."))
+            if (host.isEmpty() || !host.containsChar(':') || !host.containsOnly("0123456789abcdefABCDEF:."))
                 return {};
 
             const auto rest = address.substring(closeBracket + 1).trim();
             if (rest.isEmpty())
-                return { host, defaultPort };
+                return {host, defaultPort};
             if (!rest.startsWithChar(':'))
                 return {};
 
@@ -47,7 +46,7 @@ namespace RoomServerAddress
             if (port.isEmpty() || port.length() > 5 || !port.containsOnly("0123456789"))
                 return {};
             const auto number = port.getIntValue();
-            return number > 0 && number <= 65535 ? Address { host, number } : Address {};
+            return number > 0 && number <= 65535 ? Address{host, number} : Address{};
         }
 
         const auto colon = address.indexOfChar(':');
