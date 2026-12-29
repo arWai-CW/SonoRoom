@@ -688,16 +688,69 @@ if(SONOROOM_BUILD_TESTS)
         target_link_libraries(room_net_qos_test PRIVATE ws2_32)
     endif()
 
+    # Share a single compiled JUCE static library across all JUCE unit tests so
+    # juce_core (7x -> 1x) and GUI/audio modules (3x -> 1x) are compiled once.
+    # Link juce::* PRIVATE so INTERFACE_SOURCES are not propagated to each test
+    # executable, and expose only the headers/definitions needed by test sources.
+    add_library(sonoroom_test_juce STATIC)
+    target_compile_features(sonoroom_test_juce PUBLIC cxx_std_17)
+    target_compile_definitions(sonoroom_test_juce
+        PUBLIC
+            JUCE_USE_CURL=0
+            JUCE_WEB_BROWSER=0
+            JUCE_STANDALONE_APPLICATION=1
+        INTERFACE
+            JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
+            JUCE_MODULE_AVAILABLE_juce_core=1
+            JUCE_MODULE_AVAILABLE_juce_events=1
+            JUCE_MODULE_AVAILABLE_juce_data_structures=1
+            JUCE_MODULE_AVAILABLE_juce_graphics=1
+            JUCE_MODULE_AVAILABLE_juce_gui_basics=1
+            JUCE_MODULE_AVAILABLE_juce_gui_extra=1
+            JUCE_MODULE_AVAILABLE_juce_audio_basics=1
+            JUCE_MODULE_AVAILABLE_juce_audio_formats=1
+            JUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1
+            JUCE_MODULE_AVAILABLE_juce_audio_processors=1
+            $<IF:$<CONFIG:Debug>,DEBUG=1 _DEBUG=1,NDEBUG=1 _NDEBUG=1>
+            $<$<OR:$<PLATFORM_ID:Linux>,$<PLATFORM_ID:FreeBSD>,$<PLATFORM_ID:OpenBSD>,$<PLATFORM_ID:NetBSD>>:LINUX=1>
+            $<$<PLATFORM_ID:Windows>:_CONSOLE=1>
+    )
+    target_include_directories(sonoroom_test_juce
+        INTERFACE
+            "${CMAKE_CURRENT_SOURCE_DIR}/deps/juce/modules"
+    )
+    target_link_libraries(sonoroom_test_juce
+        PRIVATE
+            juce::juce_audio_processors
+            juce::juce_audio_formats
+    )
+
+    set(_sonoroom_test_juce_header_dir "${CMAKE_CURRENT_BINARY_DIR}/sonoroom_test_juce_include")
+    file(CONFIGURE
+        OUTPUT "${_sonoroom_test_juce_header_dir}/JuceHeader.h"
+        CONTENT
+"#pragma once
+#include <juce_core/juce_core.h>
+#include <juce_events/juce_events.h>
+#include <juce_data_structures/juce_data_structures.h>
+#include <juce_graphics/juce_graphics.h>
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#if !defined(DONT_SET_USING_JUCE_NAMESPACE)
+ using namespace juce;
+#endif
+"
+    )
+
     add_executable(room_invite_test scripts/test_room_invite.cpp)
-    target_compile_definitions(room_invite_test PRIVATE JUCE_USE_CURL=0)
-    target_link_libraries(room_invite_test PRIVATE juce::juce_core)
+    target_link_libraries(room_invite_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_invite COMMAND room_invite_test)
 
     find_package(Threads REQUIRED)
     target_link_libraries(room_shared_reverb_sync_test PRIVATE Threads::Threads)
     target_link_libraries(room_multitrack_recorder_test PRIVATE Threads::Threads)
-    add_executable(aoo_sink_detach_test
-        scripts/test_aoo_sink_detach.cpp
+
+    add_library(sonoroom_test_aoo_pcm STATIC
         deps/aoo/lib/src/sink.cpp
         deps/aoo/lib/src/source.cpp
         deps/aoo/lib/src/common.cpp
@@ -709,29 +762,17 @@ if(SONOROOM_BUILD_TESTS)
         deps/aoo/deps/oscpack/osc/OscReceivedElements.cpp
         deps/aoo/deps/oscpack/osc/OscTypes.cpp
     )
-    target_include_directories(aoo_sink_detach_test PRIVATE deps/aoo/lib deps/aoo/deps)
-    target_compile_definitions(aoo_sink_detach_test PRIVATE USE_CODEC_OPUS=0 AOO_TIMEFILTER_CHECK=0 AOO_STATIC)
-    target_compile_features(aoo_sink_detach_test PRIVATE cxx_std_17)
-    target_link_libraries(aoo_sink_detach_test PRIVATE Threads::Threads)
+    target_include_directories(sonoroom_test_aoo_pcm PUBLIC deps/aoo/lib deps/aoo/deps)
+    target_compile_definitions(sonoroom_test_aoo_pcm PUBLIC USE_CODEC_OPUS=0 AOO_TIMEFILTER_CHECK=0 AOO_STATIC)
+    target_compile_features(sonoroom_test_aoo_pcm PUBLIC cxx_std_17)
+    target_link_libraries(sonoroom_test_aoo_pcm PUBLIC Threads::Threads)
+
+    add_executable(aoo_sink_detach_test scripts/test_aoo_sink_detach.cpp)
+    target_link_libraries(aoo_sink_detach_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_sink_detach COMMAND aoo_sink_detach_test)
 
-    add_executable(aoo_sink_needs_send_test
-        scripts/test_aoo_sink_needs_send.cpp
-        deps/aoo/lib/src/sink.cpp
-        deps/aoo/lib/src/source.cpp
-        deps/aoo/lib/src/common.cpp
-        deps/aoo/lib/src/codec_pcm.cpp
-        deps/aoo/lib/src/sync.cpp
-        deps/aoo/lib/src/time.cpp
-        deps/aoo/deps/oscpack/osc/OscOutboundPacketStream.cpp
-        deps/aoo/deps/oscpack/osc/OscPrintReceivedElements.cpp
-        deps/aoo/deps/oscpack/osc/OscReceivedElements.cpp
-        deps/aoo/deps/oscpack/osc/OscTypes.cpp
-    )
-    target_include_directories(aoo_sink_needs_send_test PRIVATE deps/aoo/lib deps/aoo/deps)
-    target_compile_definitions(aoo_sink_needs_send_test PRIVATE USE_CODEC_OPUS=0 AOO_TIMEFILTER_CHECK=0 AOO_STATIC)
-    target_compile_features(aoo_sink_needs_send_test PRIVATE cxx_std_17)
-    target_link_libraries(aoo_sink_needs_send_test PRIVATE Threads::Threads)
+    add_executable(aoo_sink_needs_send_test scripts/test_aoo_sink_needs_send.cpp)
+    target_link_libraries(aoo_sink_needs_send_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_sink_needs_send COMMAND aoo_sink_needs_send_test)
 
     if(NOT WIN32)
@@ -772,45 +813,29 @@ if(SONOROOM_BUILD_TESTS)
     add_test(NAME room_opus_dred COMMAND room_opus_dred_test)
 
     add_executable(release_update_test scripts/test_release_update.cpp)
-    target_compile_definitions(release_update_test PRIVATE JUCE_USE_CURL=0)
-    target_link_libraries(release_update_test PRIVATE juce::juce_core)
+    target_link_libraries(release_update_test PRIVATE sonoroom_test_juce)
     add_test(NAME release_update COMMAND release_update_test)
 
     add_executable(room_localization_test scripts/test_room_localization.cpp)
-    target_compile_definitions(room_localization_test PRIVATE JUCE_USE_CURL=0)
-    target_link_libraries(room_localization_test PRIVATE juce::juce_core)
+    target_link_libraries(room_localization_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_localization COMMAND room_localization_test "${CMAKE_CURRENT_SOURCE_DIR}/localization/localized_zh-hant.txt")
 
-    juce_add_console_app(metronome_test PRODUCT_NAME "metronome_test")
-    target_sources(metronome_test PRIVATE scripts/test_metronome.cpp Source/Metronome.cpp)
-    target_compile_features(metronome_test PRIVATE cxx_std_17)
-    target_compile_definitions(metronome_test PRIVATE JUCE_USE_CURL=0)
-    target_link_libraries(metronome_test PRIVATE juce::juce_core juce::juce_audio_basics juce::juce_audio_formats)
-    juce_generate_juce_header(metronome_test)
+    add_executable(metronome_test scripts/test_metronome.cpp Source/Metronome.cpp)
+    target_include_directories(metronome_test PRIVATE "${_sonoroom_test_juce_header_dir}")
+    target_link_libraries(metronome_test PRIVATE sonoroom_test_juce)
     add_test(NAME metronome COMMAND metronome_test)
 
-    juce_add_console_app(room_effect_presets_test PRODUCT_NAME "room_effect_presets_test")
-    target_sources(room_effect_presets_test PRIVATE scripts/test_room_effect_presets.cpp)
-    target_compile_features(room_effect_presets_test PRIVATE cxx_std_17)
-    target_compile_definitions(room_effect_presets_test PRIVATE JUCE_USE_CURL=0)
-    target_link_libraries(room_effect_presets_test PRIVATE juce::juce_core juce::juce_audio_basics juce::juce_audio_processors)
-    juce_generate_juce_header(room_effect_presets_test)
+    add_executable(room_effect_presets_test scripts/test_room_effect_presets.cpp)
+    target_link_libraries(room_effect_presets_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_effect_presets COMMAND room_effect_presets_test)
 
-    juce_add_console_app(room_undo_and_ghost_test PRODUCT_NAME "room_undo_and_ghost_test")
-    target_sources(room_undo_and_ghost_test PRIVATE scripts/test_room_undo_and_ghost.cpp)
-    target_compile_features(room_undo_and_ghost_test PRIVATE cxx_std_17)
-    target_compile_definitions(room_undo_and_ghost_test PRIVATE JUCE_USE_CURL=0)
-    target_link_libraries(room_undo_and_ghost_test PRIVATE juce::juce_core juce::juce_data_structures juce::juce_audio_basics juce::juce_audio_processors)
-    juce_generate_juce_header(room_undo_and_ghost_test)
+    add_executable(room_undo_and_ghost_test scripts/test_room_undo_and_ghost.cpp)
+    target_link_libraries(room_undo_and_ghost_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_undo_and_ghost COMMAND room_undo_and_ghost_test)
 
-    juce_add_console_app(room_render_cache_test PRODUCT_NAME "room_render_cache_test")
-    target_sources(room_render_cache_test PRIVATE scripts/test_room_render_cache.cpp)
-    target_compile_features(room_render_cache_test PRIVATE cxx_std_17)
-    target_compile_definitions(room_render_cache_test PRIVATE JUCE_USE_CURL=0)
-    target_link_libraries(room_render_cache_test PRIVATE juce::juce_core juce::juce_graphics)
-    juce_generate_juce_header(room_render_cache_test)
+    add_executable(room_render_cache_test scripts/test_room_render_cache.cpp)
+    target_include_directories(room_render_cache_test PRIVATE "${_sonoroom_test_juce_header_dir}")
+    target_link_libraries(room_render_cache_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_render_cache COMMAND room_render_cache_test)
 
     add_executable(room_mixer_polling_test scripts/test_room_mixer_polling.cpp)
