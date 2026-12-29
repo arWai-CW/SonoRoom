@@ -10,6 +10,10 @@ namespace roomlock
 {
 
 constexpr char kAllowListSeparator = '\x1f';
+// Keep revisions well below INT64_MAX so casting to osc::int64 never overflows
+// and a peer cannot exhaust the revision space in a single update.
+constexpr uint64_t kMaxRevision = 1ULL << 48;
+constexpr uint64_t kMaxRevisionStep = 10000ULL;
 
 inline std::string sanitizeUserName(const std::string& name)
 {
@@ -90,7 +94,7 @@ public:
         const std::string cleanHost = sanitizeUserName(hostName);
         state_.locked = true;
         state_.hostName = cleanHost;
-        ++state_.revision;
+        incrementRevision();
         state_.allowedUsers.clear();
         if (!cleanHost.empty())
             state_.allowedUsers.insert(cleanHost);
@@ -114,7 +118,7 @@ public:
         state_.locked = false;
         state_.hostName.clear();
         state_.allowedUsers.clear();
-        ++state_.revision;
+        incrementRevision();
         return true;
     }
 
@@ -125,7 +129,7 @@ public:
         state_.hostName.clear();
         state_.allowedUsers.clear();
         if (hadLockState)
-            ++state_.revision;
+            incrementRevision();
     }
 
     void reset() { state_ = {}; }
@@ -137,7 +141,7 @@ public:
             return false;
         if (!state_.allowedUsers.insert(cleanUser).second)
             return false;
-        ++state_.revision;
+        incrementRevision();
         return true;
     }
 
@@ -164,10 +168,46 @@ public:
         return !state_.locked || localUserName == state_.hostName;
     }
 
-    bool applyRemoteUpdate(bool locked, const std::string& hostName, uint64_t revision,
-                           const std::vector<std::string>& allowedUsers)
+    bool shouldAcceptRejection(const std::string& localUserName, const std::string& senderUserName,
+                               const std::string& announcedHostName, bool senderIsConnectedPeer,
+                               bool senderIsKnownGroupEndpoint, bool inInitialJoinWindow) const
     {
+        const std::string cleanLocal = sanitizeUserName(localUserName);
+        const std::string cleanSender = sanitizeUserName(senderUserName);
+        const std::string cleanAnnouncedHost = sanitizeUserName(announcedHostName);
+
+        // Never allow remote rejection packets to kick the active room lock host
+        // or a member already admitted into the locked room.
+        if (state_.locked && (canToggle(cleanLocal) || isAdmitted(cleanLocal)))
+            return false;
+
+        if (cleanAnnouncedHost.empty() || cleanSender.empty())
+            return false;
+
+        if (state_.locked && !state_.hostName.empty() && cleanSender != state_.hostName)
+            return false;
+
+        if (senderIsConnectedPeer && cleanSender == cleanAnnouncedHost)
+            return true;
+
+        if (inInitialJoinWindow && !state_.locked && senderIsKnownGroupEndpoint)
+            return true;
+
+        return false;
+    }
+
+    bool applyRemoteUpdate(const std::string& senderUserName, bool locked, const std::string& hostName,
+                           uint64_t revision, const std::vector<std::string>& allowedUsers)
+    {
+        const std::string cleanSender = sanitizeUserName(senderUserName);
+        if (cleanSender.empty())
+            return false;
+
+        if (revision > kMaxRevision)
+            return false;
         if (state_.revision > 0 && revision < state_.revision)
+            return false;
+        if (revision > state_.revision && (revision - state_.revision) > kMaxRevisionStep)
             return false;
 
         LockState next;
@@ -175,9 +215,10 @@ public:
         next.revision = revision;
         if (locked) {
             const std::string cleanHost = sanitizeUserName(hostName);
+            if (cleanHost.empty() || cleanHost != cleanSender)
+                return false;
             next.hostName = cleanHost;
-            if (!cleanHost.empty())
-                next.allowedUsers.insert(cleanHost);
+            next.allowedUsers.insert(cleanHost);
             for (const auto& user : allowedUsers) {
                 const std::string cleanUser = sanitizeUserName(user);
                 if (!cleanUser.empty())
@@ -216,6 +257,9 @@ public:
             return added;
         }
 
+        if (state_.locked && !state_.hostName.empty() && cleanSender != state_.hostName)
+            return false;
+
         const bool changed = (next.locked != state_.locked) || (next.hostName != state_.hostName) ||
                              (next.allowedUsers != state_.allowedUsers);
 
@@ -224,6 +268,12 @@ public:
     }
 
 private:
+    void incrementRevision() noexcept
+    {
+        if (state_.revision < kMaxRevision)
+            ++state_.revision;
+    }
+
     LockState state_;
 };
 

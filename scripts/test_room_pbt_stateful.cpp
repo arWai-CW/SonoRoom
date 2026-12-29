@@ -64,19 +64,22 @@ int main(int argc, char* argv[])
 
     // 1. RoomLockState — 3-node convergence under ALL permutations of concurrent updates
     runner.forAll("RoomLockState.three_node_convergence", [](roompbt::Rng& rng, size_t, std::string& detail) {
-        static const char* const kUsers[] = {"alice", "bob", "carol", "dave", "eve\x1fhost", ""};
+        static const char* const kUsers[] = {"alice", "bob", "carol", "dave", "eve\x1fhost"};
         constexpr size_t kNumUsers = sizeof(kUsers) / sizeof(kUsers[0]);
 
         const size_t numUpdates = rng.genInt<size_t>(2, 4); // up to 4! = 24 permutations
         std::vector<LockUpdate> updates;
         updates.reserve(numUpdates);
         const uint64_t baseRev = rng.genInt<uint64_t>(1, 5);
+        const bool sameHostMultiRev = rng.genBool();
+        const std::string singleHost = kUsers[rng.nextU64() % kNumUsers];
         for (size_t i = 0; i < numUpdates; ++i) {
             LockUpdate u;
             u.locked = rng.genBool();
-            u.hostName = kUsers[rng.nextU64() % kNumUsers];
-            // Heavily collide revisions to stress the join-semilattice tie-breaker.
-            u.revision = baseRev + rng.genInt<uint64_t>(0, 1);
+            u.hostName = sameHostMultiRev ? singleHost : kUsers[rng.nextU64() % kNumUsers];
+            // Either stress same-revision split-brain tie-breaker across hosts,
+            // or multi-revision convergence from a single authorized host.
+            u.revision = sameHostMultiRev ? (baseRev + rng.genInt<uint64_t>(0, 1)) : baseRev;
             const size_t ac = rng.genInt<size_t>(0, 4);
             for (size_t a = 0; a < ac; ++a)
                 u.allowedUsers.push_back(kUsers[rng.nextU64() % kNumUsers]);
@@ -86,7 +89,7 @@ int main(int argc, char* argv[])
         // Compute reference final state from identity order.
         roomlock::RoomLockController ref;
         for (const auto& u : updates)
-            ref.applyRemoteUpdate(u.locked, u.hostName, u.revision, u.allowedUsers);
+            ref.applyRemoteUpdate(u.hostName, u.locked, u.hostName, u.revision, u.allowedUsers);
 
         // Verify ALL permutations delivered to 3 simulated nodes converge bit-for-bit.
         std::vector<size_t> perm(numUpdates);
@@ -98,7 +101,7 @@ int main(int argc, char* argv[])
             for (size_t n = 0; n < 3; ++n) {
                 for (size_t idx : perm) {
                     const auto& u = updates[idx];
-                    nodes[n].applyRemoteUpdate(u.locked, u.hostName, u.revision, u.allowedUsers);
+                    nodes[n].applyRemoteUpdate(u.hostName, u.locked, u.hostName, u.revision, u.allowedUsers);
                 }
             }
             for (size_t n = 0; n < 3; ++n) {
@@ -110,6 +113,32 @@ int main(int argc, char* argv[])
             }
         } while (std::next_permutation(perm.begin(), perm.end()));
 
+        return true;
+    });
+
+    // 1b. RoomLockState — non-host can never hijack or unlock at higher revisions
+    runner.forAll("RoomLockState.host_authorization", [](roompbt::Rng& rng, size_t, std::string& detail) {
+        static const char* const kHosts[] = {"alice", "bob", "carol"};
+        static const char* const kAttackers[] = {"mallory", "eve", "trent", ""};
+        const std::string host = kHosts[rng.nextU64() % 3];
+        const std::string attacker = kAttackers[rng.nextU64() % 4];
+
+        roomlock::RoomLockController ctrl;
+        ctrl.lock(host, {host, "member"});
+        const auto snapshot = ctrl.state();
+
+        const bool wantLock = rng.genBool();
+        const std::string claimedHost = rng.genBool() ? attacker : host;
+        const uint64_t rev =
+            rng.genBool() ? (snapshot.revision + rng.genInt<uint64_t>(1, 100)) : (roomlock::kMaxRevision + 1);
+        if (ctrl.applyRemoteUpdate(attacker, wantLock, claimedHost, rev, {attacker})) {
+            detail = "unauthorized sender accepted: attacker=" + attacker + " host=" + host;
+            return false;
+        }
+        if (ctrl.state() != snapshot) {
+            detail = "state mutated after rejected update";
+            return false;
+        }
         return true;
     });
 

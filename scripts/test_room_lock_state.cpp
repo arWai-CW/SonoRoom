@@ -2,6 +2,7 @@
 #include "../Source/RoomLockState.h"
 #include <cassert>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -72,27 +73,27 @@ int main()
     assert(ctrl.revision() == 0);
 
     // Initial remote state at revision 0 is accepted when it changes state.
-    assert(ctrl.applyRemoteUpdate(true, "Host", 0, {"Peer1"}));
+    assert(ctrl.applyRemoteUpdate("Host", true, "Host", 0, {"Peer1"}));
     assert(ctrl.isLocked());
     assert(ctrl.hostName() == "Host");
     assert(ctrl.isAdmitted("Peer1"));
     assert(!ctrl.isAdmitted("Intruder"));
     // Duplicate revision 0 with identical state returns false.
-    assert(!ctrl.applyRemoteUpdate(true, "Host", 0, {"Peer1"}));
+    assert(!ctrl.applyRemoteUpdate("Host", true, "Host", 0, {"Peer1"}));
 
     // Higher revision accepted.
-    assert(ctrl.applyRemoteUpdate(true, "Host", 5, {"Peer1", "Peer2"}));
+    assert(ctrl.applyRemoteUpdate("Host", true, "Host", 5, {"Peer1", "Peer2"}));
     assert(ctrl.revision() == 5);
     assert(ctrl.isAdmitted("Peer2"));
 
     // Stale and duplicate revisions rejected.
-    assert(!ctrl.applyRemoteUpdate(false, "", 5, {}));
-    assert(!ctrl.applyRemoteUpdate(false, "", 3, {}));
+    assert(!ctrl.applyRemoteUpdate("Host", false, "", 5, {}));
+    assert(!ctrl.applyRemoteUpdate("Host", false, "", 3, {}));
     assert(ctrl.isLocked());
     assert(ctrl.revision() == 5);
 
     // Newer unlock accepted.
-    assert(ctrl.applyRemoteUpdate(false, "", 6, {}));
+    assert(ctrl.applyRemoteUpdate("Host", false, "", 6, {}));
     assert(!ctrl.isLocked());
     assert(ctrl.revision() == 6);
     assert(ctrl.allowedUsers().empty());
@@ -120,38 +121,38 @@ int main()
         assert(nodeA.revision() == 1 && nodeB.revision() == 1);
 
         // Exchange concurrent rev-1 locks in opposite orders.
-        nodeA.applyRemoteUpdate(nodeB.isLocked(), nodeB.hostName(), nodeB.revision(),
+        nodeA.applyRemoteUpdate(nodeB.hostName(), nodeB.isLocked(), nodeB.hostName(), nodeB.revision(),
                                 std::vector<std::string>(nodeB.allowedUsers().begin(), nodeB.allowedUsers().end()));
-        nodeB.applyRemoteUpdate(true, "Alice", 1, {"Alice", "Bob"});
+        nodeB.applyRemoteUpdate("Alice", true, "Alice", 1, {"Alice", "Bob"});
         assert(nodeA.state() == nodeB.state());
         assert(nodeA.hostName() == "Alice");
         assert(nodeA.isLocked());
 
         // Same-revision locked beats unlocked (fail-closed) regardless of order.
         RoomLockController lockedNode, unlockedNode;
-        assert(lockedNode.applyRemoteUpdate(true, "Zoe", 2, {"Zoe"}));
-        assert(!lockedNode.applyRemoteUpdate(false, "", 2, {}));
+        assert(lockedNode.applyRemoteUpdate("Zoe", true, "Zoe", 2, {"Zoe"}));
+        assert(!lockedNode.applyRemoteUpdate("Zoe", false, "", 2, {}));
         assert(lockedNode.isLocked() && lockedNode.hostName() == "Zoe");
 
-        assert(unlockedNode.applyRemoteUpdate(false, "", 2, {}));
-        assert(unlockedNode.applyRemoteUpdate(true, "Zoe", 2, {"Zoe"}));
+        assert(unlockedNode.applyRemoteUpdate("Zoe", false, "", 2, {}));
+        assert(unlockedNode.applyRemoteUpdate("Zoe", true, "Zoe", 2, {"Zoe"}));
         assert(unlockedNode.state() == lockedNode.state());
 
         // Same-revision same-host merges allowedUsers (commutative & associative union).
         RoomLockController m1, m2;
-        assert(m1.applyRemoteUpdate(true, "Alice", 3, {"Alice", "Bob"}));
-        assert(m1.applyRemoteUpdate(true, "Alice", 3, {"Alice", "Carol"}));
-        assert(m2.applyRemoteUpdate(true, "Alice", 3, {"Alice", "Carol"}));
-        assert(m2.applyRemoteUpdate(true, "Alice", 3, {"Alice", "Bob"}));
+        assert(m1.applyRemoteUpdate("Alice", true, "Alice", 3, {"Alice", "Bob"}));
+        assert(m1.applyRemoteUpdate("Alice", true, "Alice", 3, {"Alice", "Carol"}));
+        assert(m2.applyRemoteUpdate("Alice", true, "Alice", 3, {"Alice", "Carol"}));
+        assert(m2.applyRemoteUpdate("Alice", true, "Alice", 3, {"Alice", "Bob"}));
         assert(m1.state() == m2.state());
         assert(m1.isAdmitted("Bob") && m1.isAdmitted("Carol"));
-        assert(!m1.applyRemoteUpdate(true, "Alice", 3, {"Bob"})); // idempotent
+        assert(!m1.applyRemoteUpdate("Alice", true, "Alice", 3, {"Bob"})); // idempotent
 
         // Three-way concurrent update permutation check (U1, U2, U3).
         const auto runOrder = [](const std::vector<LockState>& order) {
             RoomLockController c;
             for (const auto& s : order) {
-                c.applyRemoteUpdate(s.locked, s.hostName, s.revision,
+                c.applyRemoteUpdate(s.hostName, s.locked, s.hostName, s.revision,
                                     std::vector<std::string>(s.allowedUsers.begin(), s.allowedUsers.end()));
             }
             return c.state();
@@ -185,7 +186,7 @@ int main()
 
         assert(!sec.allowUser(std::string(1, kAllowListSeparator)));
 
-        assert(sec.applyRemoteUpdate(true, "hosteve", sec.revision() + 1, {injected, "zoe"}));
+        assert(sec.applyRemoteUpdate("hosteve", true, "hosteve", sec.revision() + 1, {injected, "zoe"}));
         assert(!sec.isAdmitted("bob"));
         assert(sec.isAdmitted("alicebob"));
         assert(sec.isAdmitted("zoe"));
@@ -201,6 +202,84 @@ int main()
         const auto reencoded = encodeAllowedUsers(parsedSet);
         const auto redecoded = decodeAllowedUsers(reencoded);
         assert(std::set<std::string>(redecoded.begin(), redecoded.end()) == parsedSet);
+    }
+
+    // 12. Sender & host authorization, impersonation defense, and revision overflow bounds.
+    {
+        RoomLockController auth;
+        auth.lock("Alice", {"Alice", "Bob"});
+        assert(auth.isLocked() && auth.hostName() == "Alice" && auth.revision() == 1);
+
+        // Non-host cannot hijack hostName or overwrite allowlist with a higher revision.
+        assert(!auth.applyRemoteUpdate("Mallory", true, "Mallory", 2, {"Mallory"}));
+        assert(auth.isLocked() && auth.hostName() == "Alice" && auth.canToggle("Alice") && auth.revision() == 1);
+        assert(auth.isAdmitted("Bob") && !auth.isAdmitted("Mallory"));
+
+        // Non-host cannot unlock with a higher revision or exhaust revision space with INT64_MAX.
+        const uint64_t maxInt64Rev = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+        assert(!auth.applyRemoteUpdate("Mallory", false, "", 2, {}));
+        assert(!auth.applyRemoteUpdate("Mallory", false, "", maxInt64Rev, {}));
+        assert(auth.isLocked() && auth.hostName() == "Alice" && auth.revision() == 1);
+
+        // Empty or separator-only sender is always rejected.
+        assert(!auth.applyRemoteUpdate("", false, "", 2, {}));
+        assert(!auth.applyRemoteUpdate(std::string(1, kAllowListSeparator), false, "", 2, {}));
+
+        // Sender cannot impersonate another user as hostName when locking (both locked & unlocked).
+        assert(!auth.applyRemoteUpdate("Mallory", true, "Alice", 2, {"Alice", "Mallory"}));
+        RoomLockController unlocked;
+        assert(!unlocked.applyRemoteUpdate("Mallory", true, "Alice", 1, {"Alice"}));
+        assert(!unlocked.isLocked() && unlocked.revision() == 0);
+        assert(!unlocked.applyRemoteUpdate("", true, "Alice", 1, {"Alice"}));
+
+        // Even the legitimate host cannot jump past kMaxRevisionStep or kMaxRevision (INT64_MAX).
+        assert(!auth.applyRemoteUpdate("Alice", true, "Alice", maxInt64Rev, {"Alice", "Bob"}));
+        assert(!auth.applyRemoteUpdate("Alice", true, "Alice", kMaxRevision + 1, {"Alice", "Bob"}));
+        assert(
+            !auth.applyRemoteUpdate("Alice", true, "Alice", auth.revision() + kMaxRevisionStep + 1, {"Alice", "Bob"}));
+        assert(auth.revision() == 1);
+
+        // Subsequent host lock() remains safely monotonic without overflowing.
+        auth.lock("Alice", {"Alice", "Bob", "Carol"});
+        assert(auth.revision() == 2 && auth.revision() <= kMaxRevision);
+        assert(auth.isAdmitted("Carol"));
+
+        // Legitimate host update within step bound and unlock succeed.
+        assert(auth.applyRemoteUpdate("Alice", true, "Alice", 3, {"Alice", "Bob", "Carol", "Dave"}));
+        assert(auth.revision() == 3 && auth.isAdmitted("Dave"));
+        assert(auth.applyRemoteUpdate("Alice", false, "", 4, {}));
+        assert(!auth.isLocked() && auth.revision() == 4);
+    }
+
+    // 13. Rejection authorization (rejectedFlag == 1) protects host & admitted members while preserving join denial.
+    {
+        RoomLockController lockedAsHost;
+        lockedAsHost.lock("Alice", {"Alice", "Bob"});
+        // Host can never be kicked by any remote rejection packet.
+        assert(!lockedAsHost.shouldAcceptRejection("Alice", "Alice", "Alice", true, true, true));
+        assert(!lockedAsHost.shouldAcceptRejection("Alice", "Mallory", "Mallory", true, true, true));
+
+        // Admitted member in a locked room cannot be kicked by remote rejection packets.
+        RoomLockController lockedAsMember;
+        assert(lockedAsMember.applyRemoteUpdate("Alice", true, "Alice", 1, {"Alice", "Bob"}));
+        assert(!lockedAsMember.shouldAcceptRejection("Bob", "Mallory", "Alice", true, true, true));
+        assert(!lockedAsMember.shouldAcceptRejection("Bob", "Mallory", "Mallory", true, true, false));
+        assert(!lockedAsMember.shouldAcceptRejection("Bob", "Alice", "Alice", true, true, false));
+
+        // Unapproved joiner (local state still unlocked):
+        RoomLockController joiner;
+        // External / unknown endpoint is always rejected, even during initial join window.
+        assert(!joiner.shouldAcceptRejection("Eve", "", "Alice", false, false, true));
+        assert(!joiner.shouldAcceptRejection("Eve", "Alice", "Alice", false, false, true));
+        // Connected host peer in same group is accepted.
+        assert(joiner.shouldAcceptRejection("Eve", "Alice", "Alice", true, true, false));
+        // Connected non-host peer outside initial join window cannot spoof hostName.
+        assert(!joiner.shouldAcceptRejection("Eve", "Mallory", "Alice", true, true, false));
+        // Known AOO-reported group member endpoint during initial join window is accepted.
+        assert(joiner.shouldAcceptRejection("Eve", "Alice", "Alice", false, true, true));
+        assert(joiner.shouldAcceptRejection("Eve", "Bob", "Alice", true, true, true));
+        // Outside initial join window, non-connected endpoint is rejected.
+        assert(!joiner.shouldAcceptRejection("Eve", "Alice", "Alice", false, true, false));
     }
 
     std::cout << "test_room_lock_state PASSED\n";

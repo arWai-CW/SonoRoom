@@ -1639,7 +1639,13 @@ private:
     std::unordered_map<EndpointKey, EndpointState*, EndpointKeyHash> mEndpointByAddr;
     std::unordered_map<int64_t, EndpointState*> mEndpointByRelayId;
 
+    struct KnownGroupPeerInfo {
+        String groupName;
+        String userName;
+    };
+
     OwnedArray<RemotePeer> mRemotePeers;
+    std::unordered_map<EndpointState*, KnownGroupPeerInfo> mKnownGroupPeerEndpoints;
     roomaudio::PeerRoster<RemotePeer> mAudioPeerRoster;
 
     Array<AooServerConnectionInfo> mRecentConnectionInfos;
