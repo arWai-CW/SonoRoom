@@ -1138,6 +1138,7 @@ countries: tw hk mo
 "Master Insert Target" = "主輸出插入目標"
 "Mon" = "監聽"
 "Monitor Stream Master" = "監聽串流主輸出"
+"Headphone Cue Trim (local monitor only, does not affect OBS stream)" = "耳機監聽偏移（僅影響本機耳機，不影響 OBS 串流）"
 "Gain Reduction" = "增益衰減"
 "Local" = "本機"
 "Mute Input Group" = "靜音輸入群組"

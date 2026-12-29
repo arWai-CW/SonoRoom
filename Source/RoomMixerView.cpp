@@ -362,6 +362,162 @@ namespace roommixer
         }
     }
 
+    // -----------------------------------------------------------------------
+    // CueMixBar: compact headphone cue toggle + dB trim bar for MasterStrip
+    // -----------------------------------------------------------------------
+    CueMixBar::CueMixBar(juce::Colour accentIn)
+        : accent(accentIn)
+    {
+        setTooltip(TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)"));
+    }
+
+    void CueMixBar::setCueEnabled(bool enabledIn)
+    {
+        if (cueEnabled == enabledIn)
+            return;
+        cueEnabled = enabledIn;
+        repaint();
+    }
+
+    void CueMixBar::setDb(float dbIn)
+    {
+        const float clamped = juce::jlimit(roomvca::kMinDb, roomvca::kMaxDb, dbIn);
+        if (std::abs(dbValue - clamped) > 0.04f) {
+            dbValue = clamped;
+            repaint();
+        }
+    }
+
+    void CueMixBar::setDbFromX(float x)
+    {
+        const float startX = static_cast<float>(kToggleWidth);
+        const float span = juce::jmax(1.0f, static_cast<float>(getWidth()) - startX - 2.0f);
+        const float norm = juce::jlimit(0.0f, 1.0f, (x - startX) / span);
+        const float rawDb = roomvca::kMinDb + norm * (roomvca::kMaxDb - roomvca::kMinDb);
+        const float snapped = std::round(rawDb * 2.0f) * 0.5f;
+        const float clamped = juce::jlimit(roomvca::kMinDb, roomvca::kMaxDb, snapped);
+        if (std::abs(dbValue - clamped) > 0.04f) {
+            dbValue = clamped;
+            repaint();
+            if (onDbChange)
+                onDbChange(dbValue);
+        }
+    }
+
+    juce::String CueMixBar::formatReadout() const
+    {
+        if (dbValue <= roomvca::kMinDb + 0.05f)
+            return juce::String::fromUTF8("CUE -\xe2\x88\x9e");
+        const juce::String sign = dbValue > 0.05f ? "+" : "";
+        return "CUE " + sign + juce::String(dbValue, 1) + " dB";
+    }
+
+    void CueMixBar::paint(juce::Graphics& g)
+    {
+        const auto bounds = getLocalBounds().toFloat().reduced(0.5f);
+        g.setColour(juce::Colour(0xff14171c));
+        g.fillRoundedRectangle(bounds, 3.0f);
+
+        const float frac = juce::jlimit(0.0f, 1.0f,
+                                        (dbValue - roomvca::kMinDb) / (roomvca::kMaxDb - roomvca::kMinDb));
+        const float barLeft = static_cast<float>(kToggleWidth);
+        const float barWidth = juce::jmax(0.0f, bounds.getRight() - barLeft - 1.0f);
+        if (frac > 0.002f && barWidth > 0.0f) {
+            juce::Rectangle<float> fill(barLeft, bounds.getY() + 1.0f, barWidth * frac, bounds.getHeight() - 2.0f);
+            g.setColour(cueEnabled ? accent.withAlpha(0.45f) : console::textFaint.withAlpha(0.18f));
+            g.fillRoundedRectangle(fill, 2.0f);
+        }
+
+        // Toggle divider & power dot
+        g.setColour(console::border.withAlpha(0.75f));
+        g.fillRect(barLeft - 0.5f, bounds.getY() + 3.0f, 1.0f, bounds.getHeight() - 6.0f);
+        const float dotX = bounds.getX() + (barLeft - bounds.getX()) * 0.5f;
+        const float dotY = bounds.getCentreY();
+        if (hoverToggle) {
+            g.setColour(accent.withAlpha(0.22f));
+            g.fillEllipse(dotX - 6.0f, dotY - 6.0f, 12.0f, 12.0f);
+        }
+        g.setColour(cueEnabled ? accent : console::textFaint.withAlpha(0.55f));
+        g.fillEllipse(dotX - 3.0f, dotY - 3.0f, 6.0f, 6.0f);
+
+        // Border
+        g.setColour(cueEnabled ? accent.withAlpha(0.75f) : console::border);
+        g.drawRoundedRectangle(bounds, 3.0f, 1.0f);
+
+        // Numeric dB readout
+        const auto textBounds = juce::Rectangle<int>(kToggleWidth + 2, 0,
+                                                     juce::jmax(0, getWidth() - kToggleWidth - 5), getHeight());
+        g.setFont(console::stripFont(8.5f, juce::Font::bold));
+        g.setColour(cueEnabled ? console::textBright : console::textDim);
+        g.drawFittedText(formatReadout(), textBounds, juce::Justification::centred, 1, 0.78f);
+    }
+
+    void CueMixBar::mouseMove(const juce::MouseEvent& e)
+    {
+        const bool overToggle = e.x < kToggleWidth;
+        if (overToggle != hoverToggle) {
+            hoverToggle = overToggle;
+            repaint();
+        }
+        setMouseCursor(overToggle ? juce::MouseCursor::PointingHandCursor
+                                  : juce::MouseCursor::LeftRightResizeCursor);
+    }
+
+    void CueMixBar::mouseExit(const juce::MouseEvent&)
+    {
+        if (hoverToggle) {
+            hoverToggle = false;
+            repaint();
+        }
+    }
+
+    void CueMixBar::mouseDown(const juce::MouseEvent& e)
+    {
+        if (e.x < kToggleWidth || e.mods.isMiddleButtonDown()) {
+            cueEnabled = !cueEnabled;
+            repaint();
+            if (onToggleEnabled)
+                onToggleEnabled(cueEnabled);
+            return;
+        }
+        dragging = true;
+        setDbFromX(e.position.x);
+    }
+
+    void CueMixBar::mouseDrag(const juce::MouseEvent& e)
+    {
+        if (!dragging)
+            return;
+        setDbFromX(e.position.x);
+    }
+
+    void CueMixBar::mouseUp(const juce::MouseEvent&)
+    {
+        dragging = false;
+    }
+
+    void CueMixBar::mouseDoubleClick(const juce::MouseEvent& e)
+    {
+        if (e.x < kToggleWidth)
+            return;
+        dbValue = 0.0f;
+        repaint();
+        if (onDbChange)
+            onDbChange(0.0f);
+    }
+
+    void CueMixBar::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+    {
+        const float next = juce::jlimit(roomvca::kMinDb, roomvca::kMaxDb,
+                                        dbValue + std::round(wheel.deltaY * 8.0f) * 0.5f);
+        if (std::abs(next - dbValue) > 0.04f) {
+            dbValue = next;
+            repaint();
+            if (onDbChange)
+                onDbChange(dbValue);
+        }
+    }
+
     PeerStrip::PeerStrip(SonobusAudioProcessor& p, const PeerStrip::Peer& peer,
                   std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn): StripBase(juce::Colour(0xffd8be4e), width),
               processor(p),
@@ -2529,10 +2685,22 @@ namespace roommixer
         mute.setButtonText("M");
         mute.setIcon(StudioButton::Icon::mute);
         mute.setTooltip(TRANS("Main Receive Mute"));
+        cueMixBar.setTooltip(TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)"));
         muteAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             p.getValueTreeState(), SonobusAudioProcessor::paramMainRecvMute, mute);
         mute.onClick = [this] { processor.getUndoManager().beginNewTransaction(TRANS("Main Receive Mute")); };
         addAndMakeVisible(mute);
+
+        cueMixBar.setCueEnabled(processor.isCueMixModeEnabled());
+        cueMixBar.setDb(roomvca::gainToDb(processor.getCueMasterOffsetGain()));
+        cueMixBar.setTooltip(TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)"));
+        cueMixBar.onToggleEnabled = [this](bool on) {
+            processor.setCueMixModeEnabled(on);
+        };
+        cueMixBar.onDbChange = [this](float db) {
+            processor.setCueMasterOffsetGain(roomvca::dbToGain(db));
+        };
+        addAndMakeVisible(cueMixBar);
 
         panBar.setEnabled(false);
         fader.setRange(0.0, 2.0);
@@ -2608,7 +2776,9 @@ namespace roommixer
         monButton.setBounds(row2);
 
         auto buttonsArea = buttonsRect.reduced(6, 3);
-        mute.setBounds(buttonsArea.removeFromTop(24).reduced(1, 0));
+        mute.setBounds(buttonsArea.removeFromLeft(30));
+        buttonsArea.removeFromLeft(4);
+        cueMixBar.setBounds(buttonsArea);
     }
 
     void MasterStrip::paintOverChildren(juce::Graphics& g)
@@ -2634,6 +2804,7 @@ namespace roommixer
         targetButton.setTooltip(TRANS("Master Insert Target"));
         monButton.setTooltip(TRANS("Monitor Stream Master"));
         mute.setTooltip(TRANS("Main Receive Mute"));
+        cueMixBar.setTooltip(TRANS("Headphone Cue Trim (local monitor only, does not affect OBS stream)"));
         fader.setTitle(TRANS("Output Level"));
         preRack.refreshLocalizedText();
         postRack.refreshLocalizedText();
@@ -2670,6 +2841,9 @@ namespace roommixer
         const bool mon = processor.isMasterMonitorStreamMixEnabled();
         if (monButton.getToggleState() != mon)
             monButton.setToggleState(mon, juce::dontSendNotification);
+        cueMixBar.setCueEnabled(processor.isCueMixModeEnabled());
+        if (!cueMixBar.isDragging())
+            cueMixBar.setDb(roomvca::gainToDb(processor.getCueMasterOffsetGain()));
     }
 
     void MasterStrip::updateRackHeaderLabels()
@@ -3104,7 +3278,7 @@ namespace roommixer
         insertHeightUp.onClick = [this] { setInsertWellHeight(currentInsertWellHeight() + 12); };
         addAndMakeVisible(insertHeightUp);
 
-        // P4-1: VCA Group Faders toggle + Independent Cue Mix toolbar controls
+        // P4-1: VCA Group Faders toggle
         vcaToggleButton.setButtonText("VCA");
         vcaToggleButton.setTooltip(TRANS("Show / Hide VCA group faders (A / B / C / D)"));
         vcaToggleButton.onClick = [this] {
@@ -3113,29 +3287,6 @@ namespace roommixer
             resized();
         };
         addAndMakeVisible(vcaToggleButton);
-
-        cueMixButton.setButtonText("Cue");
-        cueMixButton.setTooltip(TRANS("Independent Cue Mix: trim personal headphone monitor level without affecting OBS / stream output"));
-        cueMixButton.setToggleState(processor.isCueMixModeEnabled(), juce::dontSendNotification);
-        cueMixButton.onClick = [this] {
-            const bool on = cueMixButton.getToggleState();
-            processor.setCueMixModeEnabled(on);
-            cueTrimSlider.setVisible(on);
-            resized();
-        };
-        addAndMakeVisible(cueMixButton);
-
-        cueTrimSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-        cueTrimSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        cueTrimSlider.setRange(roomvca::kMinDb, roomvca::kMaxDb, 0.5);
-        cueTrimSlider.setDoubleClickReturnValue(true, 0.0);
-        cueTrimSlider.setValue(roomvca::gainToDb(processor.getCueMasterOffsetGain()), juce::dontSendNotification);
-        cueTrimSlider.setTooltip(TRANS("Personal Cue monitor offset (dB) — independent of stream mix"));
-        cueTrimSlider.onValueChange = [this] {
-            processor.setCueMasterOffsetGain(roomvca::dbToGain((float)cueTrimSlider.getValue()));
-        };
-        cueTrimSlider.setVisible(processor.isCueMixModeEnabled());
-        addAndMakeVisible(cueTrimSlider);
 
         for (int g = 0; g < roomvca::kNumGroups; ++g) {
             auto& vs = vcaStrips[(size_t)g];
@@ -3561,11 +3712,6 @@ namespace roommixer
         insertHeightUp.setBounds(x, y, 26, h);
         x += 36;
         vcaToggleButton.setBounds(x, y, 42, h);
-        x += 46;
-        cueMixButton.setBounds(x, y, 42, h);
-        x += 46;
-        if (cueTrimSlider.isVisible())
-            cueTrimSlider.setBounds(x, y, 76, h);
     }
 
     void View::layoutVcaBay()
@@ -3586,15 +3732,8 @@ namespace roommixer
         }
     }
 
-    void View::syncVcaAndCueFromProcessor()
+    void View::syncVcaFromProcessor()
     {
-        const bool cueOn = processor.isCueMixModeEnabled();
-        if (cueMixButton.getToggleState() != cueOn) {
-            cueMixButton.setToggleState(cueOn, juce::dontSendNotification);
-            cueTrimSlider.setVisible(cueOn);
-        }
-        if (!cueTrimSlider.isMouseButtonDown(true))
-            cueTrimSlider.setValue(roomvca::gainToDb(processor.getCueMasterOffsetGain()), juce::dontSendNotification);
         for (int g = 0; g < roomvca::kNumGroups; ++g) {
             auto& vs = vcaStrips[(size_t)g];
             vs.mute.setToggleState(processor.isVcaGroupMuted(g), juce::dontSendNotification);
@@ -3643,7 +3782,7 @@ namespace roommixer
         const auto redoDesc = um.getRedoDescription();
         undoButton.setTooltip(undoDesc.isNotEmpty() ? TRANS("Undo") + ": " + undoDesc : TRANS("Undo"));
         redoButton.setTooltip(redoDesc.isNotEmpty() ? TRANS("Redo") + ": " + redoDesc : TRANS("Redo"));
-        syncVcaAndCueFromProcessor();
+        syncVcaFromProcessor();
     }
 
     int View::currentInsertWellHeight() const
@@ -3664,7 +3803,6 @@ namespace roommixer
             if (!strip)
                 return;
             strip->setCustomInsertWellHeight(h);
-            strip->resized();
         };
         apply(selfStrip.get());
         for (const auto& strip : strips)

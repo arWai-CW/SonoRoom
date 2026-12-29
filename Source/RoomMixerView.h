@@ -101,6 +101,47 @@ private:
 };
 
 // ---------------------------------------------------------------------------
+// CueMixBar: compact headphone cue mix toggle + dB trim control placed in
+// MasterStrip's buttons row alongside Mute. Left power dot toggles Cue Mix
+// on/off; dragging the bar adjusts trim smoothly from -60..+6 dB with a live
+// numeric dB readout; double-click resets to 0.0 dB; wheel fine-tunes.
+// ---------------------------------------------------------------------------
+class CueMixBar final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit CueMixBar(juce::Colour accentIn = console::blue);
+
+    void setCueEnabled(bool enabledIn);
+    bool isCueEnabled() const noexcept { return cueEnabled; }
+    void setDb(float dbIn);
+    float getDb() const noexcept { return dbValue; }
+    bool isDragging() const noexcept { return dragging; }
+
+    std::function<void(bool)> onToggleEnabled;
+    std::function<void(float)> onDbChange;
+
+    void paint(juce::Graphics& g) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent&) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override;
+
+private:
+    static constexpr int kToggleWidth = 18;
+    void setDbFromX(float x);
+    juce::String formatReadout() const;
+
+    juce::Colour accent;
+    bool cueEnabled = false;
+    bool hoverToggle = false;
+    bool dragging = false;
+    float dbValue = 0.0f;
+};
+
+// ---------------------------------------------------------------------------
 // PeerStrip
 // ---------------------------------------------------------------------------
 class PeerStrip final : public StripBase
@@ -455,6 +496,7 @@ private:
     StudioButton targetButton { "Stream", console::blue };
     StudioButton monButton { "MON", console::amberSolo };
     StudioButton mute { "M", console::redMute };
+    CueMixBar cueMixBar { console::blue };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> wetAttach;
     uint64_t refreshCount = 0;
@@ -666,8 +708,6 @@ private:
     ToolbarIconButton insertHeightDown { ToolbarIconButton::Icon::minus };
     ToolbarIconButton insertHeightUp { ToolbarIconButton::Icon::plus };
     StudioButton vcaToggleButton { "VCA", juce::Colour(0xffe87d43) };
-    StudioButton cueMixButton { "Cue", console::blue };
-    juce::Slider cueTrimSlider;
     juce::Component vcaBay;
     bool vcaBayVisible = false;
     struct VcaStripUi
@@ -680,7 +720,7 @@ private:
     };
     std::array<VcaStripUi, roomvca::kNumGroups> vcaStrips;
     void layoutVcaBay();
-    void syncVcaAndCueFromProcessor();
+    void syncVcaFromProcessor();
     std::vector<std::unique_ptr<PeerStrip>> strips;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
     std::function<juce::StringArray()> getInputChannelNamesFn;

@@ -188,6 +188,7 @@ std::optional<std::vector<roomeffectpresets::SlotSnapshot>> loadFxChainPresetFil
             return;
         customInsertWellHeight = clamped;
         resized();
+        repaint();
     }
 
     int StripBase::getInsertWellHeight() const
