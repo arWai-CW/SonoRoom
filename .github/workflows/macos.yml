@@ -44,7 +44,7 @@ permissions:
 jobs:
   unit-tests:
     name: Standalone unit tests
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -65,7 +65,7 @@ jobs:
     # Build single-arch natively on Apple Silicon (macos-15) for PRs/main.
     # Release tags (or workflow_dispatch build_universal=true) build x86_64 in
     # parallel on build-macos-x64 and lipo both slices in package-mac-universal.
-    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    runs-on: ${{ inputs.macos_runner || vars.CI_MACOS_RUNNER || 'macos-15' }}
     outputs:
       project_version: ${{ steps.build.outputs.project_version }}
     steps:
@@ -117,7 +117,7 @@ jobs:
         uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         continue-on-error: true
         with:
-          key: macos-${{ inputs.macos_runner || 'macos-15' }}-clang-single-release-lto-${{ startsWith(github.ref, 'refs/tags/v') && 'thin' || 'off' }}
+          key: macos-${{ inputs.macos_runner || vars.CI_MACOS_RUNNER || 'macos-15' }}-clang-single-release-lto-${{ startsWith(github.ref, 'refs/tags/v') && 'thin' || 'off' }}
           max-size: 1G
       - name: Install precompiled Ninja
         run: |
@@ -225,7 +225,7 @@ jobs:
 
   build-macos-x64:
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.build_universal
-    runs-on: macos-15-intel
+    runs-on: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Cache Opus 1.6.1 source archive
@@ -275,7 +275,7 @@ jobs:
         uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         continue-on-error: true
         with:
-          key: macos-15-intel-clang-x86_64-release-lto-${{ startsWith(github.ref, 'refs/tags/v') && 'thin' || 'off' }}
+          key: macos-${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}-clang-x86_64-release-lto-${{ startsWith(github.ref, 'refs/tags/v') && 'thin' || 'off' }}
           max-size: 1G
       - name: Install precompiled Ninja
         run: |
@@ -343,7 +343,7 @@ jobs:
   package-mac-universal:
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.build_universal
     needs: [build, build-macos-x64]
-    runs-on: macos-15
+    runs-on: ${{ vars.CI_MACOS_RUNNER || 'macos-15' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -390,7 +390,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    runs-on: windows-2022
+    runs-on: ${{ vars.CI_WINDOWS_RUNNER || 'windows-2022' }}
     outputs:
       signed: ${{ steps.signing.outputs.enabled }}
     defaults:
@@ -479,7 +479,7 @@ jobs:
         id: build
         env:
           SCCACHE_GHA_ENABLED: "true"
-          SCCACHE_GHA_VERSION: "windows-2022-msvc-x64-release-lto-${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'off' }}"
+          SCCACHE_GHA_VERSION: "${{ vars.CI_WINDOWS_RUNNER || 'windows-2022' }}-msvc-x64-release-lto-${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'off' }}"
           SONOROOM_LTO_MODE: ${{ startsWith(github.ref, 'refs/tags/v') && 'FULL' || 'OFF' }}
         run: |
           $sdk = Join-Path $env:RUNNER_TEMP "ASIOSDK"
@@ -531,7 +531,7 @@ jobs:
       - name: Build and run CTest suite
         env:
           SCCACHE_GHA_ENABLED: "true"
-          SCCACHE_GHA_VERSION: "windows-2022-msvc-x64-release-lto-${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'off' }}"
+          SCCACHE_GHA_VERSION: "${{ vars.CI_WINDOWS_RUNNER || 'windows-2022' }}-msvc-x64-release-lto-${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'off' }}"
         run: |
           $jobs = [Math]::Max(1, [int]$env:NUMBER_OF_PROCESSORS)
           cmake --build build --config Release --parallel $jobs
@@ -671,7 +671,7 @@ jobs:
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build, package-mac-universal, windows, unit-tests]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: write
       id-token: write
