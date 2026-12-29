@@ -501,6 +501,7 @@ private:
     StudioButton cueButton { "CUE", console::blue };
     ValuePlate cueDbPlate;
     CueVerticalMeterFader cueMeterFader { console::blue };
+    bool lastMonVisible = false;
     bool lastCueLayoutActive = false;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> wetAttach;

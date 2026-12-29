@@ -383,9 +383,9 @@ namespace roommixer
     juce::String CueVerticalMeterFader::formatPlateText(float db)
     {
         if (db <= roomvca::kMinDb + 0.05f)
-            return juce::String::fromUTF8("CUE -\xe2\x88\x9e");
+            return juce::String::fromUTF8("-\xe2\x88\x9e");
         const juce::String sign = db > 0.05f ? "+" : "";
-        return "CUE " + sign + juce::String(db, 1);
+        return sign + juce::String(db, 1);
     }
 
     void CueVerticalMeterFader::setDb(float dbIn)
@@ -565,8 +565,8 @@ namespace roommixer
 
         // Crisp integrated fader cap / horizontal unity-style indicator across meter lane
         const float capH = 10.0f;
-        const auto cap = juce::Rectangle<float>(wellOuter.getX() - 1.0f, capY - capH * 0.5f,
-                                                wellOuter.getWidth() + 2.0f, capH);
+        const auto cap = juce::Rectangle<float>(wellOuter.getX(), capY - capH * 0.5f,
+                                                wellOuter.getWidth(), capH);
         const bool isUnity = std::abs(dbValue) < 0.05f;
         g.setColour((isUnity ? juce::Colour(0xffffffff) : accent).withAlpha(0.92f));
         g.fillRect(well.getX(), capY - 1.0f, well.getWidth(), 2.0f);
@@ -2823,7 +2823,7 @@ namespace roommixer
             layoutContent();
             repaint();
         };
-        addAndMakeVisible(cueButton);
+        addChildComponent(cueButton);
 
         const float initialCueDb = roomvca::gainToDb(processor.getCueMasterOffsetGain());
         cueDbPlate.setText(CueVerticalMeterFader::formatPlateText(initialCueDb));
@@ -2921,8 +2921,11 @@ namespace roommixer
         buttonsArea.removeFromLeft(4);
         cueButton.setBounds(buttonsArea);
 
-        const bool cueOn = processor.isCueMixModeEnabled();
+        const bool monOn = processor.isMasterMonitorStreamMixEnabled();
+        const bool cueOn = monOn && processor.isCueMixModeEnabled();
+        lastMonVisible = monOn;
         lastCueLayoutActive = cueOn;
+        cueButton.setVisible(monOn);
         cueDbPlate.setVisible(cueOn);
         cueMeterFader.setVisible(cueOn);
 
@@ -2954,26 +2957,29 @@ namespace roommixer
             // Keep panRect balanced by letting panPlate span the full plates row.
             panPlate.setBounds(plates.reduced(1, 0));
 
+            // Match standard PeakMeter bar column width (StripBase 56px total - 34px scale gutter = 22px).
+            constexpr int kPeakMeterTotalWidth = 56;
+            constexpr int kPeakMeterBarWidth = 22;
             constexpr int colGap = 4;
-            const int totalW = juce::jmax(0, faderArea.getWidth() - colGap);
-            const int cueColW = juce::jlimit(46, 66, (totalW * 46) / 100);
-            auto leftCol = faderArea.removeFromLeft(juce::jmax(0, totalW - cueColW));
-            faderArea.removeFromLeft(colGap);
-            auto rightCol = faderArea;
+            constexpr int cueColW = 36;
+            auto rightCol = faderArea.removeFromRight(cueColW);
+            faderArea.removeFromRight(colGap);
+            auto leftCol = faderArea;
 
             constexpr int plateH = 18;
             constexpr int plateGap = 3;
             dbPlate.setBounds(leftCol.removeFromTop(plateH));
             leftCol.removeFromTop(plateGap);
-            const int slimMeterW = juce::jlimit(14, 22, leftCol.getWidth() / 3);
-            auto meterArea = leftCol.removeFromRight(slimMeterW);
+            auto meterArea = leftCol.removeFromRight(juce::jmin(kPeakMeterTotalWidth, leftCol.getWidth()));
             leftCol.removeFromRight(2);
             meter.setBounds(meterArea.reduced(0, 2));
             fader.setBounds(leftCol);
 
             cueDbPlate.setBounds(rightCol.removeFromTop(plateH));
             rightCol.removeFromTop(plateGap);
-            cueMeterFader.setBounds(rightCol.reduced(0, 2));
+            auto cueMeterArea = rightCol.reduced(0, 2);
+            cueMeterFader.setBounds(cueMeterArea.withSizeKeepingCentre(
+                juce::jmin(kPeakMeterBarWidth, cueMeterArea.getWidth()), cueMeterArea.getHeight()));
         }
     }
 
@@ -3040,15 +3046,16 @@ namespace roommixer
         const bool mon = processor.isMasterMonitorStreamMixEnabled();
         if (monButton.getToggleState() != mon)
             monButton.setToggleState(mon, juce::dontSendNotification);
-        const bool cueOn = processor.isCueMixModeEnabled();
-        if (cueButton.getToggleState() != cueOn)
-            cueButton.setToggleState(cueOn, juce::dontSendNotification);
+        const bool cueMode = processor.isCueMixModeEnabled();
+        if (cueButton.getToggleState() != cueMode)
+            cueButton.setToggleState(cueMode, juce::dontSendNotification);
         if (!cueMeterFader.isDragging()) {
             const float cueDb = roomvca::gainToDb(processor.getCueMasterOffsetGain());
             cueMeterFader.setDb(cueDb);
             cueDbPlate.setText(CueVerticalMeterFader::formatPlateText(cueDb));
         }
-        if (cueOn != lastCueLayoutActive) {
+        const bool cueActive = mon && cueMode;
+        if (mon != lastMonVisible || cueActive != lastCueLayoutActive) {
             layoutContent();
             repaint();
         }
