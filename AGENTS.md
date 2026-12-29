@@ -1,6 +1,35 @@
 # SonoRoom Contributor & Agent Guide
 
-This guide documents the local build and test commands matching CI (`.github/workflows/macos.yml` and `.github/workflows/realtime-sanitizer.yml`).
+This guide documents the local build, lint, formatting, and test commands matching CI (`.github/workflows/lint.yml`, `.github/workflows/macos.yml`, and `.github/workflows/realtime-sanitizer.yml`).
+
+## Pre-commit & C++ Formatting
+
+Formatting rules are defined in `.clang-format` (C++17) with vendored code and generated Faust DSP headers excluded via `.clang-format-ignore` (`deps/`, `Source/faust*.h`, `Source/zitaRev.h`).
+
+Install pre-commit hooks so `clang-format` and whitespace/YAML checks run on staged files:
+
+```bash
+pre-commit install
+```
+
+Run pre-commit on staged changes before committing:
+
+```bash
+pre-commit run
+```
+
+Format modified C/C++ lines in staged changes without reformatting unrelated legacy lines:
+
+```bash
+git-clang-format --style=file --staged -- Source/ scripts/ plugins/obs-source/
+```
+
+Run the exact diff-scoped formatting check enforced by `.github/workflows/lint.yml` against a base branch (for example `origin/main` or `HEAD~1`):
+
+```bash
+base_sha="$(git merge-base HEAD origin/main)"
+git-clang-format --style=file --diff "$base_sha" HEAD -- Source/ scripts/ plugins/obs-source/ ':!Source/faust*.h' ':!Source/zitaRev.h'
+```
 
 ## Quick Standalone Header Unit Tests
 

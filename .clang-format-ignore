@@ -1,0 +1,20 @@
+# Vendored third-party dependencies (deps/** for clang-format 19+, explicit depths for clang-format 18)
+deps/**
+deps/*
+deps/*/*
+deps/*/*/*
+deps/*/*/*/*
+deps/*/*/*/*/*
+deps/*/*/*/*/*/*
+deps/*/*/*/*/*/*/*
+deps/*/*/*/*/*/*/*/*
+deps/*/*/*/*/*/*/*/*/*
+deps/*/*/*/*/*/*/*/*/*/*
+deps/*/*/*/*/*/*/*/*/*/*/*
+deps/*/*/*/*/*/*/*/*/*/*/*/*
+deps/*/*/*/*/*/*/*/*/*/*/*/*/*
+deps/*/*/*/*/*/*/*/*/*/*/*/*/*/*
+
+# Generated Faust DSP headers
+Source/faust*.h
+Source/zitaRev.h
