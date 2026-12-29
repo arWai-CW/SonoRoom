@@ -8,7 +8,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 
 namespace roomrendercache
 {
@@ -112,20 +111,16 @@ public:
         workImage.getPixelData()->applySingleChannelBoxBlurEffect(r);
         ++blurCount;
 
-        juce::Image cropped(juce::Image::SingleChannel, cropArea.getWidth(), cropArea.getHeight(), false);
+        juce::Image cropped(juce::Image::SingleChannel, cropArea.getWidth(), cropArea.getHeight(), true);
         cropped.setBackupEnabled(false);
 
         {
-            const juce::Image::BitmapData src(workImage, juce::Image::BitmapData::readOnly);
-            juce::Image::BitmapData dst(cropped, juce::Image::BitmapData::writeOnly);
-            const int srcOffsetX = cropArea.getX() - blurArea.getX();
-            const int srcOffsetY = cropArea.getY() - blurArea.getY();
-            const size_t rowBytes = (size_t)cropArea.getWidth();
-            for (int y = 0; y < cropArea.getHeight(); ++y) {
-                const uint8_t* srcRow = src.getLinePointer(srcOffsetY + y) + srcOffsetX;
-                uint8_t* dstRow = dst.getLinePointer(y);
-                std::memcpy(dstRow, srcRow, rowBytes);
-            }
+            // Keep the crop on the native graphics surface instead of forcing a Direct2D
+            // GPU->CPU readback and CPU->GPU re-upload via BitmapData.
+            const juce::Rectangle<int> localCrop(cropArea.getX() - blurArea.getX(), cropArea.getY() - blurArea.getY(),
+                                                 cropArea.getWidth(), cropArea.getHeight());
+            juce::Graphics gCrop(cropped);
+            gCrop.drawImageAt(workImage.getClippedImage(localCrop), 0, 0);
         }
 
         slot = std::move(cropped);
