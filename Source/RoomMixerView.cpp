@@ -221,9 +221,10 @@ namespace roommixer
                     insert->setBypassed(i, makeBypassed);
             insertRack.refresh(processor.getSampleRate());
             auto after = roomeffectpresets::captureInsert(*insert, {}).slots;
+            auto safe = juce::Component::SafePointer<PeerStrip>(this);
             detail::recordInsertChainUndo(processor.getUndoManager(), TRANS("Bypass All Inserts"), target,
                 std::move(before), std::move(after),
-                [safe = juce::Component::SafePointer<PeerStrip>(this)] {
+                [safe] {
                     if (safe)
                         safe->insertRack.refresh(safe->processor.getSampleRate());
                 });
@@ -531,9 +532,10 @@ namespace roommixer
                     insert->setBypassed(i, makeBypassed);
             insertRack.refresh(processor.getSampleRate());
             auto after = roomeffectpresets::captureInsert(*insert, {}).slots;
+            auto safe = juce::Component::SafePointer<SelfStreamStrip>(this);
             detail::recordInsertChainUndo(processor.getUndoManager(), TRANS("Bypass All Inserts"),
                 processor.getSelfStreamInsert(), std::move(before), std::move(after),
-                [safe = juce::Component::SafePointer<SelfStreamStrip>(this)] {
+                [safe] {
                     if (safe)
                         safe->insertRack.refresh(safe->processor.getSampleRate());
                 });
