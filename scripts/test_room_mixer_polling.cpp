@@ -289,33 +289,33 @@ int main()
         const auto prevWrapper = juce::PluginHostType::jucePlugInClientCurrentWrapperType;
         juce::PluginHostType::jucePlugInClientCurrentWrapperType = juce::AudioProcessor::wrapperType_Standalone;
         {
-            SonobusAudioProcessor standaloneProc;
-            ok &= check(standaloneProc.getBusCount(true) == 1, "standalone: single input bus");
-            ok &= check(standaloneProc.getBusCount(false) == 1, "standalone: single output bus");
+            auto standaloneProc = std::make_unique<SonobusAudioProcessor>();
+            ok &= check(standaloneProc->getBusCount(true) == 1, "standalone: single input bus");
+            ok &= check(standaloneProc->getBusCount(false) == 1, "standalone: single output bus");
 
             auto layoutFor = [](int ins, int outs) {
                 return juce::AudioProcessor::BusesLayout{{juce::AudioChannelSet::canonicalChannelSet(ins)},
                                                          {juce::AudioChannelSet::canonicalChannelSet(outs)}};
             };
-            ok &= check(standaloneProc.checkBusesLayoutSupported(layoutFor(0, 2)),
+            ok &= check(standaloneProc->checkBusesLayoutSupported(layoutFor(0, 2)),
                         "standalone: 0-in/2-out layout supported");
-            ok &= check(standaloneProc.checkBusesLayoutSupported(layoutFor(1, 2)),
+            ok &= check(standaloneProc->checkBusesLayoutSupported(layoutFor(1, 2)),
                         "standalone: 1-in/2-out layout supported");
-            ok &= check(standaloneProc.checkBusesLayoutSupported(layoutFor(2, 2)),
+            ok &= check(standaloneProc->checkBusesLayoutSupported(layoutFor(2, 2)),
                         "standalone: 2-in/2-out layout supported");
-            ok &= check(standaloneProc.checkBusesLayoutSupported(layoutFor(4, 2)),
+            ok &= check(standaloneProc->checkBusesLayoutSupported(layoutFor(4, 2)),
                         "standalone: 4-in/2-out layout supported");
 
-            standaloneProc.setPlayConfigDetails(1, 2, 48000.0, 256);
-            standaloneProc.prepareToPlay(48000.0, 256);
-            ok &= check(standaloneProc.getMixerInputChannelCount() == 1, "standalone 1-in: mixer input count is 1");
-            ok &= check(standaloneProc.getInputMeterSource().getNumChannels() == 1,
+            standaloneProc->setPlayConfigDetails(1, 2, 48000.0, 256);
+            standaloneProc->prepareToPlay(48000.0, 256);
+            ok &= check(standaloneProc->getMixerInputChannelCount() == 1, "standalone 1-in: mixer input count is 1");
+            ok &= check(standaloneProc->getInputMeterSource().getNumChannels() == 1,
                         "standalone 1-in: input meter has 1 channel");
 
-            standaloneProc.setPlayConfigDetails(0, 2, 48000.0, 256);
-            standaloneProc.prepareToPlay(48000.0, 256);
-            ok &= check(standaloneProc.getMixerInputChannelCount() == 0, "standalone 0-in: mixer input count is 0");
-            ok &= check(standaloneProc.getInputMeterSource().getNumChannels() == 0,
+            standaloneProc->setPlayConfigDetails(0, 2, 48000.0, 256);
+            standaloneProc->prepareToPlay(48000.0, 256);
+            ok &= check(standaloneProc->getMixerInputChannelCount() == 0, "standalone 0-in: mixer input count is 0");
+            ok &= check(standaloneProc->getInputMeterSource().getNumChannels() == 0,
                         "standalone 0-in: input meter has 0 channels");
         }
         juce::PluginHostType::jucePlugInClientCurrentWrapperType = prevWrapper;
