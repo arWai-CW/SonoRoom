@@ -6,7 +6,7 @@ This guide documents the local build, lint, formatting, and test commands matchi
 
 Formatting rules are defined in `.clang-format` (C++17) with vendored code and generated Faust DSP headers excluded via `.clang-format-ignore` (`deps/`, `Source/faust*.h`, `Source/zitaRev.h`).
 
-Install pre-commit hooks so `clang-format` and whitespace/YAML checks run on staged files:
+Install pre-commit hooks so diff-scoped `git-clang-format` (staged lines only; requires `clang-format` / `git-clang-format` on `PATH`) and whitespace/YAML checks run on staged files:
 
 ```bash
 pre-commit install
