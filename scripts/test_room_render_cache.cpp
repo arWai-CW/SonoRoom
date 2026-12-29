@@ -166,8 +166,8 @@ int main()
                               << diffStats.firstA.toDisplayString(true) << " cached=0x"
                               << diffStats.firstB.toDisplayString(true) << '\n';
                 }
-                ok &= check(diffStats.maxDiff == 0,
-                            "cached tile shadow matches DropShadow::drawForPath pixel-for-pixel");
+                ok &=
+                    check(diffStats.maxDiff == 0, "cached tile shadow matches DropShadow::drawForPath pixel-for-pixel");
             }
         }
     }
