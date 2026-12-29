@@ -26,7 +26,7 @@ env:
     deps/aoo/deps/oscpack/osc/OscPrintReceivedElements.cpp
     deps/aoo/deps/oscpack/osc/OscReceivedElements.cpp
     deps/aoo/deps/oscpack/osc/OscTypes.cpp
-  AOO_FLAGS: -Ideps/aoo/lib -Ideps/aoo/deps -DUSE_CODEC_OPUS=0 -DAOO_TIMEFILTER_CHECK=0 -DAOO_STATIC
+  AOO_FLAGS: -isystem deps/aoo/lib -isystem deps/aoo/deps -DUSE_CODEC_OPUS=0 -DAOO_TIMEFILTER_CHECK=0 -DAOO_STATIC
 
 jobs:
   asan-ubsan:
@@ -46,7 +46,8 @@ jobs:
           set -euo pipefail
           BIN_DIR="$(mktemp -d)"
           trap 'rm -rf "$BIN_DIR"' EXIT
-          FLAGS=(-O1 -g -std=c++17 -pthread -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer)
+          SAN_FLAGS=(-O1 -g -std=c++17 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer)
+          FLAGS=("${SAN_FLAGS[@]}" -Wall -Wextra -Werror)
 
           TESTS=(
             test_room_audio_gate
@@ -91,10 +92,18 @@ jobs:
             "$BIN_DIR/$t"
           done
 
+          AOO_OBJS=()
+          for src in $AOO_SOURCES; do
+            obj="$BIN_DIR/$(basename "${src%.cpp}").o"
+            # shellcheck disable=SC2086
+            clang++ "${SAN_FLAGS[@]}" -w $AOO_FLAGS -c "$src" -o "$obj"
+            AOO_OBJS+=("$obj")
+          done
+
           for t in test_aoo_sink_detach test_aoo_sink_needs_send; do
             echo "[asan+ubsan] building & running $t"
             # shellcheck disable=SC2086
-            clang++ "${FLAGS[@]}" $AOO_FLAGS "scripts/${t}.cpp" $AOO_SOURCES -o "$BIN_DIR/$t"
+            clang++ "${FLAGS[@]}" $AOO_FLAGS "scripts/${t}.cpp" "${AOO_OBJS[@]}" -o "$BIN_DIR/$t"
             "$BIN_DIR/$t"
           done
 
@@ -114,7 +123,8 @@ jobs:
           set -euo pipefail
           BIN_DIR="$(mktemp -d)"
           trap 'rm -rf "$BIN_DIR"' EXIT
-          FLAGS=(-O1 -g -std=c++17 -pthread -Wall -Wextra -Werror -fsanitize=thread -fno-omit-frame-pointer)
+          SAN_FLAGS=(-O1 -g -std=c++17 -pthread -fsanitize=thread -fno-omit-frame-pointer)
+          FLAGS=("${SAN_FLAGS[@]}" -Wall -Wextra -Werror)
 
           TESTS=(
             test_room_audio_gate
@@ -135,10 +145,18 @@ jobs:
             "$BIN_DIR/$t"
           done
 
+          AOO_OBJS=()
+          for src in $AOO_SOURCES; do
+            obj="$BIN_DIR/$(basename "${src%.cpp}").o"
+            # shellcheck disable=SC2086
+            clang++ "${SAN_FLAGS[@]}" -w $AOO_FLAGS -c "$src" -o "$obj"
+            AOO_OBJS+=("$obj")
+          done
+
           for t in test_aoo_sink_detach test_aoo_sink_needs_send; do
             echo "[tsan] building & running $t"
             # shellcheck disable=SC2086
-            clang++ "${FLAGS[@]}" $AOO_FLAGS "scripts/${t}.cpp" $AOO_SOURCES -o "$BIN_DIR/$t"
+            clang++ "${FLAGS[@]}" $AOO_FLAGS "scripts/${t}.cpp" "${AOO_OBJS[@]}" -o "$BIN_DIR/$t"
             "$BIN_DIR/$t"
           done
 
