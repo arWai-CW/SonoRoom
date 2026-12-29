@@ -1,232 +1,207 @@
+<div align="center">
+
 # SonoRoom
 
-SonoRoom is a GPLv3 fork of [SonoBus](https://github.com/sonosaurus/sonobus) by Jesse Chappell and contributors. It keeps SonoBus's low-latency audio engine, but reshapes the product around self-hosted online rehearsal rooms: fast joining, clearer room state, relay recovery, and network diagnostics for musicians playing together in real time.
+**English** | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md)
 
-![SonoRoom dark-room rehearsal interface](images/sonoroom-readme-hero.png)
+[![Release v2.0.0](https://img.shields.io/badge/release-v2.0.0-6147ad?style=flat-square)](https://github.com/arWai-CW/SonoRoom/releases/tag/v2.0.0)
+[![License: GPLv3](https://img.shields.io/badge/license-GPLv3-3ea6ff?style=flat-square)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-macOS%20Universal%20%7C%20Windows%20x64%20%7C%20Linux%20Source-2ea67a?style=flat-square)](#downloading--installing-v200)
+[![Engine](https://img.shields.io/badge/engine-JUCE%208%20%2B%20Opus%201.6.1-d9a426?style=flat-square)](#audio--network-foundation)
 
-## How SonoRoom differs from SonoBus
+**A standalone, low-latency online band rehearsal room with a 60fps dark console mixer, VST3/AU/LV2 plugin hosting, dual shared effect buses, and one-click lossless multi-track stem recording.**
 
-| Area | SonoRoom | Upstream SonoBus |
+</div>
+
+SonoRoom is an open-source (GPLv3) fork of [SonoBus](https://github.com/sonosaurus/sonobus) by Jesse Chappell and contributors. Built on SonoBus's real-time peer-to-peer AOO audio core, SonoRoom 2.0.0 reshapes the desktop experience around self-hosted online rehearsals—combining fast room joining, automatic UDP relay fallback, a modern low-fatigue mixing console, and DAW-ready multi-track recording in one standalone application.
+
+![SonoRoom 2.0.0 dark console mixer and rehearsal room interface](images/sonoroom-readme-hero.png)
+
+---
+
+## What's New in SonoRoom 2.0.0
+
+- **Focused Standalone Desktop App**: Native macOS Universal (`arm64` + `x86_64`) and Windows `x64` desktop builds (plus Linux source build), hosting **VST3 / AU / LV2** effect plugins directly inside SonoRoom. Obsolete mobile targets, DAW plugin exports, and legacy UI screens have been removed for a faster, unified workspace.
+- **Professional 60fps Dark Console Mixer**: Low-fatigue dark console layout with pixel-aligned channel strips, 60fps dual L/R peak meters, LUFS loudness metering, a configurable Master Soft Limiter, **8-slot Insert Racks** per channel, **drag-and-drop insert copy**, **FX Chain Presets**, **A/B compare**, full **Undo/Redo**, **Live Smooth** fader glide, **4 VCA Group faders (A–D)**, and an integrated **Headphone Cue Mix** vertical meter-fader (`-60` to `+6 dB`).
+- **Dual Shared Effect Buses**:
+  - **Shared Aux 1 (Shared Reverb)**: One room member hosts a stereo VST3/AU/LV2 reverb plugin for the whole room; each listener sets their own wet return level and Hear toggle, with global and per-peer Pre-Fader send support.
+  - **Shared Aux 2 (Shared Delay / Glue Bus)**: Full 8-slot Insert Rack with drag-and-drop, FX Chain Presets, A/B compare, editable bus label, per-strip send bars, and independent `MON` / `STR` routing toggles.
+- **One-Click Lossless Multi-Track Stem Recording**: Lock-free, real-time-safe recording engine capturing **24-bit (or 16-bit) lossless WAV & FLAC** with sample-accurate timeline alignment (`00_Master`, `01_Self` Pre/Post-FX, `02_<Peer>` for up to 32 peers, `Aux1_SharedReverb`, `Aux2_SharedAux2`, and optional `MixMinusSelf`). Drop the entire folder into **any DAW** with zero manual alignment.
+- **Room Lock & Member Mix Ratio Snapshots**: Host-enforced P2P **Room Lock** blocks unexpected newcomers via an allow-list and automatically unlocks if the host leaves. **Mix Snapshots** save and recall your full room balance (peer levels, pans, mutes/solos, Aux sends, VCA assignments, and bus states) matched by member name.
+- **Modern Audio Foundation (JUCE 8 + Opus 1.6.1)**:
+  - **JUCE 8.0.18** brings Direct2D GPU-accelerated rendering on Windows and HarfBuzz typography for sharp CJK and Japanese interfaces.
+  - **Opus 1.6.1** powers two selectable session modes: **Low Latency (Music)** for zero-added-latency rehearsal (with optional 16-bit PCM) and **Chat Mode** with **Opus DRED + Deep PLC + in-band FEC** for resilient voice conversations under packet loss.
+- **Complete Localization & Live Room Polish**: Native Traditional Chinese (`zh-hant`), Simplified Chinese (`zh-hans`), Japanese (`ja`), English (`en`), and 8 additional locales with instant language switching and UI scaling—plus Room Rename, in-room Chat bubble, translucent Picture-in-Picture (PiP) HUD, synced Metronome, Soundboard, Mic Test, and native **OBS Direct** shared-memory streaming.
+
+---
+
+## Dark-Room Rehearsal Surface & Live Diagnostics
+
+When you want an uncluttered view during rehearsal, the dark-room surface puts every bandmate's speaking status, `Direct UDP` / `UDP Relayed` badge, real-time latency/ping/jitter sparkline, codec readout, volume control, and Shared Reverb wet dock in one glance—with single-click toggles for **Console Mixer**, **Room Lock**, **Low Latency / Chat Mode**, **PiP HUD**, and **Room Chat**.
+
+![SonoRoom 2.0.0 dark-room participant tiles and live network diagnostics](images/sonoroom-readme-simple-room.png)
+
+---
+
+## Signal Flow, Dual Shared Aux & Multi-Track Recording
+
+Every channel strip runs in a RealtimeSanitizer-verified audio engine with zero heap allocations on the audio thread. Monitor balance (Headphone Cue Mix), live broadcast output (OBS Direct), and lossless multi-track stem recording operate independently so your personal headphone adjustments never alter your stream or recorded stems.
+
+![SonoRoom 2.0.0 signal flow, dual shared aux buses, and multitrack stem recording pipeline](images/sonoroom-readme-signal-flow.png)
+
+---
+
+## How SonoRoom Differs from Upstream SonoBus
+
+| Area | SonoRoom 2.0.0 | Upstream SonoBus |
 | --- | --- | --- |
-| Focus | Online band rehearsal and jam sessions, with bass and other low instruments in mind | General-purpose low-latency audio for music, podcasts, sessions, and remote recording |
-| Joining a room | A room code or `sonoroom://join/...` link carries both the room and its server, so invitees can paste or open it without copying network settings | Group name or link, normally using the default connection server |
-| Server model | No default server: the host enters `host[:port]` explicitly; port `10998` is assumed when omitted | Built-in public connection server by default, with optional custom servers |
-| NAT and relay | Direct peer audio first, with hardened fallback through a compatible UDP relay when direct UDP cannot connect | Peer-to-peer audio first, with relay support dependent on the connection server and deployment |
-| Latency and loss | Opus 128 kbps/ch by default, adaptive jitter buffering driven by measured variation and loss, packet-reorder tolerance, brief-loss concealment, and automatic reconnection | Opus 96 kbps/ch by default, manual and automatic latency controls, and the upstream packet recovery behavior |
-| Room interface | A simple dark-room surface with participant tiles, live meters, mute and volume controls, connection badges, per-peer latency/jitter, and a mic test | The full mixer and connection-oriented interface up front |
-| Shared effects | One room member can host a shared stereo reverb plugin for the whole room; listeners control their own wet level | Each client uses its local master reverb |
-| Streaming | Optional stereo stream output for OBS without giving up the main monitoring device | No dedicated OBS stream-output path |
-| Language and platform polish | Multi-language room UI (`en`, `zh-hant`, `zh-hans`, `ja`, etc.), UI scaling, desktop audio-device settings, Windows/macOS installers, in-place auto-updates, and deep-link registration | Broader upstream platform and plugin coverage, including mobile releases |
+| Focus | Standalone online band rehearsal & remote jam sessions with low-end clarity and studio-grade mixing | General-purpose low-latency audio across desktop, DAW plugins, and mobile |
+| Joining & server model | No default server; enter `host[:port]` (default `10998`). Room codes & `sonoroom://join/...` deep links embed the server address | Built-in public connection server by default, with optional custom servers |
+| NAT traversal & relay | Direct UDP peer-to-peer first, with hardened automatic UDP relay fallback and manual per-peer transport toggle | Peer-to-peer first; relay depends on connection server deployment |
+| Audio engine & codecs | JUCE 8.0.18 + Opus 1.6.1 (`128 kbps/ch` default); zero-added-latency Music mode + Chat mode (DRED & Deep PLC); adaptive jitter & safe-latency tuning | Upstream JUCE / Opus stack (`96 kbps/ch` default) and manual/auto latency controls |
+| Mixing console & plugin host | Integrated 60fps dark console mixer with 8-slot VST3/AU/LV2 inserts, drag-and-drop copy, FX Chain Presets, A/B compare, Undo/Redo, 4 VCA groups, LUFS + Soft Limiter, and Headphone Cue Mix | Classic mixer & connection UI; built-in per-channel dynamics/EQ |
+| Shared effect buses | **Dual Shared Aux**: Shared Aux 1 (room-wide hosted stereo reverb) + Shared Aux 2 (8-slot shared delay/glue bus with MON/STR routing) | Local master reverb per client |
+| Recording & room control | One-click 24-bit WAV/FLAC sample-aligned stem recorder (`Master`, `Self`, `Peers`, `Aux 1/2`), host-enforced **Room Lock**, and **Mix Ratio Snapshots** | Built-in recording without shared-aux stem separation, room lock, or mix ratio snapshots |
+| Streaming & localization | Native **OBS Direct** shared-memory source plugin (macOS/Windows), complete `zh-hant` / `zh-hans` / `ja` / `en` UI, live language switch, UI scaling, and in-place auto-updates | Broader upstream plugin/mobile targets; no dedicated OBS shared-memory plugin |
 
-## Simple Room UI and Mixer (1.11–1.16)
+> SonoRoom is not intended to replace every SonoBus workflow. If you need DAW plugin exports (VST3/AU/AAX), mobile apps, or the public SonoBus server, use upstream [sonobus.net](https://sonobus.net).
 
-SonoRoom centres the desktop app on a single dark-room Simple view. The first screen is only for joining or creating a room; once inside, participant tiles combine meters, mute and volume controls, direct/relay badges, latency, jitter and loss diagnostics. A built-in mic test, shared reverb (including per-peer and global pre-fader send), Studio One-style participant mixer (with per-user receive insert chains, Master FX strip, effect presets, dual L/R peak meters, Send Channels, and non-destructive stereo pan width), per-user metronome controls, language switcher, and UI scaling stay in the same window, while **Advanced** still opens the full SonoBus-style mixer and connection settings.
+---
 
-![Simple Room participant tile with live network diagnostics](images/sonoroom-readme-simple-room.png)
+## Room Links, Self-Hosted Servers & Room Lock
 
-SonoRoom is not a drop-in replacement for every SonoBus use case. If you want the upstream mobile apps, the public SonoBus server, or the exact upstream interface, use [sonobus.net](https://sonobus.net).
+In the desktop app, enter your display name and a **Server address** (for example `connect.example.com` or `connect.example.com:10998`) before creating a room or opening the **Lobby**. SonoRoom remembers your server address and assumes port `10998` when omitted. There is no default cloud server.
 
-## What remains SonoBus underneath
+Choose **Create room**, then use **Copy code** (`room:CODE@connect.example.com:10998`) or **Copy link** (`sonoroom://join/CODE@connect.example.com:10998`). Invitees paste the code or click the link to join directly without typing any network settings. Once everyone is in the room, the host can click the **Room Lock** icon to prevent unexpected joins; if the host disconnects, the room unlocks automatically.
 
-SonoRoom still uses the SonoBus audio core: high-quality peer-to-peer audio, uncompressed PCM or Opus compression, per-user quality and latency controls, input compression, noise gate, EQ, recording, soundboard playback, and detailed network statistics. It also keeps SonoBus's important constraints:
+![SonoRoom 2.0.0 connection model, automatic UDP relay fallback, and room lock](images/sonoroom-readme-connection.png)
 
-- Use headphones with a live microphone. SonoRoom does not use echo cancellation or automatic noise reduction.
-- Wired ethernet is strongly recommended. WiFi jitter and packet loss require larger safety buffers.
-- Audio data is not encrypted. Audio goes directly between peers when possible, with relay fallback through the connection server when supported.
+Technical deep dives:
+- [Automatic audio relay, safe latency & self-hosting `aooserver`](doc/tokyo-relay.md)
+- [Shared reverb host & listener guide](doc/shared-reverb.md)
+- [Controlled Taipei–Tokyo VM network benchmark & caveats](doc/benchmark-taipei-tokyo.md)
 
-## Room links and servers
+### Important Audio & Network Guidelines
 
-In the desktop app, enter your name and a **Server address** (for example, `your-server.example` or `your-server.example:10999`) before creating a room or opening the **Lobby**. SonoRoom remembers it and uses port `10998` if you omit the port. There is no default server.
+- **Use wired headphones with a live microphone.** SonoRoom intentionally avoids echo cancellation and automatic noise suppression to preserve musical fidelity.
+- **Use wired Ethernet whenever possible.** Wi-Fi jitter and packet loss force larger jitter buffers and higher latency.
+- **Audio streams are unencrypted.** Audio flows directly between peers when possible, falling back through your signaling server's UDP relay when strict NAT blocks direct UDP.
 
-Choose **Create room**, then use **Copy code** (`room:CODE@your-server.example[:port]`) or **Copy link** (`sonoroom://join/CODE@your-server.example[:port]`). Invitees can paste either into SonoRoom to join without typing the address. Old codes and links without an address still use the **Server address** field. **Advanced** opens the full mixer and connection settings. macOS, the Linux desktop launcher, and the Windows installer register the link scheme.
+---
 
-![SonoRoom connection model diagram](images/sonoroom-readme-connection.png)
+## Downloading & Installing (v2.0.0)
 
-Technical details: [automatic audio relay and safe latency](doc/tokyo-relay.md) · [shared reverb](doc/shared-reverb.md)
+Prebuilt desktop releases and SHA-256 checksums are published on [GitHub Releases (`v2.0.0`)](https://github.com/arWai-CW/SonoRoom/releases/tag/v2.0.0).
 
-## Measured network differences
+### Windows (`x64`)
 
-The controlled Taipei–Tokyo VM benchmark compares pinned SonoRoom and SonoBus builds on the same local signalling server. In that fixture, SonoRoom reached the 38.5 ms City p95 target in 5/5 trials versus 3/5 for SonoBus, and delivered audio in 3/3 blocked-direct trials versus 0/3. These are not guarantees for residential connections, but they show which networking differences are intentional and testable. See [the full benchmark, methodology, and caveats](doc/benchmark-taipei-tokyo.md).
+- Download **`SonoRoom-windows-x64-setup.exe`** (per-user installer into Local AppData, Start menu shortcut, deep-link registration, no administrator rights required) or **`SonoRoom-windows-x64.zip`** (portable folder with `SonoRoom.exe`).
+- Release binaries are currently unsigned and may trigger a Windows SmartScreen prompt. See [CODE_SIGNING.md](CODE_SIGNING.md) for signing status and verification details.
+- **Audio & Plugins**: SonoRoom automatically tries installed **ASIO** drivers on first launch and falls back to **WASAPI**. VST3 plugins are scanned from `%CommonProgramFiles%\VST3` and `%LOCALAPPDATA%\Programs\Common\VST3` (`x64`). Only the host of a shared effect needs the plugin installed.
+- **Updates**: Installed and writable portable copies support user-approved, checksum-verified in-place updates (can be disabled in Settings; no background service).
 
-# Installing
+### macOS (Universal `arm64` + `x86_64`, macOS 10.15+)
 
-## Try SonoRoom on Windows
+- Download **`SonoRoom-mac.dmg`** or **`SonoRoom-mac.zip`** from [v2.0.0 Releases](https://github.com/arWai-CW/SonoRoom/releases/tag/v2.0.0) and copy `SonoRoom.app` into `/Applications`.
+- Builds are ad-hoc signed and not notarized by Apple. For copies downloaded from official GitHub Releases:
+  1. Launch `SonoRoom.app` once; if macOS displays **SonoRoom Not Opened**, click **Done**.
+  2. Remove quarantine from `SonoRoom.app` in Terminal, then reopen:
+     ```sh
+     xattr -dr com.apple.quarantine "/Applications/SonoRoom.app"
+     ```
+  3. Alternatively, open **System Settings → Privacy & Security → Security** and click **Open Anyway**.
+- **Plugins & Low-End Clarity**: SonoRoom hosts both **AU** and **VST3** plugins on macOS. For tight bass and rhythm rehearsals, start at **48 kHz / 128 samples**, plug instruments into a Hi-Z input or DI box, and monitor on wired headphones.
 
-Download `SonoRoom-windows-x64-setup.exe` from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases).
-Setup installs into your account's Local AppData folder and adds a Start menu
-shortcut without requiring administrator rights. Or extract
-`SonoRoom-windows-x64.zip` and open `SonoRoom.exe` without installing it.
-Unsigned builds may trigger a Windows warning about an unknown publisher.
-See the [Code signing policy](CODE_SIGNING.md) for signing status and privacy details.
+### Linux
 
-SonoRoom tries an installed ASIO driver on first launch and falls back to WASAPI
-if none is usable. You can change the audio device in Settings. The shared
-reverb scanner looks in `%CommonProgramFiles%\VST3` and
-`%LOCALAPPDATA%\Programs\Common\VST3` for x64 VST3 effects. Only the host needs
-to install the reverb plugin.
+SonoRoom does not currently ship prebuilt Linux binaries. Build from source following the [Linux build guide](linux/BUILDING.md) (hosts **LV2** and **VST3** plugins; supports ALSA and JACK).
 
-Installed copies and writable portable copies can download and run a verified
-in-place update after you approve it (non-writable portable folders open the
-release page instead). You can disable the launch check in Settings; there is
-no background update service.
+---
 
-For a Windows source build, extract [Steinberg's ASIO SDK 2.3.4](https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip)
-(used under GPLv3), then build with Visual Studio 2022:
+## Streaming Your Mix to OBS
 
-```powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DASIO_SDK_DIR=C:/path/to/ASIOSDK"
-cmake --build build --config Release --target SonoBus_Standalone
-```
+Keep your headphones or audio interface as your primary output in **Audio Settings**. Under **Stream output**, choose one of two paths:
 
-## Try SonoRoom on Mac
+### Option 1: OBS Direct (Recommended — macOS & Windows)
 
-Download `SonoRoom-mac.dmg` or `SonoRoom-mac.zip` from [GitHub Releases](https://github.com/arWai-CW/SonoRoom/releases) (requires macOS 10.15 or later). Open the DMG or unzip the ZIP, then move `SonoRoom.app` to Applications. Standalone copies installed in a writable folder (not App Translocated) also support approved in-place updates.
+Both the Windows release (`obs-plugin/`) and macOS `.app` bundle include the native **SonoRoom Audio** OBS Studio source plugin—no VB-CABLE or BlackHole required:
 
-The preview is ad-hoc signed, not notarized by Apple. Only follow these steps for a copy you downloaded from this project's GitHub Releases:
-
-1. Open SonoRoom from Applications. If macOS shows **SonoRoom Not Opened** with only **Move to Trash** and **Done**, choose **Done**.
-2. Open Terminal and run the following for the copy installed in Applications, then reopen SonoRoom. This removes quarantine only from that app; it does not disable Gatekeeper.
-
-   ```sh
-   xattr -dr com.apple.quarantine "/Applications/SonoRoom.app"
-   ```
-
-3. Alternatively, open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to the SonoRoom message. This may require an administrator password. Confirm **Open**.
-
-For clear bass, start at **48 kHz / 128 samples** in Audio Settings, plug the bass into your interface's **Hi-Z/instrument input** or a **DI box**, and use **wired headphones**. On a stable connection, try 16-bit PCM; if that drops out, try Opus at 96–128 kbps per channel.
-
-Upstream SonoBus builds are still available at [sonobus.net](https://sonobus.net).
-
-## Linux
-
-SonoRoom does not currently publish a Linux binary release. Build it yourself following the [build instructions](#on-linux) below. The Debian and Snap packages at [sonobus.net/linux.html](https://sonobus.net/linux.html) are upstream SonoBus packages, not SonoRoom builds.
-
-## Send your mix to OBS
-
-Keep your headphones or interface selected as the main output in the desktop app's
-**Audio Settings**. Under **Stream output**, you have two ways to send your stereo mix:
-
-### Option 1: OBS Direct (Recommended — No VB-CABLE or BlackHole needed)
-
-Both the Windows installer / Portable ZIP (`obs-plugin/`) and macOS `.app` bundle
-include the native **SonoRoom Audio** OBS Studio source plugin (OBS Direct is
-available on macOS and Windows; Linux uses Option 2 below). Nothing is installed
-into OBS until you choose to:
-
-1. Under **Stream output**, select **OBS Direct**.
-2. Click **Install OBS Plugin** (on Windows, this prompts once for permission to copy
-   the plugin into `C:\ProgramData\obs-studio\plugins\`; if you use Portable OBS, click
-   **Portable OBS...** to pick its folder without admin rights; on macOS, it installs
-   directly into `~/Library/Application Support/obs-studio/plugins/`).
+1. In SonoRoom **Audio Settings → Stream output**, select **OBS Direct**.
+2. Click **Install OBS Plugin** (Windows prompts once for `C:\ProgramData\obs-studio\plugins\`, or choose **Portable OBS...** without admin rights; macOS installs to `~/Library/Application Support/obs-studio/plugins/`).
 3. Restart OBS Studio, click **+** under **Sources**, and add **SonoRoom Audio**.
 
-Your main ASIO / CoreAudio device continues running untouched while SonoRoom streams
-48 kHz stereo audio directly to OBS via shared memory.
+SonoRoom streams 48 kHz stereo audio straight to OBS via shared memory while your ASIO / CoreAudio interface runs untouched.
 
-### Option 2: Virtual audio device (VB-CABLE / BlackHole / ALSA / JACK)
+### Option 2: Virtual Audio Device (All Platforms)
 
-- **Windows:** if VB-CABLE is not installed, click **Get VB-CABLE** next to
-  **Stream output** to open the [official download page](https://vb-audio.com/Cable/).
-  After installing, reopen Audio Settings or restart SonoRoom. Keep your ASIO
-  interface as the main device and select **CABLE Input (Windows Audio)** under
-  **Stream output**. In OBS, add **CABLE Output** as an **Audio Input Capture**
-  source. The stream uses shared-mode WASAPI independently of the ASIO device.
-- **macOS:** install a virtual device such as BlackHole 2ch. Select it in SonoRoom
-  and add the same device as an **Audio Input Capture** source in OBS.
-- **Linux:** select an ALSA loopback playback device or a JACK capture client
-  (for example, an OBS JACK Input Client with two channels). For ALSA, capture
-  the corresponding loopback input in OBS.
+- **Windows**: Install [VB-CABLE](https://vb-audio.com/Cable/) (accessible via **Get VB-CABLE** in Audio Settings), select **CABLE Input (Windows Audio)** as Stream output, and capture **CABLE Output** in OBS.
+- **macOS**: Install BlackHole 2ch, select it as Stream output, and capture it in OBS.
+- **Linux**: Select an ALSA loopback device or a 2-channel JACK capture client (such as OBS JACK Input Client).
 
-SonoRoom does not install a virtual audio driver. The stream includes the first
-two channels of your main mix, including peers and any local input you monitor.
-It follows your existing levels, mute and solo settings. Use headphones and
-leave OBS monitoring off to avoid echo or feedback. Select **Off** to stop
-streaming audio to the device.
+> Keep OBS audio monitoring turned **Off** for the captured source to avoid echo or feedback loops.
 
-# Building
+---
 
-The upstream SonoBus repository is at
-[github.com/sonosaurus/sonobus](https://github.com/sonosaurus/sonobus).
+## Building from Source
 
-To build from source on macOS and Windows, all of the dependencies are a part of this GIT repository, including prebuilt Opus libraries. 
-The build now uses [CMake](https://cmake.org) 3.15 or above on macOS, Windows, and Linux platforms, see
-details below.
+SonoRoom 2.0.0 uses **CMake 3.22+**. JUCE 8.0.18 (`deps/juce`), AOO (`deps/aoo`), and `ff_meters` (`deps/ff_meters`) are vendored in this repository; **Opus 1.6.1** is automatically fetched and SHA-256 verified via CMake `FetchContent` (for offline builds, pass `-DFETCHCONTENT_SOURCE_DIR_OPUS=/path/to/opus-1.6.1`).
 
-### On macOS
+### macOS
 
-Make sure you have [CMake](https://cmake.org) >= 3.15 and XCode. Then run:
+Requires Xcode and CMake >= 3.22:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUniversalBinary=ON -DSONOROOM_BUILD_TESTS=ON
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
 ```
-./setupcmake.sh
-./buildcmake.sh
-``` 
-The resulting application and plugins will end up under `build/SonoBus_artefacts/Release`
-when the build completes. If you would rather have an Xcode project to look
-at, use `./setupcmakexcode.sh` instead and use the Xcode project that gets
-produced at `buildXcode/SonoBus.xcodeproj`.
 
-### On Windows
+Pass `-DUniversalBinary=OFF` for faster single-architecture local builds. The app bundle outputs to `build/SonoBus_artefacts/Release/Standalone/SonoRoom.app`.
 
-You will need [CMake](https://cmake.org) >= 3.15, and  Visual Studio 2022
-installed. You'll also need Cygwin installed if you want to use the scripts
-below, but you can also use CMake in other ways if you prefer.
+### Windows (Visual Studio 2022)
 
+Extract [Steinberg ASIO SDK 2.3.4](https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip) (used under GPLv3), then run in PowerShell:
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DASIO_SDK_DIR=C:/path/to/ASIOSDK" -DSONOROOM_BUILD_TESTS=ON
+cmake --build build --config Release --parallel 4
+ctest --test-dir build -C Release --output-on-failure
 ```
-./setupcmakewin.sh
-./buildcmake.sh
-``` 
-The resulting application and plugins will end up under `build/SonoBus_artefacts/Release`
-when the build completes. The MSVC project/solution can be found in
-build/SonoBus_artefacts as well after the cmake setup step.
 
+### Linux
 
-### On Linux
+Install system dependencies and build via [linux/BUILDING.md](linux/BUILDING.md), or configure directly with CMake:
 
-The first thing to do in a terminal is go to the Linux directory:
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSONOROOM_BUILD_TESTS=ON
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+```
 
-    cd linux
+### Standalone Unit Tests & Self-Hosted Server
 
-And read the [BUILDING.md](linux/BUILDING.md) file for
-further instructions.
+- Run the 20 standalone C++17 unit tests (`-Wall -Wextra -Werror`) without building JUCE:
+  ```sh
+  bash scripts/run_room_tests.sh
+  ```
+- To deploy your own signaling + UDP relay + shared-reverb server, follow [Building the headless `aooserver`](doc/tokyo-relay.md#building-the-headless-server).
 
+---
 
-# License and 3rd Party Software
+## Audio & Network Foundation
 
-SonoBus was written by Jesse Chappell and is licensed under the GPLv3; SonoRoom remains GPLv3 as a fork. The full license text is in the LICENSE file. Some dependencies have their own more permissive licenses.
+- **Framework**: [JUCE 8.0.18](deps/juce) (vendored with desktop audio/UI patches)
+- **Transport**: [AOO (Audio over OSC)](deps/aoo) with SonoRoom UDP relay, shared-reverb, and room-lock extensions
+- **Codec**: [Opus 1.6.1](https://opus-codec.org/) with DRED + Deep PLC (Chat mode) and low-delay native SIMD builds (NEON / SSE / AVX2)
+- **Realtime Safety**: Continuously verified with LLVM RealtimeSanitizer (RTSan) across randomized audio callback block sizes
 
-It is built using JUCE 6 (slightly modified on a public fork) and AOO (Audio over OSC), which also uses the Opus codec. The source for those forks is included in this repository with `git-subrepo`.
+---
 
+## License & Credits
 
-The upstream fork references are:
+SonoBus was originally created by **Jesse Chappell** and contributors and is licensed under the **GPLv3**; SonoRoom remains **GPLv3** (see [LICENSE](LICENSE) and [LICENSE_EXCEPTION](LICENSE_EXCEPTION)).
 
-> https://github.com/essej/JUCE  in the sono6good branch.
-
-> https://github.com/essej/aoo.git   in the sono branch.
-
-
-To run your own connection server, you can build the headless aooserver code at
-
-> https://github.com/essej/aooserver
-
-The standalone SonoBus application also provides a connection server internally,
-which you can connect to on port 10999, or port forward TCP/UDP 10999 from your internet
-router to the machine you are running it on.
-
-
-# Thanks
-
-Thanks for everyone involved in testing, especially to Christof Ressi for
-the AOO library.
-
-### Software development credits:
-
-- For designing and implementing the Soundboard feature:
-    - Sten Wessel
-    - Hannah Schellekens
-
-### Documentation credits:
- - Michael Eskin
- - Tony Becker
-
-### Translation credits:
- - RelationLife (Taewook Yang)
- 
+- **Upstream Repository**: [github.com/sonosaurus/sonobus](https://github.com/sonosaurus/sonobus)
+- **AOO Library**: Christof Ressi
+- **Soundboard Feature**: Sten Wessel, Hannah Schellekens
+- **Documentation & Translations**: Michael Eskin, Tony Becker, RelationLife (Taewook Yang), and community contributors
