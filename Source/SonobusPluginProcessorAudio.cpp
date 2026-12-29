@@ -1172,7 +1172,7 @@ void SonobusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     uint64_t t = aoo_osctime_get();
 
     // meter input pre everything
-    inputMeterSource.measureBlock (buffer, 0, numSamples);
+    inputMeterSource.measureBlock (buffer, 0, numSamples, totalInputChannels);
 
     const bool micTestLoopback = mMicTestLoopback.get() && fits(monitorBuffer, mainBusOutputChannels);
     if (micTestLoopback && mainBusInputChannels > 0)

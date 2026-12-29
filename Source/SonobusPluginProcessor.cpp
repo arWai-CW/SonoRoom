@@ -66,8 +66,11 @@ SonobusAudioProcessor::BusesProperties SonobusAudioProcessor::getDefaultLayout()
         // only one sidechain mono allowed, doesn't even work anyway
         props = props.withInput ("Aux 1 In", AudioChannelSet::mono(), ALTBUS_ACTIVE);
     }
-    else if (plugtype == AudioProcessor::wrapperType_VST) {
-        // no multi-bus outputs for now for VST2, so it works in OBS
+    else if (plugtype == AudioProcessor::wrapperType_VST
+             || plugtype == AudioProcessor::wrapperType_Standalone) {
+        // Standalone uses AudioProcessorPlayer with a single main in/out bus
+        // layout; extra DAW aux buses break checkBusesLayoutSupported() and
+        // force fallback to 2-in/2-out instead of matching active device inputs.
     }
     else {
         // throw in some input sidechains
@@ -82,8 +85,9 @@ SonobusAudioProcessor::BusesProperties SonobusAudioProcessor::getDefaultLayout()
     }
 
     // outputs
-    if (plugtype == AudioProcessor::wrapperType_VST) {
-        // no multi-bus outputs for now for VST2, so it works in OBS
+    if (plugtype == AudioProcessor::wrapperType_VST
+        || plugtype == AudioProcessor::wrapperType_Standalone) {
+        // no multi-bus outputs for VST2 (OBS) or Standalone (single main bus)
     }
     else {
         props = props.withOutput ("Aux 1 Out", AudioChannelSet::stereo(), ALTBUS_ACTIVE)
@@ -971,7 +975,7 @@ void SonobusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
 
     //mAooSource->set_format(fmt->header);
     setupSourceFormat(0, mAooDummySource.get());
-    mAooDummySource->setup(sampleRate, samplesPerBlock, getTotalNumInputChannels());
+    mAooDummySource->setup(sampleRate, samplesPerBlock, jmax(1, getTotalNumInputChannels()));
 
 
     if (lastInputChannels == 0 || lastOutputChannels == 0 || mInputChannelGroupCount == 0) {

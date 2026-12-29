@@ -451,7 +451,7 @@ private:
 class MasterStrip final : public StripBase
 {
 public:
-    static constexpr int width = 148;
+    static constexpr int width = 100;
     static constexpr int cueExtraWidth = 40; // 4px column gap + 36px Cue plate/meter column
 
     explicit MasterStrip(SonobusAudioProcessor& p,

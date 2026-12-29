@@ -2919,11 +2919,11 @@ namespace roommixer
             postRack.setBounds(postSection);
         }
 
-        sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 6, sendsHeaderRect.getY(),
-                                   juce::jmax(0, sendsHeaderRect.getWidth() - 38), bands::sendsHeader);
+        sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 4, sendsHeaderRect.getY(),
+                                   juce::jmax(0, sendsHeaderRect.getWidth() - 32), bands::sendsHeader);
         limiterPower.setBounds(sendsHeaderRect.getRight() - 27, sendsHeaderRect.getCentreY() - 12, 24, 24);
 
-        auto sw = sendsWellRect.reduced(6, 4);
+        auto sw = sendsWellRect.reduced(4, 4);
         limiterSummary.setBounds(sw.removeFromTop(24));
         sw.removeFromTop(4);
         auto row2 = sw.removeFromTop(24);
@@ -2932,7 +2932,7 @@ namespace roommixer
         row2.removeFromLeft(4);
         monButton.setBounds(row2);
 
-        auto buttonsArea = buttonsRect.reduced(6, 3);
+        auto buttonsArea = buttonsRect.reduced(4, 3);
         mute.setBounds(buttonsArea.removeFromLeft(30));
         buttonsArea.removeFromLeft(4);
         cueButton.setBounds(buttonsArea);
