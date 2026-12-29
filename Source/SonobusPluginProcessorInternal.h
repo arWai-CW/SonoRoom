@@ -31,7 +31,6 @@
 
 #include <algorithm>
 
-#include "LatencyMeasurer.h"
 #include "Metronome.h"
 
 #if JUCE_WINDOWS
@@ -130,8 +129,6 @@ inline constexpr const char* disableShortcutsKey = "DisableKeyShortcuts";
 inline constexpr const char* peerDisplayModeKey = "PeerDisplayMode";
 inline constexpr const char* lastChatWidthKey = "lastChatWidth";
 inline constexpr const char* lastChatShownKey = "lastChatShown";
-inline constexpr const char* lastSoundboardWidthKey = "lastSoundboardWidth";
-inline constexpr const char* lastSoundboardShownKey = "lastSoundboardShown";
 inline constexpr const char* chatUseFixedWidthFontKey = "chatFixedWidthFont";
 inline constexpr const char* chatFontSizeOffsetKey = "chatFontSizeOffset";
 inline constexpr const char* linkMonitoringDelayTimesKey = "linkMonDelayTimes";
@@ -142,11 +139,6 @@ inline constexpr const char* lastWindowWidthKey = "lastWindowWidth";
 inline constexpr const char* lastWindowHeightKey = "lastWindowHeight";
 inline constexpr const char* autoresizeDropRateThreshKey = "autoDropRateThreshNew";
 inline constexpr const char* reconnectServerLossKey = "reconnServLoss";
-
-inline constexpr const char* compressorStateKey = "CompressorState";
-inline constexpr const char* expanderStateKey = "ExpanderState";
-inline constexpr const char* limiterStateKey = "LimiterState";
-inline constexpr const char* eqStateKey = "ParametricEqState";
 
 inline constexpr const char* lastUsernameKey = "lastUsername";
 inline constexpr const char* roomServerAddressKey = "roomServerAddress";
@@ -359,8 +351,6 @@ private:
     bool addressValid = false;
 };
 
-#define LATENCY_ID_OFFSET 20000
-#define ECHO_ID_OFFSET 40000
 inline constexpr int sharedWetSinkOffset = 1000000000;
 inline constexpr int sharedWetSourceId = 2000000000;
 
@@ -382,12 +372,6 @@ struct SonobusAudioProcessor::RemotePeer {
 
         oursink.reset(aoo::isink::create(ourId));
         oursource.reset(aoo::isource::create(ourId));
-
-        // create latency sink/sources
-        latencysink.reset(aoo::isink::create(ourId + LATENCY_ID_OFFSET));
-        latencysource.reset(aoo::isource::create(ourId + LATENCY_ID_OFFSET));
-        echosink.reset(aoo::isink::create(ourId + ECHO_ID_OFFSET));
-        echosource.reset(aoo::isource::create(ourId + ECHO_ID_OFFSET));
         sharedWetSink.reset(aoo::isink::create(ourId + sharedWetSinkOffset));
     }
 
@@ -396,6 +380,8 @@ struct SonobusAudioProcessor::RemotePeer {
     int32_t remoteSinkId = AOO_ID_NONE;
     int32_t remoteSourceId = AOO_ID_NONE;
     Atomic<bool> sharedReverbSinkReady{false};
+    std::atomic<bool> inSharedReverbRoom{false};
+    std::atomic<bool> isSharedReverbHost{false};
     aoo::isink::pointer oursink;
     aoo::isource::pointer oursource;
     std::shared_ptr<roompeerreceive::Insert> receiveInsert = std::make_shared<roompeerreceive::Insert>();
@@ -410,18 +396,12 @@ struct SonobusAudioProcessor::RemotePeer {
             receiveInsertAlive->store(false);
     }
 
-    aoo::isink::pointer latencysink;
-    aoo::isource::pointer latencysource;
-    aoo::isink::pointer echosink;
-    aoo::isource::pointer echosource;
     aoo::isink::pointer sharedWetSink;
     int sharedWetSinkBlockSize = 0;
     Atomic<bool> supportsSharedReverb{false};
     std::atomic<uint8_t> sharedReverbTapMode{static_cast<uint8_t>(roomsharedreverb::SendTapMode::inherit)};
     std::atomic<float> sharedAux2SendGain{0.0f};
     std::atomic<int8_t> vcaGroup{static_cast<int8_t>(roomvca::kUnassigned)};
-    bool activeLatencyTest = false;
-    std::unique_ptr<LatencyMeasurer> latencyMeasurer;
 
     float gain = 1.0f;
 
@@ -641,9 +621,16 @@ public:
         setPriority(Thread::Priority::highest);
 
         while (!threadShouldExit()) {
+            if (!_processor.mUdpSocket)
+                break;
 
-            if (_processor.mUdpSocket->waitUntilReady(true, 20) == 1) {
+            const int ready = _processor.mUdpSocket->waitUntilReady(true, 20);
+            if (ready == 1) {
                 _processor.doReceiveData();
+            } else if (ready < 0) {
+                if (threadShouldExit())
+                    break;
+                Thread::sleep(1);
             }
         }
 
@@ -663,7 +650,9 @@ public:
 
         while (!threadShouldExit()) {
 
-            Thread::sleep(20);
+            _processor.mEventWaitable.wait(20);
+            if (threadShouldExit())
+                break;
 
             _processor.handleEvents();
         }

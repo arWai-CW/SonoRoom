@@ -34,6 +34,8 @@ inline std::string sanitizeUtf8(const std::string& raw)
                     pendingSpace = true;
             } else if (c >= 0x20 && c != 0x7f) {
                 if (pendingSpace) {
+                    if (codepoints + 2 > maxCharacters)
+                        break;
                     const char sp = ' ';
                     if (!appendCodepoint(&sp, 1))
                         break;
@@ -55,6 +57,8 @@ inline std::string sanitizeUtf8(const std::string& raw)
             seqLen = raw.size() - i;
 
         if (pendingSpace) {
+            if (codepoints + 2 > maxCharacters)
+                break;
             const char sp = ' ';
             if (!appendCodepoint(&sp, 1))
                 break;

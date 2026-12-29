@@ -321,6 +321,58 @@ int main()
         juce::PluginHostType::jucePlugInClientCurrentWrapperType = prevWrapper;
     }
 
+    // 4. RoomButton animation timer must be strictly demand-driven:
+    // idle after construction, starts on hover/press, stops once settled, stops on hide.
+    {
+        roomstyle::RoomButton button(roomstyle::RoomButton::Style::primary);
+        button.setBounds(0, 0, 120, 36);
+        button.setVisible(true);
+
+        ok &= check(!button.isTimerRunning(), "RoomButton: timer stopped after construction");
+
+        auto makeMouseEvent = [&](juce::Point<float> pos) {
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pos, juce::ModifierKeys(), 0.0f,
+                                    0.0f, 0.0f, 0.0f, 0.0f, &button, &button, juce::Time::getCurrentTime(), pos,
+                                    juce::Time::getCurrentTime(), 1, false);
+        };
+
+        // Hover starts timer
+        button.mouseEnter(makeMouseEvent({20.0f, 18.0f}));
+        ok &= check(button.isTimerRunning(), "RoomButton: timer starts on mouseEnter");
+
+        juce::Timer::callAfterDelay(450, [&] {
+            ok &= check(!button.isTimerRunning(), "RoomButton: timer stops after hover settles");
+
+            // Press starts timer again
+            button.mouseDown(makeMouseEvent({20.0f, 18.0f}));
+            ok &= check(button.isTimerRunning(), "RoomButton: timer starts on mouseDown");
+
+            // Hiding stops in-flight animation immediately
+            button.setVisible(false);
+            ok &= check(!button.isTimerRunning(), "RoomButton: timer stops immediately on hide");
+
+            // Showing again stays idle until next interaction
+            button.setVisible(true);
+            ok &= check(!button.isTimerRunning(), "RoomButton: stays idle after re-show");
+
+            // Second hover -> wait a few ticks so hover > 0 -> mouseExit animates back down and settles
+            button.mouseEnter(makeMouseEvent({20.0f, 18.0f}));
+            ok &= check(button.isTimerRunning(), "RoomButton: timer restarts on second mouseEnter");
+
+            juce::Timer::callAfterDelay(100, [&] {
+                button.mouseExit(makeMouseEvent({-10.0f, -10.0f}));
+                ok &= check(button.isTimerRunning(), "RoomButton: timer running on mouseExit");
+
+                juce::Timer::callAfterDelay(450, [&] {
+                    ok &= check(!button.isTimerRunning(), "RoomButton: timer stops after mouseExit settles");
+                    juce::MessageManager::getInstance()->stopDispatchLoop();
+                });
+            });
+        });
+
+        juce::MessageManager::getInstance()->runDispatchLoop();
+    }
+
     if (!ok)
         return 1;
 

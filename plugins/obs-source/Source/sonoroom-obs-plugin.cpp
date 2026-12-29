@@ -45,12 +45,27 @@ public:
     void addSource(obs_source_t* source)
     {
         std::lock_guard<std::mutex> joinLock(joinMutex_);
+        bool needJoin = false;
+        {
+            std::lock_guard<std::mutex> lock(sourcesMutex_);
+            if (std::find(sources_.begin(), sources_.end(), source) == sources_.end())
+                sources_.push_back(source);
+            needJoin = !running_.load(std::memory_order_acquire) && worker_.joinable();
+        }
+
+        if (needJoin) {
+            if (worker_.get_id() != std::this_thread::get_id()) {
+                worker_.join();
+            } else {
+                std::lock_guard<std::mutex> lock(sourcesMutex_);
+                if (!sources_.empty())
+                    running_.store(true, std::memory_order_release);
+                return;
+            }
+        }
+
         std::lock_guard<std::mutex> lock(sourcesMutex_);
-
-        if (std::find(sources_.begin(), sources_.end(), source) == sources_.end())
-            sources_.push_back(source);
-
-        if (!running_.load(std::memory_order_acquire)) {
+        if (!sources_.empty() && !running_.load(std::memory_order_acquire)) {
             running_.store(true, std::memory_order_release);
             worker_ = std::thread(&SharedReceiver::workerLoop, this);
         }
@@ -62,13 +77,17 @@ public:
         bool shouldJoinWorker = false;
 
         {
-            std::lock_guard<std::mutex> lock(sourcesMutex_);
+            std::unique_lock<std::mutex> lock(sourcesMutex_);
             const auto firstRemoved = std::remove(sources_.begin(), sources_.end(), source);
             sources_.erase(firstRemoved, sources_.end());
 
+            const bool onWorkerThread = dispatching_ && dispatchThreadId_ == std::this_thread::get_id();
+            if (dispatching_ && !onWorkerThread)
+                dispatchCv_.wait(lock, [this] { return !dispatching_; });
+
             if (sources_.empty() && running_.load(std::memory_order_acquire)) {
                 running_.store(false, std::memory_order_release);
-                shouldJoinWorker = true;
+                shouldJoinWorker = !onWorkerThread;
             }
         }
 
@@ -77,7 +96,7 @@ public:
                 std::lock_guard<std::mutex> waitLock(waitMutex_);
             }
             waitCv_.notify_all();
-            if (worker_.joinable())
+            if (worker_.joinable() && worker_.get_id() != std::this_thread::get_id())
                 worker_.join();
         }
     }
@@ -87,12 +106,17 @@ private:
 
     ~SharedReceiver()
     {
-        running_.store(false, std::memory_order_release);
+        std::lock_guard<std::mutex> joinLock(joinMutex_);
+        {
+            std::lock_guard<std::mutex> lock(sourcesMutex_);
+            sources_.clear();
+            running_.store(false, std::memory_order_release);
+        }
         {
             std::lock_guard<std::mutex> waitLock(waitMutex_);
         }
         waitCv_.notify_all();
-        if (worker_.joinable())
+        if (worker_.joinable() && worker_.get_id() != std::this_thread::get_id())
             worker_.join();
     }
 
@@ -175,10 +199,39 @@ private:
             audio.samples_per_sec = kSampleRate;
             audio.timestamp = os_gettime_ns();
 
+            dispatchSources_.clear();
             {
                 std::lock_guard<std::mutex> lock(sourcesMutex_);
-                for (obs_source_t* source : sources_)
-                    obs_source_output_audio(source, &audio);
+                if (!sources_.empty()) {
+                    dispatchSources_ = sources_;
+                    dispatching_ = true;
+                    dispatchThreadId_ = std::this_thread::get_id();
+                }
+            }
+
+            if (!dispatchSources_.empty()) {
+                struct DispatchGuard {
+                    SharedReceiver& self;
+                    ~DispatchGuard()
+                    {
+                        {
+                            std::lock_guard<std::mutex> lock(self.sourcesMutex_);
+                            self.dispatching_ = false;
+                            self.dispatchThreadId_ = {};
+                        }
+                        self.dispatchCv_.notify_all();
+                    }
+                } guard{*this};
+
+                for (obs_source_t* source : dispatchSources_) {
+                    bool stillActive = false;
+                    {
+                        std::lock_guard<std::mutex> lock(sourcesMutex_);
+                        stillActive = std::find(sources_.begin(), sources_.end(), source) != sources_.end();
+                    }
+                    if (stillActive)
+                        obs_source_output_audio(source, &audio);
+                }
             }
             ++blocksProcessed;
         }
@@ -224,7 +277,11 @@ private:
     std::mutex sourcesMutex_;
     std::mutex waitMutex_;
     std::condition_variable waitCv_;
+    std::condition_variable dispatchCv_;
     std::vector<obs_source_t*> sources_;
+    std::vector<obs_source_t*> dispatchSources_;
+    std::thread::id dispatchThreadId_;
+    bool dispatching_ = false;
     std::thread worker_;
     std::atomic<bool> running_{false};
 

@@ -345,14 +345,9 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/EffectParams.h
         Source/GenericItemChooser.cpp
         Source/GenericItemChooser.h
-        Source/LatencyMeasurer.cpp
-        Source/LatencyMeasurer.h
         Source/LevelMeterLookAndFeelMethods.h
-        Source/MVerb.h
         Source/Metronome.cpp
         Source/Metronome.h
-        Source/RandomSentenceGenerator.cpp
-        Source/RandomSentenceGenerator.h
         Source/RunCumulantor.cpp
         Source/RunCumulantor.h
         Source/RunningCumulant.h
@@ -367,13 +362,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/SonoTextButton.cpp
         Source/SonoTextButton.h
         Source/SonoUtility.h
-        Source/Soundboard.cpp
-        Source/Soundboard.h
-        Source/SoundboardButtonColors.h
-        Source/SoundboardChannelProcessor.cpp
-        Source/SoundboardChannelProcessor.h
-        Source/SoundboardProcessor.cpp
-        Source/SoundboardProcessor.h
         Source/RoomMixerControls.cpp
         Source/RoomMixerInsertRack.cpp
         Source/RoomMixerView.cpp
@@ -393,10 +381,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/SonobusTypes.h
         Source/VersionInfo.cpp
         Source/VersionInfo.h
-        Source/faustCompressor.h
-        Source/faustExpander.h
-        Source/faustParametricEQ.h
-        Source/zitaRev.h
     )
     set(AOOSourceFiles        
         deps/aoo/lib/src/SLIP.hpp
@@ -522,7 +506,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         ${PLAT_COMPILE_DEFS} )
 
     juce_add_binary_data("${target_name}_SBData" SOURCES
-        Source/wordmaker.g
         Source/GoNotoKurrent-Regular.ttf
 	Source/DejaVuSans.ttf
         localization/localized_de.txt
@@ -543,11 +526,9 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         images/dice_icon_128.png
         images/eye.svg
         images/eye-off.svg
-        images/lgc_bar.wav
         images/paste_icon.svg
         images/people.png
         images/person.png
-        images/urei_main.wav
         images/x_icon.svg
     )
 
@@ -697,6 +678,9 @@ if(SONOROOM_BUILD_TESTS)
         room_multitrack_recorder
         room_lock_state
         room_mix_snapshot
+        room_pbt_audio
+        room_pbt_stateful
+        room_pbt_parsers
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
@@ -770,6 +754,7 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_shared_reverb_sync_test PRIVATE Threads::Threads)
     target_link_libraries(room_obs_transport_test PRIVATE Threads::Threads)
     target_link_libraries(room_multitrack_recorder_test PRIVATE Threads::Threads)
+    target_link_libraries(room_pbt_stateful_test PRIVATE Threads::Threads)
 
     add_library(sonoroom_test_aoo_pcm STATIC
         deps/aoo/lib/src/sink.cpp

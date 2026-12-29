@@ -538,6 +538,10 @@ void CueVerticalMeterFader::setDbFromY(float y)
 void CueVerticalMeterFader::pushStereoLevels(float left, float right, double timestampSec)
 {
     const double nowSec = timestampSec >= 0.0 ? timestampSec : (juce::Time::getMillisecondCounterHiRes() * 0.001);
+    if (left <= 0.0f && right <= 0.0f && level[0] == 0.0f && level[1] == 0.0f && hold[0] == 0.0f && hold[1] == 0.0f) {
+        lastTickSec = nowSec;
+        return;
+    }
     const double dtSec =
         (lastTickSec >= 0.0 && nowSec > lastTickSec) ? juce::jlimit(0.001, 0.1, nowSec - lastTickSec) : (1.0 / 60.0);
     lastTickSec = nowSec;
@@ -739,7 +743,7 @@ bool CueVerticalMeterFader::keyPressed(const juce::KeyPress& key)
 
 PeerStrip::PeerStrip(SonobusAudioProcessor& p, const PeerStrip::Peer& peer,
                      std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFnIn)
-    : StripBase(juce::Colour(0xffd8be4e), width), processor(p), target(peer.insert),
+    : StripBase(juce::Colour(0xffd8be4e), width), processor(p), target(peer.insert), insertKey(target.lock().get()),
       openInsertsFn(std::move(openInsertsFnIn)), insertRack(peer.insert, peer.name)
 {
     insertHeaderLabel.setText(TRANS("Inserts"), juce::dontSendNotification);
@@ -2276,8 +2280,9 @@ MasterLimiterPanel::MasterLimiterPanel(SonobusAudioProcessor& p) : processor(p)
     addAndMakeVisible(resetButton);
 
     setSize(320, 204);
-    startTimerHz(10);
     syncFromProcessor();
+    if (isVisible())
+        startTimerHz(10);
 }
 
 void MasterLimiterPanel::wireSliderUndo(juce::Slider& slider, std::optional<double>& dragStart, double& committedValue,
@@ -2330,6 +2335,17 @@ MasterLimiterPanel::~MasterLimiterPanel()
     stopTimer();
 }
 
+void MasterLimiterPanel::visibilityChanged()
+{
+    if (isVisible()) {
+        syncFromProcessor();
+        if (!isTimerRunning())
+            startTimerHz(10);
+    } else {
+        stopTimer();
+    }
+}
+
 void MasterLimiterPanel::paint(juce::Graphics& g)
 {
     g.fillAll(console::stripSurface);
@@ -2361,6 +2377,8 @@ void MasterLimiterPanel::resized()
 
 void MasterLimiterPanel::timerCallback()
 {
+    if (!isShowing())
+        return;
     syncFromProcessor();
 }
 
@@ -2389,9 +2407,17 @@ void MasterLimiterPanel::syncFromProcessor()
 
     const float pre = processor.getMasterPrePeakDb();
     const float gr = processor.getMasterGainReductionDb();
-    const juce::String preText = pre <= -90.0f ? juce::String("-inf") : juce::String(pre, 1);
-    prePeakLabel.setText(TRANS("Pre-Peak") + ": " + preText + " dB", juce::dontSendNotification);
-    grLabel.setText("GR: " + juce::String(gr, 1) + " dB", juce::dontSendNotification);
+    const juce::String preText =
+        TRANS("Pre-Peak") + ": " + (pre <= -90.0f ? juce::String("-inf") : juce::String(pre, 1)) + " dB";
+    if (preText != lastPrePeakText) {
+        lastPrePeakText = preText;
+        prePeakLabel.setText(preText, juce::dontSendNotification);
+    }
+    const juce::String grText = "GR: " + juce::String(gr, 1) + " dB";
+    if (grText != lastGrText) {
+        lastGrText = grText;
+        grLabel.setText(grText, juce::dontSendNotification);
+    }
 }
 
 namespace
@@ -3858,6 +3884,21 @@ void View::timerCallback(int timerID)
         tickControls();
 }
 
+void View::rebuildPeerStripLookup()
+{
+    peerStripLookup.clear();
+    if (strips.empty())
+        return;
+    if (peerStripLookup.bucket_count() < strips.size())
+        peerStripLookup.reserve(strips.size());
+    for (const auto& strip : strips) {
+        if (strip) {
+            if (const auto* key = strip->getInsertKey())
+                peerStripLookup.emplace(key, strip.get());
+        }
+    }
+}
+
 void View::tickMeters()
 {
     ++pollingStats.meterTicks;
@@ -3870,11 +3911,19 @@ void View::tickMeters()
         ++pollingStats.peakMeterTicks;
     }
     if (!strips.empty()) {
+        size_t cursor = 0;
         processor.forEachMixerPeerPeak(
-            [this](const std::weak_ptr<roompeerreceive::Insert>& insert, float peakL, float peakR, int numChannels) {
-                for (auto& strip : strips) {
-                    if (strip && strip->matchesInsert(insert)) {
-                        strip->pushPeerPeak(peakL, peakR, numChannels);
+            [this, &cursor](const std::weak_ptr<roompeerreceive::Insert>& insert, float peakL, float peakR,
+                            int numChannels) {
+                if (cursor < strips.size() && strips[cursor] && strips[cursor]->matchesInsert(insert)) {
+                    strips[cursor]->pushPeerPeak(peakL, peakR, numChannels);
+                    ++cursor;
+                    return;
+                }
+                if (auto locked = insert.lock()) {
+                    const auto it = peerStripLookup.find(locked.get());
+                    if (it != peerStripLookup.end() && it->second && it->second->matchesInsert(insert)) {
+                        it->second->pushPeerPeak(peakL, peakR, numChannels);
                         return;
                     }
                 }
@@ -3956,13 +4005,14 @@ void View::refresh()
         for (size_t i = 0; i < peers.size(); ++i)
             strips[i]->refresh(peers[i], (int)i);
     } else {
-        std::vector<std::unique_ptr<PeerStrip>> ordered;
+        orderedStripsScratch.clear();
+        orderedStripsScratch.reserve(peers.size());
         for (size_t i = 0; i < peers.size(); ++i) {
             const auto& peer = peers[i];
             auto existing = std::find_if(strips.begin(), strips.end(),
                                          [&](const auto& strip) { return strip && strip->matches(peer); });
             if (existing != strips.end()) {
-                ordered.push_back(std::move(*existing));
+                orderedStripsScratch.push_back(std::move(*existing));
             } else {
                 auto newStrip = std::make_unique<PeerStrip>(processor, peer, openInsertsFn);
                 newStrip->setCustomInsertWellHeight(processor.getMixerInsertWellHeight());
@@ -3970,11 +4020,13 @@ void View::refresh()
                 newStrip->fader.setLiveSmoothDurationMs(processor.getMixerLiveSmoothDurationMs());
                 newStrip->fader.setSnapToMousePreference(processor.getSlidersSnapToMousePosition());
                 desk.addAndMakeVisible(*newStrip);
-                ordered.push_back(std::move(newStrip));
+                orderedStripsScratch.push_back(std::move(newStrip));
             }
-            ordered.back()->refresh(peer, (int)i);
+            orderedStripsScratch.back()->refresh(peer, (int)i);
         }
-        strips = std::move(ordered);
+        strips.swap(orderedStripsScratch);
+        orderedStripsScratch.clear();
+        rebuildPeerStripLookup();
         layoutDesk();
     }
     applyLiveSmoothSettings();

@@ -12,9 +12,6 @@
 #include "SonoDrawableButton.h"
 #include "GenericItemChooser.h"
 
-class RandomSentenceGenerator;
-
-
 class ConnectView :
 public Component,
 public Button::Listener,
@@ -122,9 +119,6 @@ protected:
     bool currConnected = false;
 
     bool firstTimeConnectShow = true;
-
-    std::unique_ptr<RandomSentenceGenerator> mRandomSentence;
-
 
     std::unique_ptr<Label> mLocalAddressStaticLabel;
     std::unique_ptr<TextEditor> mLocalAddressLabel;

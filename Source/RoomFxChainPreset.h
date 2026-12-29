@@ -186,7 +186,19 @@ inline bool deserializeXml(const std::string& xml, FxChainPresetData& out)
 
     const std::string rootHeader = xml.substr(rootStart, rootTagEnd - rootStart + 1);
     const std::string verStr = extractXmlAttr(rootHeader, "version");
-    out.version = verStr.empty() ? kFormatVersion : std::max(1, std::stoi(verStr));
+    if (verStr.empty()) {
+        out.version = kFormatVersion;
+    } else {
+        try {
+            size_t parsedChars = 0;
+            const int parsedVer = std::stoi(verStr, &parsedChars);
+            if (parsedChars != verStr.size())
+                return false;
+            out.version = std::max(1, parsedVer);
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
     out.name = trim(extractXmlAttr(rootHeader, "name"));
     if (out.name.empty())
         return false;

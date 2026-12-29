@@ -112,6 +112,97 @@ int main()
     assert(decodeAllowedUsers("").empty());
     assert(encodeAllowedUsers({}).empty());
 
+    // 10. Split-brain tie-breaker converges across any delivery permutation at same revision.
+    {
+        RoomLockController nodeA, nodeB;
+        nodeA.lock("Alice", {"Bob"});
+        nodeB.lock("Bob", {"Carol"});
+        assert(nodeA.revision() == 1 && nodeB.revision() == 1);
+
+        // Exchange concurrent rev-1 locks in opposite orders.
+        nodeA.applyRemoteUpdate(nodeB.isLocked(), nodeB.hostName(), nodeB.revision(),
+                                std::vector<std::string>(nodeB.allowedUsers().begin(), nodeB.allowedUsers().end()));
+        nodeB.applyRemoteUpdate(true, "Alice", 1, {"Alice", "Bob"});
+        assert(nodeA.state() == nodeB.state());
+        assert(nodeA.hostName() == "Alice");
+        assert(nodeA.isLocked());
+
+        // Same-revision locked beats unlocked (fail-closed) regardless of order.
+        RoomLockController lockedNode, unlockedNode;
+        assert(lockedNode.applyRemoteUpdate(true, "Zoe", 2, {"Zoe"}));
+        assert(!lockedNode.applyRemoteUpdate(false, "", 2, {}));
+        assert(lockedNode.isLocked() && lockedNode.hostName() == "Zoe");
+
+        assert(unlockedNode.applyRemoteUpdate(false, "", 2, {}));
+        assert(unlockedNode.applyRemoteUpdate(true, "Zoe", 2, {"Zoe"}));
+        assert(unlockedNode.state() == lockedNode.state());
+
+        // Same-revision same-host merges allowedUsers (commutative & associative union).
+        RoomLockController m1, m2;
+        assert(m1.applyRemoteUpdate(true, "Alice", 3, {"Alice", "Bob"}));
+        assert(m1.applyRemoteUpdate(true, "Alice", 3, {"Alice", "Carol"}));
+        assert(m2.applyRemoteUpdate(true, "Alice", 3, {"Alice", "Carol"}));
+        assert(m2.applyRemoteUpdate(true, "Alice", 3, {"Alice", "Bob"}));
+        assert(m1.state() == m2.state());
+        assert(m1.isAdmitted("Bob") && m1.isAdmitted("Carol"));
+        assert(!m1.applyRemoteUpdate(true, "Alice", 3, {"Bob"})); // idempotent
+
+        // Three-way concurrent update permutation check (U1, U2, U3).
+        const auto runOrder = [](const std::vector<LockState>& order) {
+            RoomLockController c;
+            for (const auto& s : order) {
+                c.applyRemoteUpdate(s.locked, s.hostName, s.revision,
+                                    std::vector<std::string>(s.allowedUsers.begin(), s.allowedUsers.end()));
+            }
+            return c.state();
+        };
+        const LockState u1{true, "Alice", 4, {"Alice"}};
+        const LockState u2{true, "Alice", 4, {"Alice", "Dave"}};
+        const LockState u3{true, "Bob", 4, {"Bob", "Eve"}};
+        const LockState expected = runOrder({u1, u2, u3});
+        assert(runOrder({u1, u3, u2}) == expected);
+        assert(runOrder({u2, u1, u3}) == expected);
+        assert(runOrder({u2, u3, u1}) == expected);
+        assert(runOrder({u3, u1, u2}) == expected);
+        assert(runOrder({u3, u2, u1}) == expected);
+        assert(expected.hostName == "Alice" && expected.allowedUsers.count("Dave") == 1 &&
+               expected.allowedUsers.count("Eve") == 0);
+    }
+
+    // 11. Delimiter injection defense across lock, allowUser, applyRemoteUpdate, and encodeAllowedUsers.
+    {
+        const std::string injected = std::string("alice") + kAllowListSeparator + "bob";
+        RoomLockController sec;
+        sec.lock(std::string("host") + kAllowListSeparator + "eve", {injected});
+        assert(sec.hostName() == "hosteve");
+        assert(!sec.isAdmitted("eve"));
+        assert(!sec.isAdmitted("bob"));
+        assert(sec.isAdmitted("alicebob"));
+
+        assert(sec.allowUser(std::string("carol") + kAllowListSeparator + "mallory"));
+        assert(!sec.isAdmitted("mallory"));
+        assert(sec.isAdmitted("carolmallory"));
+
+        assert(!sec.allowUser(std::string(1, kAllowListSeparator)));
+
+        assert(sec.applyRemoteUpdate(true, "hosteve", sec.revision() + 1, {injected, "zoe"}));
+        assert(!sec.isAdmitted("bob"));
+        assert(sec.isAdmitted("alicebob"));
+        assert(sec.isAdmitted("zoe"));
+
+        const std::set<std::string> rawSet = {injected, "alicebob", std::string(1, kAllowListSeparator), "zoe"};
+        const auto wire = encodeAllowedUsers(rawSet);
+        const auto parsed = decodeAllowedUsers(wire);
+        const std::set<std::string> parsedSet(parsed.begin(), parsed.end());
+        assert(parsedSet == (std::set<std::string>{"alicebob", "zoe"}));
+        assert(parsed.size() == 2);
+
+        // Bijection on sanitized set.
+        const auto reencoded = encodeAllowedUsers(parsedSet);
+        const auto redecoded = decodeAllowedUsers(reencoded);
+        assert(std::set<std::string>(redecoded.begin(), redecoded.end()) == parsedSet);
+    }
+
     std::cout << "test_room_lock_state PASSED\n";
     return 0;
 }

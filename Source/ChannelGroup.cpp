@@ -9,8 +9,6 @@ static String nameKey("name");
 static String gainKey("gain");
 static String channelStartIndexKey("chanstart");
 static String numChannelsKey("numchan");
-static String monReverbSendKey("monreverbsend");
-static String inReverbSendKey("inreverbsend");
 static String monitorLevelKey("monitorlev");
 static String peerMonoPanKey("pan");
 static String peerPan1Key("span1");
@@ -30,11 +28,6 @@ static String stereoPanListKey("StereoPanners");
 static String panStateKey("Panner");
 static String panAttrKey("pan");
 
-
-static String compressorStateKey("CompressorState");
-static String expanderStateKey("ExpanderState");
-static String limiterStateKey("LimiterState");
-static String eqStateKey("ParametricEqState");
 static String monDelayStateKey("MonitorDelayState");
 
 static String inputChannelGroupsStateKey("InputChannelGroups");
@@ -56,34 +49,11 @@ ChannelGroup::ChannelGroup()
 void ChannelGroup::copyParametersFrom(const ChannelGroup& other)
 {
     params = other.params;
-
-    compressorParamsChanged = true;
-    expanderParamsChanged = true;
-    eqParamsChanged = true;
-    limiterParamsChanged = true;
     commitMonitorDelayParams();
-
 }
 
-void ChannelGroupParams::setToDefaults(bool isplugin)
+void ChannelGroupParams::setToDefaults(bool /*isplugin*/)
 {
-    // default expander params
-    expanderParams.thresholdDb = -60.0f;
-    expanderParams.releaseMs = 200.0f;
-    expanderParams.attackMs = 1.0f;
-    expanderParams.ratio = 2.0f;
-
-    if (compressorParams.automakeupGain) {
-        // makeupgain = (-thresh -  abs(thresh/ratio))/2
-        compressorParams.makeupGainDb = (-compressorParams.thresholdDb - abs(compressorParams.thresholdDb/compressorParams.ratio)) * 0.5f;
-    }
-
-    limiterParams.enabled = !isplugin; // input limiter disabled by default in plugin
-    limiterParams.thresholdDb = -1.0f;
-    limiterParams.ratio = 4.0f;
-    limiterParams.attackMs = 0.01;
-    limiterParams.releaseMs = 100.0;
-
     monitorDelayParams.enabled = false;
     monitorDelayParams.delayTimeMs = 0.0;
 }
@@ -92,73 +62,13 @@ void ChannelGroup::init(double sampRate)
 {
     sampleRate = sampRate;
     reset();
-    
-    if (!compressor) {
-        compressor = std::make_unique<faustCompressor>();
-        compressorControl = std::make_unique<MapUI>();
-    }
-    compressor->init(sampleRate);
-    compressor->buildUserInterface(compressorControl.get());
-
-    //DBG("Compressor Params:");
-    //for(int i=0; i < mInputCompressorControl.getParamsCount(); i++){
-    //    DBG(mInputCompressorControl.getParamAddress(i));
-    //}
-
-    if (!expander) {
-        expander = std::make_unique<faustExpander>();
-        expanderControl = std::make_unique<MapUI>();
-    }
-
-    expander->init(sampleRate);
-    expander->buildUserInterface(expanderControl.get());
-
-    //DBG("Expander Params:");
-    //for(int i=0; i < mInputExpanderControl.getParamsCount(); i++){
-    //    DBG(mInputExpanderControl.getParamAddress(i));
-    //}
-
-    for (int j=0; j < 2; ++j) {
-        if (!eq[j]) {
-            eq[j] = std::make_unique<faustParametricEQ>();
-            eqControl[j] = std::make_unique<MapUI>();
-        }
-        eq[j]->init(sampleRate);
-        eq[j]->buildUserInterface(eqControl[j].get());
-    }
-
-    //DBG("EQ Params:");
-    //for(int i=0; i < mInputEqControl[0].getParamsCount(); i++){
-    //    DBG(mInputEqControl[0].getParamAddress(i));
-    //}
-
-    if (!limiter) {
-        limiter = std::make_unique<faustCompressor>();
-        limiterControl = std::make_unique<MapUI>();
-    }
-
-    limiter->init(sampleRate);
-    limiter->buildUserInterface(limiterControl.get());
-
-    //DBG("Limiter Params:");
-    //for(int i=0; i < mInputLimiterControl.getParamsCount(); i++){
-    //    DBG(mInputLimiterControl.getParamAddress(i));
-    //}
-
-    commitCompressorParams();
-    commitExpanderParams();
-    commitEqParams();
-    commitLimiterParams();
     commitMonitorDelayParams();
-
 }
 
 void ChannelGroup::reset()
 {
     mainProcState.lastPanGainFactor = 1.0f;
     monProcState.lastPanGainFactor = 1.0f;
-    inRevProcState.lastPanGainFactor = 1.0f;
-    revProcState.lastPanGainFactor = 1.0f;
 }
 
 void ChannelGroup::setMonitoringDelayEnabled(bool enabled, int numchans)
@@ -209,14 +119,11 @@ void ChannelGroup::setMonitoringDelayTimeMs(double delayms)
 
 void ChannelGroup::processBlock (AudioBuffer<float>& frombuffer,
                                  AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans,
-                                 AudioBuffer<float>& silentBuffer,
-                                 int numSamples, float gainfactor, ProcessState * oprocstate,
-                                 AudioBuffer<float> * reverbbuffer, int revStartChan, int revNumChans, bool revEnabled, float revgainfactor, ProcessState * orevprocstate)
+                                 int numSamples, float gainfactor, ProcessState * oprocstate)
 {
     // called from audio thread context
 
     auto & procstate = oprocstate != nullptr ? *oprocstate : mainProcState;
-    auto & revprocstate = orevprocstate != nullptr ? *orevprocstate : inRevProcState;
 
     int chstart = params.chanStartIndex;
     int numchan = params.numChannels;
@@ -244,85 +151,6 @@ void ChannelGroup::processBlock (AudioBuffer<float>& frombuffer,
 
 
     procstate.lastlevel = dogain;
-
-    // these all operate ONLY when the channel group has 1 or 2 channels (and when the effects have been initialized)
-    if (params.numChannels > 0 && params.numChannels <= 2 && compressor)
-    {
-        // apply input expander
-        if (expanderParamsChanged) {
-            commitExpanderParams();
-            expanderParamsChanged = false;
-        }
-        if (_lastExpanderEnabled || params.expanderParams.enabled) {
-            if (tobufNumChan - destStartChan > 1 && numchan == 2 && destNumChans >= 2) {
-                float *bufs[2] = { tobuffer.getWritePointer(destStartChan), tobuffer.getWritePointer(destStartChan+1)};
-                expander->compute(numSamples, bufs, bufs);
-            } else if (destStartChan < tobufNumChan) {
-                float *bufs[2] = { tobuffer.getWritePointer(destStartChan), silentBuffer.getWritePointer(0) }; // just a silent dummy buffer
-                expander->compute(numSamples, bufs, bufs);
-            }
-        }
-        _lastExpanderEnabled = params.expanderParams.enabled;
-
-
-        // apply input compressor
-        if (compressorParamsChanged) {
-            commitCompressorParams();
-            compressorParamsChanged = false;
-        }
-        if (_lastCompressorEnabled || params.compressorParams.enabled) {
-            if (tobufNumChan - destStartChan > 1 && numchan == 2 && destNumChans >= 2) {
-                float *bufs[2] = { tobuffer.getWritePointer(destStartChan), tobuffer.getWritePointer(destStartChan+1)};
-                compressor->compute(numSamples, bufs, bufs);
-            } else if (destStartChan < tobufNumChan) {
-                float *bufs[2] = { tobuffer.getWritePointer(destStartChan), silentBuffer.getWritePointer(0) }; // just a silent dummy buffer
-                compressor->compute(numSamples, bufs, bufs);
-            }
-        }
-        _lastCompressorEnabled = params.compressorParams.enabled;
-
-
-        // apply input EQ
-        if (eqParamsChanged) {
-            commitEqParams();
-            eqParamsChanged = false;
-        }
-        if (_lastEqEnabled || params.eqParams.enabled) {
-            if (tobufNumChan - destStartChan > 1 && numchan == 2 && destNumChans >= 2) {
-                // only 2 channels support for now... TODO
-                float *bufs[2] = { tobuffer.getWritePointer(destStartChan), tobuffer.getWritePointer(destStartChan+1)};
-                eq[0]->compute(numSamples, &bufs[0], &bufs[0]);
-                eq[1]->compute(numSamples, &bufs[1], &bufs[1]);
-            } else if (destStartChan < tobufNumChan) {
-                float *inbuf = tobuffer.getWritePointer(destStartChan);
-                float *outbuf = tobuffer.getWritePointer(destStartChan);
-                eq[0]->compute(numSamples, &inbuf, &outbuf);
-            }
-        }
-        _lastEqEnabled = params.eqParams.enabled;
-
-
-        // apply input limiter
-        if (limiterParamsChanged) {
-            commitLimiterParams();
-            limiterParamsChanged = false;
-        }
-        if (_lastLimiterEnabled || params.limiterParams.enabled) {
-            if (tobufNumChan - destStartChan > 1 && numchan == 2 && destNumChans >= 2) {
-                float *bufs[2] = { tobuffer.getWritePointer(destStartChan), tobuffer.getWritePointer(destStartChan+1)};
-                limiter->compute(numSamples, bufs, bufs);
-            } else if (destStartChan < tobufNumChan) {
-                float *bufs[2] = { tobuffer.getWritePointer(destStartChan), silentBuffer.getWritePointer(0) }; // just a silent dummy buffer
-                limiter->compute(numSamples, bufs, bufs);
-            }
-        }
-        _lastLimiterEnabled = params.limiterParams.enabled;
-    }
-    
-    // apply to reverb buffer
-    if (reverbbuffer) {
-        processReverbSend(tobuffer, destStartChan, jmin(params.numChannels, destNumChans), *reverbbuffer, revStartChan, revNumChans, numSamples, revEnabled, true, revgainfactor, &revprocstate);
-    }
 }
 
 void ChannelGroup::processPan (AudioBuffer<float>& frombuffer, int fromStartChan,
@@ -401,8 +229,7 @@ void ChannelGroup::processPan (AudioBuffer<float>& frombuffer, int fromStartChan
 
 void ChannelGroup::processMonitor (AudioBuffer<float>& frombuffer, int fromStartChan,
                                    AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans,
-                                   int numSamples, float gainfactor, ProcessState * oprocstate,
-                                   AudioBuffer<float> * reverbbuffer, int revStartChan, int revNumChans, bool revEnabled, float revgainfactor, ProcessState * orevprocstate)
+                                   int numSamples, float gainfactor, ProcessState * oprocstate)
 {
 
     // apply monitor level
@@ -413,7 +240,6 @@ void ChannelGroup::processMonitor (AudioBuffer<float>& frombuffer, int fromStart
     int toNumChan = tobuffer.getNumChannels();
 
     auto & procstate = oprocstate != nullptr ? *oprocstate : monProcState;
-    auto & revprocstate = orevprocstate != nullptr ? *orevprocstate : revProcState;
 
 
     bool domondelay = _monitorDelayActive.load();
@@ -539,11 +365,6 @@ void ChannelGroup::processMonitor (AudioBuffer<float>& frombuffer, int fromStart
         }
     }
 
-    // apply to reverb buffer
-    if (reverbbuffer) {
-        processReverbSend(*usefrombuffer, useFromStartChan, jmin(params.numChannels, useFromNumChan), *reverbbuffer, revStartChan, revNumChans, numSamples, revEnabled, false, targmon * revgainfactor, &revprocstate);
-    }
-
     procstate.laststereopan[0] = params.panStereo[0];
     procstate.laststereopan[1] = params.panStereo[1];
     for (int pani=0; pani < params.numChannels; ++pani) {
@@ -553,78 +374,6 @@ void ChannelGroup::processMonitor (AudioBuffer<float>& frombuffer, int fromStart
     procstate.lastlevel = targmon;
 
 }
-
-void ChannelGroup::processReverbSend (AudioBuffer<float>& frombuffer, int fromStartChan, int fromNumChans,
-                                      AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans,
-                                      int numSamples, bool revEnabled, bool inSend, float gainfactor,  ProcessState * oprocstate)
-{
-    int fromMaxChans = frombuffer.getNumChannels();
-    int destMaxChans = tobuffer.getNumChannels();
-
-    auto & procstate = oprocstate != nullptr ? *oprocstate : revProcState;
-
-    const float targrevgain = gainfactor * (inSend ? params.inReverbSend : params.monReverbSend) * (revEnabled ? 1.0f : 0.0f);
-    const float lastrevgain = procstate.lastlevel;
-
-    if (fromNumChans > 0 && destNumChans == 2) {
-        //tobuffer.clear(0, numSamples);
-
-        for (int channel = destStartChan; channel < destStartChan + destNumChans && channel < destMaxChans; ++channel) {
-            int pani = 0;
-            for (int i=fromStartChan; i < fromStartChan + fromNumChans && i < fromMaxChans; ++i, ++pani) {
-                const float upan = (fromNumChans != 2 ? params.pan[pani] : i==fromStartChan ? params.panStereo[0] : params.panStereo[1]);
-                const float lastpan = (params.numChannels != 2 ? procstate.lastpan[pani] : i==fromStartChan ? procstate.laststereopan[0] : procstate.laststereopan[1]);
-
-                // -1 is left, 1 is right
-                float pgain = channel == destStartChan ? (upan >= 0.0f ? (1.0f - upan) : 1.0f) : (upan >= 0.0f ? 1.0f : (1.0f+upan)) ;
-
-                // apply pan law
-                pgain *= params.centerPanLaw + (fabsf(upan) * (1.0f - params.centerPanLaw));
-                pgain *= targrevgain;
-
-                if (fabsf(upan - lastpan) > 0.00001f || fabsf(lastrevgain - targrevgain) > 0.00001f) {
-                    float plastgain = channel == destStartChan ? (lastpan >= 0.0f ? (1.0f - lastpan) : 1.0f) : (lastpan >= 0.0f ? 1.0f : (1.0f+lastpan));
-                    plastgain *= params.centerPanLaw + (fabsf(lastpan) * (1.0f - params.centerPanLaw));
-                    plastgain *= lastrevgain;
-
-                    tobuffer.addFromWithRamp(channel, 0, frombuffer.getReadPointer(i), numSamples, plastgain, pgain);
-                } else {
-                    tobuffer.addFrom (channel, 0, frombuffer, i, 0, numSamples, pgain);
-                }
-            }
-        }
-    }
-    else if (fromNumChans > 0 && destNumChans == 1){
-        // sum all into destChan
-        int channel = destStartChan;
-        for (int srcchan = fromStartChan; srcchan < fromStartChan + fromNumChans && srcchan < fromMaxChans && channel < destMaxChans; ++srcchan) {
-
-            tobuffer.addFromWithRamp(channel, 0, frombuffer.getReadPointer(srcchan), numSamples, lastrevgain, targrevgain);
-
-        }
-    }
-    else if (fromNumChans > 0){
-        // straight thru to dests - no panning
-        int srcchan = fromStartChan;
-        for (int channel = destStartChan; srcchan < fromStartChan + fromNumChans && srcchan < fromMaxChans && channel < destMaxChans; ++channel, ++srcchan) {
-//        for (int channel = destStartChan + chanStartIndex; channel < destStartChan + destNumChans && srcchan < chanStartIndex + numChannels && srcchan < fromNumChan && channel < toNumChan; ++channel, ++srcchan) {
-            //int srcchan = channel < mainBusInputChannels ? channel : mainBusInputChannels - 1;
-            //int srcchan = chanStartIndex  channel < mainBusInputChannels ? channel : mainBusInputChannels - 1;
-
-            tobuffer.addFromWithRamp(channel, 0, frombuffer.getReadPointer(srcchan), numSamples, lastrevgain, targrevgain);
-        }
-    }
-
-    procstate.laststereopan[0] = params.panStereo[0];
-    procstate.laststereopan[1] = params.panStereo[1];
-    for (int pani=0; pani < params.numChannels; ++pani) {
-        procstate.lastpan[pani] = params.pan[pani];
-    }
-
-    procstate.lastlevel = targrevgain;
-}
-
-
 
 String ChannelGroupParams::getValueTreeKey() const
 {
@@ -643,8 +392,6 @@ ValueTree ChannelGroupParams::getValueTree() const
     channelGroupTree.setProperty(peerPan1Key, panStereo[0], nullptr);
     channelGroupTree.setProperty(peerPan2Key, panStereo[1], nullptr);
     channelGroupTree.setProperty(peerPanHalfWidthKey, panStereoHalfWidth, nullptr);
-    channelGroupTree.setProperty(monReverbSendKey, monReverbSend, nullptr);
-    channelGroupTree.setProperty(inReverbSendKey, inReverbSend, nullptr);
     channelGroupTree.setProperty(monitorLevelKey, monitor, nullptr);
 
     channelGroupTree.setProperty(monDestStartKey, monDestStartIndex, nullptr);
@@ -667,11 +414,6 @@ ValueTree ChannelGroupParams::getValueTree() const
 
     channelGroupTree.appendChild(panListTree, nullptr);
 
-
-    channelGroupTree.appendChild(compressorParams.getValueTree(compressorStateKey), nullptr);
-    channelGroupTree.appendChild(expanderParams.getValueTree(expanderStateKey), nullptr);
-    channelGroupTree.appendChild(limiterParams.getValueTree(limiterStateKey), nullptr);
-    channelGroupTree.appendChild(eqParams.getValueTree(), nullptr);
     channelGroupTree.appendChild(monitorDelayParams.getValueTree(monDelayStateKey), nullptr);
 
     return channelGroupTree;
@@ -687,8 +429,6 @@ void ChannelGroupParams::setFromValueTree(const ValueTree & channelGroupTree)
     panStereo[0] = channelGroupTree.getProperty(peerPan1Key, panStereo[0]);
     panStereo[1] = channelGroupTree.getProperty(peerPan2Key, panStereo[1]);
     panStereoHalfWidth = channelGroupTree.getProperty(peerPanHalfWidthKey, (panStereo[1] - panStereo[0]) * 0.5f);
-    monReverbSend = channelGroupTree.getProperty(monReverbSendKey, monReverbSend);
-    inReverbSend = channelGroupTree.getProperty(inReverbSendKey, inReverbSend);
     monitor = channelGroupTree.getProperty(monitorLevelKey, monitor);
 
     panDestStartIndex = channelGroupTree.getProperty(panDestStartKey, panDestStartIndex);
@@ -715,22 +455,6 @@ void ChannelGroupParams::setFromValueTree(const ValueTree & channelGroupTree)
         }
     }
 
-    ValueTree compressorTree = channelGroupTree.getChildWithName(compressorStateKey);
-    if (compressorTree.isValid()) {
-        compressorParams.setFromValueTree(compressorTree);
-    }
-    ValueTree expanderTree = channelGroupTree.getChildWithName(expanderStateKey);
-    if (expanderTree.isValid()) {
-        expanderParams.setFromValueTree(expanderTree);
-    }
-    ValueTree limiterTree = channelGroupTree.getChildWithName(limiterStateKey);
-    if (limiterTree.isValid()) {
-        limiterParams.setFromValueTree(limiterTree);
-    }
-    ValueTree eqTree = channelGroupTree.getChildWithName(eqStateKey);
-    if (eqTree.isValid()) {
-        eqParams.setFromValueTree(eqTree);
-    }
     ValueTree mondelayTree = channelGroupTree.getChildWithName(monDelayStateKey);
     if (mondelayTree.isValid()) {
         monitorDelayParams.setFromValueTree(mondelayTree);
@@ -790,77 +514,7 @@ void ChannelGroupParams::setFromChannelLayoutValueTree(const ValueTree & layoutv
 
 void ChannelGroup::commitAllParams()
 {
-    commitCompressorParams();
-    commitLimiterParams();
-    commitEqParams();
-    commitExpanderParams();
     commitMonitorDelayParams();
-}
-
-
-void ChannelGroup::commitCompressorParams()
-{
-    if (!compressorControl) return;
-    compressorControl->setParamValue("/compressor/Bypass", params.compressorParams.enabled ? 0.0f : 1.0f);
-    compressorControl->setParamValue("/compressor/knee", 2.0f);
-    compressorControl->setParamValue("/compressor/threshold", params.compressorParams.thresholdDb);
-    compressorControl->setParamValue("/compressor/ratio", params.compressorParams.ratio);
-    compressorControl->setParamValue("/compressor/attack", params.compressorParams.attackMs * 1e-3);
-    compressorControl->setParamValue("/compressor/release", params.compressorParams.releaseMs * 1e-3);
-    compressorControl->setParamValue("/compressor/makeup_gain", params.compressorParams.makeupGainDb);
-
-    float * tmp = compressorControl->getParamZone("/compressor/outgain");
-    if (tmp != compressorOutputLevel) {
-        compressorOutputLevel = tmp; // pointer
-    }
-}
-
-
-void ChannelGroup::commitExpanderParams()
-{
-    if (!expanderControl) return;
-    //mInputCompressorControl.setParamValue("/compressor/Bypass", mInputCompressorParams.enabled ? 0.0f : 1.0f);
-    expanderControl->setParamValue("/expander/knee", 3.0f);
-    expanderControl->setParamValue("/expander/threshold", params.expanderParams.thresholdDb);
-    expanderControl->setParamValue("/expander/ratio", params.expanderParams.ratio);
-    expanderControl->setParamValue("/expander/attack", params.expanderParams.attackMs * 1e-3);
-    expanderControl->setParamValue("/expander/release", params.expanderParams.releaseMs * 1e-3);
-
-    float * tmp = expanderControl->getParamZone("/expander/outgain");
-
-    if (tmp != expanderOutputGain) {
-        expanderOutputGain = tmp; // pointer
-    }
-}
-
-void ChannelGroup::commitLimiterParams()
-{
-    if (!limiterControl) return;
-
-    limiterControl->setParamValue("/compressor/Bypass", params.limiterParams.enabled ? 0.0f : 1.0f);
-    limiterControl->setParamValue("/compressor/threshold", params.limiterParams.thresholdDb);
-    limiterControl->setParamValue("/compressor/ratio", params.limiterParams.ratio);
-    limiterControl->setParamValue("/compressor/attack", params.limiterParams.attackMs * 1e-3);
-    limiterControl->setParamValue("/compressor/release", params.limiterParams.releaseMs * 1e-3);
-}
-
-
-void ChannelGroup::commitEqParams()
-{
-    if (!eqControl[0]) return;
-
-    for (int i=0; i < 2; ++i) {
-        eqControl[i]->setParamValue("/parametric_eq/low_shelf/gain", params.eqParams.lowShelfGain);
-        eqControl[i]->setParamValue("/parametric_eq/low_shelf/transition_freq", params.eqParams.lowShelfFreq);
-        eqControl[i]->setParamValue("/parametric_eq/para1/peak_gain", params.eqParams.para1Gain);
-        eqControl[i]->setParamValue("/parametric_eq/para1/peak_frequency", params.eqParams.para1Freq);
-        eqControl[i]->setParamValue("/parametric_eq/para1/peak_q", params.eqParams.para1Q);
-        eqControl[i]->setParamValue("/parametric_eq/para2/peak_gain", params.eqParams.para2Gain);
-        eqControl[i]->setParamValue("/parametric_eq/para2/peak_frequency", params.eqParams.para2Freq);
-        eqControl[i]->setParamValue("/parametric_eq/para2/peak_q", params.eqParams.para2Q);
-        eqControl[i]->setParamValue("/parametric_eq/high_shelf/gain", params.eqParams.highShelfGain);
-        eqControl[i]->setParamValue("/parametric_eq/high_shelf/transition_freq", params.eqParams.highShelfFreq);
-    }
 }
 
 void ChannelGroup::commitMonitorDelayParams()

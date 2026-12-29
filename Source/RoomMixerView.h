@@ -155,6 +155,7 @@ public:
 
     bool matches(const Peer& peer) const;
     bool matchesInsert(const std::weak_ptr<roompeerreceive::Insert>& insert) const;
+    const roompeerreceive::Insert* getInsertKey() const noexcept { return insertKey; }
     void pushPeerPeak(float peakL, float peakR, int numChannels);
 
     void refresh(const Peer& peer, int index);
@@ -176,6 +177,7 @@ private:
 
     SonobusAudioProcessor& processor;
     std::weak_ptr<roompeerreceive::Insert> target;
+    const roompeerreceive::Insert* insertKey = nullptr;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
     std::unique_ptr<roompeerreceive::Window> insertWindow;
     PowerIcon bypassAll, sendPower;
@@ -426,6 +428,8 @@ public:
 
     void resized() override;
 
+    void visibilityChanged() override;
+
 private:
     void wireSliderUndo(juce::Slider& slider, std::optional<double>& dragStart, double& committedValue,
                         const juce::String& actionName, std::function<void(SonobusAudioProcessor&, float)> setter,
@@ -442,6 +446,7 @@ private:
     std::optional<double> thresholdDragStart, ceilingDragStart;
     double thresholdCommitted = -1.0, ceilingCommitted = -0.2;
     bool syncing = false;
+    juce::String lastPrePeakText, lastGrText;
 };
 
 // ---------------------------------------------------------------------------
@@ -710,6 +715,8 @@ private:
 
     void stopPollingTimers();
 
+    void rebuildPeerStripLookup();
+
     void tickMeters();
 
     void tickControls();
@@ -792,6 +799,8 @@ private:
     void promptSaveMixSnapshot();
     void applyMixSnapshotWithUndo(const juce::String& name);
     std::vector<std::unique_ptr<PeerStrip>> strips;
+    std::vector<std::unique_ptr<PeerStrip>> orderedStripsScratch;
+    std::unordered_map<const roompeerreceive::Insert*, PeerStrip*> peerStripLookup;
     std::function<void(std::weak_ptr<roompeerreceive::Insert>, const juce::String&)> openInsertsFn;
     std::function<juce::StringArray()> getInputChannelNamesFn;
     int dividerX = 0;

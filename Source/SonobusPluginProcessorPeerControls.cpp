@@ -25,11 +25,6 @@ void SonobusAudioProcessor::applyPeerSourceFormat(RemotePeer* remote)
         remote->oursource->setup(getSampleRate(), currSamplesPerBlock, remote->sendChannels);
         // remote->oursource->setup(getSampleRate(), remote->packetsize    , getTotalNumOutputChannels());
 
-        setupSourceFormat(remote, remote->latencysource.get(), true);
-        remote->latencysource->setup(getSampleRate(), currSamplesPerBlock, 1);
-        setupSourceFormat(remote, remote->echosource.get(), true);
-        remote->echosource->setup(getSampleRate(), currSamplesPerBlock, 1);
-
         remote->latencyDirty = true;
     }
 }
@@ -141,117 +136,6 @@ void SonobusAudioProcessor::setRemotePeerSendPacketsize(int index, int psize)
     }
 }
 
-void SonobusAudioProcessor::setRemotePeerCompressorParams(int index, int changroup, CompressorParams& params)
-{
-    if (index >= mRemotePeers.size())
-        return;
-
-    const ScopedReadLock sl(mCoreLock);
-
-    auto remote = mRemotePeers.getUnchecked(index);
-
-    // sanity check and compute automakeupgain if necessary
-    params.ratio = jlimit(1.0f, 120.0f, params.ratio);
-    if (params.automakeupGain) {
-        // makeupgain = (-thresh -  abs(thresh/ratio))/2
-        params.makeupGainDb = (-params.thresholdDb - abs(params.thresholdDb / params.ratio)) * 0.5f;
-    }
-
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        remote->chanGroups[changroup].params.compressorParams = params;
-        remote->chanGroups[changroup].compressorParamsChanged = true;
-    }
-}
-
-bool SonobusAudioProcessor::getRemotePeerCompressorParams(int index, int changroup, CompressorParams& retparams)
-{
-    if (index >= mRemotePeers.size())
-        return false;
-    const ScopedReadLock sl(mCoreLock);
-    auto remote = mRemotePeers.getUnchecked(index);
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        retparams = remote->chanGroups[changroup].params.compressorParams;
-        return true;
-    }
-    return false;
-}
-
-void SonobusAudioProcessor::setRemotePeerExpanderParams(int index, int changroup, SonoAudio::CompressorParams& params)
-{
-    if (index >= mRemotePeers.size())
-        return;
-
-    const ScopedReadLock sl(mCoreLock);
-
-    auto remote = mRemotePeers.getUnchecked(index);
-
-    // sanity check and compute automakeupgain if necessary
-    params.ratio = jlimit(1.0f, 120.0f, params.ratio);
-
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        remote->chanGroups[changroup].params.expanderParams = params;
-        remote->chanGroups[changroup].expanderParamsChanged = true;
-    }
-}
-
-bool SonobusAudioProcessor::getRemotePeerExpanderParams(int index, int changroup,
-                                                        SonoAudio::CompressorParams& retparams)
-{
-    if (index >= mRemotePeers.size())
-        return false;
-    const ScopedReadLock sl(mCoreLock);
-    auto remote = mRemotePeers.getUnchecked(index);
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        retparams = remote->chanGroups[changroup].params.expanderParams;
-        return true;
-    }
-    return false;
-}
-
-void SonobusAudioProcessor::setRemotePeerEqParams(int index, int changroup, SonoAudio::ParametricEqParams& params)
-{
-    if (index >= mRemotePeers.size())
-        return;
-
-    const ScopedReadLock sl(mCoreLock);
-
-    auto remote = mRemotePeers.getUnchecked(index);
-
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        remote->chanGroups[changroup].params.eqParams = params;
-        remote->chanGroups[changroup].eqParamsChanged = true;
-    }
-}
-
-bool SonobusAudioProcessor::getRemotePeerEqParams(int index, int changroup, SonoAudio::ParametricEqParams& retparams)
-{
-    if (index >= mRemotePeers.size())
-        return false;
-    const ScopedReadLock sl(mCoreLock);
-    auto remote = mRemotePeers.getUnchecked(index);
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        retparams = remote->chanGroups[changroup].params.eqParams;
-        return true;
-    }
-    return false;
-}
-
-bool SonobusAudioProcessor::getRemotePeerEffectsActive(int index, int changroup)
-{
-    if (index >= mRemotePeers.size())
-        return false;
-    const ScopedReadLock sl(mCoreLock);
-    auto remote = mRemotePeers.getUnchecked(index);
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        return remote->chanGroups[changroup].params.compressorParams.enabled ||
-               remote->chanGroups[changroup].params.expanderParams.enabled ||
-               remote->chanGroups[changroup].params.eqParams.enabled ||
-               remote->chanGroups[changroup].params.invertPolarity ||
-               (remote->chanGroups[changroup].params.monReverbSend > 0.0f);
-    }
-    return false;
-}
-
 void SonobusAudioProcessor::updateSafetyMuting(RemotePeer* peer)
 {
     // assumed corelock already held
@@ -325,27 +209,6 @@ float SonobusAudioProcessor::getRemotePeerChannelGain(int index, int changroup) 
         levelgain = remote->chanGroups[changroup].params.gain;
     }
     return levelgain;
-}
-
-void SonobusAudioProcessor::setRemotePeerChannelReverbSend(int index, int changroup, float rgain)
-{
-    const ScopedReadLock sl(mCoreLock);
-    if (index < mRemotePeers.size() && changroup < MAX_CHANGROUPS) {
-        RemotePeer* remote = mRemotePeers.getUnchecked(index);
-        remote->chanGroups[changroup].params.monReverbSend = rgain;
-    }
-}
-
-float SonobusAudioProcessor::getRemotePeerChannelReverbSend(int index, int changroup)
-{
-    float revsend = 0.0f;
-
-    const ScopedReadLock sl(mCoreLock);
-    if (index < mRemotePeers.size() && changroup < MAX_CHANGROUPS) {
-        RemotePeer* remote = mRemotePeers.getUnchecked(index);
-        revsend = remote->chanGroups[changroup].params.monReverbSend;
-    }
-    return revsend;
 }
 
 void SonobusAudioProcessor::setRemotePeerPolarityInvert(int index, int changroup, bool invert)
@@ -456,6 +319,7 @@ void SonobusAudioProcessor::setRemotePeerUserName(int index, const String& name)
     if (index < mRemotePeers.size()) {
         auto* remote = mRemotePeers.getUnchecked(index);
         remote->userName = name;
+        updatePeerSharedReverbCache(*remote);
     }
 }
 
@@ -880,15 +744,9 @@ void SonobusAudioProcessor::updateRemotePeerSendChannels(int index, RemotePeer* 
         for (int cgi = 0; cgi < mInputChannelGroupCount && cgi < MAX_CHANGROUPS; ++cgi) {
             totinchans += mInputChannelGroups[cgi].params.numChannels;
         }
-        // met and file and soundboard
+        // met
         if (mSendMet.get()) {
             totinchans += 1;
-        }
-        if (mSendPlaybackAudio.get()) {
-            totinchans += mPlaybackChannels.load();
-        }
-        if (mSendSoundboardAudio.get()) {
-            totinchans += soundboardChannelProcessor->getNumberOfChannels();
         }
 
         newchancnt = isAnythingRoutedToPeer(index)      ? getMainBusNumOutputChannels()
@@ -924,12 +782,11 @@ void SonobusAudioProcessor::setRemotePeerBufferTime(int index, float bufferMs)
     if (index >= 0 && index < mRemotePeers.size()) {
         RemotePeer* remote = mRemotePeers.getUnchecked(index);
         remote->buffertimeMs = jmax(getMinimumRemotePeerBufferTime(), bufferMs);
-        remote->totalEstLatency =
-            remote->smoothPingTime.xbar + 2 * remote->buffertimeMs + (1e3 * currSamplesPerBlock / getSampleRate());
+        const double rate = getSampleRate();
+        const double blockMs = rate > 0.0 ? 1e3 * currSamplesPerBlock / rate : 0.0;
+        remote->totalEstLatency = remote->smoothPingTime.xbar + 2 * remote->buffertimeMs + blockMs;
         int32_t buffer = remote->buffertimeMs;
         remote->oursink->set_option(aoo_opt_buffersize_rebuffer, AOO_ARG(buffer));
-        remote->echosink->set_option(aoo_opt_buffersize_rebuffer, AOO_ARG(buffer));
-        remote->latencysink->set_option(aoo_opt_buffersize_rebuffer, AOO_ARG(buffer));
         remote->fillRatioSlow.reset();
         remote->fillRatio.reset();
         remote->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
@@ -967,7 +824,9 @@ float SonobusAudioProcessor::getRemotePeerBufferTime(int index) const
         RemotePeer* remote = mRemotePeers.getUnchecked(index);
         buftimeMs = remote->buffertimeMs;
         // reflect actual truth
-        buftimeMs = jmax((double)buftimeMs, 1000.0f * currSamplesPerBlock / getSampleRate());
+        const double rate = getSampleRate();
+        const double blockMs = rate > 0.0 ? 1000.0 * currSamplesPerBlock / rate : 0.0;
+        buftimeMs = static_cast<float>(jmax(static_cast<double>(buftimeMs), blockMs));
     }
     return buftimeMs;
 }
@@ -1243,7 +1102,8 @@ void SonobusAudioProcessor::resetRemotePeerPacketStats(int index)
 
 float SonobusAudioProcessor::estimateIncomingLatencyMs(const RemotePeer& peer, float bufferTimeMs) const
 {
-    const auto blockMs = static_cast<float>(1e3 * currSamplesPerBlock / getSampleRate());
+    const double rate = getSampleRate();
+    const auto blockMs = rate > 0.0 ? static_cast<float>(1e3 * currSamplesPerBlock / rate) : 0.0f;
     const auto baseMs = peer.smoothPingTime.xbar * 0.5f + jmax(bufferTimeMs, blockMs);
     if (!peer.hasRemoteInfo)
         return baseMs + 2 * blockMs;
@@ -1258,27 +1118,13 @@ bool SonobusAudioProcessor::getRemotePeerLatencyInfo(int index, LatencyInfo& ret
     if (index < mRemotePeers.size()) {
         RemotePeer* remote = mRemotePeers.getUnchecked(index);
 
-        if (remote->activeLatencyTest && remote->latencyMeasurer) {
-            if (remote->latencyMeasurer->state > 1 /*remote->latencyMeasurer->measurementCount */) {
-
-                DBG("Latency calculated: " << remote->latencyMeasurer->latencyMs);
-
-                remote->totalLatency = remote->latencyMeasurer->latencyMs;
-                remote->bufferTimeAtRealLatency = remote->buffertimeMs;
-                remote->hasRealLatency = true;
-                remote->latencyDirty = false;
-                remote->totalEstLatency = remote->totalLatency;
-            } else {
-                DBG("Latency not calculated yet...");
-            }
-        }
-
         retinfo.pingMs = remote->smoothPingTime.xbar;
 
         if (remote->hasRemoteInfo) {
-            float buftimeMs = jmax((double)remote->buffertimeMs, 1000.0f * currSamplesPerBlock / getSampleRate());
+            const double rate = getSampleRate();
+            const double absizeMs = rate > 0.0 ? 1e3 * currSamplesPerBlock / rate : 0.0;
+            float buftimeMs = static_cast<float>(jmax(static_cast<double>(remote->buffertimeMs), absizeMs));
             auto halfping = retinfo.pingMs * 0.5f;
-            auto absizeMs = 1e3 * currSamplesPerBlock / getSampleRate();
             const int sendformatIndex =
                 getSafeCodecFormat(remote->formatIndex < 0 ? mDefaultAudioFormatIndex : remote->formatIndex);
             const AudioCodecFormatInfo& sendformatinfo = mAudioFormats.getReference(sendformatIndex);
@@ -1318,7 +1164,9 @@ bool SonobusAudioProcessor::getRemotePeerLatencyInfo(int index, LatencyInfo& ret
             // incoming = internal_output_latency + 0.5*pingtime + receivejitterbuffer + ??? remote_input_latency
             // roundtrip = incoming + outgoing
             // reflect actual truth
-            float buftimeMs = jmax((double)remote->buffertimeMs, 1000.0f * currSamplesPerBlock / getSampleRate());
+            const double rate = getSampleRate();
+            const double blockMs = rate > 0.0 ? 1000.0 * currSamplesPerBlock / rate : 0.0;
+            float buftimeMs = static_cast<float>(jmax(static_cast<double>(remote->buffertimeMs), blockMs));
 
             retinfo.incomingMs = estimateIncomingLatencyMs(*remote, remote->buffertimeMs);
             retinfo.outgoingMs = /* unknwon_remote_output_latency + */ retinfo.totalRoundtripMs - retinfo.incomingMs;
@@ -1327,16 +1175,6 @@ bool SonobusAudioProcessor::getRemotePeerLatencyInfo(int index, LatencyInfo& ret
         }
 
         return true;
-    }
-    return false;
-}
-
-bool SonobusAudioProcessor::isRemotePeerLatencyTestActive(int index)
-{
-    const ScopedReadLock sl(mCoreLock);
-    if (index < mRemotePeers.size()) {
-        RemotePeer* remote = mRemotePeers.getUnchecked(index);
-        return remote->activeLatencyTest;
     }
     return false;
 }
@@ -1358,61 +1196,6 @@ bool SonobusAudioProcessor::isRemotePeerRecording(int index) const
     if (index > 0 && index < mRemotePeers.size()) {
         RemotePeer* remote = mRemotePeers.getUnchecked(index);
         return remote->remoteIsRecording;
-    }
-    return false;
-}
-
-bool SonobusAudioProcessor::startRemotePeerLatencyTest(int index, float durationsec)
-{
-    const ScopedReadLock sl(mCoreLock);
-    if (index < mRemotePeers.size()) {
-        RemotePeer* remote = mRemotePeers.getUnchecked(index);
-        if (!remote->activeLatencyTest) {
-            // invite remote's echosource to send to our latency sink
-
-            remote->latencysink->uninvite_all();
-            remote->latencysink->reset();
-            remote->latencysource->remove_all();
-
-            remote->latencysink->invite_source(remote->endpoint, remote->remoteSourceId + ECHO_ID_OFFSET,
-                                               endpoint_send);
-
-            // start our latency source sending to remote's echosink
-            remote->latencysource->add_sink(remote->endpoint, remote->remoteSinkId + ECHO_ID_OFFSET, endpoint_send);
-            remote->latencysource->start();
-
-#if 1
-            remote->latencyMeasurer->measurementCount = 10000;
-            // remote->latencyMeasurer->initializeWithThreshold(-50.0f);
-            remote->latencyMeasurer->overrideThreshold = 0.2f;
-            remote->latencyMeasurer->noiseMeasureTime = 0.2f;
-            remote->latencyMeasurer->toggle(true);
-
-#endif
-            remote->hasRealLatency = false;
-            remote->activeLatencyTest = true;
-        }
-        return true;
-    }
-    return false;
-}
-
-bool SonobusAudioProcessor::stopRemotePeerLatencyTest(int index)
-{
-    const ScopedReadLock sl(mCoreLock);
-    if (index < mRemotePeers.size()) {
-        RemotePeer* remote = mRemotePeers.getUnchecked(index);
-        if (remote->activeLatencyTest) {
-            // uninvite remote's echosource
-            remote->latencysink->uninvite_all();
-
-            // stop our latency source sending to anyone
-            remote->latencysource->remove_all();
-            remote->latencysource->stop();
-
-            remote->activeLatencyTest = false;
-        }
-        return true;
     }
     return false;
 }

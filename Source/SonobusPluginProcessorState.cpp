@@ -571,8 +571,6 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     extraTree.setProperty(lastChatShownKey, mLastChatShown, nullptr);
     extraTree.setProperty(chatFontSizeOffsetKey, var((int)mChatFontSizeOffset), nullptr);
     extraTree.setProperty(chatUseFixedWidthFontKey, mChatUseFixedWidthFont, nullptr);
-    extraTree.setProperty(lastSoundboardWidthKey, var((int)mLastSoundboardWidth), nullptr);
-    extraTree.setProperty(lastSoundboardShownKey, mLastSoundboardShown, nullptr);
     extraTree.setProperty(linkMonitoringDelayTimesKey, mLinkMonitoringDelayTimes, nullptr);
     extraTree.setProperty(lastUsernameKey, getCurrentUsername(), nullptr);
     extraTree.setProperty(roomServerAddressKey, getRoomServerAddress(), nullptr);
@@ -729,17 +727,9 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     ValueTree extraChannelGroupsTree = tempstate.getOrCreateChildWithName(extraChannelGroupsStateKey, nullptr);
     extraChannelGroupsTree.removeAllChildren(nullptr);
 
-    auto fpcg = mFilePlaybackChannelGroup.params.getValueTree();
-    fpcg.setProperty("chgID", "filepb", nullptr);
-    extraChannelGroupsTree.appendChild(fpcg, nullptr);
-
     auto metcg = mMetChannelGroup.params.getValueTree();
     metcg.setProperty("chgID", "met", nullptr);
     extraChannelGroupsTree.appendChild(metcg, nullptr);
-
-    auto sbcg = soundboardChannelProcessor->getChannelGroupParams().getValueTree();
-    sbcg.setProperty("chgID", "soundboard", nullptr);
-    extraChannelGroupsTree.appendChild(sbcg, nullptr);
 
     ValueTree peerCacheTree = tempstate.getOrCreateChildWithName(peerStateCacheMapKey, nullptr);
     if (includecache) {
@@ -1042,8 +1032,6 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
             setPeerDisplayMode((PeerDisplayMode)(int)extraTree.getProperty(peerDisplayModeKey, (int)mPeerDisplayMode));
             setLastChatWidth((int)extraTree.getProperty(lastChatWidthKey, (int)mLastChatWidth));
             setLastChatShown(extraTree.getProperty(lastChatShownKey, mLastChatShown));
-            setLastSoundboardWidth((int)extraTree.getProperty(lastSoundboardWidthKey, (int)mLastSoundboardWidth));
-            setLastSoundboardShown(extraTree.getProperty(lastSoundboardShownKey, mLastSoundboardShown));
             {
                 const ScopedLock lock(mCurrentUsernameLock);
                 mCurrentUsername = extraTree.getProperty(lastUsernameKey, mCurrentUsername);
@@ -1105,20 +1093,13 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
                 ChannelGroupParams params;
                 params.setFromValueTree(channelGroupTree);
 
-                if (cid == "filepb") {
-                    params.numChannels = mPlaybackChannels.load();
-                    mFilePlaybackChannelGroup.params = params;
-                    mFilePlaybackChannelGroup.commitAllParams();
-                    mRecFilePlaybackChannelGroup.params = params;
-                    mRecFilePlaybackChannelGroup.commitAllParams();
-                } else if (cid == "met") {
+                if (cid == "met") {
                     mMetChannelGroup.params = params;
                     mMetChannelGroup.commitAllParams();
                     mRecMetChannelGroup.params = params;
                     mRecMetChannelGroup.commitAllParams();
-                } else if (cid == "soundboard") {
-                    soundboardChannelProcessor->setChannelGroupParams(params);
                 }
+                // Silently ignore legacy "filepb" and "soundboard" channel groups when loading old XML state.
             }
         }
 
@@ -1248,17 +1229,12 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree& it
     mainGain = item.getProperty(peerLevelKey, mainGain);
     orderPriority = item.getProperty(peerOrderPriorityKey, orderPriority);
 
-    // backwards compat
+    // backwards compat (legacy CompressorState child is silently ignored)
     channelGroupParams[0].pan[0] = item.getProperty(peerMonoPanKey, channelGroupParams[0].pan[0]);
     channelGroupParams[0].panStereo[0] = item.getProperty(peerPan1Key, channelGroupParams[0].panStereo[0]);
     channelGroupParams[0].panStereo[1] = item.getProperty(peerPan2Key, channelGroupParams[0].panStereo[1]);
     channelGroupParams[0].panStereoHalfWidth =
         (channelGroupParams[0].panStereo[1] - channelGroupParams[0].panStereo[0]) * 0.5f;
-
-    ValueTree compressorTree = item.getChildWithName(compressorStateKey);
-    if (compressorTree.isValid()) {
-        channelGroupParams[0].compressorParams.setFromValueTree(compressorTree);
-    }
     // end backwards compat
 
     // new state

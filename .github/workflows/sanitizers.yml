@@ -1,0 +1,139 @@
+name: Sanitizers (ASan/UBSan & TSan)
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  AOO_SOURCES: >-
+    deps/aoo/lib/src/sink.cpp
+    deps/aoo/lib/src/source.cpp
+    deps/aoo/lib/src/common.cpp
+    deps/aoo/lib/src/codec_pcm.cpp
+    deps/aoo/lib/src/sync.cpp
+    deps/aoo/lib/src/time.cpp
+    deps/aoo/deps/oscpack/osc/OscOutboundPacketStream.cpp
+    deps/aoo/deps/oscpack/osc/OscPrintReceivedElements.cpp
+    deps/aoo/deps/oscpack/osc/OscReceivedElements.cpp
+    deps/aoo/deps/oscpack/osc/OscTypes.cpp
+  AOO_FLAGS: -Ideps/aoo/lib -Ideps/aoo/deps -DUSE_CODEC_OPUS=0 -DAOO_TIMEFILTER_CHECK=0 -DAOO_STATIC
+
+jobs:
+  asan-ubsan:
+    name: ASan + UBSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+      - name: Compile and run all standalone header, PBT, and AOO sink tests under ASan+UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:strict_string_checks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          set -euo pipefail
+          BIN_DIR="$(mktemp -d)"
+          trap 'rm -rf "$BIN_DIR"' EXIT
+          FLAGS=(-O1 -g -std=c++17 -pthread -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer)
+
+          TESTS=(
+            test_room_audio_gate
+            test_room_shared_reverb_host
+            test_room_shared_reverb_send
+            test_room_shared_reverb_sync
+            test_room_device_buffer
+            test_room_jitter_tuning
+            test_room_session_mode
+            test_room_title
+            test_room_safety_guard
+            test_room_audio_watchdog
+            test_room_codec_policy
+            test_room_net_qos
+            test_room_stream_bridge
+            test_room_obs_transport
+            test_room_obs_installer
+            test_room_peer_transfer_rate
+            test_room_peer_network_history
+            test_room_peer_receive_audio
+            test_room_mixer_pan
+            test_room_input_mute
+            test_room_loudness_meter
+            test_room_reconnect_state
+            test_room_fx_chain_preset
+            test_room_vca_group
+            test_room_shared_aux_bus
+            test_room_multitrack_recorder
+            test_room_lock_state
+            test_room_mix_snapshot
+            test_room_pbt_audio
+            test_room_pbt_stateful
+            test_room_pbt_parsers
+          )
+
+          for t in "${TESTS[@]}"; do
+            echo "[asan+ubsan] building & running $t"
+            clang++ "${FLAGS[@]}" "scripts/${t}.cpp" -o "$BIN_DIR/$t"
+            "$BIN_DIR/$t"
+          done
+
+          for t in test_aoo_sink_detach test_aoo_sink_needs_send; do
+            echo "[asan+ubsan] building & running $t"
+            # shellcheck disable=SC2086
+            clang++ "${FLAGS[@]}" $AOO_FLAGS "scripts/${t}.cpp" $AOO_SOURCES -o "$BIN_DIR/$t"
+            "$BIN_DIR/$t"
+          done
+
+  tsan:
+    name: TSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+      - name: Compile and run concurrency-critical, PBT, and AOO sink tests under TSan
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          set -euo pipefail
+          BIN_DIR="$(mktemp -d)"
+          trap 'rm -rf "$BIN_DIR"' EXIT
+          FLAGS=(-O1 -g -std=c++17 -pthread -Wall -Wextra -Werror -fsanitize=thread -fno-omit-frame-pointer)
+
+          TESTS=(
+            test_room_audio_gate
+            test_room_shared_reverb_host
+            test_room_shared_reverb_sync
+            test_room_obs_transport
+            test_room_multitrack_recorder
+            test_room_stream_bridge
+            test_room_lock_state
+            test_room_pbt_audio
+            test_room_pbt_stateful
+          )
+
+          for t in "${TESTS[@]}"; do
+            echo "[tsan] building & running $t"
+            clang++ "${FLAGS[@]}" "scripts/${t}.cpp" -o "$BIN_DIR/$t"
+            "$BIN_DIR/$t"
+          done
+
+          for t in test_aoo_sink_detach test_aoo_sink_needs_send; do
+            echo "[tsan] building & running $t"
+            # shellcheck disable=SC2086
+            clang++ "${FLAGS[@]}" $AOO_FLAGS "scripts/${t}.cpp" $AOO_SOURCES -o "$BIN_DIR/$t"
+            "$BIN_DIR/$t"
+          done

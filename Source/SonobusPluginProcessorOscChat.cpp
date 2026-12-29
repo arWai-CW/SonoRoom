@@ -114,12 +114,6 @@ static void setSessionModeSinkResendOptions(aoo::isink* sink, const RoomSessionM
     sink->set_option(aoo_opt_resend_maxnumframes, AOO_ARG(v));
 }
 
-static void setSessionModeSinkDrain(aoo::isink* sink, int32_t drain)
-{
-    if (sink)
-        sink->set_option(aoo_opt_drain_playout_reserve, AOO_ARG(drain));
-}
-
 void SonobusAudioProcessor::applySessionModeProfileToPeer(RemotePeer* peer, const RoomSessionMode::Profile& profile,
                                                           bool enteringChat, bool forceLowLatencyReset,
                                                           bool reapplySourceFormat)
@@ -131,16 +125,8 @@ void SonobusAudioProcessor::applySessionModeProfileToPeer(RemotePeer* peer, cons
     peer->playoutReserveDrainEnabled = profile.enablePlayoutReserveDrain;
 
     setSessionModeSinkResendOptions(peer->oursink.get(), profile);
-    setSessionModeSinkResendOptions(peer->echosink.get(), profile);
-    setSessionModeSinkResendOptions(peer->latencysink.get(), profile);
 
-    const int32_t drain = (profile.enablePlayoutReserveDrain && peer->autosizeBufferMode == AutoNetBufferModeAutoFull &&
-                           !peer->latencyMatched)
-                              ? 1
-                              : 0;
     peer->updatePlayoutDrain();
-    setSessionModeSinkDrain(peer->echosink.get(), drain);
-    setSessionModeSinkDrain(peer->latencysink.get(), drain);
 
     if (peer->oursource) {
         int32_t resendBuf = profile.resendBufferSizeMs;
@@ -171,10 +157,6 @@ void SonobusAudioProcessor::applySessionModeProfileToPeer(RemotePeer* peer, cons
                 int32_t buffer = static_cast<int32_t>(peer->buffertimeMs);
                 if (peer->oursink)
                     peer->oursink->set_buffersize(buffer);
-                if (peer->echosink)
-                    peer->echosink->set_buffersize(buffer);
-                if (peer->latencysink)
-                    peer->latencysink->set_buffersize(buffer);
                 peer->fillRatioSlow.reset();
                 peer->fillRatio.reset();
                 peer->latencyDirty = true;
@@ -188,10 +170,6 @@ void SonobusAudioProcessor::applySessionModeProfileToPeer(RemotePeer* peer, cons
             int32_t buffer = static_cast<int32_t>(peer->buffertimeMs);
             if (peer->oursink)
                 peer->oursink->set_option(aoo_opt_buffersize_rebuffer, AOO_ARG(buffer));
-            if (peer->echosink)
-                peer->echosink->set_option(aoo_opt_buffersize_rebuffer, AOO_ARG(buffer));
-            if (peer->latencysink)
-                peer->latencysink->set_option(aoo_opt_buffersize_rebuffer, AOO_ARG(buffer));
             peer->fillRatioSlow.reset();
             peer->fillRatio.reset();
             peer->netBufAutoBaseline = minBufMs;

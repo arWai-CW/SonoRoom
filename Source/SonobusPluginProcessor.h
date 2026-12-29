@@ -10,21 +10,18 @@
 #include "aoo/aoo.hpp"
 #include "aoo/aoo_net.hpp"
 
+#include <cstring>
 #include <functional>
 #include <map>
 #include <mutex>
 #include <set>
 #include <string>
 #include <tuple>
-
-#include "MVerb.h"
+#include <unordered_map>
 
 #include "EffectParams.h"
 #include "ChannelGroup.h"
 
-#include "zitaRev.h"
-
-#include "SoundboardChannelProcessor.h"
 #include "RoomServerAddress.h"
 #include "RoomPeerReceiveInsert.h"
 #include "RoomSharedReverbHost.h"
@@ -42,8 +39,6 @@
 #include "RoomMultitrackRecorder.h"
 #include "RoomLockState.h"
 #include "RoomMixSnapshot.h"
-
-typedef MVerb<float> MVerbFloat;
 
 namespace SonoAudio {
 class Metronome;
@@ -138,7 +133,7 @@ namespace roompeerreceive { class Insert; }
 //==============================================================================
 /**
 */
-class SonobusAudioProcessor  : public AudioProcessor, public AudioProcessorValueTreeState::Listener, public ChangeListener, private Timer
+class SonobusAudioProcessor  : public AudioProcessor, public AudioProcessorValueTreeState::Listener, private Timer
 {
 public:
     //==============================================================================
@@ -153,12 +148,6 @@ public:
     };
     
     enum AudioCodecFormatCodec { CodecPCM = 0, CodecOpus };
-
-    enum ReverbModel {
-        ReverbModelFreeverb = 0,
-        ReverbModelMVerb,
-        ReverbModelZita
-    };
     
     // treated as bitmask options
     enum RecordFileOptions {
@@ -216,8 +205,6 @@ public:
     std::int64_t getLastProcessBlockMs() const noexcept { return mLastProcessBlockMs.load(std::memory_order_relaxed); }
     std::uint64_t getSafetyNonFiniteCount() const noexcept { return mSafetyNonFiniteCount.load(std::memory_order_relaxed); }
     std::uint64_t getSafetySoftClipCount() const noexcept { return mSafetySoftClipCount.load(std::memory_order_relaxed); }
-    
-    void changeListenerCallback (ChangeBroadcaster* source) override;
 
     static BusesProperties getDefaultLayout();
 
@@ -290,27 +277,13 @@ public:
     static String paramSendMetAudio;
     static String paramMetMuted;
     static String paramMetSendToStream;
-    static String paramSendFileAudio;
-    static String paramSendSoundboardAudio;
-    static String paramHearLatencyTest;
     static String paramMetIsRecorded;
-    static String paramMainReverbEnabled;
-    static String paramMainReverbLevel;
-    static String paramMainReverbSize;
-    static String paramMainReverbDamping;
-    static String paramMainReverbPreDelay;
-    static String paramMainReverbModel;
     static String paramDynamicResampling;
     static String paramMainInMute;
     static String paramMainMonitorSolo;
     static String paramAutoReconnectLast;
     static String paramDefaultPeerLevel;
     static String paramSyncMetToHost;
-    static String paramSyncMetToFilePlayback;
-    static String paramInputReverbLevel;
-    static String paramInputReverbSize;
-    static String paramInputReverbDamping;
-    static String paramInputReverbPreDelay;
 
     struct EndpointState;
     struct RemoteSink;
@@ -516,9 +489,6 @@ public:
 
     void setRemotePeerChannelSoloed(int index, int changroup, bool soloed);
     bool getRemotePeerChannelSoloed(int index, int changroup) const;
-
-    void setRemotePeerChannelReverbSend(int index, int changroup, float rgain);
-    float getRemotePeerChannelReverbSend(int index, int changroup);
 
     void setRemotePeerPolarityInvert(int index, int changroup, bool invert);
     bool getRemotePeerPolarityInvert(int index, int changroup);
@@ -791,38 +761,10 @@ public:
     };
     
     bool getRemotePeerLatencyInfo(int index, LatencyInfo & retinfo) const;
-
-    bool startRemotePeerLatencyTest(int index, float durationsec = 1.0);
-    bool stopRemotePeerLatencyTest(int index);
-    bool isRemotePeerLatencyTestActive(int index);
-    
     
     bool isAnyRemotePeerRecording() const;
     bool isRemotePeerRecording(int index) const;
 
-    void setRemotePeerCompressorParams(int index, int changroup, SonoAudio::CompressorParams & params);
-    bool getRemotePeerCompressorParams(int index, int changroup, SonoAudio::CompressorParams & retparams);
-
-    void setRemotePeerExpanderParams(int index, int changroup, SonoAudio::CompressorParams & params);
-    bool getRemotePeerExpanderParams(int index, int changroup, SonoAudio::CompressorParams & retparams);
-
-    void setRemotePeerEqParams(int index, int changroup, SonoAudio::ParametricEqParams & params);
-    bool getRemotePeerEqParams(int index, int changroup, SonoAudio::ParametricEqParams & retparams);
-
-    bool getRemotePeerEffectsActive(int index, int changroup);
-
-
-
-    void setInputCompressorParams(int changroup, SonoAudio::CompressorParams & params);
-    bool getInputCompressorParams(int changroup, SonoAudio::CompressorParams & retparams);
-
-    void setInputExpanderParams(int changroup, SonoAudio::CompressorParams & params);
-    bool getInputExpanderParams(int changroup, SonoAudio::CompressorParams & retparams);
-
-    void setInputLimiterParams(int changroup, SonoAudio::CompressorParams & params);
-    bool getInputLimiterParams(int changroup, SonoAudio::CompressorParams & retparams);
-
-    
     // input channel group stuff
 
     void setInputGroupCount(int count);
@@ -863,21 +805,12 @@ public:
     void setInputGroupSoloed(int changroup, bool muted);
     bool getInputGroupSoloed(int changroup);
 
-
-    void setInputReverbSend(int changroup, float rgain, bool input=false);
-    float getInputReverbSend(int changroup, bool input=false);
-
     void setInputPolarityInvert(int changroup, bool invert);
     bool getInputPolarityInvert(int changroup);
 
-    void setInputEqParams(int changroup, SonoAudio::ParametricEqParams & params);
-    bool getInputEqParams(int changroup, SonoAudio::ParametricEqParams & retparams);
-    
-    
-    bool getInputEffectsActive(int changroup) const { return mInputChannelGroups[changroup].params.compressorParams.enabled || mInputChannelGroups[changroup].params.expanderParams.enabled || mInputChannelGroups[changroup].params.eqParams.enabled || mInputChannelGroups[changroup].params.invertPolarity || (mInputChannelGroups[changroup].params.inReverbSend > 0.0f); }
+    bool getInputEffectsActive(int changroup) const { return mInputChannelGroups[changroup].params.invertPolarity; }
 
-    bool getInputMonitorEffectsActive(int changroup) const { return mInputChannelGroups[changroup].params.monitorDelayParams.enabled
-        || (mInputChannelGroups[changroup].params.monReverbSend > 0.0f); }
+    bool getInputMonitorEffectsActive(int changroup) const { return mInputChannelGroups[changroup].params.monitorDelayParams.enabled; }
 
     int getNumberAudioCodecFormats() const {  return mAudioFormats.size(); }
 
@@ -931,8 +864,6 @@ public:
     bool saveMixSnapshotToFile(const roommixsnapshot::MixSnapshotData& snapshot);
     bool loadMixSnapshotFromFile(const String& name, roommixsnapshot::MixSnapshotData& outSnapshot) const;
     bool deleteMixSnapshotFile(const String& name);
-
-    bool getSendingFilePlaybackAudio() const { return mSendPlaybackAudio.get(); }
 
     bool getAutoReconnectToLast() const { return mAutoReconnectLast.get(); }
 
@@ -1086,7 +1017,6 @@ public:
     foleys::LevelMeterSource & getSendMeterSource() { return sendMeterSource; }
     foleys::LevelMeterSource & getOutputMeterSource() { return outputMeterSource; }
 
-    foleys::LevelMeterSource & getFilePlaybackMeterSource() { return filePlaybackMeterSource; }
     foleys::LevelMeterSource & getMetronomeMeterSource() { return metMeterSource; }
     float getMetronomeIntegratedLufs() const { return metLoudnessMeter.getIntegratedLufs(); }
     void resetMetronomeLoudness() { metLoudnessMeter.requestReset(); }
@@ -1153,28 +1083,6 @@ public:
     void removeClientListener(ClientListener * l) {
         clientListeners.remove(l);
     }
-    
-    // effects
-    void setMainReverbEnabled(bool flag);
-    bool getMainReverbEnabled() const { return mMainReverbEnabled.get(); }
-    void  setMainReverbDryLevel(float level);
-    float getMainReverbDryLevel() const;
-    void  setMainReverbWetLevel(float level);
-    float getMainReverbWetLevel() const { return mMainReverbLevel.get(); }
-    void  setMainReverbSize(float value);
-    float getMainReverbSize() const { return mMainReverbSize.get(); }
-    void  setMainReverbPreDelay(float valuemsec);
-    float getMainReverbPreDelay() const { return mMainReverbPreDelay.get(); }
-    void setMainReverbModel(ReverbModel flag);
-    ReverbModel getMainReverbModel() const { return (ReverbModel) mMainReverbModel.get(); }
-
-    void  setInputReverbWetLevel(float level);
-    float getInputReverbWetLevel() const { return mInputReverbLevel.get(); }
-    void  setInputReverbSize(float value);
-    float getInputReverbSize() const { return mInputReverbSize.get(); }
-    void  setInputReverbPreDelay(float valuemsec);
-    float getInputReverbPreDelay() const { return mInputReverbPreDelay.get(); }
-
 
     void setMetronomeMonitorDelayParams(SonoAudio::DelayParams & params);
     bool getMetronomeMonitorDelayParams(SonoAudio::DelayParams & retparams);
@@ -1192,17 +1100,6 @@ public:
     int getMetronomeTimeSignatureIndex() const { return mMetTimeSig.get(); }
     bool hasRemoteMetronome() const { return mHasRemoteMetronome.load(std::memory_order_relaxed); }
     bool isMetronomeActiveForUser() const { return mMetEnabled.get() || hasRemoteMetronome(); }
-
-
-    void setFilePlaybackMonitorDelayParams(SonoAudio::DelayParams & params);
-    bool getFilePlaybackMonitorDelayParams(SonoAudio::DelayParams & retparams);
-    void setFilePlaybackDestStartAndCount(int start, int count);
-    bool getFilePlaybackDestStartAndCount(int & retstart, int & retcount);
-    void setFilePlaybackGain(float gain);
-    float getFilePlaybackGain() const;
-    void setFilePlaybackMonitor(float mgain);
-    float getFilePlaybackMonitor() const;
-
 
     void setLinkMonitoringDelayTimes(bool flag) { mLinkMonitoringDelayTimes = flag; }
     bool getLinkMonitoringDelayTimes() const { return mLinkMonitoringDelayTimes; }
@@ -1271,13 +1168,6 @@ public:
 
     void sendBlockedInfoMessage(EndpointState *endpoint, bool blocked);
 
-    // playback stuff
-    bool loadURLIntoTransport (const URL& audioURL);
-    void clearTransportURL();
-    URL getCurrentLoadedTransportURL () const { return mCurrTransportURL; }
-    AudioTransportSource & getTransportSource() { return mTransportSource; }
-    AudioFormatManager & getFormatManager() { return mFormatManager; }
-
     // chat
     bool sendChatEvent(const SBChatEvent & event);
     void setLastChatWidth(int width) { mLastChatWidth = width;}
@@ -1289,13 +1179,6 @@ public:
     void setChatFontSizeOffset(int offset) { mChatFontSizeOffset = offset;}
     int getChatFontSizeOffset() const { return mChatFontSizeOffset; }
     Array<SBChatEvent, CriticalSection> & getAllChatEvents() { return mAllChatEvents; }
-
-    // soundboard
-    void setLastSoundboardWidth(int width) { mLastSoundboardWidth = width; }
-    int getLastSoundboardWidth() const { return mLastSoundboardWidth; }
-    void setLastSoundboardShown(bool shown) { mLastSoundboardShown = shown; }
-    bool getLastSoundboardShown() const { return mLastSoundboardShown; }
-    SoundboardChannelProcessor* getSoundboardProcessor() { return soundboardChannelProcessor.get(); }
 
     void setLastPluginBounds(juce::Rectangle<int> bounds) { mPluginWindowWidth = bounds.getWidth(); mPluginWindowHeight = bounds.getHeight();}
     juce::Rectangle<int> getLastPluginBounds() const { return juce::Rectangle<int>(0,0,mPluginWindowWidth, mPluginWindowHeight); }
@@ -1380,8 +1263,6 @@ private:
 
     
     RemotePeer *  findRemotePeer(EndpointState * endpoint, int32_t ourId);
-    RemotePeer *  findRemotePeerByEchoId(EndpointState * endpoint, int32_t echoId);
-    RemotePeer *  findRemotePeerByLatencyId(EndpointState * endpoint, int32_t latId);
     RemotePeer *  findRemotePeerByRemoteSourceId(EndpointState * endpoint, int32_t sourceId);
     RemotePeer *  findRemotePeerByRemoteSinkId(EndpointState * endpoint, int32_t sinkId);
     RemotePeer *  doAddRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId=AOO_ID_NONE, const String & username={}, const String & groupname={});
@@ -1390,14 +1271,6 @@ private:
     void detachRemoteReceiveSource(RemotePeer& peer, EndpointState* endpoint, int32_t id);
     bool hasActiveSolo() const;
 
-    void commitCompressorParams(RemotePeer * peer, int changroup);
-    void commitInputCompressorParams(int changroup);
-
-    //void commitExpanderParams(RemotePeer * peer);
-    void commitInputExpanderParams(int changroup);
-    void commitInputLimiterParams(int changroup);
-
-    void commitInputEqParams(int changroup);
     void commitInputMonitoringParams(int changroup);
 
     void updateDynamicResampling();
@@ -1469,11 +1342,9 @@ private:
     AudioSampleBuffer sendWorkBuffer;
     AudioSampleBuffer inputPostBuffer;
     AudioSampleBuffer inputPreBuffer;
-    AudioSampleBuffer fileBuffer;
     AudioSampleBuffer metBuffer;
     AudioSampleBuffer metMixBuffer;
     AudioSampleBuffer metOutBuffer;
-    AudioSampleBuffer mainFxBuffer;
     AudioSampleBuffer sharedReverbBuffer;
     AudioSampleBuffer sharedAux2BusBuffer;
     std::shared_ptr<roompeerreceive::Insert> mSharedAux2Rack = std::make_shared<roompeerreceive::Insert>();
@@ -1552,6 +1423,7 @@ private:
     String sharedReverbRoom, sharedReverbHost;
     std::atomic<bool> sharedReverbAvailable { false };
     std::atomic<bool> sharedReverbHosting { false };
+    std::atomic<bool> sharedReverbHasHost { false };
     bool sharedReverbSourceRunning = false;
     Atomic<bool> sharedReverbSendMuted { false };
     Atomic<bool> sharedReverbBypassed { false };
@@ -1569,18 +1441,15 @@ private:
     void setSharedReverbStatus(const String& room, const String& host);
     void markSharedReverbDestinationsDirty() noexcept { sharedReverbDestinationsDirty.markDirty(); }
     bool canSendSharedReverbTo(const RemotePeer& peer) const;
+    void updatePeerSharedReverbCache(RemotePeer& peer) noexcept;
     void updateSharedReverbDestinations();
     void setupSharedReverbSource(double sampleRate, int blockSize);
     void prepareSharedReverbPlugin(double sampleRate, int blockSize);
     void restoreSavedSharedReverbPluginIfReady();
-    AudioSampleBuffer inputRevBuffer;
     AudioSampleBuffer silentBuffer; // only ever has one channel
     SpinLock mAudioBufferLock;
     std::atomic<bool> mBuffersResizeNeeded { false };
     std::atomic<int> mRequestedBufferSamples { 0 };
-    std::atomic<int> mPlaybackChannels { 2 };
-    int mTransportBlockSize = 2048;
-    bool mPlaybackLoaded = false;
     
     Atomic<float>   mInGain    { 1.0 };
     Atomic<float>   mInMonMonoPan    {   0.0 };
@@ -1603,27 +1472,12 @@ private:
     Atomic<float>   mMetGain    { 0.5f };
     Atomic<double>   mMetTempo    { 100.0f };
     Atomic<int>     mMetTimeSig  { 3 }; // 4/4 (SonoAudio::Metronome::defaultTimeSignatureIndex)
-    Atomic<bool>   mSendPlaybackAudio  { false };
-    Atomic<bool>   mSendSoundboardAudio  { false };
-    Atomic<bool>   mHearLatencyTest  { false };
     Atomic<bool>   mMetIsRecorded  { true };
-    Atomic<bool>   mMainReverbEnabled  { false };
-    Atomic<float>   mMainReverbLevel  { 1.0f };
-    Atomic<float>   mMainReverbSize  { 0.15f };
-    Atomic<float>   mMainReverbDamping  { 0.5f };
-    Atomic<float>   mMainReverbPreDelay  { 20.0f }; // ms
-    Atomic<int>   mMainReverbModel  { ReverbModelMVerb };
     Atomic<bool>   mDynamicResampling  { true }; // SonoRoom: default ON to prevent clock-drift glitches
     Atomic<bool>   mAutoReconnectLast  { false };
     Atomic<float>   mDefUserLevel    { 1.0f };
     Atomic<bool>   mSyncMetToHost  { false };
-    Atomic<bool>   mSyncMetStartToPlayback  { false };
     Atomic<bool>   mReconnectAfterServerLoss  { true };
-
-    Atomic<float>   mInputReverbLevel  { 1.0f };
-    Atomic<float>   mInputReverbSize  { 0.15f };
-    Atomic<float>   mInputReverbDamping  { 0.5f };
-    Atomic<float>   mInputReverbPreDelay  { 20.0f }; // ms
 
     float mLastInputGain    = 0.0f;
     float mLastDry    = 0.0f;
@@ -1637,10 +1491,6 @@ private:
     float mLastInMonPan1 = -1.0f;
     float mLastInMonPan2 = 1.0f;
     bool mLastMetEnabled = false;
-    bool mLastMainReverbEnabled = false;
-    bool mReverbParamsChanged = false;
-    bool mLastHasMainFx = false;
-    bool mLastInputReverbEnabled = false;
     bool mFreshInit = true;
     
     Atomic<bool>   mAnythingSoloed  { false };
@@ -1653,6 +1503,8 @@ private:
 
     RangedAudioParameter * mDefaultAutoNetbufModeParam;
     RangedAudioParameter * mTempoParameter;
+    std::atomic<float> mPendingHostTempo { 0.0f };
+    std::atomic<bool> mPendingHostTempoDirty { false };
 
     int mUseSpecificUdpPort = 0;
 
@@ -1687,9 +1539,6 @@ private:
     // chat message storage, thread-safe
     SBChatEventList mAllChatEvents;
 
-    int mLastSoundboardWidth = 250;
-    bool mLastSoundboardShown = false;
-
     int mPluginWindowWidth = 800;
     int mPluginWindowHeight = 600;
 
@@ -1712,7 +1561,6 @@ private:
     foleys::LevelMeterSource postinputMeterSource;
     foleys::LevelMeterSource sendMeterSource;
     foleys::LevelMeterSource outputMeterSource;
-    foleys::LevelMeterSource filePlaybackMeterSource;
     foleys::LevelMeterSource metMeterSource;
     roomloudness::IntegratedLoudnessMeter metLoudnessMeter;
     roomloudness::IntegratedLoudnessMeter outputLoudnessMeter;
@@ -1758,7 +1606,29 @@ private:
     mutable CriticalSection  mClientLock;
     CriticalSection  mSourceFormatLock;
 
+    struct EndpointKey {
+        uint8_t addr[16] {};
+        uint16_t port = 0;
+        uint8_t family = 0; // 1 = IPv4, 2 = IPv6
+        uint8_t reserved = 0;
+        bool operator==(const EndpointKey& o) const noexcept {
+            return family == o.family && port == o.port && std::memcmp(addr, o.addr, sizeof(addr)) == 0;
+        }
+    };
+    struct EndpointKeyHash {
+        size_t operator()(const EndpointKey& k) const noexcept {
+            uint64_t h1 = 0, h2 = 0;
+            std::memcpy(&h1, k.addr, 8);
+            std::memcpy(&h2, k.addr + 8, 8);
+            size_t h = std::hash<uint64_t>{}(h1) ^ (std::hash<uint64_t>{}(h2) * 0x9e3779b97f4a7c15ULL);
+            h ^= std::hash<uint32_t>{}((static_cast<uint32_t>(k.port) << 8) | k.family) + 0x9e3779b9U + (h << 6) + (h >> 2);
+            return h;
+        }
+    };
+
     OwnedArray<EndpointState> mEndpoints;
+    std::unordered_map<EndpointKey, EndpointState*, EndpointKeyHash> mEndpointByAddr;
+    std::unordered_map<int64_t, EndpointState*> mEndpointByRelayId;
     
     OwnedArray<RemotePeer> mRemotePeers;
 
@@ -1827,8 +1697,10 @@ private:
     void initFormats();
     
     void notifySendThread();
+    void notifyEventThread();
     
     WaitableEvent  mSendWaitable;
+    WaitableEvent  mEventWaitable;
     Atomic<int>   mNeedSendSentinel  { 0 };
 
 
@@ -1843,28 +1715,11 @@ private:
     SonoAudio::ChannelGroup mInputChannelGroups[MAX_CHANGROUPS];
     int mInputChannelGroupCount = 0;
 
-    // Effects
-    std::unique_ptr<Reverb> mMainReverb;
-    Reverb::Parameters mMainReverbParams;
-    MVerbFloat mMReverb;
-    zitaRev mZitaReverb;
-    MapUI  mZitaControl;
-
-    ReverbModel mLastReverbModel = ReverbModelMVerb;
-
-    // input reverb
-    MVerbFloat mInputReverb;
-
-
-    // met and playback channel groups
+    // met channel groups
     SonoAudio::ChannelGroup  mMetChannelGroup;
-    SonoAudio::ChannelGroup  mFilePlaybackChannelGroup;
-
-    float _lastfplaygain = 0.0f;
 
     // and a replicant one for recording purposes
     SonoAudio::ChannelGroup  mRecMetChannelGroup;
-    SonoAudio::ChannelGroup  mRecFilePlaybackChannelGroup;
 
     
     // recording stuff
@@ -1900,17 +1755,6 @@ private:
     String mActiveRecordExt{".wav"};
     String mActiveRecordMime{"audio/wav"};
     std::unordered_set<std::string> mActiveRecordUsedNames;
-
-    // playing stuff
-    AudioTransportSource mTransportSource;
-    std::unique_ptr<AudioFormatReaderSource> mCurrentAudioFileSource;
-    AudioFormatManager mFormatManager;
-    TimeSliceThread mDiskThread  { "audio file reader" };
-    URL mCurrTransportURL;
-    bool mTransportWasPlaying = false;
-
-    // soundboard
-    std::unique_ptr<SoundboardChannelProcessor> soundboardChannelProcessor;
 
     // metronome
     std::unique_ptr<SonoAudio::Metronome> mMetronome;

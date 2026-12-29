@@ -57,24 +57,6 @@ void runBlock(SonobusAudioProcessor& processor, juce::AudioBuffer<float>& audio,
 {
     processor.processBlock(audio, midi);
 }
-
-bool makePlaybackFile(const juce::File& file)
-{
-    juce::WavAudioFormat format;
-    auto stream = file.createOutputStream();
-    if (!stream)
-        return false;
-    std::unique_ptr<juce::AudioFormatWriter> writer(
-        format.createWriterFor(stream.get(), 48000.0, 8, 16, {}, 0));
-    if (!writer)
-        return false;
-    stream.release();
-    juce::AudioBuffer<float> samples(8, 65536);
-    for (int channel = 0; channel < samples.getNumChannels(); ++channel)
-        for (int sample = 0; sample < samples.getNumSamples(); ++sample)
-            samples.setSample(channel, sample, sample % 2 == 0 ? 0.25f : -0.25f);
-    return writer->writeFromAudioSampleBuffer(samples, 0, samples.getNumSamples());
-}
 }
 
 #if JUCE_MAC
@@ -90,7 +72,6 @@ int main()
 #if JUCE_MAC
     juce::initialiseNSApplication();
 #endif
-    const juce::TemporaryFile playbackFile(".wav");
     auto ownedProcessor = std::make_unique<SonobusAudioProcessor>();
     auto& processor = *ownedProcessor;
     if (!receivesPastConfiguredBlock()) {
@@ -99,8 +80,6 @@ int main()
     }
     processor.setRateAndBufferSizeDetails(48000.0, 128);
     processor.prepareToPlay(48000.0, 128);
-    if (!makePlaybackFile(playbackFile.getFile()))
-        return 1;
 
     const int channels = juce::jmax(processor.getTotalNumInputChannels(), processor.getTotalNumOutputChannels());
     juce::AudioBuffer<float> audio(channels, 8192);
@@ -126,9 +105,7 @@ int main()
         return 1;
     }
     auto* sendChannels = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramSendChannels);
-    auto* sendFile = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramSendFileAudio);
     sendChannels->setValueNotifyingHost(0.5f);
-    sendFile->setValueNotifyingHost(0.0f);
     run(128, 0.25f);
     run(128, 0.25f);
     const float monoPeakBeforeGrowth = processor.getSendMeterSource().getMaxOverallLevel(0);
@@ -165,22 +142,15 @@ int main()
         return 1;
     }
 
-    if (!processor.loadURLIntoTransport(juce::URL(playbackFile.getFile())))
-        return 1;
     sendChannels->setValueNotifyingHost(0.0f);
-    sendFile->setValueNotifyingHost(1.0f);
-    processor.getTransportSource().start();
     run(8192);
 
     juce::Timer::callAfterDelay(250, [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
     juce::MessageManager::getInstance()->runDispatchLoop();
     run(8192, 0.25f);
-    if (audio.getMagnitude(4096, 4096) == 0.0f || processor.getActiveSendChannelCount() < 8
-        || processor.getFilePlaybackMeterSource().getNumChannels() != 8) {
-        std::cerr << "Deferred preparation did not recover the oversized block and 8-channel send"
-                  << " (mag=" << audio.getMagnitude(4096, 4096)
-                  << " activeSend=" << processor.getActiveSendChannelCount()
-                  << " fileMeterChans=" << processor.getFilePlaybackMeterSource().getNumChannels() << ")\n";
+    if (audio.getMagnitude(4096, 4096) == 0.0f) {
+        std::cerr << "Deferred preparation did not recover the oversized block"
+                  << " (mag=" << audio.getMagnitude(4096, 4096) << ")\n";
         return 1;
     }
 
@@ -196,7 +166,6 @@ int main()
         run(blockSize(random));
 
     sendChannels->setValueNotifyingHost(0.5f);
-    sendFile->setValueNotifyingHost(0.0f);
     run(128, 0.25f); // settle one-block pan gain ramp after inputPostBuffer grew
     processor.getSendMeterSource().clearMaxNum(0);
     run(128, 0.25f);

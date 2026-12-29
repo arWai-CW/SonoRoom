@@ -52,8 +52,9 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event** events, int3
                                       << " stdev: " << peer->smoothPingTime.s2xx);
 
                 if (!peer->hasRealLatency) {
-                    peer->totalEstLatency = peer->smoothPingTime.xbar + 2 * peer->buffertimeMs +
-                                            (1e3 * currSamplesPerBlock / getSampleRate());
+                    const double sampleRate = getSampleRate();
+                    const double blockMs = sampleRate > 0.0 ? 1e3 * currSamplesPerBlock / sampleRate : 0.0;
+                    peer->totalEstLatency = peer->smoothPingTime.xbar + 2 * peer->buffertimeMs + blockMs;
                 }
             }
             break;
@@ -68,7 +69,7 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event** events, int3
 
                 int32_t dummyid;
 
-                if (mAooDummySource->get_id(dummyid) && dummyid == sourceId) {
+                if (mAooDummySource && mAooDummySource->get_id(dummyid) && dummyid == sourceId) {
                     // dummy source is special, and creates a remote peer
 
                     RemotePeer* peer = findRemotePeerByRemoteSinkId(es, e->id);
@@ -145,19 +146,8 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event** events, int3
                                                              << peer->remoteSinkId);
 
                     } else {
-                        // find by echo id
-                        if (auto* echopeer = findRemotePeerByEchoId(es, sourceId)) {
-                            echopeer->echosource->add_sink(es, e->id, endpoint_send);
-                            echopeer->echosource->start();
-                            DBG("Invite to echo source adding sink " << e->id);
-                        } else if (auto* latpeer = findRemotePeerByLatencyId(es, sourceId)) {
-                            echopeer->latencysource->add_sink(es, e->id, endpoint_send);
-                            echopeer->latencysource->start();
-                            DBG("Invite to our latency source adding sink " << e->id);
-                        } else {
-                            // not one of our sources
-                            DBG("No source " << sourceId << " invited, how is this possible?");
-                        }
+                        // not one of our sources
+                        DBG("No source " << sourceId << " invited, how is this possible?");
                     }
                 }
 
@@ -191,17 +181,7 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event** events, int3
 
                     DBG("Uninvited, removed remote peer " << es->ipaddr << ":" << es->port);
 
-                } else if (auto* echopeer = findRemotePeerByEchoId(es, sourceId)) {
-                    echopeer->echosource->remove_sink(es, e->id);
-                    echopeer->echosource->stop();
-                    DBG("UnInvite to echo source adding sink " << e->id);
-                } else if (auto* latpeer = findRemotePeerByLatencyId(es, sourceId)) {
-                    echopeer->latencysource->remove_sink(es, e->id);
-                    echopeer->latencysource->stop();
-                    DBG("UnInvite to latency source adding sink " << e->id);
-                }
-
-                else {
+                } else {
                     DBG("Uninvite received to unknown");
                 }
 
@@ -222,9 +202,6 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event** events, int3
                 // now we need to set our latency and echo source to match our main source's format
                 aoo_format_storage fmt;
                 if (peer->oursource->get_format(fmt) > 0) {
-                    peer->latencysource->set_format(fmt.header);
-                    peer->echosource->set_format(fmt.header);
-
                     AudioCodecFormatCodec codec = String(fmt.header.codec) == AOO_CODEC_OPUS ? CodecOpus : CodecPCM;
                     if (codec == CodecOpus) {
                         aoo_format_opus* ofmt = (aoo_format_opus*)&fmt;
@@ -431,7 +408,7 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event** events, int32_
                 // someone has added us, thus accepting our invitation
                 int32_t dummyid;
 
-                if (mAooDummySource->get_id(dummyid) && dummyid == e->id) {
+                if (mAooDummySource && mAooDummySource->get_id(dummyid) && dummyid == e->id) {
                     // ignoring dummy add
                     DBG("Got dummy handshake add from " << es->ipaddr << ":" << es->port);
                 } else {
@@ -531,7 +508,9 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event** events, int32_
                         if (deltatime > adjustlimit) {
                             const float droprate = (peer->dataPacketsDropped - peer->lastDropCount) / deltatime;
                             const auto sessionProfile = RoomSessionMode::profileFor(getSessionMode());
-                            const float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
+                            const double sampleRate = getSampleRate();
+                            const float adjms =
+                                sampleRate > 0.0 ? static_cast<float>(1000.0 * currSamplesPerBlock / sampleRate) : 0.0f;
                             const float floor =
                                 peer->autosizeBufferMode == AutoNetBufferModeAutoFull
                                     ? RoomJitterTuning::jitterFloor(getMinimumRemotePeerBufferTime(),
@@ -546,11 +525,9 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event** events, int32_
                                                                          : peer->buffertimeMs);
                             if (desired > peer->buffertimeMs) {
                                 peer->buffertimeMs = desired;
-                                peer->totalEstLatency = peer->smoothPingTime.xbar + 2 * peer->buffertimeMs +
-                                                        (1e3 * currSamplesPerBlock / getSampleRate());
+                                peer->totalEstLatency =
+                                    peer->smoothPingTime.xbar + 2 * peer->buffertimeMs + adjms;
                                 peer->oursink->set_buffersize(peer->buffertimeMs);
-                                peer->echosink->set_buffersize(peer->buffertimeMs);
-                                peer->latencysink->set_buffersize(peer->buffertimeMs);
                                 peer->latencyDirty = true;
                                 peer->fillRatioSlow.reset();
                                 peer->fillRatio.reset();
@@ -670,7 +647,9 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event** events, int32_
                 const bool chatMode = sessionProfile.mode == RoomSessionMode::Mode::Chat;
 
                 if (peer->autosizeBufferMode == AutoNetBufferModeAutoFull && !peer->latencyMatched) {
-                    const float adjms = 1000.0f * currSamplesPerBlock / getSampleRate();
+                    const double sampleRate = getSampleRate();
+                    const float adjms =
+                        sampleRate > 0.0 ? static_cast<float>(1000.0 * currSamplesPerBlock / sampleRate) : 0.0f;
                     const auto floor = RoomJitterTuning::jitterFloor(
                         jmax(peer->netBufAutoBaseline, getMinimumRemotePeerBufferTime()), peer->smoothPingTime.s2xx,
                         peer->fillRatio.xbar, sessionProfile.jitterFloorMaxAllowanceMs);
@@ -683,8 +662,6 @@ int32_t SonobusAudioProcessor::handleSinkEvents(const aoo_event** events, int32_
                         peer->buffertimeMs = desired;
                         peer->totalEstLatency = peer->smoothPingTime.xbar + 2 * peer->buffertimeMs + adjms;
                         peer->oursink->set_buffersize(peer->buffertimeMs);
-                        peer->echosink->set_buffersize(peer->buffertimeMs);
-                        peer->latencysink->set_buffersize(peer->buffertimeMs);
                         peer->latencyDirty = true;
                         peer->fillRatioSlow.reset();
                         peer->fillRatio.reset();
@@ -807,10 +784,6 @@ bool SonobusAudioProcessor::reconnectRemotePeer(int index)
 {
     aoo::isink::pointer oldSink;
     aoo::isource::pointer oldSource;
-    aoo::isink::pointer oldLatSink;
-    aoo::isource::pointer oldLatSource;
-    aoo::isink::pointer oldEchoSink;
-    aoo::isource::pointer oldEchoSource;
     aoo::isink::pointer oldSharedWetSink;
 
     {
@@ -845,24 +818,6 @@ bool SonobusAudioProcessor::reconnectRemotePeer(int index)
             peer->oursource->send();
             peer->oursource->remove_all();
         }
-        if (peer->echosink) {
-            peer->echosink->uninvite_all();
-            peer->echosink->send();
-            peer->echosink->detach_all();
-        }
-        if (peer->echosource) {
-            peer->echosource->stop();
-            peer->echosource->remove_all();
-        }
-        if (peer->latencysink) {
-            peer->latencysink->uninvite_all();
-            peer->latencysink->send();
-            peer->latencysink->detach_all();
-        }
-        if (peer->latencysource) {
-            peer->latencysource->stop();
-            peer->latencysource->remove_all();
-        }
         if (peer->sharedWetSink) {
             peer->sharedWetSink->uninvite_all();
             peer->sharedWetSink->send();
@@ -872,19 +827,11 @@ bool SonobusAudioProcessor::reconnectRemotePeer(int index)
 
         oldSink = std::move(peer->oursink);
         oldSource = std::move(peer->oursource);
-        oldLatSink = std::move(peer->latencysink);
-        oldLatSource = std::move(peer->latencysource);
-        oldEchoSink = std::move(peer->echosink);
-        oldEchoSource = std::move(peer->echosource);
         oldSharedWetSink = std::move(peer->sharedWetSink);
 
         peer->ourId = newId;
         peer->oursink.reset(aoo::isink::create(newId));
         peer->oursource.reset(aoo::isource::create(newId));
-        peer->latencysink.reset(aoo::isink::create(newId + LATENCY_ID_OFFSET));
-        peer->latencysource.reset(aoo::isource::create(newId + LATENCY_ID_OFFSET));
-        peer->echosink.reset(aoo::isink::create(newId + ECHO_ID_OFFSET));
-        peer->echosource.reset(aoo::isource::create(newId + ECHO_ID_OFFSET));
         peer->sharedWetSink.reset(aoo::isink::create(newId + sharedWetSinkOffset));
 
         const double nowMs = Time::getMillisecondCounterHiRes();
@@ -941,10 +888,6 @@ bool SonobusAudioProcessor::reconnectRemotePeer(int index)
 
     oldSink.reset();
     oldSource.reset();
-    oldLatSink.reset();
-    oldLatSource.reset();
-    oldEchoSink.reset();
-    oldEchoSource.reset();
     oldSharedWetSink.reset();
 
     notifySendThread();
@@ -1002,40 +945,6 @@ SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::findRemotePeerByRemote
     return retpeer;
 }
 
-SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::findRemotePeerByEchoId(EndpointState* endpoint,
-                                                                                 int32_t echoId)
-{
-    const ScopedReadLock sl(mCoreLock);
-
-    RemotePeer* retpeer = 0;
-
-    for (auto s : mRemotePeers) {
-        if (s->endpoint == endpoint && s->ourId + ECHO_ID_OFFSET == echoId) {
-            retpeer = s;
-            break;
-        }
-    }
-
-    return retpeer;
-}
-
-SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::findRemotePeerByLatencyId(EndpointState* endpoint,
-                                                                                    int32_t latId)
-{
-    const ScopedReadLock sl(mCoreLock);
-
-    RemotePeer* retpeer = 0;
-
-    for (auto s : mRemotePeers) {
-        if (s->endpoint == endpoint && s->ourId + LATENCY_ID_OFFSET == latId) {
-            retpeer = s;
-            break;
-        }
-    }
-
-    return retpeer;
-}
-
 void SonobusAudioProcessor::configurePeerAooStreams(RemotePeer& peer)
 {
     int32_t playoutConcealment = 1;
@@ -1053,41 +962,16 @@ void SonobusAudioProcessor::configurePeerAooStreams(RemotePeer& peer)
     peer.sendChannels = jmax(1, peer.sendChannels);
 
     setupSourceFormat(&peer, peer.oursource.get());
-    float sendbufsize = jmax(10.0, SENDBUFSIZE_SCALAR * 1000.0f * currSamplesPerBlock / getSampleRate());
+    const double sampleRate = getSampleRate();
+    float sendbufsize =
+        sampleRate > 0.0 ? jmax(10.0, SENDBUFSIZE_SCALAR * 1000.0 * currSamplesPerBlock / sampleRate) : 10.0f;
     peer.oursource->setup(getSampleRate(), currSamplesPerBlock, peer.sendChannels);
     peer.oursource->set_buffersize(sendbufsize);
     peer.oursource->set_packetsize(peer.packetsize);
 
-    setupSourceFormat(&peer, peer.latencysource.get(), true);
-    peer.latencysource->setup(getSampleRate(), currSamplesPerBlock, 1);
-    peer.latencysource->set_packetsize(peer.packetsize);
-    setupSourceFormat(&peer, peer.echosource.get(), true);
-    peer.echosource->setup(getSampleRate(), currSamplesPerBlock, 1);
-    peer.echosource->set_buffersize(1000.0f * currSamplesPerBlock / getSampleRate());
-    peer.echosource->set_packetsize(peer.packetsize);
-
-    peer.latencysink->setup(getSampleRate(), currSamplesPerBlock, 1);
-    peer.echosink->setup(getSampleRate(), currSamplesPerBlock, 1);
-
-    peer.latencysink->set_option(aoo_opt_protocol_flags, &flags, sizeof(int32_t));
-    peer.echosink->set_option(aoo_opt_protocol_flags, &flags, sizeof(int32_t));
-
-    peer.latencysink->set_buffersize(peer.buffertimeMs);
-    peer.echosink->set_buffersize(peer.buffertimeMs);
-
-    // never dynamic resampling the latency and echo ones
-    peer.latencysink->set_dynamic_resampling(0);
-    peer.echosink->set_dynamic_resampling(0);
-    peer.latencysource->set_dynamic_resampling(0);
-    peer.echosource->set_dynamic_resampling(0);
-
     peer.oursource->set_ping_interval(2000);
-    peer.latencysource->set_ping_interval(2000);
-    peer.echosource->set_ping_interval(2000);
 
     peer.oursource->set_respect_codec_change_requests(!automaticSafeCodec.get());
-    peer.latencysource->set_respect_codec_change_requests(!automaticSafeCodec.get());
-    peer.echosource->set_respect_codec_change_requests(!automaticSafeCodec.get());
 
     peer.oursink->set_dynamic_resampling(mDynamicResampling.get() ? 1 : 0);
     peer.oursource->set_dynamic_resampling(mDynamicResampling.get() ? 1 : 0);
@@ -1133,6 +1017,7 @@ SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::doAddRemotePeerIfNeces
 
             retpeer->userName = username;
             retpeer->groupName = groupname;
+            updatePeerSharedReverbCache(*retpeer);
 
             retpeer->buffertimeMs = mBufferTime.get() * 1000.0f;
             retpeer->formatIndex = mDefaultAudioFormatIndex;
@@ -1182,8 +1067,6 @@ SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::doAddRemotePeerIfNeces
 
             configurePeerAooStreams(*retpeer);
 
-            retpeer->latencyMeasurer.reset(new LatencyMeasurer());
-
             retpeer->prepareWorkBuffer(getMainBusNumOutputChannels(), currSamplesPerBlock);
             retpeer->receiveInsert->prepare(getSampleRate(), currSamplesPerBlock);
 
@@ -1232,27 +1115,18 @@ SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::doAddRemotePeerIfNeces
                 // but set it's name and group
                 retpeer->userName = username;
                 retpeer->groupName = groupname;
+                updatePeerSharedReverbCache(*retpeer);
                 markSharedReverbDestinationsDirty();
 
                 if (findAndLoadCacheForPeer(retpeer)) {
                     retpeer->updatePlayoutDrain();
 
                     setupSourceFormat(retpeer, retpeer->oursource.get());
-                    setupSourceFormat(retpeer, retpeer->latencysource.get(), true);
-                    setupSourceFormat(retpeer, retpeer->echosource.get(), true);
 
                     retpeer->oursink->set_buffersize(retpeer->buffertimeMs);
-                    retpeer->latencysink->set_buffersize(retpeer->buffertimeMs);
-                    retpeer->echosink->set_buffersize(retpeer->buffertimeMs);
 
                     applySessionModeProfileToPeer(retpeer, RoomSessionMode::profileFor(getSessionMode()),
                                                   getSessionMode() == RoomSessionMode::Mode::Chat, false, false);
-
-                    for (auto i = 0; i < retpeer->numChanGroups && i < MAX_CHANGROUPS; ++i) {
-                        retpeer->chanGroups[i].commitCompressorParams();
-                        retpeer->chanGroups[i].commitExpanderParams();
-                        retpeer->chanGroups[i].commitEqParams();
-                    }
                 }
             }
         }
@@ -1568,21 +1442,9 @@ ValueTree SonobusAudioProcessor::getSendUserFormatLayoutTree()
 
             chstart += tmpgrp.numChannels;
         }
-        // add met and file playback and soundboard if necessary
+        // add met if necessary
         if (mSendMet.get()) {
             ChannelGroupParams tmpgrp = mMetChannelGroup.params;
-            tmpgrp.chanStartIndex = chstart;
-            fmttree.appendChild(tmpgrp.getChannelLayoutValueTree(), nullptr);
-            chstart += tmpgrp.numChannels;
-        }
-        if (mSendPlaybackAudio.get()) {
-            ChannelGroupParams tmpgrp = mFilePlaybackChannelGroup.params;
-            tmpgrp.chanStartIndex = chstart;
-            fmttree.appendChild(tmpgrp.getChannelLayoutValueTree(), nullptr);
-            chstart += tmpgrp.numChannels;
-        }
-        if (mSendSoundboardAudio.get()) {
-            ChannelGroupParams tmpgrp = soundboardChannelProcessor->getChannelGroupParams();
             tmpgrp.chanStartIndex = chstart;
             fmttree.appendChild(tmpgrp.getChannelLayoutValueTree(), nullptr);
             chstart += tmpgrp.numChannels;

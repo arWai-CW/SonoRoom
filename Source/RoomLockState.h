@@ -11,6 +11,17 @@ namespace roomlock
 
 constexpr char kAllowListSeparator = '\x1f';
 
+inline std::string sanitizeUserName(const std::string& name)
+{
+    std::string out;
+    out.reserve(name.size());
+    for (char ch : name) {
+        if (ch != kAllowListSeparator)
+            out.push_back(ch);
+    }
+    return out;
+}
+
 struct LockState {
     bool locked = false;
     std::string hostName;
@@ -28,11 +39,16 @@ struct LockState {
 
 inline std::string encodeAllowedUsers(const std::set<std::string>& users)
 {
+    std::set<std::string> sanitized;
+    for (const auto& user : users) {
+        std::string clean = sanitizeUserName(user);
+        if (!clean.empty())
+            sanitized.insert(std::move(clean));
+    }
+
     std::string out;
     bool first = true;
-    for (const auto& user : users) {
-        if (user.empty())
-            continue;
+    for (const auto& user : sanitized) {
         if (!first)
             out.push_back(kAllowListSeparator);
         out += user;
@@ -71,15 +87,17 @@ public:
 
     void lock(const std::string& hostName, const std::vector<std::string>& currentUsers)
     {
+        const std::string cleanHost = sanitizeUserName(hostName);
         state_.locked = true;
-        state_.hostName = hostName;
+        state_.hostName = cleanHost;
         ++state_.revision;
         state_.allowedUsers.clear();
-        if (!hostName.empty())
-            state_.allowedUsers.insert(hostName);
+        if (!cleanHost.empty())
+            state_.allowedUsers.insert(cleanHost);
         for (const auto& user : currentUsers) {
-            if (!user.empty())
-                state_.allowedUsers.insert(user);
+            const std::string cleanUser = sanitizeUserName(user);
+            if (!cleanUser.empty())
+                state_.allowedUsers.insert(cleanUser);
         }
     }
 
@@ -114,9 +132,10 @@ public:
 
     bool allowUser(const std::string& userName)
     {
-        if (userName.empty())
+        const std::string cleanUser = sanitizeUserName(userName);
+        if (cleanUser.empty())
             return false;
-        if (!state_.allowedUsers.insert(userName).second)
+        if (!state_.allowedUsers.insert(cleanUser).second)
             return false;
         ++state_.revision;
         return true;
@@ -148,20 +167,53 @@ public:
     bool applyRemoteUpdate(bool locked, const std::string& hostName, uint64_t revision,
                            const std::vector<std::string>& allowedUsers)
     {
-        if (state_.revision > 0 && revision <= state_.revision)
+        if (state_.revision > 0 && revision < state_.revision)
             return false;
 
         LockState next;
         next.locked = locked;
         next.revision = revision;
         if (locked) {
-            next.hostName = hostName;
-            if (!hostName.empty())
-                next.allowedUsers.insert(hostName);
+            const std::string cleanHost = sanitizeUserName(hostName);
+            next.hostName = cleanHost;
+            if (!cleanHost.empty())
+                next.allowedUsers.insert(cleanHost);
             for (const auto& user : allowedUsers) {
-                if (!user.empty())
-                    next.allowedUsers.insert(user);
+                const std::string cleanUser = sanitizeUserName(user);
+                if (!cleanUser.empty())
+                    next.allowedUsers.insert(cleanUser);
             }
+        }
+
+        if (state_.revision > 0 && revision == state_.revision) {
+            if (next == state_)
+                return false;
+
+            // Strict join-semilattice tie-breaker for concurrent updates at the same revision:
+            // 1. Prefer locked == true over locked == false (fail-closed safety).
+            // 2. If both locked, prefer lexicographically smaller hostName.
+            // 3. If both locked with identical hostName, take the union of allowedUsers.
+            if (state_.locked != next.locked) {
+                if (!next.locked)
+                    return false;
+                state_ = std::move(next);
+                return true;
+            }
+            if (!state_.locked)
+                return false;
+            if (next.hostName != state_.hostName) {
+                if (next.hostName < state_.hostName) {
+                    state_ = std::move(next);
+                    return true;
+                }
+                return false;
+            }
+            bool added = false;
+            for (const auto& user : next.allowedUsers) {
+                if (state_.allowedUsers.insert(user).second)
+                    added = true;
+            }
+            return added;
         }
 
         const bool changed = (next.locked != state_.locked) || (next.hostName != state_.hostName) ||

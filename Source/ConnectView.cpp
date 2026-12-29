@@ -3,10 +3,30 @@
 
 #include "ConnectView.h"
 
-#include "RandomSentenceGenerator.h"
 #include "RoomInvite.h"
 
 #include <algorithm>
+
+namespace {
+String makeRandomRoomName()
+{
+    static constexpr const char* adjectives[] = {
+        "Amber", "Bright", "Calm", "Clear", "Crisp", "Deep", "Echo", "Fine",
+        "Gentle", "Golden", "Hollow", "Indigo", "Kind", "Lively", "Mellow", "Mint",
+        "North", "Open", "Quiet", "Rapid", "Silver", "Smooth", "Soft", "Solar",
+        "Steady", "Sunny", "Swift", "Timber", "Velvet", "Warm", "Wild", "Winter",
+    };
+    static constexpr const char* nouns[] = {
+        "Atelier", "Beacon", "Bridge", "Cabin", "Chamber", "Chorus", "Cloud", "Cove",
+        "Drift", "Field", "Garden", "Groove", "Harbor", "Haven", "Hollow", "Lagoon",
+        "Loft", "Meadow", "Mirror", "Oasis", "Orbit", "Parlor", "Pavilion", "Porch",
+        "Quarry", "Ridge", "Session", "Signal", "Studio", "Summit", "Terrace", "Valley",
+    };
+    auto& rng = Random::getSystemRandom();
+    return String(adjectives[rng.nextInt(numElementsInArray(adjectives))]) + " "
+         + String(nouns[rng.nextInt(numElementsInArray(nouns))]);
+}
+}
 
 using namespace SonoAudio;
 
@@ -396,11 +416,6 @@ ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo& i
     addAndMakeVisible(mConnectTitle.get());
     addAndMakeVisible(mConnectCloseButton.get());
     addAndMakeVisible(mConnectMenuButton.get());
-
-
-    std::istringstream gramstream(std::string(BinaryData::wordmaker_g, BinaryData::wordmaker_gSize));
-    mRandomSentence = std::make_unique<RandomSentenceGenerator>(gramstream);
-    mRandomSentence->capEveryWord = true;
 
     setFocusContainerType(FocusContainerType::keyboardFocusContainer);
     mConnectTab->setFocusContainerType(FocusContainerType::none);
@@ -1116,7 +1131,7 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
     else if (buttonThatWasClicked == mServerGroupRandomButton.get()) {
         privateFormUsesPublicInvite = false;
         // randomize group name
-        String rgroup = mRandomSentence->randomSentence();
+        String rgroup = makeRandomRoomName();
         mServerGroupEditor->setText(rgroup, dontSendNotification);
     }
     else if (buttonThatWasClicked == mServerPasteButton.get()) {

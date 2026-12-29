@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <memory>
 
 using roomstream::Bridge;
@@ -124,4 +125,53 @@ int main()
     simulate (48000, 48010, 48000, 127, 256, 30);
     simulate (44100, 44055, 48000, 257, 192, 45);
     simulate (144000, 144000, 48000, 512, 384, 32);
+
+    // Invalid / non-finite / zero / negative sample rates must not crash or OOB.
+    {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        const struct { double src, dst; int sb, db; } cases[] = {
+            {0.0, 48000.0, 256, 256},
+            {48000.0, 0.0, 256, 256},
+            {-48000.0, 48000.0, 256, 256},
+            {48000.0, -48000.0, 256, 256},
+            {nan, 48000.0, 256, 256},
+            {48000.0, nan, 256, 256},
+            {inf, 48000.0, 256, 256},
+            {48000.0, inf, 256, 256},
+            {1e300, 1.0, 512, 512},
+            {1.0, 1e300, 512, 512},
+            {1e-300, 48000.0, 256, 256},
+            {48000.0, 1e-300, 256, 256},
+            {48000.0, 48000.0, -64, -64},
+            // Extreme ratio + huge block sizes must not deadlock in Result::buffering.
+            {1920000.0, 8000.0, 65536, 65536},
+        };
+
+        std::array<float, 256> inL {}, inR {}, outL {}, outR {};
+        inL.fill (0.25f);
+        inR.fill (-0.25f);
+
+        for (const auto& c : cases)
+        {
+            auto bridge = std::make_unique<Bridge>();
+            bridge->prepare (c.src, c.dst, c.sb, c.db);
+            // Fill buffer up to capacity and ensure render exits buffering cleanly.
+            bool leftBuffering = false;
+            for (int iter = 0; iter < 512; ++iter)
+            {
+                bridge->push (inL.data(), inR.data(), static_cast<int> (inL.size()));
+                const auto res = bridge->render (outL.data(), outR.data(), static_cast<int> (outL.size()));
+                for (int i = 0; i < static_cast<int> (outL.size()); ++i)
+                    require (std::isfinite (outL[i]) && std::isfinite (outR[i]), "Non-finite output on invalid rate case");
+                if (res != Bridge::Result::buffering)
+                {
+                    leftBuffering = true;
+                    break;
+                }
+            }
+            require (leftBuffering, "Bridge stuck permanently in buffering");
+        }
+    }
+    std::cout << "test_room_stream_bridge PASSED\n";
 }

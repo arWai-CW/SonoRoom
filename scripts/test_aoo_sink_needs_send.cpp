@@ -366,12 +366,6 @@ bool runDoReceiveDataRegressionGuard()
     if (!require(body.find("oursink->needs_send()") != std::string::npos,
                  "doReceiveData() must gate sink wakeups on oursink->needs_send()"))
         return false;
-    if (!require(body.find("echosink->needs_send()") != std::string::npos,
-                 "doReceiveData() must gate echo sink wakeups on echosink->needs_send()"))
-        return false;
-    if (!require(body.find("latencysink->needs_send()") != std::string::npos,
-                 "doReceiveData() must gate latency sink wakeups on latencysink->needs_send()"))
-        return false;
     if (!require(body.find("if (shouldNotifySend)") != std::string::npos,
                  "doReceiveData() must only call notifySendThread() conditionally"))
         return false;

@@ -326,29 +326,86 @@ public:
     }
 };
 
+// Lightweight 3-layer rounded-rect soft shadow (zero image allocation, zero CPU blur).
+inline void drawSoftShadow(Graphics& g, Rectangle<float> bounds, float radius, float spread,
+                           Point<float> offset, Colour colour)
+{
+    const float baseAlpha = colour.getFloatAlpha();
+    const auto base = bounds.translated(offset.x, offset.y);
+    const float spreads[3] = { spread, spread * 0.55f, spread * 0.25f };
+    const float weights[3] = { 0.16f, 0.26f, 0.40f };
+    for (int i = 0; i < 3; ++i) {
+        const float s = spreads[i];
+        g.setColour(colour.withAlpha(baseAlpha * weights[i]));
+        g.fillRoundedRectangle(base.expanded(s), radius + s);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Smooth-animated push button. Handles its own hover/press fade so state
-// changes never snap.
+// changes never snap. Runs its 60 Hz timer only while transitioning.
 // ---------------------------------------------------------------------------
 class RoomButton : public TextButton, private Timer
 {
 public:
+    using Timer::isTimerRunning;
     enum class Style { primary, ghost, pill, danger };
 
     explicit RoomButton(Style styleIn = Style::pill) : style(styleIn)
     {
         setWantsKeyboardFocus(true);
         setMouseClickGrabsKeyboardFocus(false);
-        startTimerHz(60);
     }
 
     void setAccentColour(Colour c) { accent = c; repaint(); }
 
-    void paintButton(Graphics& g, bool hovered, bool pressed) override
+    void mouseEnter(const MouseEvent& e) override
     {
-        hover = hover + ((hovered ? 1.0f : 0.0f) - hover) * 0.32f;
-        hoverSpin = hover;
-        press = press + ((pressed ? 1.0f : 0.0f) - press) * 0.45f;
+        TextButton::mouseEnter(e);
+        setTargetState(isEnabled(), targetPress > 0.5f && isEnabled());
+    }
+
+    void mouseExit(const MouseEvent& e) override
+    {
+        TextButton::mouseExit(e);
+        setTargetState(false, targetPress > 0.5f && isEnabled() && e.mods.isAnyMouseButtonDown());
+    }
+
+    void mouseDown(const MouseEvent& e) override
+    {
+        TextButton::mouseDown(e);
+        if (isEnabled())
+            setTargetState(true, true);
+    }
+
+    void mouseUp(const MouseEvent& e) override
+    {
+        TextButton::mouseUp(e);
+        setTargetState(isEnabled() && getLocalBounds().toFloat().contains(e.position), false);
+    }
+
+    void enablementChanged() override
+    {
+        TextButton::enablementChanged();
+        if (!isEnabled())
+            setTargetState(false, false);
+    }
+
+    void visibilityChanged() override
+    {
+        TextButton::visibilityChanged();
+        if (!isVisible()) {
+            stopTimer();
+            targetHover = 0.0f;
+            targetPress = 0.0f;
+            hover = 0.0f;
+            hoverSpin = 0.0f;
+            press = 0.0f;
+        }
+    }
+
+    void paintButton(Graphics& g, bool /*hovered*/, bool /*pressed*/) override
+    {
         auto bounds = getLocalBounds().toFloat().reduced(0.5f);
         const float radius = style == Style::ghost ? 8.0f : bounds.getHeight() * 0.5f;
         const float depth = press * 0.5f; // pressed: shift down half a pixel
@@ -358,7 +415,7 @@ public:
 
         if (style == Style::primary) {
             auto fill = violetDeep.interpolatedWith(violetDeepHover, hover).darker(press * 0.08f);
-            DropShadow(Colour(0x66000000), 8, { 0, 3 }).drawForRectangle(g, bounds.getSmallestIntegerContainer());
+            drawSoftShadow(g, bounds, radius, 5.0f, { 0.0f, 3.0f }, Colour(0x66000000));
             g.setColour(fill.withMultipliedAlpha(alpha));
             g.fillRoundedRectangle(bounds, radius);
         } else if (style == Style::danger) {
@@ -677,12 +734,36 @@ public:
     }
 
 private:
+    void setTargetState(bool nextHovered, bool nextPressed)
+    {
+        targetHover = nextHovered ? 1.0f : 0.0f;
+        targetPress = nextPressed ? 1.0f : 0.0f;
+        if (!isVisible())
+            return;
+        if (std::abs(targetHover - hover) >= 0.005f || std::abs(targetPress - press) >= 0.005f) {
+            if (!isTimerRunning())
+                startTimerHz(60);
+        }
+    }
+
     void timerCallback() override
     {
-        const float targetHover = isMouseOver(true) ? 1.0f : 0.0f;
-        const float targetPress = isMouseButtonDown(true) ? 1.0f : 0.0f;
-        if (std::abs(targetHover - hover) > 0.01f || std::abs(targetPress - press) > 0.01f)
+        if (!isVisible()) {
+            stopTimer();
+            return;
+        }
+        hover += (targetHover - hover) * 0.32f;
+        press += (targetPress - press) * 0.45f;
+        if (std::abs(hover - targetHover) < 0.005f && std::abs(press - targetPress) < 0.005f) {
+            hover = targetHover;
+            press = targetPress;
+            hoverSpin = hover;
+            stopTimer();
             repaint();
+            return;
+        }
+        hoverSpin = hover;
+        repaint();
     }
 
     Style style;
@@ -691,6 +772,7 @@ private:
     bool activeDanger = false;
     bool activeWarning = false;
     Colour accent;
+    float targetHover = 0.0f, targetPress = 0.0f;
     float hover = 0.0f, press = 0.0f;
 };
 

@@ -5,50 +5,6 @@
 
 using namespace SonoAudio;
 
-void SonobusAudioProcessor::setInputCompressorParams(int changroup, CompressorParams& params)
-{
-    // sanity check and compute automakeupgain if necessary
-    params.ratio = jlimit(1.0f, 120.0f, params.ratio);
-    if (params.automakeupGain) {
-        // makeupgain = (-thresh -  abs(thresh/ratio))/2
-        params.makeupGainDb = (-params.thresholdDb - abs(params.thresholdDb / params.ratio)) * 0.5f;
-    }
-
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        mInputChannelGroups[changroup].params.compressorParams = params;
-        mInputChannelGroups[changroup].compressorParamsChanged = true;
-    }
-}
-
-bool SonobusAudioProcessor::getInputCompressorParams(int changroup, CompressorParams& retparams)
-{
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        retparams = mInputChannelGroups[changroup].params.compressorParams;
-        return true;
-    }
-    return false;
-}
-
-void SonobusAudioProcessor::setInputLimiterParams(int changroup, CompressorParams& params)
-{
-    // sanity check and compute automakeupgain if necessary
-    params.ratio = jlimit(1.0f, 120.0f, params.ratio);
-
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        mInputChannelGroups[changroup].params.limiterParams = params;
-        mInputChannelGroups[changroup].limiterParamsChanged = true;
-    }
-}
-
-bool SonobusAudioProcessor::getInputLimiterParams(int changroup, CompressorParams& retparams)
-{
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        retparams = mInputChannelGroups[changroup].params.limiterParams;
-        return true;
-    }
-    return false;
-}
-
 void SonobusAudioProcessor::setInputMonitorDelayParams(int changroup, SonoAudio::DelayParams& params)
 {
     if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
@@ -62,43 +18,6 @@ bool SonobusAudioProcessor::getInputMonitorDelayParams(int changroup, SonoAudio:
 {
     if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
         retparams = mInputChannelGroups[changroup].params.monitorDelayParams;
-        return true;
-    }
-    return false;
-}
-
-void SonobusAudioProcessor::setInputExpanderParams(int changroup, CompressorParams& params)
-{
-    // sanity check and compute automakeupgain if necessary
-    params.ratio = jlimit(1.0f, 120.0f, params.ratio);
-
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        mInputChannelGroups[changroup].params.expanderParams = params;
-        mInputChannelGroups[changroup].expanderParamsChanged = true;
-    }
-}
-
-bool SonobusAudioProcessor::getInputExpanderParams(int changroup, CompressorParams& retparams)
-{
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        retparams = mInputChannelGroups[changroup].params.expanderParams;
-        return true;
-    }
-    return false;
-}
-
-void SonobusAudioProcessor::setInputEqParams(int changroup, ParametricEqParams& params)
-{
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        mInputChannelGroups[changroup].params.eqParams = params;
-        mInputChannelGroups[changroup].eqParamsChanged = true;
-    }
-}
-
-bool SonobusAudioProcessor::getInputEqParams(int changroup, ParametricEqParams& retparams)
-{
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        retparams = mInputChannelGroups[changroup].params.eqParams;
         return true;
     }
     return false;
@@ -315,29 +234,6 @@ bool SonobusAudioProcessor::getInputGroupSoloed(int changroup)
     return false;
 }
 
-void SonobusAudioProcessor::setInputReverbSend(int changroup, float rgain, bool input)
-{
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        if (input) {
-            mInputChannelGroups[changroup].params.inReverbSend = rgain;
-        } else {
-            mInputChannelGroups[changroup].params.monReverbSend = rgain;
-        }
-    }
-}
-
-float SonobusAudioProcessor::getInputReverbSend(int changroup, bool input)
-{
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        if (input) {
-            return mInputChannelGroups[changroup].params.inReverbSend;
-        } else {
-            return mInputChannelGroups[changroup].params.monReverbSend;
-        }
-    }
-    return 0.0f;
-}
-
 void SonobusAudioProcessor::setInputPolarityInvert(int changroup, bool invert)
 {
     if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
@@ -351,49 +247,6 @@ bool SonobusAudioProcessor::getInputPolarityInvert(int changroup)
         return mInputChannelGroups[changroup].params.invertPolarity;
     }
     return false;
-}
-
-void SonobusAudioProcessor::commitCompressorParams(RemotePeer* peer, int changroup)
-{
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        peer->chanGroups[changroup].commitCompressorParams();
-    }
-}
-
-void SonobusAudioProcessor::commitInputCompressorParams(int changroup)
-{
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        mInputChannelGroups[changroup].commitCompressorParams();
-    }
-}
-
-void SonobusAudioProcessor::commitInputExpanderParams(int changroup)
-{
-
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        // mInputCompressorControl.setParamValue("/compressor/Bypass", mInputCompressorParams.enabled ? 0.0f : 1.0f);
-        mInputChannelGroups[changroup].commitExpanderParams();
-    }
-}
-
-void SonobusAudioProcessor::commitInputLimiterParams(int changroup)
-{
-    // mInputLimiterControl.setParamValue("/limiter/Bypass", mInputLimiterParams.enabled ? 0.0f : 1.0f);
-    // mInputLimiterControl.setParamValue("/limiter/threshold", mInputLimiterParams.thresholdDb);
-    // mInputLimiterControl.setParamValue("/limiter/ratio", mInputLimiterParams.ratio);
-    // mInputLimiterControl.setParamValue("/limiter/attack", mInputLimiterParams.attackMs * 1e-3);
-    // mInputLimiterControl.setParamValue("/limiter/release", mInputLimiterParams.releaseMs * 1e-3);
-
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        mInputChannelGroups[changroup].commitLimiterParams();
-    }
-}
-
-void SonobusAudioProcessor::commitInputEqParams(int changroup)
-{
-    if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        mInputChannelGroups[changroup].commitEqParams();
-    }
 }
 
 void SonobusAudioProcessor::commitInputMonitoringParams(int changroup)
@@ -464,11 +317,19 @@ void SonobusAudioProcessor::setSharedReverbBypassed(bool bypassed)
     markPersistentStateDirty();
 }
 
+void SonobusAudioProcessor::updatePeerSharedReverbCache(RemotePeer& peer) noexcept
+{
+    const bool inRoom = peer.groupName == sharedReverbRoom;
+    const bool isHost = inRoom && sharedReverbHost.isNotEmpty() && peer.userName == sharedReverbHost;
+    peer.inSharedReverbRoom.store(inRoom, std::memory_order_release);
+    peer.isSharedReverbHost.store(isHost, std::memory_order_release);
+}
+
 bool SonobusAudioProcessor::canSendSharedReverbTo(const RemotePeer& peer) const
 {
     const roomsharedreverb::SendState state{sharedReverbHosting.load(std::memory_order_acquire), mMainSendMute.get(),
                                             isSharedReverbSendMuted(), isSharedReverbBypassed()};
-    return peer.groupName == sharedReverbRoom &&
+    return peer.inSharedReverbRoom.load(std::memory_order_acquire) &&
            state.sendToPeer(peer.sharedReverbSinkReady.get(), peer.sendAllowCache, peer.supportsSharedReverb.get());
 }
 
@@ -493,11 +354,15 @@ void SonobusAudioProcessor::setSharedReverbStatus(const String& room, const Stri
     const bool hosting = host.isNotEmpty() && host == getCurrentUsername();
     const ScopedWriteLock lock(mCoreLock);
     if (room != sharedReverbRoom || host != sharedReverbHost) {
-        for (auto* peer : mRemotePeers)
-            peer->sharedWetSink->reset();
-        sharedReverbSource->remove_all();
+        for (auto* peer : mRemotePeers) {
+            if (peer && peer->sharedWetSink)
+                peer->sharedWetSink->reset();
+        }
+        if (sharedReverbSource) {
+            sharedReverbSource->remove_all();
+            sharedReverbSource->stop();
+        }
         sharedReverbDestinations.clear();
-        sharedReverbSource->stop();
         sharedReverbSourceRunning = false;
         // NOTE: Do NOT reset sharedReverbHostPlugin / savedSharedReverbPlugin here.
         // Leaving or switching rooms must keep the local shared reverb plugin and
@@ -507,12 +372,19 @@ void SonobusAudioProcessor::setSharedReverbStatus(const String& room, const Stri
     sharedReverbHost = host;
     sharedReverbAvailable.store(room.isNotEmpty(), std::memory_order_release);
     sharedReverbHosting.store(hosting, std::memory_order_release);
+    sharedReverbHasHost.store(host.isNotEmpty(), std::memory_order_release);
+    for (auto* peer : mRemotePeers) {
+        if (peer)
+            updatePeerSharedReverbCache(*peer);
+    }
     markSharedReverbDestinationsDirty();
     notifySendThread();
 }
 
 void SonobusAudioProcessor::updateSharedReverbDestinations()
 {
+    if (!sharedReverbSource)
+        return;
     sharedReverbDestinationsDirty.syncIfDirty([this] {
         auto& destinations = sharedReverbDestinations;
         destinations.erase(std::remove_if(destinations.begin(), destinations.end(),
@@ -640,6 +512,8 @@ void SonobusAudioProcessor::showSharedReverbPluginEditor(
 
 void SonobusAudioProcessor::setupSharedReverbSource(double sampleRate, int blockSize)
 {
+    if (!sharedReverbSource)
+        return;
     aoo_format_storage format;
     if (formatInfoToAooFormat(AudioCodecFormatInfo(96000, 5, 0), 2, format))
         sharedReverbSource->set_format(format.header);
@@ -974,8 +848,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     float inmonPan2 = mInMonPan2.get();
 
     int sendChans = mSendChannels.get();
-    bool sendfileaudio = mSendPlaybackAudio.get();
-    bool sendsoundboardaudio = mSendSoundboardAudio.get();
     bool sendmet = mSendMet.get();
 
     inGain = mMainInMute.get() ? 0.0f : inGain;
@@ -1008,19 +880,10 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     for (auto i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
         inputChannels += mInputChannelGroups[i].params.numChannels;
     }
-    const int fileChannels = mPlaybackChannels.load(std::memory_order_relaxed);
     int totsendchans = inputChannels;
     // plus a possible metronome send
     if (sendmet) {
         totsendchans += 1;
-    }
-    if (sendfileaudio) {
-        // plus a possible file sending
-        totsendchans += fileChannels;
-    }
-    if (sendsoundboardaudio) {
-        // plus a possible soundboard sending
-        totsendchans += soundboardChannelProcessor->getFileSourceNumberOfChannels();
     }
 
     const int realsendchans = sendChans <= 0 ? totsendchans : sendChans + (sendmet ? 1 : 0);
@@ -1056,7 +919,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
 
     double useBpm = mMetTempo.get();
     bool syncmethost = mSyncMetToHost.get();
-    bool syncmetplayback = mSyncMetStartToPlayback.get();
 
     AudioPlayHead* playhead = getPlayHead();
     Optional<AudioPlayHead::PositionInfo> rposInfo;
@@ -1074,7 +936,8 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     if (syncmethost) {
         if (rposInfo && fabs(useBpm - mMetTempo.get()) > 0.001) {
             mMetTempo = useBpm;
-            mTempoParameter->setValueNotifyingHost(mTempoParameter->convertTo0to1(mMetTempo.get()));
+            mPendingHostTempo.store(static_cast<float>(useBpm), std::memory_order_relaxed);
+            mPendingHostTempoDirty.store(true, std::memory_order_release);
         }
     }
 
@@ -1126,29 +989,11 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         inputPreBuffer.clear(0, numSamples);
     }
 
-    bool inReverbEnabled = false;
-    for (auto i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
-        if (mInputChannelGroups[i].params.inReverbSend > 0.0f) {
-            inReverbEnabled = true;
-            break;
-        }
-    }
-
-    bool doinreverb = (inReverbEnabled || mLastInputReverbEnabled) && fits(inputRevBuffer, 2);
-    int revfxchannels = 2;
-
-    if (doinreverb) {
-        inputRevBuffer.clear(0, numSamples);
-    }
-
-    // Input Gain and FX processing
+    // Input Gain processing
     int destch = 0;
     for (auto i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
-        auto* revbuf = doinreverb ? &inputRevBuffer : nullptr;
-
         mInputChannelGroups[i].processBlock(buffer, inputPostBuffer, destch, mInputChannelGroups[i].params.numChannels,
-                                            silentBuffer, numSamples, inGain, nullptr, revbuf, 0, revfxchannels,
-                                            inReverbEnabled);
+                                            numSamples, inGain);
 
         if (recordPreFX) {
             // copy input as-is for later recording
@@ -1166,21 +1011,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     }
 
     postinputMeterSource.measureBlock(inputPostBuffer, 0, numSamples);
-
-    // compressor makeup meter level per channel
-    destch = 0;
-    for (auto i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
-        float redlev = 1.0f;
-        if (mInputChannelGroups[i].params.compressorParams.enabled && mInputChannelGroups[i].compressorOutputLevel) {
-            redlev = jlimit(0.0f, 1.0f, Decibels::decibelsToGain(*mInputChannelGroups[i].compressorOutputLevel));
-        }
-        for (auto j = 0; j < mInputChannelGroups[i].params.numChannels; ++j) {
-            // int ch = mInputChannelGroups[i].chanStartIndex + j;
-            int ch = destch + j;
-            postinputMeterSource.setReductionLevel(ch, redlev);
-        }
-        destch += mInputChannelGroups[i].params.numChannels;
-    }
 
     // do the input panning before everything else
     int sendCh = sendChans;
@@ -1216,15 +1046,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
 
     const bool selfStreamOk = fits(selfStreamWorkBuffer, 2) && fits(streamMixBuffer, 2);
 
-    // MAIN EFFECTS BUS
-    bool mainReverbEnabled = mMainReverbEnabled.get();
-    bool doreverb = (mainReverbEnabled || mLastMainReverbEnabled) && fits(mainFxBuffer, jmax(2, mainBusOutputChannels));
-    bool hasmainfx = doreverb;
-    int fxchannels = 2;
-
-    if (doreverb)
-        mainFxBuffer.clear(0, numSamples);
-
     // handle what's going to be monitored
     inputBuffer.clear(0, numSamples);
 
@@ -1246,110 +1067,15 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         int dstch = mInputChannelGroups[i].params.monDestStartIndex;
         int dstcnt = jmin(monPanChannels, mInputChannelGroups[i].params.monDestChannels);
 
-        auto* revbuffer = doreverb ? &mainFxBuffer : nullptr;
-
         mInputChannelGroups[i].processMonitor(inputPostBuffer, srcstart, inputBuffer, dstch, dstcnt, numSamples,
-                                              utmgain, nullptr, revbuffer, 0, fxchannels, mainReverbEnabled, drynow);
+                                              utmgain);
 
         srcstart += mInputChannelGroups[i].params.numChannels;
     }
 
-    // for multichannel send, met and file playback and soundboard follow the last input channel
+    // for multichannel send, metronome follows the last input channel
     auto metstartch = srcstart;
-    auto filestartch = sendmet ? metstartch + 1 : srcstart;
     const int metSendChannel = sendmet ? ((sendCh <= 0) ? metstartch : voiceSendChannels) : -1;
-
-    // write out self-only output bus XXXX FIXME
-    /*
-    if (auto selfbus = getBus(false, OutSelfBusIndex)) {
-        if (selfbus->isEnabled()) {
-            int index = getChannelIndexInProcessBlockBuffer(false, OutSelfBusIndex, 0);
-            int cnt = getChannelCountOfBus(false, OutSelfBusIndex);
-            for (int i=0; i < cnt && i < inputPostBuffer.getNumChannels(); ++i) {
-                int srcchan = i; //  i < mainBusInputChannels ? i : mainBusInputChannels - 1;
-                buffer.copyFrom(index+i, 0, inputPostBuffer, srcchan, 0, numSamples);
-            }
-        }
-    }
-     */
-
-    // file playback goes to everyone
-
-    bool hasfiledata = false;
-    double transportPos = syncmetplayback ? mTransportSource.getCurrentPosition() : 0.0;
-
-    if (mPlaybackLoaded && fits(fileBuffer, fileChannels)) {
-        for (int offset = 0; offset < numSamples;) {
-            const int count = jmin(mTransportBlockSize, numSamples - offset);
-            AudioSourceChannelInfo info(&fileBuffer, offset, count);
-            {
-#if defined(SONOROOM_RTSAN)
-                // RT-AUDIT: AudioTransportSource takes a CriticalSection shared with message-thread
-                // setSource/setPosition. This pre-existing lock needs a separate fix.
-                const __rtsan::ScopedDisabler disabler;
-#endif
-                mTransportSource.getNextAudioBlock(info);
-            }
-            offset += count;
-        }
-        hasfiledata = true;
-
-        filePlaybackMeterSource.measureBlock(fileBuffer, 0, numSamples, fileChannels);
-
-        int srcchans = fileChannels;
-
-        if (sendfileaudio) {
-
-            // add to main buffer for going out, mix as appropriate depending on how many channels being sent
-            if (sendCh != 0 && voiceSendChannels == 1) {
-                float fgain = srcchans > 0 ? (1.0f / std::max(1.0f, (float)(srcchans))) : 1.0f;
-                fgain *= mFilePlaybackChannelGroup.params.gain;
-                auto lastfgain = _lastfplaygain;
-
-                for (int channel = 0; channel < srcchans; ++channel) {
-                    // sendWorkBuffer.addFrom(0, 0, fileBuffer, channel, 0, numSamples, fgain);
-                    sendWorkBuffer.addFromWithRamp(0, 0, fileBuffer.getReadPointer(channel), numSamples, fgain,
-                                                   lastfgain);
-                }
-
-                _lastfplaygain = fgain;
-            } else if (sendCh == 0 || voiceSendChannels > 2) {
-                // straight-thru
-
-                // copy straight-thru
-                // find file channels TODO
-                auto filech = filestartch; // XXX
-                // sendWorkBuffer.addFrom (filech, 0, fileBuffer, 0, 0, numSamples);
-                auto fgain = mFilePlaybackChannelGroup.params.gain;
-                auto lastfgain = _lastfplaygain;
-
-                for (int channel = 0; channel < srcchans && filech < sendPanChannels; ++channel) {
-                    // sendWorkBuffer.addFrom(filech, 0, fileBuffer, channel, 0, numSamples);
-                    sendWorkBuffer.addFromWithRamp(filech, 0, fileBuffer.getReadPointer(channel), numSamples, fgain,
-                                                   lastfgain);
-                    ++filech;
-                }
-
-                _lastfplaygain = fgain;
-            } else if (voiceSendChannels == 2) {
-                // change dest ch target
-                int dstch = mFilePlaybackChannelGroup.params.panDestStartIndex; // todo change dest ch target
-                int dstcnt = jmin(voiceSendChannels, mFilePlaybackChannelGroup.params.panDestChannels);
-                auto fgain = mFilePlaybackChannelGroup.params.gain;
-
-                mFilePlaybackChannelGroup.processPan(fileBuffer, 0, sendWorkBuffer, dstch, dstcnt, numSamples, fgain);
-
-                _lastfplaygain = fgain;
-            }
-        }
-    }
-
-    bool hassoundboarddata = soundboardChannelProcessor->processAudioBlock(numSamples);
-    if (hassoundboarddata && sendsoundboardaudio) {
-        int startChannel = sendfileaudio ? filestartch + fileChannels : filestartch;
-        soundboardChannelProcessor->sendAudioBlock(sendWorkBuffer, numSamples,
-                                                   sendCh == 0 ? sendPanChannels : voiceSendChannels, startChannel);
-    }
 
     // process metronome (rendered at unity reference level so remote peers are unaffected by local mute/gain)
     bool metenabled = mMetEnabled.get();
@@ -1358,15 +1084,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     bool metsendtostream = mMetSendToStream.get();
     double mettempo = mMetTempo.get();
     bool metrecorded = mMetIsRecorded.get();
-    bool dometfilesyncstart = syncmetplayback && mTransportWasPlaying != mTransportSource.isPlaying();
-    bool syncmet = (syncmethost && hostPlaying) || (syncmetplayback && mTransportSource.isPlaying());
-
-    if (dometfilesyncstart) {
-        metenabled = mTransportSource.isPlaying();
-        mMetEnabled = metenabled;
-        // notify host
-        mState.getParameter(paramMetEnabled)->setValueNotifyingHost(metenabled ? 1.0f : 0.0f);
-    }
+    bool syncmet = (syncmethost && hostPlaying);
 
     float metRenderGain = metenabled ? 1.0f : 0.0f;
     if (metenabled != mLastMetEnabled) {
@@ -1394,8 +1112,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         double beattime = 0.0;
         if (syncmethost && hostPlaying && rposInfo->getPpqPosition()) {
             beattime = *rposInfo->getPpqPosition();
-        } else if (syncmetplayback && mTransportSource.isPlaying()) {
-            beattime = (mettempo / 60.0) * transportPos;
         }
         mMetronome->processMix(numSamples, metBuffer.getWritePointer(0),
                                metBuffer.getWritePointer(mainBusOutputChannels > 1 ? 1 : 0), beattime, !syncmet);
@@ -1406,38 +1122,11 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     }
     mLastMetEnabled = metenabled;
 
-    // process and mix in input reverb into sendworkbuffer (if sending mono or stereo)
-    if (doinreverb) {
-
-        if (inReverbEnabled != mLastInputReverbEnabled && inReverbEnabled) {
-            mInputReverb.reset();
-        }
-
-        mInputReverb.process((float**)inputRevBuffer.getArrayOfWritePointers(),
-                             (float**)inputRevBuffer.getArrayOfWritePointers(), numSamples);
-
-        if (inReverbEnabled != mLastInputReverbEnabled) {
-            float sgain = inReverbEnabled ? 0.0f : 1.0f;
-            float egain = inReverbEnabled ? 1.0f : 0.0f;
-
-            inputRevBuffer.applyGainRamp(0, numSamples, sgain, egain);
-        }
-
-        if (sendCh == 1 || sendCh == 2) {
-            // mix it into send workbuffer (voice channels only, never the metronome channel)
-            for (int channel = 0; channel < voiceSendChannels && channel < 2; ++channel) {
-                sendWorkBuffer.addFrom(channel, 0, inputRevBuffer, channel, 0, numSamples);
-            }
-        }
-    }
-
-    mLastInputReverbEnabled = inReverbEnabled;
-
     // SonoRoom: sanitize outgoing send buffer before metering/encoding so NaN/Inf is never transmitted
     RoomSafetyGuard::sanitizeBlock(sendWorkBuffer.getArrayOfWritePointers(), sendWorkBuffer.getNumChannels(),
                                    numSamples);
 
-    // send meter post panning (and post file/reverb, excluding the dedicated metronome send channel)
+    // send meter post panning (excluding the dedicated metronome send channel)
     sendMeterSource.measureBlock(sendWorkBuffer, 0, numSamples, sendPanChannels);
 
     // Add the dedicated metronome send channel after voice/send metering so the
@@ -1447,8 +1136,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         float* metChanPtr = sendWorkBuffer.getWritePointer(metSendChannel);
         RoomSafetyGuard::sanitizeBlock(&metChanPtr, 1, numSamples);
     }
-
-    bool hearlatencytest = mHearLatencyTest.get();
 
     bool anysoloed = mAnythingSoloed.get();
     float sharedWetLevel = 0.0f;
@@ -1470,7 +1157,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
             // pre-fader peers can accumulate directly into it before channel faders
             // are applied in-place, without any extra per-peer buffer allocation.
             const bool canProcessSharedReverb =
-                numSamples > 0 && sharedReverbHost.isNotEmpty() && fits(sharedReverbBuffer, 2);
+                numSamples > 0 && sharedReverbHasHost.load(std::memory_order_acquire) && fits(sharedReverbBuffer, 2);
             const bool sharedReverbPreFaderGlobal = sharedReverbPreFader.get();
             if (canProcessSharedReverb)
                 sharedReverbBuffer.clear(0, numSamples);
@@ -1565,8 +1252,8 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                     const bool effectivePreFader =
                         roomsharedreverb::isEffectivePreFader(sharedReverbPreFaderGlobal, tapMode);
                     if (roomsharedreverb::shouldMixPeerPreFader(
-                            true, remote->groupName == sharedReverbRoom, remote->recvAllow, remote->recvActive,
-                            remote->resetSafetyMuted, mMainRecvMute.get(), effectivePreFader)) {
+                            true, remote->inSharedReverbRoom.load(std::memory_order_acquire), remote->recvAllow,
+                            remote->recvActive, remote->resetSafetyMuted, mMainRecvMute.get(), effectivePreFader)) {
                         const int chans = jmin(remote->recvChannels, remote->workBuffer.getNumChannels());
                         for (int c = 0; c < chans; ++c)
                             sharedReverbBuffer.addFrom(c % 2, 0, remote->workBuffer, c, 0, numSamples);
@@ -1605,7 +1292,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                 for (auto cgi = 0; cgi < remote->numChanGroups; ++cgi) {
                     remote->chanGroups[cgi].processBlock(
                         remote->workBuffer, remote->workBuffer, remote->chanGroups[cgi].params.chanStartIndex,
-                        remote->chanGroups[cgi].params.numChannels, silentBuffer, numSamples, usegain);
+                        remote->chanGroups[cgi].params.numChannels, numSamples, usegain);
                 }
 
                 remote->_lastgain = usegain;
@@ -1644,19 +1331,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                 const float blockPeak = jmax(peakL, peakR);
                 storeMaxPeak(remote->recvMeterPeak, blockPeak);
 
-                for (auto cgi = 0; cgi < remote->numChanGroups; ++cgi) {
-                    float redlev = 1.0f;
-                    if (remote->chanGroups[cgi].params.compressorParams.enabled &&
-                        remote->chanGroups[cgi].compressorOutputLevel) {
-                        redlev = jlimit(0.0f, 1.0f,
-                                        Decibels::decibelsToGain(*remote->chanGroups[cgi].compressorOutputLevel));
-                    }
-                    for (auto j = 0; j < remote->chanGroups[cgi].params.numChannels; ++j) {
-                        int ch = remote->chanGroups[cgi].params.chanStartIndex + j;
-                        remote->recvMeterSource.setReductionLevel(ch, redlev);
-                    }
-                }
-
                 ++rindex;
 
                 if (wasSilent)
@@ -1676,69 +1350,26 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                             int dstcnt = jmin(totalOutputChannels, remote->chanGroups[i].params.panDestChannels);
                             remote->chanGroups[i].processPan(localAudio, remote->chanGroups[i].params.chanStartIndex,
                                                              tempBuffer, dstch, dstcnt, numSamples, adjgain);
-
-                            if (doreverb) {
-                                remote->chanGroups[i].processReverbSend(
-                                    localAudio, remote->chanGroups[i].params.chanStartIndex,
-                                    remote->chanGroups[i].params.numChannels, mainFxBuffer, 0, fxchannels, numSamples,
-                                    mainReverbEnabled, false, adjgain);
-                            }
                         }
                     });
             }
 
-            // send out final outputs
+            // send out final outputs (pass sendWorkBuffer directly when channel count fits to avoid per-peer copy)
             for (auto& remote : mRemotePeers) {
-                if (remote->oursource && fits(workBuffer, jmax(1, remote->sendChannels))) {
-
-                    workBuffer.clear(0, numSamples);
-
-                    for (int channel = 0; channel < remote->sendChannels && channel < sendWorkBuffer.getNumChannels() &&
-                                          channel < workBuffer.getNumChannels();
-                         ++channel) {
-                        workBuffer.addFrom(channel, 0, sendWorkBuffer, channel, 0, numSamples);
-                    }
-
-                    remote->oursource->process((const float**)workBuffer.getArrayOfReadPointers(), numSamples, t);
-
-                    // remote->sendMeterSource.measureBlock (workBuffer);
-
-                    // now process echo and latency stuff
-                    const ScopedTryReadLock sinkLock(remote->sinkLock);
-                    if (!sinkLock.isLocked() || numSamples > remote->sharedWetSinkBlockSize) {
-                        continue;
-                    }
-
-                    workBuffer.clear(0, 0, numSamples);
-                    if (remote->echosink->process((float**)workBuffer.getArrayOfWritePointers(), numSamples, t)) {
-                        // DBG("received something from our ECHO sink");
-                        remote->echosource->process((const float**)workBuffer.getArrayOfReadPointers(), numSamples, t);
-                    }
-
-                    if (remote->activeLatencyTest && remote->latencyMeasurer) {
-                        workBuffer.clear(0, 0, numSamples);
-                        if (remote->latencysink->process((float**)workBuffer.getArrayOfWritePointers(), numSamples,
-                                                         t)) {
-                            // DBG("received something from our latency sink");
-                        }
-
-                        // hear latency measure stuff (recv into right channel)
-                        if (hearlatencytest) {
-                            tempBuffer.addFrom(mainBusOutputChannels > 1 ? 1 : 0, 0, workBuffer, 0, 0, numSamples);
-                        }
-
-                        remote->latencyMeasurer->processInput(workBuffer.getWritePointer(0),
-                                                              (int)lrint(getSampleRate()), numSamples);
-                        remote->latencyMeasurer->processOutput(workBuffer.getWritePointer(0));
-
-                        // hear latency measure stuff (send into left channel)
-                        if (hearlatencytest) {
-                            tempBuffer.addFrom(0, 0, workBuffer, 0, 0, numSamples);
-                        }
-
-                        remote->latencysource->process((const float**)workBuffer.getArrayOfReadPointers(), numSamples,
-                                                       t);
-                    }
+                if (!remote->oursource)
+                    continue;
+                const int reqChans = jmax(1, remote->sendChannels);
+                if (roomaudio::fits(sendWorkBuffer, reqChans, numSamples)) {
+                    remote->oursource->process(const_cast<const float**>(sendWorkBuffer.getArrayOfReadPointers()),
+                                               numSamples, t);
+                } else if (fits(workBuffer, reqChans)) {
+                    const int copyChans = jmin(reqChans, sendWorkBuffer.getNumChannels());
+                    for (int channel = 0; channel < copyChans; ++channel)
+                        workBuffer.copyFrom(channel, 0, sendWorkBuffer, channel, 0, numSamples);
+                    for (int channel = copyChans; channel < reqChans; ++channel)
+                        workBuffer.clear(channel, 0, numSamples);
+                    remote->oursource->process(const_cast<const float**>(workBuffer.getArrayOfReadPointers()),
+                                               numSamples, t);
                 }
             }
 
@@ -1751,7 +1382,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                 }
             }
 
-            if (numSamples > 0 && sharedReverbHost.isNotEmpty()) {
+            if (numSamples > 0 && sharedReverbHasHost.load(std::memory_order_acquire)) {
                 // SonoRoom RT fix: never allocate here on the audio thread. The buffer is
                 // pre-sized in ensureBuffers() and pre-cleared before the peer loop above.
                 if (canProcessSharedReverb && sharedReverbHosting.load(std::memory_order_acquire)) {
@@ -1796,7 +1427,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                                         peer->sharedReverbTapMode.load(std::memory_order_relaxed));
                                     const roomsharedreverb::PeerMixContext mixCtx{
                                         true,
-                                        peer->groupName == sharedReverbRoom,
+                                        peer->inSharedReverbRoom.load(std::memory_order_acquire),
                                         peer->recvAllow,
                                         peer->recvActive,
                                         peer->resetSafetyMuted,
@@ -1818,7 +1449,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                                     plugin.processBlock(wet, midi);
                                     offset += count;
                                 }
-                                if (state.sendWetAudio()) {
+                                if (state.sendWetAudio() && sharedReverbSource) {
                                     const float* channels[]{sharedReverbBuffer.getReadPointer(0),
                                                             sharedReverbBuffer.getReadPointer(1)};
                                     sharedReverbSource->process(channels, numSamples, t);
@@ -1840,10 +1471,11 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                     }
                 } else if (canProcessSharedReverb) {
                     for (auto* peer : mRemotePeers) {
-                        if (peer->groupName == sharedReverbRoom && peer->userName == sharedReverbHost &&
-                            peer->recvAllow && !mMainRecvMute.get()) {
+                        if (peer->isSharedReverbHost.load(std::memory_order_acquire) && peer->recvAllow &&
+                            !mMainRecvMute.get()) {
                             const ScopedTryReadLock sinkLock(peer->sinkLock);
-                            if (sinkLock.isLocked() && numSamples <= peer->sharedWetSinkBlockSize) {
+                            if (sinkLock.isLocked() && peer->sharedWetSink &&
+                                numSamples <= peer->sharedWetSinkBlockSize) {
                                 float* channels[]{sharedReverbBuffer.getWritePointer(0),
                                                   sharedReverbBuffer.getWritePointer(1)};
                                 peer->sharedWetSink->process(channels, numSamples, t);
@@ -1884,56 +1516,11 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
 
     // BEGIN MAIN OUTPUT BUFFER WRITING
 
-    bool inrevdirect = !(anysoloed && !mMainMonitorSolo.get()) && drynow == 0.0;
     bool dryrampit = (fabsf(drynow - mLastDry) > 0.00001);
 
     // process monitoring
 
     clearOutput(0, numSamples);
-
-    // EFFECTS
-
-    // TODO other main FX
-    if (mainReverbEnabled != mLastMainReverbEnabled) {
-
-        float sgain = mainReverbEnabled ? 0.0f : 1.0f;
-        float egain = mainReverbEnabled ? 1.0f : 0.0f;
-
-        if (mainReverbEnabled) {
-            mMainReverb->reset();
-            mMReverb.reset();
-            mZitaReverb.instanceClear();
-        }
-
-        /*
-        for (int channel = 0; channel < mainBusOutputChannels; ++channel) {
-            // others
-            mainFxBuffer.addFromWithRamp(channel, 0, tempBuffer.getReadPointer(channel), numSamples, sgain, egain);
-
-            // input
-            if (inrevdirect) {
-                mainFxBuffer.addFromWithRamp(channel, 0, inputBuffer.getReadPointer(channel), numSamples, sgain, egain);
-            } else {
-                mainFxBuffer.addFromWithRamp(channel, 0, buffer.getReadPointer(channel), numSamples, sgain, egain);
-            }
-        }
-         */
-    } else if (mainReverbEnabled) {
-
-        /*
-        for (int channel = 0; channel < mainBusOutputChannels; ++channel) {
-            // others
-            mainFxBuffer.addFrom(channel, 0, tempBuffer, channel, 0, numSamples);
-
-            // input
-            if (inrevdirect) {
-                mainFxBuffer.addFrom(channel, 0, inputBuffer, channel, 0, numSamples);
-            } else {
-                mainFxBuffer.addFrom(channel, 0, buffer, channel, 0, numSamples);
-            }
-        }
-         */
-    }
 
     // add from tempBuffer (audio from remote peers)
     for (int channel = 0; channel < totalOutputChannels; ++channel) {
@@ -1943,73 +1530,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     if (sharedReverbReadyForMix && (sharedWetLevel != 0.0f || mLastSharedReverbLevel != 0.0f)) {
         for (int channel = 0; channel < jmin(2, mainBusOutputChannels); ++channel)
             buffer.addFrom(channel, 0, sharedReverbBuffer, channel, 0, numSamples);
-    }
-
-    if (doreverb) {
-        // assumes reverb is NO dry
-
-        if (mReverbParamsChanged) {
-            mMainReverb->setParameters(mMainReverbParams);
-            mReverbParamsChanged = false;
-        }
-
-        if (mLastReverbModel != mMainReverbModel.get()) {
-            mMReverb.reset();
-            mMainReverb->reset();
-            mZitaReverb.instanceClear();
-        }
-
-        if (mMainReverbModel.get() == ReverbModelMVerb) {
-            if (mainBusOutputChannels > 1) {
-                mMReverb.process((float**)mainFxBuffer.getArrayOfWritePointers(),
-                                 (float**)mainFxBuffer.getArrayOfWritePointers(), numSamples);
-            }
-        } else if (mMainReverbModel.get() == ReverbModelZita) {
-            if (mainBusOutputChannels > 1) {
-                mZitaReverb.compute(numSamples, (float**)mainFxBuffer.getArrayOfWritePointers(),
-                                    (float**)mainFxBuffer.getArrayOfWritePointers());
-            }
-        } else {
-            if (mainBusOutputChannels > 1) {
-                mMainReverb->processStereo(mainFxBuffer.getWritePointer(0), mainFxBuffer.getWritePointer(1),
-                                           numSamples);
-            } else {
-                mMainReverb->processMono(mainFxBuffer.getWritePointer(0), numSamples);
-            }
-        }
-    }
-
-    if (doreverb && mLastHasMainFx != hasmainfx) {
-        float sgain = hasmainfx ? 0.0f : 1.0f;
-        float egain = hasmainfx ? 1.0f : 0.0f;
-
-        mainFxBuffer.applyGainRamp(0, numSamples, sgain, egain);
-    }
-
-    mLastHasMainFx = hasmainfx;
-    mLastMainReverbEnabled = mainReverbEnabled;
-    mLastReverbModel = (ReverbModel)mMainReverbModel.get();
-
-    // add from main FX
-    if (hasmainfx) {
-        for (int channel = 0; channel < mainBusOutputChannels; ++channel) {
-            buffer.addFrom(channel, 0, mainFxBuffer, channel, 0, numSamples);
-        }
-    }
-
-    // add from file playback buffer
-    if (hasfiledata) {
-
-        int dstch = mFilePlaybackChannelGroup.params.monDestStartIndex;
-        int dstcnt = jmin(totalOutputChannels, mFilePlaybackChannelGroup.params.monDestChannels);
-        auto fgain = mFilePlaybackChannelGroup.params.gain;
-
-        // process the monitor part of the metchannelgroup
-        mFilePlaybackChannelGroup.processMonitor(fileBuffer, 0, buffer, dstch, dstcnt, numSamples, fgain);
-    }
-
-    if (hassoundboarddata) {
-        soundboardChannelProcessor->processMonitor(buffer, numSamples, totalOutputChannels);
     }
 
     mHasRemoteMetronome.store(anyRemoteMet, std::memory_order_relaxed);
@@ -2220,13 +1740,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
             buffer.addFromWithRamp(channel, 0, inputBuffer.getReadPointer(channel), numSamples, mLastDry, drynow);
         else
             buffer.addFrom(channel, 0, inputBuffer, channel, 0, numSamples, drynow);
-        if (doinreverb && channel < jmin(2, mainBusOutputChannels)) {
-            if (dryrampit)
-                buffer.addFromWithRamp(channel, 0, inputRevBuffer.getReadPointer(channel), numSamples, mLastDry,
-                                       drynow);
-            else if (drynow > 0.0f || inrevdirect)
-                buffer.addFrom(channel, 0, inputRevBuffer, channel, 0, numSamples, inrevdirect ? 1.0f : drynow);
-        }
     }
     if (selfStreamOk && !streamMuted && audition && !micTestLoopback) {
         for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
@@ -2287,8 +1800,8 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         }
 
         if ((recMixMinus || recMaster) && fits(workBuffer, totalRecordingChannels) &&
-            fits(tempBuffer, totalRecordingChannels) && (!hasmainfx || fits(mainFxBuffer, totalRecordingChannels))) {
-            // we need to mix the input, audio from remote peers, and the file playback together here
+            fits(tempBuffer, totalRecordingChannels)) {
+            // we need to mix the input and audio from remote peers together here
             workBuffer.clear(0, numSamples);
 
             const bool rampit = (fabsf(wetnow - mLastWet) > 0.00001f);
@@ -2297,26 +1810,9 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                 if (rampit) {
                     workBuffer.addFromWithRamp(channel, 0, tempBuffer.getReadPointer(channel), numSamples, mLastWet,
                                                wetnow);
-                    if (hasmainfx)
-                        workBuffer.addFromWithRamp(channel, 0, mainFxBuffer.getReadPointer(channel), numSamples,
-                                                   mLastWet, wetnow);
                 } else {
                     workBuffer.addFrom(channel, 0, tempBuffer, channel, 0, numSamples, wetnow);
-                    if (hasmainfx)
-                        workBuffer.addFrom(channel, 0, mainFxBuffer, channel, 0, numSamples, wetnow);
                 }
-            }
-
-            if (hasfiledata) {
-                const int dstch = mRecFilePlaybackChannelGroup.params.monDestStartIndex;
-                const int dstcnt = jmin(totalOutputChannels, mRecFilePlaybackChannelGroup.params.monDestChannels);
-                const auto fgain = mRecFilePlaybackChannelGroup.params.gain * wetnow;
-                mRecFilePlaybackChannelGroup.processMonitor(fileBuffer, 0, workBuffer, dstch, dstcnt, numSamples,
-                                                            fgain);
-            }
-
-            if (hassoundboarddata) {
-                soundboardChannelProcessor->processMonitor(workBuffer, numSamples, totalOutputChannels, wetnow);
             }
 
             if (hasAnyMet && !metmuted && metrecorded && hasMetMixBuffer) {
@@ -2341,18 +1837,11 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                     if (dryrampit) {
                         workBuffer.addFromWithRamp(channel, 0, inputBuffer.getReadPointer(usechan), numSamples,
                                                    mLastDry, drynow);
-                        if (doinreverb && channel < 2)
-                            workBuffer.addFromWithRamp(channel, 0, inputRevBuffer.getReadPointer(channel), numSamples,
-                                                       mLastDry, drynow);
                     } else {
                         workBuffer.addFrom(channel, 0, inputBuffer.getReadPointer(usechan), numSamples, drynow);
-                        if (doinreverb && channel < 2)
-                            workBuffer.addFrom(channel, 0, inputRevBuffer.getReadPointer(usechan), numSamples, drynow);
                     }
                 } else if (!anysoloed || mMainMonitorSolo.get()) {
                     workBuffer.addFrom(channel, 0, inputBuffer.getReadPointer(usechan), numSamples);
-                    if (doinreverb && channel < 2)
-                        workBuffer.addFrom(channel, 0, inputRevBuffer.getReadPointer(usechan), numSamples);
                 }
             }
 
@@ -2529,71 +2018,4 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     mLastInMonPan2 = inmonPan2;
     mLastInMonMonoPan = inmonMonoPan;
     mAnythingSoloed = anysoloed;
-
-    mTransportWasPlaying = mTransportSource.isPlaying();
-}
-
-#pragma Effects
-
-void SonobusAudioProcessor::setMainReverbEnabled(bool flag)
-{
-    mMainReverbEnabled = flag;
-    mState.getParameter(paramMainReverbEnabled)->setValueNotifyingHost(flag ? 1.0f : 0.0f);
-}
-
-void SonobusAudioProcessor::setMainReverbDryLevel(float level)
-{
-    // not used
-    mMainReverbParams.dryLevel = jlimit(0.0f, 1.0f, level);
-    mMainReverb->setParameters(mMainReverbParams);
-}
-
-float SonobusAudioProcessor::getMainReverbDryLevel() const
-{
-    // not used
-    return mMainReverbParams.dryLevel;
-}
-
-void SonobusAudioProcessor::setMainReverbWetLevel(float level)
-{
-    mState.getParameter(paramMainReverbLevel)->setValueNotifyingHost(level);
-
-    // mMainReverbParams.wetLevel = jlimit(0.0f, 1.0f, level);
-    // mMainReverb->setParameters(mMainReverbParams);
-}
-
-void SonobusAudioProcessor::setMainReverbSize(float value)
-{
-    // mMainReverbParams.roomSize = jlimit(0.0f, 1.0f, value);
-    // mMainReverb->setParameters(mMainReverbParams);
-    mState.getParameter(paramMainReverbSize)->setValueNotifyingHost(value);
-}
-
-void SonobusAudioProcessor::setMainReverbPreDelay(float valuemsec)
-{
-    mState.getParameter(paramMainReverbPreDelay)
-        ->setValueNotifyingHost(mState.getParameter(paramMainReverbPreDelay)->convertTo0to1(valuemsec));
-}
-
-void SonobusAudioProcessor::setInputReverbWetLevel(float level)
-{
-    mState.getParameter(paramInputReverbLevel)->setValueNotifyingHost(level);
-}
-
-void SonobusAudioProcessor::setInputReverbSize(float value)
-{
-    mState.getParameter(paramInputReverbSize)->setValueNotifyingHost(value);
-}
-
-void SonobusAudioProcessor::setInputReverbPreDelay(float valuemsec)
-{
-    mState.getParameter(paramInputReverbPreDelay)
-        ->setValueNotifyingHost(mState.getParameter(paramInputReverbPreDelay)->convertTo0to1(valuemsec));
-}
-
-void SonobusAudioProcessor::setMainReverbModel(ReverbModel flag)
-{
-    mMainReverbModel = flag;
-    mState.getParameter(paramMainReverbModel)
-        ->setValueNotifyingHost(mState.getParameter(paramMainReverbModel)->convertTo0to1(flag));
 }

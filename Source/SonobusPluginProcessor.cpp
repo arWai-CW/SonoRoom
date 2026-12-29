@@ -28,25 +28,11 @@ String SonobusAudioProcessor::paramSendChannels    ("sendchannels");
 String SonobusAudioProcessor::paramSendMetAudio    ("sendmetaudio");
 String SonobusAudioProcessor::paramMetMuted        ("metmuted");
 String SonobusAudioProcessor::paramMetSendToStream ("metsendtostream");
-String SonobusAudioProcessor::paramSendFileAudio    ("sendfileaudio");
-String SonobusAudioProcessor::paramSendSoundboardAudio    ("sendsoundboardaudio");
-String SonobusAudioProcessor::paramHearLatencyTest   ("hearlatencytest");
 String SonobusAudioProcessor::paramMetIsRecorded   ("metisrecorded");
-String SonobusAudioProcessor::paramMainReverbEnabled  ("mainreverbenabled");
-String SonobusAudioProcessor::paramMainReverbLevel  ("nmainreverblevel");
-String SonobusAudioProcessor::paramMainReverbSize  ("mainreverbsize");
-String SonobusAudioProcessor::paramMainReverbDamping  ("mainreverbdamp");
-String SonobusAudioProcessor::paramMainReverbPreDelay  ("mainreverbpredelay");
-String SonobusAudioProcessor::paramMainReverbModel  ("mainreverbmodel");
 String SonobusAudioProcessor::paramDynamicResampling  ("dynamicresampling");
 String SonobusAudioProcessor::paramAutoReconnectLast  ("reconnectlast");
 String SonobusAudioProcessor::paramDefaultPeerLevel  ("defPeerLevel");
 String SonobusAudioProcessor::paramSyncMetToHost  ("syncMetHost");
-String SonobusAudioProcessor::paramSyncMetToFilePlayback  ("syncMetFile");
-String SonobusAudioProcessor::paramInputReverbLevel  ("inreverblevel");
-String SonobusAudioProcessor::paramInputReverbSize  ("inreverbsize");
-String SonobusAudioProcessor::paramInputReverbDamping  ("inreverbdamp");
-String SonobusAudioProcessor::paramInputReverbPreDelay  ("inreverbpredelay");
 
 SonobusAudioProcessor::BusesProperties SonobusAudioProcessor::getDefaultLayout()
 {
@@ -99,7 +85,7 @@ SonobusAudioProcessor::BusesProperties SonobusAudioProcessor::getDefaultLayout()
 //==============================================================================
 SonobusAudioProcessor::SonobusAudioProcessor()
     : AudioProcessor(getDefaultLayout()), mReconnectTimer(*this),
-      soundboardChannelProcessor(std::make_unique<SoundboardChannelProcessor>()), mGlobalState("SonobusGlobalState"),
+      mGlobalState("SonobusGlobalState"),
       mState(
           *this, &mUndoManager, "SonoBusAoO",
           {
@@ -225,58 +211,8 @@ SonobusAudioProcessor::SonobusAudioProcessor()
                                                      SonoAudio::Metronome::getTimeSignatureChoices(),
                                                      mMetTimeSig.get()),
 
-              std::make_unique<AudioParameterBool>(ParameterID(paramSendFileAudio, 1), TRANS("Send Playback Audio"),
-                                                   mSendPlaybackAudio.get()),
-              std::make_unique<AudioParameterBool>(ParameterID(paramSendSoundboardAudio, 1),
-                                                   TRANS("Send Soundboard Audio"), mSendSoundboardAudio.get()),
-              std::make_unique<AudioParameterBool>(ParameterID(paramHearLatencyTest, 1), TRANS("Hear Latency Test"),
-                                                   mHearLatencyTest.get()),
               std::make_unique<AudioParameterBool>(ParameterID(paramMetIsRecorded, 1),
                                                    TRANS("Record Metronome to File"), mMetIsRecorded.get()),
-              std::make_unique<AudioParameterBool>(ParameterID(paramMainReverbEnabled, 1), TRANS("Main Reverb Enabled"),
-                                                   mMainReverbEnabled.get()),
-              std::make_unique<AudioParameterFloat>(ParameterID(paramMainReverbLevel, 1), TRANS("Main Reverb Level"),
-                                                    NormalisableRange<float>(0.0, 1.0, 0.0, 0.4),
-                                                    mMainReverbLevel.get(),
-                                                    AudioParameterFloatAttributes()
-                                                        .withLabel("")
-                                                        .withCategory(AudioProcessorParameter::genericParameter)
-                                                        .withStringFromValueFunction([](float v, int maxlen) -> String {
-                                                            return Decibels::toString(Decibels::gainToDecibels(v), 1);
-                                                        })
-                                                        .withValueFromStringFunction([](const String& s) -> float {
-                                                            return Decibels::decibelsToGain(s.getFloatValue());
-                                                        })),
-              std::make_unique<AudioParameterFloat>(
-                  ParameterID(paramMainReverbSize, 1), TRANS("Main Reverb Size"),
-                  NormalisableRange<float>(0.0, 1.0, 0.0), mMainReverbSize.get(),
-                  AudioParameterFloatAttributes()
-                      .withLabel("")
-                      .withCategory(AudioProcessorParameter::genericParameter)
-                      .withStringFromValueFunction(
-                          [](float v, int maxlen) -> String { return String((int)(v * 100)) + " %"; })
-                      .withValueFromStringFunction([](const String& s) -> float { return s.getFloatValue() * 0.01f; })),
-              std::make_unique<AudioParameterFloat>(
-                  ParameterID(paramMainReverbDamping, 1), TRANS("Main Reverb Damping"),
-                  NormalisableRange<float>(0.0, 1.0, 0.0), mMainReverbDamping.get(),
-                  AudioParameterFloatAttributes()
-                      .withLabel("")
-                      .withCategory(AudioProcessorParameter::genericParameter)
-                      .withStringFromValueFunction(
-                          [](float v, int maxlen) -> String { return String((int)(v * 100)) + " %"; })
-                      .withValueFromStringFunction([](const String& s) -> float { return s.getFloatValue() * 0.01f; })),
-              std::make_unique<AudioParameterFloat>(
-                  ParameterID(paramMainReverbPreDelay, 1), TRANS("Pre-Delay Time"),
-                  NormalisableRange<float>(0.0, 100.0, 1.0, 1.0), mMainReverbPreDelay.get(),
-                  AudioParameterFloatAttributes()
-                      .withLabel("")
-                      .withCategory(AudioProcessorParameter::genericParameter)
-                      .withStringFromValueFunction([](float v, int maxlen) -> String { return String(v, 0) + " ms"; })
-                      .withValueFromStringFunction([](const String& s) -> float { return s.getFloatValue(); })),
-
-              std::make_unique<AudioParameterChoice>(ParameterID(paramMainReverbModel, 1), TRANS("Main Reverb Model"),
-                                                     StringArray({"Freeverb", "MVerb", "Zita"}),
-                                                     mMainReverbModel.get()),
 
               std::make_unique<AudioParameterBool>(ParameterID(paramMainSendMute, 1), TRANS("Main Send Mute"),
                                                    mMainSendMute.get()),
@@ -310,46 +246,6 @@ SonobusAudioProcessor::SonobusAudioProcessor()
                                                         })),
               std::make_unique<AudioParameterBool>(ParameterID(paramSyncMetToHost, 1), TRANS("Sync to Host"),
                                                    JUCEApplicationBase::isStandaloneApp() ? false : true),
-              std::make_unique<AudioParameterFloat>(ParameterID(paramInputReverbLevel, 1), TRANS("Input Reverb Level"),
-                                                    NormalisableRange<float>(0.0, 1.0, 0.0, 0.4),
-                                                    mInputReverbLevel.get(),
-                                                    AudioParameterFloatAttributes()
-                                                        .withLabel("")
-                                                        .withCategory(AudioProcessorParameter::genericParameter)
-                                                        .withStringFromValueFunction([](float v, int maxlen) -> String {
-                                                            return Decibels::toString(Decibels::gainToDecibels(v), 1);
-                                                        })
-                                                        .withValueFromStringFunction([](const String& s) -> float {
-                                                            return Decibels::decibelsToGain(s.getFloatValue());
-                                                        })),
-              std::make_unique<AudioParameterFloat>(
-                  ParameterID(paramInputReverbSize, 1), TRANS("Input Reverb Size"),
-                  NormalisableRange<float>(0.0, 1.0, 0.0), mInputReverbSize.get(),
-                  AudioParameterFloatAttributes()
-                      .withLabel("")
-                      .withCategory(AudioProcessorParameter::genericParameter)
-                      .withStringFromValueFunction(
-                          [](float v, int maxlen) -> String { return String((int)(v * 100)) + " %"; })
-                      .withValueFromStringFunction([](const String& s) -> float { return s.getFloatValue() * 0.01f; })),
-              std::make_unique<AudioParameterFloat>(
-                  ParameterID(paramInputReverbDamping, 1), TRANS("Input Reverb Damping"),
-                  NormalisableRange<float>(0.0, 1.0, 0.0), mInputReverbDamping.get(),
-                  AudioParameterFloatAttributes()
-                      .withLabel("")
-                      .withCategory(AudioProcessorParameter::genericParameter)
-                      .withStringFromValueFunction(
-                          [](float v, int maxlen) -> String { return String((int)(v * 100)) + " %"; })
-                      .withValueFromStringFunction([](const String& s) -> float { return s.getFloatValue() * 0.01f; })),
-              std::make_unique<AudioParameterFloat>(
-                  ParameterID(paramInputReverbPreDelay, 1), TRANS("Input Reverb Pre-Delay Time"),
-                  NormalisableRange<float>(0.0, 100.0, 1.0, 1.0), mInputReverbPreDelay.get(),
-                  AudioParameterFloatAttributes()
-                      .withLabel("")
-                      .withCategory(AudioProcessorParameter::genericParameter)
-                      .withStringFromValueFunction([](float v, int maxlen) -> String { return String(v, 0) + " ms"; })
-                      .withValueFromStringFunction([](const String& s) -> float { return s.getFloatValue(); })),
-              std::make_unique<AudioParameterBool>(ParameterID(paramSyncMetToFilePlayback, 1),
-                                                   TRANS("Sync Met to File Playback"), false),
 
           })
 {
@@ -371,16 +267,7 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mState.addParameterListener (paramSendMetAudio, this);
     mState.addParameterListener (paramMetMuted, this);
     mState.addParameterListener (paramMetSendToStream, this);
-    mState.addParameterListener (paramSendFileAudio, this);
-    mState.addParameterListener (paramSendSoundboardAudio, this);
-    mState.addParameterListener (paramHearLatencyTest, this);
     mState.addParameterListener (paramMetIsRecorded, this);
-    mState.addParameterListener (paramMainReverbEnabled, this);
-    mState.addParameterListener (paramMainReverbSize, this);
-    mState.addParameterListener (paramMainReverbLevel, this);
-    mState.addParameterListener (paramMainReverbDamping, this);
-    mState.addParameterListener (paramMainReverbPreDelay, this);
-    mState.addParameterListener (paramMainReverbModel, this);
     mState.addParameterListener (paramSendChannels, this);
     mState.addParameterListener (paramDynamicResampling, this);
     mState.addParameterListener (paramAutoReconnectLast, this);
@@ -388,11 +275,6 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mState.addParameterListener (paramMainMonitorSolo, this);
     mState.addParameterListener (paramDefaultPeerLevel, this);
     mState.addParameterListener (paramSyncMetToHost, this);
-    mState.addParameterListener (paramSyncMetToFilePlayback, this);
-    mState.addParameterListener (paramInputReverbSize, this);
-    mState.addParameterListener (paramInputReverbLevel, this);
-    mState.addParameterListener (paramInputReverbDamping, this);
-    mState.addParameterListener (paramInputReverbPreDelay, this);
 
     // SonoRoom: the self stream-output insert chain is always stereo
     // (our send mix is folded into 2 channels for the stream device).
@@ -465,14 +347,6 @@ SonobusAudioProcessor::SonobusAudioProcessor()
         const auto& metTs = SonoAudio::Metronome::getTimeSignaturePreset(mMetTimeSig.get());
         mMetronome->setTimeSignature(metTs.beatsPerBar, metTs.beatUnit);
     }
-    
-    mMainReverb = std::make_unique<Reverb>();
-    mMainReverbParams.dryLevel = 0.0f;
-    mMainReverbParams.wetLevel = mMainReverbLevel.get() * 0.5f;
-    mMainReverbParams.damping = mMainReverbDamping.get();
-    mMainReverbParams.roomSize = jmap(mMainReverbSize.get(), 0.55f, 1.0f);
-    mMainReverb->setParameters(mMainReverbParams);
-
 
     for (int i=0; i < MAX_CHANGROUPS; ++i) {
 
@@ -490,18 +364,6 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mRecMetChannelGroup.params.name = TRANS("Metronome");
     mRecMetChannelGroup.params.numChannels = 1;
     mRecMetChannelGroup.params.isMetronome = true;
-
-    mFilePlaybackChannelGroup.params.name = TRANS("File Playback");
-    mFilePlaybackChannelGroup.params.numChannels = 2;
-
-    mRecFilePlaybackChannelGroup.params.name = TRANS("File Playback");
-    mRecFilePlaybackChannelGroup.params.numChannels = 2;
-
-
-    mTransportSource.addChangeListener(this);
-    
-    // audio setup
-    mFormatManager.registerBasicFormats();    
     
     initializeAoo();
 
@@ -525,8 +387,6 @@ SonobusAudioProcessor::~SonobusAudioProcessor()
     pluginRestoreAlive->store(false);
     closeSharedReverbPluginEditor();
     stopTimer();
-    mTransportSource.setSource(nullptr);
-    mTransportSource.removeChangeListener(this);
 
     stopRecordingToFile();
     cleanupAoo();
@@ -686,8 +546,6 @@ void SonobusAudioProcessor::setAutomaticSafeCodec(bool enabled)
         return;
     for (auto* peer : mRemotePeers) {
         peer->oursource->set_respect_codec_change_requests(!enabled);
-        peer->latencysource->set_respect_codec_change_requests(!enabled);
-        peer->echosource->set_respect_codec_change_requests(!enabled);
         const int preferred = peer->formatIndex < 0 ? mDefaultAudioFormatIndex : peer->formatIndex;
         if (isPositiveAndBelow(preferred, mAudioFormats.size()) &&
             mAudioFormats.getReference(preferred).hasBassDropoutRisk())
@@ -729,99 +587,11 @@ void SonobusAudioProcessor::parameterChanged(const String& parameterID, float ne
         mDefUserLevel = newValue;
     } else if (parameterID == paramSyncMetToHost) {
         mSyncMetToHost = newValue > 0;
-    } else if (parameterID == paramSyncMetToFilePlayback) {
-        mSyncMetStartToPlayback = newValue > 0;
     } else if (parameterID == paramSendChannels) {
         mSendChannels = (int)newValue;
 
         setRemotePeerNominalSendChannelCount(-1, mSendChannels.get());
         updateRemotePeerUserFormat();
-    } else if (parameterID == paramMainReverbSize) {
-        mMainReverbSize = newValue;
-        mMainReverbParams.roomSize =
-            jmap(mMainReverbSize.get(), 0.55f, 1.0f); //  mMainReverbSize.get() * 0.55f + 0.45f;
-        mReverbParamsChanged = true;
-
-        mMReverb.setParameter(MVerbFloat::SIZE, jmap(mMainReverbSize.get(), 0.45f, 0.95f));
-        mMReverb.setParameter(MVerbFloat::DECAY, jmap(mMainReverbSize.get(), 0.45f, 0.95f));
-
-        // mZitaControl.setParamValue("/Zita_Rev1/Decay_Times_in_Bands_(see_tooltips)/Low_RT60", jlimit(1.0f, 8.0f,
-        // mMainReverbSize.get() * 7.0f + 1.0f));
-        // mZitaControl.setParamValue("/Zita_Rev1/Decay_Times_in_Bands_(see_tooltips)/Mid_RT60", jlimit(1.0f, 8.0f,
-        // mMainReverbSize.get() * 7.0f + 1.0f));
-        mZitaControl.setParamValue("/Zita_Rev1/Decay_Times_in_Bands_(see_tooltips)/Low_RT60",
-                                   jlimit(1.0f, 8.0f, mMainReverbSize.get() * 7.0f + 1.0f));
-        mZitaControl.setParamValue("/Zita_Rev1/Decay_Times_in_Bands_(see_tooltips)/Mid_RT60",
-                                   jlimit(1.0f, 8.0f, mMainReverbSize.get() * 7.0f + 1.0f));
-
-        // mMainReverb->setParameters(mMainReverbParams);
-    } else if (parameterID == paramMainReverbLevel) {
-        mMainReverbLevel = newValue;
-        mMainReverbParams.wetLevel = mMainReverbLevel.get() * 0.35f;
-        mReverbParamsChanged = true;
-        mMReverb.setParameter(MVerbFloat::GAIN, jmap(mMainReverbLevel.get(), 0.0f, 0.8f));
-
-        // mZitaControl.setParamValue("/Zita_Rev1/Output/Level", jlimit(-70.0f, 40.0f,
-        // Decibels::gainToDecibels(mMainReverbLevel.get()) + 0.0f));
-        mZitaControl.setParamValue("/Zita_Rev1/Output/Level",
-                                   jlimit(-70.0f, 40.0f, Decibels::gainToDecibels(mMainReverbLevel.get()) + 6.0f));
-        // mMainReverb->setParameters(mMainReverbParams);
-    } else if (parameterID == paramMainReverbDamping) {
-        mMainReverbDamping = newValue;
-        mMainReverbParams.damping = mMainReverbDamping.get();
-        mReverbParamsChanged = true;
-        mZitaControl.setParamValue("/Zita_Rev1/Decay_Times_in_Bands_(see_tooltips)/HF_Damping",
-                                   jmap(mMainReverbDamping.get(), 23520.0f, 1500.0f));
-        mMReverb.setParameter(MVerbFloat::DAMPINGFREQ, jmap(mMainReverbDamping.get(), 0.0f, 0.85f));
-
-    } else if (parameterID == paramMainReverbPreDelay) {
-        mMainReverbPreDelay = newValue;
-        mZitaControl.setParamValue("/Zita_Rev1/Input/In_Delay", jlimit(0.0f, 100.0f, mMainReverbPreDelay.get()));
-        mMReverb.setParameter(MVerbFloat::PREDELAY,
-                              jmap(mMainReverbPreDelay.get(), 0.0f, 100.0f, 0.0f, 0.5f)); // takes 0->1  where = 200ms
-
-    } else if (parameterID == paramMainReverbEnabled) {
-        mMainReverbEnabled = newValue > 0;
-    } else if (parameterID == paramMainReverbModel) {
-        mMainReverbModel = (int)newValue;
-
-        mReverbParamsChanged = true;
-    } else if (parameterID == paramInputReverbSize) {
-        mInputReverbSize = newValue;
-
-        mInputReverb.setParameter(MVerbFloat::SIZE, jmap(mInputReverbSize.get(), 0.45f, 0.95f));
-        mInputReverb.setParameter(MVerbFloat::DECAY, jmap(mInputReverbSize.get(), 0.45f, 0.95f));
-    } else if (parameterID == paramInputReverbLevel) {
-        mInputReverbLevel = newValue;
-        mInputReverb.setParameter(MVerbFloat::GAIN, jmap(mInputReverbLevel.get(), 0.0f, 0.8f));
-    } else if (parameterID == paramInputReverbDamping) {
-        mInputReverbDamping = newValue;
-        mInputReverb.setParameter(MVerbFloat::DAMPINGFREQ, jmap(mInputReverbDamping.get(), 0.0f, 0.85f));
-
-    } else if (parameterID == paramInputReverbPreDelay) {
-        mInputReverbPreDelay = newValue;
-        mInputReverb.setParameter(MVerbFloat::PREDELAY, jmap(mInputReverbPreDelay.get(), 0.0f, 100.0f, 0.0f,
-                                                             0.5f)); // takes 0->1  where = 200ms
-    }
-
-    else if (parameterID == paramSendFileAudio) {
-        mSendPlaybackAudio = newValue > 0;
-
-#if 0
-        if (mTransportSource.isPlaying() && mSendPlaybackAudio.get()) {
-            // override sending
-            int srcchans = mCurrentAudioFileSource ? mCurrentAudioFileSource->getAudioFormatReader()->numChannels : 2;
-            setRemotePeerOverrideSendChannelCount(-1, jmax(getMainBusNumInputChannels(), srcchans)); // should be something different?
-        }
-        else if (!mSendPlaybackAudio.get()) {
-            // remove override
-            setRemotePeerOverrideSendChannelCount(-1, -1); 
-        }
-#endif
-    } else if (parameterID == paramSendSoundboardAudio) {
-        mSendSoundboardAudio = newValue > 0;
-    } else if (parameterID == paramHearLatencyTest) {
-        mHearLatencyTest = newValue > 0;
     } else if (parameterID == paramMetIsRecorded) {
         mMetIsRecorded = newValue > 0;
     } else if (parameterID == paramSendMetAudio) {
@@ -1024,60 +794,6 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     mLastMetGain = 0.0f;
 
     mMetronome->setSampleRate(sampleRate);
-    mMainReverb->setSampleRate(sampleRate);
-    mMReverb.setSampleRate(sampleRate);
-    mInputReverb.setSampleRate(sampleRate);
-
-    mZitaReverb.init(sampleRate);
-    mZitaReverb.buildUserInterface(&mZitaControl);
-
-    // DBG("Zita Reverb Params:");
-    // for(int i=0; i < mZitaControl.getParamsCount(); i++){
-    //     DBG(mZitaControl.getParamAddress(i));
-    // }
-
-    // setting default values for the Faust module parameters
-    mZitaControl.setParamValue("/Zita_Rev1/Output/Dry/Wet_Mix", -1.0f);
-    mZitaControl.setParamValue("/Zita_Rev1/Decay_Times_in_Bands_(see_tooltips)/Low_RT60",
-                               jlimit(1.0f, 8.0f, mMainReverbSize.get() * 7.0f + 1.0f));
-    mZitaControl.setParamValue("/Zita_Rev1/Decay_Times_in_Bands_(see_tooltips)/Mid_RT60",
-                               jlimit(1.0f, 8.0f, mMainReverbSize.get() * 7.0f + 1.0f));
-    mZitaControl.setParamValue("/Zita_Rev1/Output/Level",
-                               jlimit(-70.0f, 40.0f, Decibels::gainToDecibels(mMainReverbLevel.get()) + 6.0f));
-    mZitaControl.setParamValue("/Zita_Rev1/Decay_Times_in_Bands_(see_tooltips)/HF_Damping",
-                               jmap(mMainReverbDamping.get(), 23520.0f, 1500.0f));
-
-    //
-
-    mMReverb.setParameter(MVerbFloat::MIX, 1.0f); // full wet
-    mMReverb.setParameter(MVerbFloat::GAIN, jmap(mMainReverbLevel.get(), 0.0f, 0.8f));
-    mMReverb.setParameter(MVerbFloat::SIZE, jmap(mMainReverbSize.get(), 0.45f, 0.95f));
-    mMReverb.setParameter(MVerbFloat::DECAY, jmap(mMainReverbSize.get(), 0.45f, 0.95f));
-    mMReverb.setParameter(MVerbFloat::EARLYMIX, 0.75f);
-    mMReverb.setParameter(MVerbFloat::PREDELAY,
-                          jmap(mMainReverbPreDelay.get(), 0.0f, 100.0f, 0.0f, 0.5f)); // takes 0->1  where = 200ms
-    mMReverb.setParameter(MVerbFloat::DAMPINGFREQ, mMainReverbDamping.get());
-    mMReverb.setParameter(MVerbFloat::DAMPINGFREQ, jmap(mMainReverbDamping.get(), 0.0f, 0.85f));
-    mMReverb.setParameter(MVerbFloat::BANDWIDTHFREQ, 1.0f);
-    mMReverb.setParameter(MVerbFloat::DENSITY, 0.5f);
-
-    mInputReverb.setParameter(MVerbFloat::MIX, 1.0f); // full wet
-    mInputReverb.setParameter(MVerbFloat::GAIN, jmap(mInputReverbLevel.get(), 0.0f, 0.8f));
-    mInputReverb.setParameter(MVerbFloat::SIZE, jmap(mInputReverbSize.get(), 0.45f, 0.95f));
-    mInputReverb.setParameter(MVerbFloat::DECAY, jmap(mInputReverbSize.get(), 0.45f, 0.95f));
-    mInputReverb.setParameter(MVerbFloat::EARLYMIX, 0.75f);
-    mInputReverb.setParameter(MVerbFloat::PREDELAY,
-                              jmap(mInputReverbPreDelay.get(), 0.0f, 100.0f, 0.0f, 0.5f)); // takes 0->1  where = 200ms
-    mInputReverb.setParameter(MVerbFloat::DAMPINGFREQ, mInputReverbDamping.get());
-    mInputReverb.setParameter(MVerbFloat::DAMPINGFREQ, jmap(mInputReverbDamping.get(), 0.0f, 0.85f));
-    mInputReverb.setParameter(MVerbFloat::BANDWIDTHFREQ, 1.0f);
-    mInputReverb.setParameter(MVerbFloat::DENSITY, 0.5f);
-
-    mMainReverbParams.roomSize = jmap(mMainReverbSize.get(), 0.55f, 1.0f);
-    mMainReverb->setParameters(mMainReverbParams);
-
-    mTransportBlockSize = jmax(2048, samplesPerBlock);
-    mTransportSource.prepareToPlay(mTransportBlockSize, getSampleRate());
 
     // mAooSource->set_format(fmt->header);
     setupSourceFormat(0, mAooDummySource.get());
@@ -1122,10 +838,6 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     meterRmsWindow = sampleRate * METER_RMS_SEC / currSamplesPerBlock;
 
     int totsendchans = 0;
-    int fileplaychans = mPlaybackChannels.load();
-    int soundboardchans = soundboardChannelProcessor->getFileSourceNumberOfChannels();
-
-    soundboardChannelProcessor->prepareToPlay(sampleRate, meterRmsWindow, currSamplesPerBlock);
 
     for (int cgi = 0; cgi < mInputChannelGroupCount && cgi < MAX_CHANGROUPS; ++cgi) {
         totsendchans += mInputChannelGroups[cgi].params.numChannels;
@@ -1133,14 +845,6 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     // plus a possible metronome send
     if (mSendMet.get()) {
         totsendchans += 1;
-    }
-    if (mSendPlaybackAudio.get()) {
-        // plus a possible file sending
-        totsendchans += fileplaychans;
-    }
-    if (mSendSoundboardAudio.get()) {
-        // plus a possible soundboard sending
-        totsendchans += soundboardchans;
     }
 
     int realsendchans = mSendChannels.get() <= 0 ? totsendchans : mSendChannels.get() + (mSendMet.get() ? 1 : 0);
@@ -1150,7 +854,6 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     outputMeterSource.resize(outchannels, meterRmsWindow);
     postinputMeterSource.resize(totsendchans, meterRmsWindow);
     metMeterSource.resize(1, 2 * meterRmsWindow);
-    filePlaybackMeterSource.resize(fileplaychans, meterRmsWindow);
     sharedReverbHostMeter.resize(roomsharedreverb::maxAooSendChannels, meterRmsWindow);
     sharedReverbSendMeter.resize(2, meterRmsWindow);
     sharedReverbReturnMeter.resize(2, meterRmsWindow);
@@ -1165,9 +868,7 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     ensureBuffers(samplesPerBlock);
 
     mMetChannelGroup.init(sampleRate);
-    mFilePlaybackChannelGroup.init(sampleRate);
     mRecMetChannelGroup.init(sampleRate);
-    mRecFilePlaybackChannelGroup.init(sampleRate);
 
     if (lrintf(mPrevSampleRate) != lrintf(sampleRate) || blocksizechanged) {
 
@@ -1224,22 +925,7 @@ void SonobusAudioProcessor::setupSourceFormatsForAll()
             s->oursink->setup(sampleRate, blockSize, sinkchan);
             s->sharedWetSinkBlockSize = blockSize;
             s->sharedWetSink->setup(sampleRate, s->sharedWetSinkBlockSize, 2);
-        }
-
-        if (s->latencysource) {
-            setupSourceFormat(s, s->latencysource.get(), true);
-            s->latencysource->setup(getSampleRate(), blockSize, 1);
-            setupSourceFormat(s, s->echosource.get(), true);
-            s->echosource->setup(getSampleRate(), blockSize, 1);
-            float sendbufsize = jmax(10.0, SENDBUFSIZE_SCALAR * 1000.0f * blockSize / getSampleRate());
-            s->echosource->set_buffersize(sendbufsize);
-
             s->netBufAutoBaseline = getMinimumRemotePeerBufferTime();
-
-            s->latencysink->setup(sampleRate, blockSize, 1);
-            s->echosink->setup(sampleRate, blockSize, 1);
-
-            // s->latencyMeasurer.reset(new LatencyMeasurer());
         }
 
         s->recvMeterSource.resize(s->recvChannels, meterRmsWindow);
@@ -1264,8 +950,6 @@ void SonobusAudioProcessor::releaseResources()
 {
     // When playback stops, you can use this as an opportunity to free up any
     // spare memory, etc.
-    mTransportSource.releaseResources();
-    soundboardChannelProcessor->releaseResources();
     const ScopedReadLock lock(mCoreLock);
     for (auto* peer : mRemotePeers)
         peer->receiveInsert->release();
@@ -1308,6 +992,10 @@ bool SonobusAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) c
 
 void SonobusAudioProcessor::timerCallback()
 {
+    if (mPendingHostTempoDirty.exchange(false, std::memory_order_acquire) && mTempoParameter != nullptr) {
+        const float tempo = mPendingHostTempo.load(std::memory_order_relaxed);
+        mTempoParameter->setValueNotifyingHost(mTempoParameter->convertTo0to1(tempo));
+    }
     if (++persistentPollCounter >= 15) {
         persistentPollCounter = 0;
         pollPersistentStateDirty();
@@ -1359,25 +1047,8 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
         totsendchans += 1;
         sendCapacity += 1;
     }
-    int fileplaychans = mPlaybackChannels.load();
-    int fileplaymaxchans = jmax(maxchans, fileplaychans);
-    if (mSendPlaybackAudio.get()) {
-        // plus a possible file sending
-        totsendchans += fileplaychans;
-        sendCapacity += fileplaymaxchans;
-    }
 
     meterRmsWindow = getSampleRate() * METER_RMS_SEC / currSamplesPerBlock;
-
-    int soundboardplaychans = soundboardChannelProcessor->getFileSourceNumberOfChannels();
-
-    soundboardChannelProcessor->ensureBuffers(numSamples, maxchans, meterRmsWindow);
-
-    if (mSendSoundboardAudio.get()) {
-        // plus a possible soundboard sending
-        totsendchans += soundboardplaychans;
-        sendCapacity += soundboardplaychans;
-    }
 
     bool needpeersendupdate = false;
     if (getActiveSendChannelCount() != totsendchans) {
@@ -1395,10 +1066,6 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
     }
     if (postinputMeterSource.getNumChannels() < selfrecchans)
         postinputMeterSource.resize(selfrecchans, meterRmsWindow);
-
-    if (filePlaybackMeterSource.getNumChannels() < fileplaychans) {
-        filePlaybackMeterSource.resize(fileplaychans, meterRmsWindow);
-    }
 
     auto maxworkbufchans = jmax(maxchans, sendCapacity, realsendchans);
 
@@ -1431,9 +1098,6 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
         inputPostBuffer.setSize(channels, numSamples, false, false, true);
         inputPreBuffer.setSize(channels, numSamples, false, false, true);
     }
-    if (fileBuffer.getNumSamples() < numSamples || fileBuffer.getNumChannels() != fileplaymaxchans) {
-        fileBuffer.setSize(fileplaymaxchans, numSamples, false, false, true);
-    }
     if (metBuffer.getNumSamples() < numSamples || metBuffer.getNumChannels() != maxchans) {
         metBuffer.setSize(maxchans, numSamples, false, false, true);
     }
@@ -1456,12 +1120,6 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
     if (!roomaudio::fits(sharedAux2BusBuffer, 2, numSamples)) {
         sharedAux2BusBuffer.setSize(2, numSamples, false, false, true);
         sharedAux2BusBuffer.clear();
-    }
-    if (mainFxBuffer.getNumSamples() < numSamples || mainFxBuffer.getNumChannels() != maxchans) {
-        mainFxBuffer.setSize(maxchans, numSamples, false, false, true);
-    }
-    if (inputRevBuffer.getNumSamples() < numSamples || inputRevBuffer.getNumChannels() != maxchans) {
-        inputRevBuffer.setSize(maxchans, numSamples, false, false, true);
     }
     if (silentBuffer.getNumSamples() < numSamples) {
         silentBuffer.setSize(1, numSamples, false, false, true);

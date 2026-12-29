@@ -32,6 +32,9 @@ TESTS=(
     "test_room_multitrack_recorder.cpp"
     "test_room_lock_state.cpp"
     "test_room_mix_snapshot.cpp"
+    "test_room_pbt_audio.cpp"
+    "test_room_pbt_stateful.cpp"
+    "test_room_pbt_parsers.cpp"
 )
 
 run_hash_stdin() {

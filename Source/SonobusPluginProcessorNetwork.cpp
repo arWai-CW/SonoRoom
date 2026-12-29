@@ -3,6 +3,10 @@
 
 #include "SonobusPluginProcessorInternal.h"
 
+#if !JUCE_WINDOWS
+#include <cerrno>
+#endif
+
 using namespace SonoAudio;
 
 void SonobusAudioProcessor::initializeAoo(int udpPort)
@@ -23,8 +27,10 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
 
     mAooDummySource.reset(aoo::isource::create(0));
     sharedReverbSource.reset(aoo::isource::create(sharedWetSourceId));
-    sharedReverbSource->set_packetsize(600);
-    sharedReverbSource->set_respect_codec_change_requests(false);
+    if (sharedReverbSource) {
+        sharedReverbSource->set_packetsize(600);
+        sharedReverbSource->set_respect_codec_change_requests(false);
+    }
     if (getSampleRate() > 0 && currSamplesPerBlock > 0)
         setupSharedReverbSource(getSampleRate(), currSamplesPerBlock);
 
@@ -156,25 +162,41 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
     mPendingReconnect = false;
     mCancellingReconnect = false;
 
-    if (mRecvThread) {
-        DBG("waiting on recv thread to die");
-        mRecvThread->stopThread(400);
-    }
-    if (mSendThread) {
-        DBG("waiting on send thread to die");
-        mSendThread->stopThread(400);
-    }
-    if (mEventThread) {
-        DBG("waiting on event thread to die");
-        mEventThread->stopThread(400);
-    }
+    if (mRecvThread)
+        mRecvThread->signalThreadShouldExit();
+    if (mSendThread)
+        mSendThread->signalThreadShouldExit();
+    if (mEventThread)
+        mEventThread->signalThreadShouldExit();
+
+    notifySendThread();
+    notifyEventThread();
+
+    // Shutdown socket first so RecvThread wakes immediately from waitUntilReady/recvfrom.
+    if (mUdpSocket)
+        mUdpSocket->shutdown();
 
     if (mAooClient) {
         mAooClient->disconnect();
         mAooClient->quit();
-        if (mClientThread) {
-            mClientThread->stopThread(400);
-        }
+    }
+
+    bool allStopped = true;
+    if (mRecvThread) {
+        DBG("waiting on recv thread to die");
+        allStopped = mRecvThread->stopThread(2000) && allStopped;
+    }
+    if (mSendThread) {
+        DBG("waiting on send thread to die");
+        allStopped = mSendThread->stopThread(2000) && allStopped;
+    }
+    if (mEventThread) {
+        DBG("waiting on event thread to die");
+        allStopped = mEventThread->stopThread(2000) && allStopped;
+    }
+    if (mClientThread) {
+        DBG("waiting on client thread to die");
+        allStopped = mClientThread->stopThread(2000) && allStopped;
     }
 
     if (!preserveMetronome && mMetEnabled.get()) {
@@ -183,7 +205,7 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
             param->setValueNotifyingHost(0.0f);
     }
 
-    {
+    if (allStopped) {
         const ScopedWriteLock sl(mCoreLock);
 
         mAooClient.reset();
@@ -195,7 +217,12 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
                 unregisterPeerRecorderStem(peer->recorderId);
         }
         mRemotePeers.clear();
-        mEndpoints.clear();
+        {
+            const ScopedLock epLock(mEndpointsLock);
+            mEndpoints.clear();
+            mEndpointByAddr.clear();
+            mEndpointByRelayId.clear();
+        }
 
         sharedReverbDestinations.clear();
         sharedReverbSourceRunning = false;
@@ -203,9 +230,13 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
         sharedReverbHost.clear();
         sharedReverbAvailable.store(false, std::memory_order_release);
         sharedReverbHosting.store(false, std::memory_order_release);
+        sharedReverbHasHost.store(false, std::memory_order_release);
         markSharedReverbDestinationsDirty();
 
         mAnythingSoloed = mMainMonitorSolo.get();
+    } else {
+        DBG("WARNING: network thread failed to exit within 2000ms; skipping unsafe teardown");
+        jassertfalse;
     }
 
     {
@@ -616,113 +647,245 @@ String SonobusAudioProcessor::getCurrentJoinedGroup() const
     return mCurrentJoinedGroup;
 }
 
+namespace {
+template <typename KeyT>
+bool makeEndpointKey(const struct sockaddr* sa, KeyT& out) noexcept
+{
+    if (!sa)
+        return false;
+    out = {};
+    if (sa->sa_family == AF_INET) {
+        const auto* sin = reinterpret_cast<const struct sockaddr_in*>(sa);
+        out.family = 1;
+        out.port = ntohs(sin->sin_port);
+        std::memcpy(out.addr, &sin->sin_addr, sizeof(sin->sin_addr));
+        return true;
+    }
+    if (sa->sa_family == AF_INET6) {
+        const auto* sin6 = reinterpret_cast<const struct sockaddr_in6*>(sa);
+        out.family = 2;
+        out.port = ntohs(sin6->sin6_port);
+        std::memcpy(out.addr, &sin6->sin6_addr, sizeof(sin6->sin6_addr));
+        return true;
+    }
+    return false;
+}
+
+template <typename KeyT>
+bool tryParseIpEndpointKey(const String& host, int port, KeyT& out) noexcept
+{
+    if (host.isEmpty() || port < 0 || port > 65535)
+        return false;
+    out = {};
+    const char* utf8 = host.toRawUTF8();
+    struct in_addr v4 {};
+    if (inet_pton(AF_INET, utf8, &v4) == 1) {
+        out.family = 1;
+        out.port = static_cast<uint16_t>(port);
+        std::memcpy(out.addr, &v4, sizeof(v4));
+        return true;
+    }
+    struct in6_addr v6 {};
+    if (inet_pton(AF_INET6, utf8, &v6) == 1) {
+        out.family = 2;
+        out.port = static_cast<uint16_t>(port);
+        std::memcpy(out.addr, &v6, sizeof(v6));
+        return true;
+    }
+    return false;
+}
+} // namespace
+
 SonobusAudioProcessor::EndpointState* SonobusAudioProcessor::findOrAddRawEndpoint(void* rawaddr, int64_t relayId)
 {
-    String ipaddr;
-    int port = 0;
+    if (!rawaddr)
+        return nullptr;
+
+    struct sockaddr* sa = static_cast<struct sockaddr*>(rawaddr);
+    EndpointKey key;
+    const bool hasKey = makeEndpointKey(sa, key);
+
+    {
+        const ScopedLock sl(mEndpointsLock);
+        if (relayId) {
+            auto it = mEndpointByRelayId.find(relayId);
+            if (it != mEndpointByRelayId.end())
+                return it->second;
+        } else if (hasKey) {
+            auto it = mEndpointByAddr.find(key);
+            if (it != mEndpointByAddr.end())
+                return it->second;
+        }
+    }
 
     char hostip[INET6_ADDRSTRLEN];
-    struct sockaddr* sa = (struct sockaddr*)rawaddr;
     if (inet_ntop(sa->sa_family, get_in_addr(sa), hostip, sizeof(hostip)) == nullptr) {
         DBG("Error converting raw addr to IP");
         return nullptr;
-    } else {
-        ipaddr = hostip;
-        port = ntohs(get_in_port(sa));
-        return findOrAddEndpoint(ipaddr, port, relayId);
     }
+
+    const String ipaddr(hostip);
+    const int port = ntohs(get_in_port(sa));
+
+    const ScopedLock sl(mEndpointsLock);
+    if (relayId) {
+        auto it = mEndpointByRelayId.find(relayId);
+        if (it != mEndpointByRelayId.end())
+            return it->second;
+    } else if (hasKey) {
+        auto it = mEndpointByAddr.find(key);
+        if (it != mEndpointByAddr.end())
+            return it->second;
+    }
+
+    auto* endpoint = mEndpoints.add(new EndpointState(ipaddr, port));
+    endpoint->owner = mUdpSocket.get();
+    endpoint->relayId = relayId;
+    if (relayId) {
+        endpoint->relayClient = mAooClient.get();
+        mEndpointByRelayId[relayId] = endpoint;
+    } else if (hasKey) {
+        mEndpointByAddr[key] = endpoint;
+    }
+    DBG("Added new endpoint for " << ipaddr << ":" << port);
+    return endpoint;
 }
 
 SonobusAudioProcessor::EndpointState* SonobusAudioProcessor::findOrAddEndpoint(const String& host, int port,
                                                                                int64_t relayId)
 {
+    EndpointKey key;
+    const bool hasKey = !relayId && tryParseIpEndpointKey(host, port, key);
+
     const ScopedLock sl(mEndpointsLock);
 
-    EndpointState* endpoint = 0;
-
-    for (auto ep : mEndpoints) {
-        if (relayId ? ep->relayId == relayId : !ep->relayId && ep->ipaddr == host && ep->port == port) {
-            endpoint = ep;
-            break;
+    if (relayId) {
+        auto it = mEndpointByRelayId.find(relayId);
+        if (it != mEndpointByRelayId.end())
+            return it->second;
+    } else if (hasKey) {
+        auto it = mEndpointByAddr.find(key);
+        if (it != mEndpointByAddr.end())
+            return it->second;
+    } else {
+        for (auto* ep : mEndpoints) {
+            if (!ep->relayId && ep->ipaddr == host && ep->port == port)
+                return ep;
         }
     }
 
-    if (!endpoint) {
-        // add it as new
-        endpoint = mEndpoints.add(new EndpointState(host, port));
-        endpoint->owner = mUdpSocket.get();
-        endpoint->relayId = relayId;
-        if (relayId)
-            endpoint->relayClient = mAooClient.get();
-        DBG("Added new endpoint for " << host << ":" << port);
+    auto* endpoint = mEndpoints.add(new EndpointState(host, port));
+    endpoint->owner = mUdpSocket.get();
+    endpoint->relayId = relayId;
+    if (relayId) {
+        endpoint->relayClient = mAooClient.get();
+        mEndpointByRelayId[relayId] = endpoint;
+    } else if (hasKey) {
+        mEndpointByAddr[key] = endpoint;
+    } else {
+        EndpointKey resolvedKey;
+        if (makeEndpointKey(endpoint->getRawAddr(), resolvedKey))
+            mEndpointByAddr[resolvedKey] = endpoint;
     }
+    DBG("Added new endpoint for " << host << ":" << port);
     return endpoint;
 }
 
 void SonobusAudioProcessor::doReceiveData()
 {
-    // receive from udp port, and parse packet
-    char buf[AOO_MAXPACKETSIZE];
-    String senderIP;
-    int senderPort;
-
-    int nbytes = mUdpSocket->read(buf, AOO_MAXPACKETSIZE, false, senderIP, senderPort);
-
-    if (nbytes == 0)
+    if (!mUdpSocket)
         return;
-    else if (nbytes < 0) {
-        DBG("Error receiving UDP");
-        return;
-    }
 
-    // find endpoint from sender info
-    EndpointState* endpoint = findOrAddEndpoint(senderIP, senderPort);
+    const int rawHandle = mUdpSocket->getRawSocketHandle();
+#if JUCE_WINDOWS
+    const SOCKET sock = static_cast<SOCKET>(rawHandle);
+    if (sock == INVALID_SOCKET)
+        return;
+#else
+    const int sock = rawHandle;
+    if (sock < 0)
+        return;
+#endif
+
+    // Drain queued UDP datagrams in a bounded batch to avoid poll+sleep overhead per packet during bursts.
+    constexpr int kMaxBatchPackets = 64;
     constexpr char relayPrefix[] = "/aoo/client/relay/";
-    if (mAooClient && nbytes >= sizeof(relayPrefix) && !memcmp(buf, relayPrefix, sizeof(relayPrefix) - 1)) {
-        int32_t payloadSize = nbytes;
-        const auto relayId = mAooClient->unwrap_relay(buf, payloadSize, endpoint->getRawAddr());
-        if (!relayId)
-            return;
-        const ScopedLock lock(mEndpointsLock);
-        endpoint = nullptr;
-        for (auto* candidate : mEndpoints) {
-            if (candidate->relayId == relayId) {
-                endpoint = candidate;
-                break;
-            }
+    char buf[AOO_MAXPACKETSIZE];
+    bool shouldNotifySend = false;
+    bool shouldNotifyEvent = false;
+
+    for (int packetIdx = 0; packetIdx < kMaxBatchPackets && (!mRecvThread || !mRecvThread->threadShouldExit());
+         ++packetIdx) {
+#if JUCE_WINDOWS
+        if (packetIdx > 0 && mUdpSocket->waitUntilReady(true, 0) != 1)
+            break;
+#endif
+        struct sockaddr_storage senderAddr {};
+        socklen_t senderAddrLen = sizeof(senderAddr);
+#if JUCE_WINDOWS
+        const int nbytesRaw =
+            static_cast<int>(::recvfrom(sock, buf, AOO_MAXPACKETSIZE, 0,
+                                        reinterpret_cast<struct sockaddr*>(&senderAddr), &senderAddrLen));
+        if (nbytesRaw <= 0)
+            break;
+#else
+        const int nbytesRaw =
+            static_cast<int>(::recvfrom(sock, buf, AOO_MAXPACKETSIZE, MSG_DONTWAIT,
+                                        reinterpret_cast<struct sockaddr*>(&senderAddr), &senderAddrLen));
+        if (nbytesRaw < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
         }
+        if (nbytesRaw == 0)
+            continue;
+#endif
+        int nbytes = nbytesRaw;
+
+        // Fast zero-String-alloc endpoint lookup keyed by raw sockaddr.
+        EndpointState* endpoint = findOrAddRawEndpoint(&senderAddr, 0);
         if (!endpoint)
-            return;
-        nbytes = payloadSize;
-    }
+            continue;
 
-    endpoint->recvBytes.fetch_add(nbytes + UDP_OVERHEAD_BYTES, std::memory_order_relaxed);
-
-    // parse packet for AOO events
-
-    int32_t type, id = AOO_ID_NONE, dummyid;
-    if ((aoo_parse_pattern(buf, nbytes, &type, &id) > 0) || (aoonet_parse_pattern(buf, nbytes, &type) > 0)) {
-        if ((type == AOO_TYPE_SINK && id >= sharedWetSinkOffset) ||
-            (type == AOO_TYPE_SOURCE && id == sharedWetSourceId)) {
-            const ScopedReadLock lock(mCoreLock);
-            for (auto* peer : mRemotePeers) {
-                if (peer->endpoint != endpoint || peer->groupName != sharedReverbRoom)
-                    continue;
-                if (type == AOO_TYPE_SINK && peer->ourId + sharedWetSinkOffset == id && sharedReverbHost.isNotEmpty() &&
-                    peer->userName == sharedReverbHost && !sharedReverbHosting.load(std::memory_order_acquire) &&
-                    peer->recvAllow) {
-                    peer->sharedWetSink->handle_message(buf, nbytes, endpoint, endpoint_send);
-                    break;
-                }
-                if (type == AOO_TYPE_SOURCE && canSendSharedReverbTo(*peer)) {
-                    sharedReverbSource->handle_message(buf, nbytes, endpoint, endpoint_send);
-                    break;
-                }
-            }
-            return;
+        if (mAooClient && nbytes >= static_cast<int>(sizeof(relayPrefix)) &&
+            !memcmp(buf, relayPrefix, sizeof(relayPrefix) - 1)) {
+            int32_t payloadSize = nbytes;
+            const auto relayId = mAooClient->unwrap_relay(buf, payloadSize, endpoint->getRawAddr());
+            if (!relayId)
+                continue;
+            const ScopedLock lock(mEndpointsLock);
+            auto it = mEndpointByRelayId.find(relayId);
+            if (it == mEndpointByRelayId.end())
+                continue;
+            endpoint = it->second;
+            nbytes = payloadSize;
         }
-        bool shouldNotifySend = false;
-        {
+
+        endpoint->recvBytes.fetch_add(nbytes + UDP_OVERHEAD_BYTES, std::memory_order_relaxed);
+
+        // parse packet for AOO events
+        int32_t type = 0, id = AOO_ID_NONE, dummyid = 0;
+        if ((aoo_parse_pattern(buf, nbytes, &type, &id) > 0) || (aoonet_parse_pattern(buf, nbytes, &type) > 0)) {
+            if ((type == AOO_TYPE_SINK && id >= sharedWetSinkOffset) ||
+                (type == AOO_TYPE_SOURCE && id == sharedWetSourceId)) {
+                const ScopedReadLock lock(mCoreLock);
+                const bool hostingNow = sharedReverbHosting.load(std::memory_order_acquire);
+                for (auto* peer : mRemotePeers) {
+                    if (peer->endpoint != endpoint || !peer->inSharedReverbRoom.load(std::memory_order_acquire))
+                        continue;
+                    if (type == AOO_TYPE_SINK && peer->ourId + sharedWetSinkOffset == id &&
+                        peer->isSharedReverbHost.load(std::memory_order_acquire) && !hostingNow && peer->recvAllow &&
+                        peer->sharedWetSink) {
+                        peer->sharedWetSink->handle_message(buf, nbytes, endpoint, endpoint_send);
+                        break;
+                    }
+                    if (type == AOO_TYPE_SOURCE && sharedReverbSource && canSendSharedReverbTo(*peer)) {
+                        sharedReverbSource->handle_message(buf, nbytes, endpoint, endpoint_send);
+                        break;
+                    }
+                }
+                continue;
+            }
 
             if (type == AOO_TYPE_SINK) {
                 // forward OSC packet to matching sink(s)
@@ -745,6 +908,7 @@ void SonobusAudioProcessor::doReceiveData()
                             if (remote->oursink->needs_send()) {
                                 shouldNotifySend = true;
                             }
+                            shouldNotifyEvent = true;
                             break;
                         }
                     }
@@ -762,23 +926,10 @@ void SonobusAudioProcessor::doReceiveData()
                         if (remote->oursink->needs_send()) {
                             shouldNotifySend = true;
                         }
+                        shouldNotifyEvent = true;
 
                         if (id != AOO_ID_WILDCARD)
                             break;
-                    }
-
-                    if (remote->echosink->get_id(dummyid) && id == dummyid) {
-                        remote->echosink->handle_message(buf, nbytes, endpoint, endpoint_send);
-                        if (remote->echosink->needs_send()) {
-                            shouldNotifySend = true;
-                        }
-                        break;
-                    } else if (remote->latencysink->get_id(dummyid) && id == dummyid) {
-                        remote->latencysink->handle_message(buf, nbytes, endpoint, endpoint_send);
-                        if (remote->latencysink->needs_send()) {
-                            shouldNotifySend = true;
-                        }
-                        break;
                     }
                 }
 
@@ -786,7 +937,7 @@ void SonobusAudioProcessor::doReceiveData()
                 // forward OSC packet to matching sources(s)
                 const ScopedReadLock sl(mCoreLock);
 
-                if (mAooDummySource->get_id(dummyid) && id == dummyid) {
+                if (mAooDummySource && mAooDummySource->get_id(dummyid) && id == dummyid) {
                     // this is the special one that can accept blind invites
                     mAooDummySource->handle_message(buf, nbytes, endpoint, endpoint_send);
                 } else {
@@ -798,63 +949,37 @@ void SonobusAudioProcessor::doReceiveData()
                             if (id != AOO_ID_WILDCARD)
                                 break;
                         }
-
-                        if (remote->echosource->get_id(dummyid) && id == dummyid) {
-                            remote->echosource->handle_message(buf, nbytes, endpoint, endpoint_send);
-                            break;
-                        } else if (remote->latencysource->get_id(dummyid) && id == dummyid) {
-                            remote->latencysource->handle_message(buf, nbytes, endpoint, endpoint_send);
-                            break;
-                        }
                     }
                 }
                 shouldNotifySend = true;
+                shouldNotifyEvent = true;
 
             } else if (type == AOO_TYPE_CLIENT || type == AOO_TYPE_PEER) {
                 // forward OSC packet to matching client
-
-                // DBG("Got AOO_CLIENT or PEER data");
-
                 if (mAooClient && !endpoint->relayId) {
                     mAooClient->handle_message(buf, nbytes, endpoint->getRawAddr());
                 }
                 shouldNotifySend = true;
+                shouldNotifyEvent = true;
 
-                /*
-                 for (int i = 0; i < x->x_numclients; ++i){
-                 if (pd_class(x->x_clients[i].c_obj) == aoo_client_class)
-                 {
-                 t_aoo_client *c = (t_aoo_client *)x->x_clients[i].c_obj;
-                 aoo_client_handle_message(c, buf, nbytes,
-                 ep, (aoo_replyfn)endpoint_send);
-                 break;
-                 }
-                 }
-                 */
             } else if (type == AOO_TYPE_SERVER) {
                 // ignore
                 DBG("Got AOO_SERVER data");
-
-                if (mAooServer) {
-                    // mAooServer->handle_message(buf, nbytes, endpoint);
-                }
-
             } else {
                 DBG("SonoBus bug: unknown aoo type: " << type);
             }
+        } else if (handleOtherMessage(endpoint, buf, nbytes)) {
+
+        } else {
+            // not a valid AoO OSC message
+            DBG("SonoBus: not a valid AOO message!");
         }
-
-        if (shouldNotifySend) {
-            // notify send thread
-            notifySendThread();
-        }
-
-    } else if (handleOtherMessage(endpoint, buf, nbytes)) {
-
-    } else {
-        // not a valid AoO OSC message
-        DBG("SonoBus: not a valid AOO message!");
     }
+
+    if (shouldNotifySend)
+        notifySendThread();
+    if (shouldNotifyEvent)
+        notifyEventThread();
 }
 
 int32_t SonobusAudioProcessor::sendPeerMessage(RemotePeer* peer, const char* msg, int32_t n)
@@ -868,6 +993,11 @@ void SonobusAudioProcessor::notifySendThread()
     mSendWaitable.signal();
 }
 
+void SonobusAudioProcessor::notifyEventThread()
+{
+    mEventWaitable.signal();
+}
+
 void SonobusAudioProcessor::doSendData()
 {
     // just try to send for everybody
@@ -879,8 +1009,9 @@ void SonobusAudioProcessor::doSendData()
 
     auto nowtimems = Time::getMillisecondCounterHiRes();
     const bool hostingNow = sharedReverbHosting.load(std::memory_order_acquire);
-    const bool sendSharedReverb = hostingNow && !isSharedReverbSendMuted() && !isSharedReverbBypassed();
-    if (sendSharedReverb != sharedReverbSourceRunning) {
+    const bool sendSharedReverb =
+        sharedReverbSource && hostingNow && !isSharedReverbSendMuted() && !isSharedReverbBypassed();
+    if (sharedReverbSource && sendSharedReverb != sharedReverbSourceRunning) {
         if (sendSharedReverb)
             sharedReverbSource->start();
         else
@@ -894,8 +1025,9 @@ void SonobusAudioProcessor::doSendData()
         // mAooSource->send();
         didsomething = 0;
 
-        didsomething |= mAooDummySource->send();
-        if (sendSharedReverb && !isSharedReverbSendMuted() && !isSharedReverbBypassed())
+        if (mAooDummySource)
+            didsomething |= mAooDummySource->send();
+        if (sendSharedReverb && sharedReverbSource && !isSharedReverbSendMuted() && !isSharedReverbBypassed())
             didsomething |= sharedReverbSource->send();
 
         if (mAooClient) {
@@ -903,8 +1035,7 @@ void SonobusAudioProcessor::doSendData()
         }
 
         for (auto& remote : mRemotePeers) {
-            if (!hostingNow && remote->groupName == sharedReverbRoom && sharedReverbHost.isNotEmpty() &&
-                remote->userName == sharedReverbHost)
+            if (!hostingNow && remote->isSharedReverbHost.load(std::memory_order_acquire) && remote->sharedWetSink)
                 didsomething |= remote->sharedWetSink->send();
             if (remote->oursource) {
                 didsomething |= remote->oursource->send();
@@ -915,13 +1046,6 @@ void SonobusAudioProcessor::doSendData()
             }
             if (remote->oursink) {
                 didsomething |= remote->oursink->send();
-            }
-
-            if (remote->latencysource) {
-                didsomething |= remote->latencysource->send();
-                didsomething |= remote->latencysink->send();
-                didsomething |= remote->echosource->send();
-                didsomething |= remote->echosink->send();
             }
 
             if (nowtimems > (remote->lastSendPingTimeMs + PEER_PING_INTERVAL_MS)) {
@@ -957,6 +1081,20 @@ void SonobusAudioProcessor::doSendData()
 
         sendRemotePeerInfoUpdate(-1); // send to all
     }
+
+    bool hasEvents = (mAooClient && mAooClient->events_available() > 0) ||
+                     (mAooDummySource && mAooDummySource->events_available() > 0);
+    if (!hasEvents) {
+        for (auto& remote : mRemotePeers) {
+            if ((remote->oursource && remote->oursource->events_available() > 0) ||
+                (remote->oursink && remote->oursink->events_available() > 0)) {
+                hasEvents = true;
+                break;
+            }
+        }
+    }
+    if (hasEvents)
+        notifyEventThread();
 }
 
 struct ProcessorIdPair {
@@ -1005,7 +1143,7 @@ void SonobusAudioProcessor::handleEvents()
         mAooClient->handle_events(gHandleClientEvents, &pp);
     }
 
-    if (mAooDummySource->events_available() > 0) {
+    if (mAooDummySource && mAooDummySource->events_available() > 0) {
         const ScopedWriteLock sl(mCoreLock);
         mAooDummySource->get_id(dummy);
         ProcessorIdPair pp(this, dummy);
@@ -1023,28 +1161,6 @@ void SonobusAudioProcessor::handleEvents()
             remote->oursink->get_id(dummy);
             ProcessorIdPair pp(this, dummy);
             remote->oursink->handle_events(gHandleSinkEvents, &pp);
-        }
-
-        if (remote->latencysink) {
-            remote->latencysink->get_id(dummy);
-            ProcessorIdPair pp(this, dummy);
-            remote->latencysink->handle_events(gHandleSinkEvents, &pp);
-        }
-        if (remote->echosink) {
-            remote->echosink->get_id(dummy);
-            ProcessorIdPair pp(this, dummy);
-            remote->echosink->handle_events(gHandleSinkEvents, &pp);
-        }
-
-        if (remote->latencysource) {
-            remote->latencysource->get_id(dummy);
-            ProcessorIdPair pp(this, dummy);
-            remote->latencysource->handle_events(gHandleSourceEvents, &pp);
-        }
-        if (remote->echosource) {
-            remote->echosource->get_id(dummy);
-            ProcessorIdPair pp(this, dummy);
-            remote->echosource->handle_events(gHandleSourceEvents, &pp);
         }
     }
 
@@ -1522,10 +1638,6 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void* sockaddr, const String& us
                     remote->relayCappedPacketsize = false;
                     if (remote->oursource)
                         remote->oursource->set_packetsize(remote->packetsize);
-                    if (remote->echosource)
-                        remote->echosource->set_packetsize(remote->packetsize);
-                    if (remote->latencysource)
-                        remote->latencysource->set_packetsize(remote->packetsize);
                 }
             }
             break;
@@ -1540,8 +1652,6 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void* sockaddr, const String& us
         }
         remote->packetsize = aoo::net::relay::max_payload;
         remote->oursource->set_packetsize(remote->packetsize);
-        remote->echosource->set_packetsize(remote->packetsize);
-        remote->latencysource->set_packetsize(remote->packetsize);
     }
 
     // special - use 0

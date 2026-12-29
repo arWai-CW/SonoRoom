@@ -301,21 +301,25 @@ Font SonoLookAndFeel::getMenuBarFont (MenuBarComponent& menuBar, int /*itemIndex
 void SonoLookAndFeel::drawCallOutBoxBackground (CallOutBox& box, Graphics& g,
                                                const Path& path, Image& cachedImage)
 {
-    if (cachedImage.isNull())
+    juce::ignoreUnused (box, cachedImage);
+
+    // Lightweight 3-layer soft stroke shadow (zero ARGB allocation, zero CPU blur).
+    const auto shadowColour = Colours::black.withAlpha (0.7f);
+    const float widths[3] = { 12.0f, 7.0f, 3.0f };
+    const float alphas[3] = { 0.14f, 0.24f, 0.36f };
     {
-        cachedImage = Image (Image::ARGB, box.getWidth(), box.getHeight(), true);
-        Graphics g2 (cachedImage);
-        
-        DropShadow (Colours::black.withAlpha (0.7f), 8, Point<int> (0, 2)).drawForPath (g2, path);
+        Graphics::ScopedSaveState ss (g);
+        g.addTransform (AffineTransform::translation (0.0f, 2.0f));
+        for (int i = 0; i < 3; ++i)
+        {
+            g.setColour (shadowColour.withMultipliedAlpha (alphas[i]));
+            g.strokePath (path, PathStrokeType (widths[i], PathStrokeType::curved, PathStrokeType::rounded));
+        }
     }
-    
-    g.setColour (Colours::black);
-    g.drawImageAt (cachedImage, 0, 0);
-    
-    //g.setColour (getCurrentColourScheme().getUIColour (ColourScheme::UIColour::widgetBackground).withAlpha (0.8f));
+
     g.setColour (getCurrentColourScheme().getUIColour (ColourScheme::UIColour::widgetBackground));
     g.fillPath (path);
-    
+
     g.setColour (getCurrentColourScheme().getUIColour (ColourScheme::UIColour::outline).withAlpha (0.8f));
     g.strokePath (path, PathStrokeType (1.0f));
 }

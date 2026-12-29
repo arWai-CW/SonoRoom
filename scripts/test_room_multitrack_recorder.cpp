@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -332,6 +333,84 @@ void testFilenameSanitizeAndDeduplicate()
     assert(roomrecorder::deduplicateStemName("Alice_2", used) == "Alice_2_2");
 }
 
+void testUnregisterBeforeBeginSessionFreesSlot()
+{
+    roomrecorder::MultitrackRecorderEngine engine;
+    std::vector<std::unique_ptr<CaptureStem>> stems;
+    stems.reserve(roomrecorder::kMaxPeerStems + 1);
+
+    // Fill all peer stem slots before beginSession().
+    for (int i = 0; i < roomrecorder::kMaxPeerStems; ++i) {
+        stems.push_back(std::make_unique<CaptureStem>(1));
+        assert(engine.registerPeerStem(static_cast<uint64_t>(1000 + i), stems.back()->makeConfig()));
+    }
+    assert(engine.getActiveStemCount() == roomrecorder::kMaxPeerStems);
+
+    // Unregister one peer before beginSession() -> must immediately transition to Inactive and invoke closeCallback.
+    assert(engine.unregisterPeerStem(1000));
+    assert(stems[0]->closed.load(std::memory_order_acquire));
+    assert(!engine.hasPeerStem(1000));
+    assert(engine.getActiveStemCount() == roomrecorder::kMaxPeerStems - 1);
+
+    // Slot must be immediately reusable before any session starts.
+    stems.push_back(std::make_unique<CaptureStem>(1));
+    assert(engine.registerPeerStem(2000, stems.back()->makeConfig()));
+    assert(engine.hasPeerStem(2000));
+    assert(engine.getActiveStemCount() == roomrecorder::kMaxPeerStems);
+
+    // Unregister all peers before beginSession() -> beginSession() sees no registered stems.
+    for (int i = 1; i < roomrecorder::kMaxPeerStems; ++i)
+        assert(engine.unregisterPeerStem(static_cast<uint64_t>(1000 + i)));
+    assert(engine.unregisterPeerStem(2000));
+    assert(engine.getActiveStemCount() == 0);
+    assert(!engine.beginSession(1));
+}
+
+void testEngineDetectsPartialWriteOverflow()
+{
+    roomrecorder::MultitrackRecorderEngine engine;
+    CaptureStem master(2), peer(1);
+
+    // Very small ring capacity (64 samples) with large drain interval to deterministically trigger overflow.
+    assert(engine.registerBusStem(roomrecorder::BusStem::Master, master.makeConfig(64)));
+    assert(engine.registerPeerStem(501, peer.makeConfig(64)));
+    assert(engine.beginSession(500));
+
+    std::vector<std::vector<float>> mBuf(2), pBuf(1);
+    fillRamp(mBuf, 0, 128, 0.01f, 0.0f);
+    fillRamp(pBuf, 0, 128, 0.01f, 1.0f);
+    auto pm = ptrs(mBuf);
+    auto pp = ptrs(pBuf);
+
+    assert(engine.beginBlock());
+    const bool masterOk = engine.writeBus(roomrecorder::BusStem::Master, pm.data(), 2, 128);
+    const bool peerOk = engine.writePeer(501, pp.data(), 1, 128);
+    engine.commitBlock(128);
+
+    // One or both writes may partially overflow (if drain thread hasn't popped yet).
+    if (!masterOk || !peerOk) {
+        assert(engine.getOverflowEvents() > 0);
+        assert(engine.getTotalDroppedSamples() > 0);
+    }
+
+    // Force guaranteed overflow by pushing far more than capacity in one block.
+    fillRamp(mBuf, 128, 1024, 0.01f, 0.0f);
+    fillRamp(pBuf, 128, 1024, 0.01f, 1.0f);
+    pm = ptrs(mBuf);
+    pp = ptrs(pBuf);
+    assert(engine.beginBlock());
+    assert(!engine.writeBus(roomrecorder::BusStem::Master, pm.data(), 2, 1024));
+    assert(!engine.writePeer(501, pp.data(), 1, 1024));
+    engine.commitBlock(1024);
+
+    assert(engine.getOverflowEvents() >= 2);
+    assert(engine.getTotalDroppedSamples() >= static_cast<uint64_t>(2 * (1024 - 64)));
+
+    engine.endSession();
+    assert(engine.getTotalDroppedSamples() >= static_cast<uint64_t>(2 * (1024 - 64)));
+    assert(engine.getOverflowEvents() >= 2);
+}
+
 } // namespace
 
 int main()
@@ -342,6 +421,8 @@ int main()
     testMidSessionPeerLeaveDrainsCleanly();
     testRingBufferOverflowTracksDroppedSamples();
     testFilenameSanitizeAndDeduplicate();
+    testUnregisterBeforeBeginSessionFreesSlot();
+    testEngineDetectsPartialWriteOverflow();
     std::cout << "test_room_multitrack_recorder passed\n";
     return 0;
 }

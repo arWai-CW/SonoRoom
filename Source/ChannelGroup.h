@@ -5,10 +5,6 @@
 
 #include "JuceHeader.h"
 
-#include "faustCompressor.h"
-#include "faustExpander.h"
-#include "faustParametricEQ.h"
-
 #include "EffectParams.h"
 
 namespace SonoAudio {
@@ -58,25 +54,8 @@ struct ChannelGroupParams
 
     bool sendMainMix = true; // used for remote peers
 
-    // compressor (only used for 1 or 2 channel groups)
-    CompressorParams compressorParams;
-
-    // gate/expander
-    CompressorParams expanderParams { false, -60.0f, 2.0f, 1.0f, 200.0f };
-
-    // EQ (stereo only)
-    ParametricEqParams eqParams;
-
-    // limiter
-    //faustLimiter mInputLimiter;
-    CompressorParams limiterParams;
-
     // polarity invert
     bool invertPolarity = false;
-
-    // reverb send
-    float inReverbSend = 0.0f;
-    float monReverbSend = 0.0f;
 
     // monitoring level
     float monitor = 1.0f;
@@ -109,60 +88,24 @@ public:
     };
 
 
-    void processBlock (AudioBuffer<float>& frombuffer, AudioBuffer<float>& tobuffer,  int destStartChan, int destNumChans, AudioBuffer<float>& silentBuffer, int numSamples, float gainfactor, ProcessState * procstate=nullptr, AudioBuffer<float> * reverbbuffer=nullptr, int revStartChan=0, int revNumChans=2, bool revEnabled=false, float revgainfactor=1.0f, ProcessState * revprocstate=nullptr);
+    void processBlock (AudioBuffer<float>& frombuffer, AudioBuffer<float>& tobuffer,  int destStartChan, int destNumChans, int numSamples, float gainfactor, ProcessState * procstate=nullptr);
 
     void processPan (AudioBuffer<float>& frombuffer, int fromStartChan, AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans, int numSamples, float gainfactor, ProcessState * procstate=nullptr);
 
 
-    void processMonitor (AudioBuffer<float>& frombuffer, int fromStartChan, AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans, int numSamples, float gainfactor, ProcessState * procstate = nullptr, AudioBuffer<float> * reverbbuffer=nullptr, int revStartChan=0, int revNumChans=2, bool revEnabled=false, float revgainfactor=1.0f, ProcessState * revprocstate=nullptr);
-
-    void processReverbSend (AudioBuffer<float>& frombuffer, int fromStartChan, int fromNumChans, AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans, int numSamples, bool revEnabled, bool inSend, float gainfactor=1.0f, ProcessState * procstate = nullptr);
+    void processMonitor (AudioBuffer<float>& frombuffer, int fromStartChan, AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans, int numSamples, float gainfactor, ProcessState * procstate = nullptr);
 
     // shallow copy of parameters and state
     // Non-realtime: commits monitor delay and may allocate.
     void copyParametersFrom(const ChannelGroup& other);
 
     void commitAllParams();
-    
-    void commitCompressorParams();
-    void commitExpanderParams();
-    void commitLimiterParams();
-    void commitEqParams();
     void commitMonitorDelayParams();
 
     ChannelGroupParams params;
 
     ProcessState mainProcState;
     ProcessState monProcState;
-    ProcessState inRevProcState;
-    ProcessState revProcState;
-
-    // compressor (only used for 1 or 2 channel groups)
-    std::unique_ptr<faustCompressor> compressor;
-    std::unique_ptr<MapUI> compressorControl;
-    float * compressorOutputLevel = nullptr;
-    bool compressorParamsChanged = false;
-    bool _lastCompressorEnabled = false;
-
-    // gate/expander
-    std::unique_ptr<faustExpander> expander;
-    std::unique_ptr<MapUI>  expanderControl;
-    bool expanderParamsChanged = false;
-    bool _lastExpanderEnabled = false;
-    float * expanderOutputGain = nullptr;
-
-    // EQ (stereo only)
-    std::unique_ptr<faustParametricEQ> eq[2];
-    std::unique_ptr<MapUI>  eqControl[2];
-    bool eqParamsChanged = false;
-    bool _lastEqEnabled = false;
-
-    // limiter
-    //faustLimiter mInputLimiter;
-    std::unique_ptr<faustCompressor> limiter;
-    std::unique_ptr<MapUI>  limiterControl;
-    bool limiterParamsChanged = false;
-    bool _lastLimiterEnabled = false;
 
     // monitoring delay
     void setMonitoringDelayEnabled(bool enabled, int numchans);

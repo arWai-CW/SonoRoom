@@ -15,11 +15,32 @@ public:
     // Only call while the consumer is stopped; the producer may still be running.
     void prepare (double sourceRate, double outputRate, int sourceBlock, int outputBlock)
     {
+        if (! std::isfinite (sourceRate) || sourceRate <= 0.0)
+            sourceRate = 48000.0;
+        if (! std::isfinite (outputRate) || outputRate <= 0.0)
+            outputRate = 48000.0;
+        sourceBlock = std::max (0, sourceBlock);
+        outputBlock = std::max (0, outputBlock);
+
         nominalStep = sourceRate / outputRate;
         secondsPerSample = 1.0 / sourceRate;
         secondsPerOutputSample = 1.0 / outputRate;
-        target = std::clamp (2.0 * (sourceBlock + outputBlock * nominalStep),
-                             sourceRate * 0.04, static_cast<double> (capacity / 4));
+        if (! std::isfinite (nominalStep) || nominalStep <= 0.0
+            || ! std::isfinite (secondsPerSample) || ! std::isfinite (secondsPerOutputSample))
+        {
+            sourceRate = 48000.0;
+            outputRate = 48000.0;
+            nominalStep = 1.0;
+            secondsPerSample = 1.0 / sourceRate;
+            secondsPerOutputSample = 1.0 / outputRate;
+        }
+        nominalStep = std::clamp (nominalStep, minNominalStep, maxNominalStep);
+
+        const auto needed = std::ceil (outputBlock * nominalStep * (1.0 + maxCorrection)) + taps;
+        const auto maxTarget = std::max (0.0, static_cast<double> (capacity) - needed / 2.0);
+        const auto upperTarget = std::min (static_cast<double> (capacity / 4), maxTarget);
+        const auto minTarget = std::min (sourceRate * 0.04, upperTarget);
+        target = std::clamp (2.0 * (sourceBlock + outputBlock * nominalStep), minTarget, upperTarget);
 
         constexpr auto pi = 3.14159265358979323846;
         const auto cutoff = 0.96 / std::max (1.0, nominalStep * (1.0 + maxCorrection));
@@ -38,8 +59,9 @@ public:
                 weights[tap] = static_cast<float> (weight);
                 sum += weight;
             }
-            for (auto& weight : weights)
-                weight = static_cast<float> (weight / sum);
+            if (sum > 0.0 && std::isfinite (sum))
+                for (auto& weight : weights)
+                    weight = static_cast<float> (weight / sum);
         }
         discard();
         fadeOut = 0;
@@ -73,6 +95,9 @@ public:
 
     Result render (float* left, float* right, int frames) noexcept
     {
+        if (frames <= 0)
+            return Result::playing;
+
         if (overruns.load (std::memory_order_relaxed) != observedOverruns)
         {
             discard();
@@ -83,9 +108,10 @@ public:
         const auto start = read.load (std::memory_order_relaxed);
         const auto available = written.load (std::memory_order_acquire) - start;
         const auto needed = std::ceil (frames * nominalStep * (1.0 + maxCorrection)) + taps;
+        const auto primeThreshold = std::min (target + needed / 2.0, static_cast<double> (capacity));
         if (! primed)
         {
-            if (available < target + needed / 2.0)
+            if (available < primeThreshold)
             {
                 silence (left, right, frames);
                 return Result::buffering;
@@ -96,7 +122,7 @@ public:
         // The FIFO is a clock phase detector. Smooth callback-sized steps before
         // steering the resampling ratio; the integral term removes steady drift.
         const auto dt = frames * secondsPerOutputSample;
-        const auto error = (available - (target + needed / 2.0)) * secondsPerSample;
+        const auto error = (available - primeThreshold) * secondsPerSample;
         filteredError += dt / (0.7 + dt) * (error - filteredError);
         integral = std::clamp (integral + 0.045 * filteredError * dt, -maxCorrection, maxCorrection);
         const auto correction = std::clamp (0.35 * filteredError + integral, -maxCorrection, maxCorrection);
@@ -107,8 +133,8 @@ public:
         for (; i < frames && offset + taps <= available; ++i)
         {
             const auto phase = fraction * phases;
-            const auto index = static_cast<int> (phase);
-            const auto blend = static_cast<float> (phase - index);
+            const auto index = std::clamp (static_cast<int> (phase), 0, phases - 1);
+            const auto blend = static_cast<float> (std::clamp (phase - index, 0.0, 1.0));
             Stereo value {};
             for (int tap = 0; tap < taps; ++tap)
             {
@@ -164,6 +190,7 @@ private:
     static constexpr unsigned capacity = 65536, mask = capacity - 1;
     static constexpr int taps = 96, half = taps / 2, phases = 512, fadeLength = 128;
     static constexpr double maxCorrection = 0.0025;
+    static constexpr double minNominalStep = 1.0 / 64.0, maxNominalStep = 64.0;
     static_assert (std::atomic<std::uint32_t>::is_always_lock_free);
 
     std::array<Stereo, capacity> samples;
