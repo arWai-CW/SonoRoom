@@ -136,6 +136,4 @@ protected:
 public:
 
   #include "LevelMeterLookAndFeelMethods.h"
-
-    
 };
