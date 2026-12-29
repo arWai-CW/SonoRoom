@@ -214,14 +214,9 @@ int main(int argc, char* argv[])
         const float expectedPan = std::clamp(rawPan, -1.0f, 1.0f);
 
         roommixer::setParticipantPan(
-            rawPan, numGroups,
-            [&](int g) { return static_cast<int>(channels[static_cast<size_t>(g)].size()); },
-            [&](int g) {
-                return (channels[static_cast<size_t>(g)][1] - channels[static_cast<size_t>(g)][0]) * 0.5f;
-            },
-            [&](int g, int ch, float v) {
-                channels[static_cast<size_t>(g)][static_cast<size_t>(ch)] = v;
-            });
+            rawPan, numGroups, [&](int g) { return static_cast<int>(channels[static_cast<size_t>(g)].size()); },
+            [&](int g) { return (channels[static_cast<size_t>(g)][1] - channels[static_cast<size_t>(g)][0]) * 0.5f; },
+            [&](int g, int ch, float v) { channels[static_cast<size_t>(g)][static_cast<size_t>(ch)] = v; });
 
         const float availableHalfWidth = std::min(1.0f + expectedPan, 1.0f - expectedPan);
         for (int g = 0; g < numGroups; ++g) {
@@ -246,12 +241,10 @@ int main(int argc, char* argv[])
         }
 
         const float gotPan = roommixer::getParticipantPan(
-            numGroups,
-            [&](int g) { return static_cast<int>(channels[static_cast<size_t>(g)].size()); },
+            numGroups, [&](int g) { return static_cast<int>(channels[static_cast<size_t>(g)].size()); },
             [&](int g, int ch) { return channels[static_cast<size_t>(g)][static_cast<size_t>(ch)]; });
         if (std::fabs(gotPan - expectedPan) > 1e-5f) {
-            detail = "participant pan mismatch: got=" + formatFloat(gotPan) +
-                     " expected=" + formatFloat(expectedPan);
+            detail = "participant pan mismatch: got=" + formatFloat(gotPan) + " expected=" + formatFloat(expectedPan);
             return false;
         }
         return true;
@@ -282,8 +275,8 @@ int main(int argc, char* argv[])
         const double secSinceAdj = rng.genDouble(0.0, 60.0);
         const float threshold = rng.genFloat(0.0f, 5.0f);
         const float maxAuto = rng.genFloat(20.0f, 240.0f);
-        const float after = RoomJitterTuning::afterLoss(currentMs, blockMs, floorMs, secSinceAdj, 0.0f, threshold,
-                                                        maxAuto);
+        const float after =
+            RoomJitterTuning::afterLoss(currentMs, blockMs, floorMs, secSinceAdj, 0.0f, threshold, maxAuto);
         if (after > currentMs) {
             detail = "afterLoss increased jitter on zero loss: current=" + formatFloat(currentMs) +
                      " after=" + formatFloat(after);
@@ -316,8 +309,8 @@ int main(int argc, char* argv[])
                                                                   callbackFrames, callbackRate);
         const double fastestSrc = packetRate * sonoroom_playout::max_resampler_rate_factor;
         const double slowestSink = callbackRate * sonoroom_playout::min_resampler_rate_factor;
-        const bool expected = (contiguous >= 2) &&
-                              ((inputFrames + packetFrames) * (slowestSink / fastestSrc) >= callbackFrames);
+        const bool expected =
+            (contiguous >= 2) && ((inputFrames + packetFrames) * (slowestSink / fastestSrc) >= callbackFrames);
         if (got != expected) {
             detail = "splice_covers_callback contract mismatch";
             return false;
@@ -350,9 +343,8 @@ int main(int argc, char* argv[])
         const bool fitsVal = roomaudio::fits(buf, reqCh, reqN);
         const bool resizeVal = roomaudio::needsSharedReverbResize(bufCh, bufN, reqCh, reqN);
         if (fitsVal == resizeVal) {
-            detail = "fits and needsSharedReverbResize must be logical negations: buf=(" + std::to_string(bufCh) +
-                     "," + std::to_string(bufN) + ") req=(" + std::to_string(reqCh) + "," + std::to_string(reqN) +
-                     ")";
+            detail = "fits and needsSharedReverbResize must be logical negations: buf=(" + std::to_string(bufCh) + "," +
+                     std::to_string(bufN) + ") req=(" + std::to_string(reqCh) + "," + std::to_string(reqN) + ")";
             return false;
         }
         const bool expectedFits = (reqCh <= bufCh) && (reqN <= bufN);
@@ -394,99 +386,100 @@ int main(int argc, char* argv[])
     });
 
     // 9. RoomStreamBridge — adversarial rates never crash or emit non-finite; valid rates escape buffering
-    runner.forAll("RoomStreamBridge.rates_and_escape_buffering",
-                  [](roompbt::Rng& rng, size_t iter, std::string& detail) {
-                      auto bridge = std::make_unique<roomstream::Bridge>();
+    runner.forAll(
+        "RoomStreamBridge.rates_and_escape_buffering",
+        [](roompbt::Rng& rng, size_t iter, std::string& detail) {
+            auto bridge = std::make_unique<roomstream::Bridge>();
 
-                      auto pickRate = [](roompbt::Rng& r) -> double {
-                          const uint32_t b = r.nextU32() % 12;
-                          switch (b) {
-                          case 0:
-                              return 0.0;
-                          case 1:
-                              return -48000.0;
-                          case 2:
-                              return std::numeric_limits<double>::quiet_NaN();
-                          case 3:
-                              return std::numeric_limits<double>::infinity();
-                          case 4:
-                              return -std::numeric_limits<double>::infinity();
-                          case 5:
-                              return 1e-12;
-                          case 6:
-                              return 1e12;
-                          case 7:
-                              return 8000.0;
-                          case 8:
-                              return 44100.0;
-                          case 9:
-                              return 48000.0;
-                          case 10:
-                              return 96000.0;
-                          default:
-                              return r.genDouble(100.0, 384000.0);
-                          }
-                      };
+            auto pickRate = [](roompbt::Rng& r) -> double {
+                const uint32_t b = r.nextU32() % 12;
+                switch (b) {
+                case 0:
+                    return 0.0;
+                case 1:
+                    return -48000.0;
+                case 2:
+                    return std::numeric_limits<double>::quiet_NaN();
+                case 3:
+                    return std::numeric_limits<double>::infinity();
+                case 4:
+                    return -std::numeric_limits<double>::infinity();
+                case 5:
+                    return 1e-12;
+                case 6:
+                    return 1e12;
+                case 7:
+                    return 8000.0;
+                case 8:
+                    return 44100.0;
+                case 9:
+                    return 48000.0;
+                case 10:
+                    return 96000.0;
+                default:
+                    return r.genDouble(100.0, 384000.0);
+                }
+            };
 
-                      const double srcRate = pickRate(rng);
-                      const double outRate = pickRate(rng);
-                      const int srcBlock = rng.genInt(-16, 1024);
-                      const int outBlock = rng.genInt(-16, 1024);
-                      bridge->prepare(srcRate, outRate, srcBlock, outBlock);
+            const double srcRate = pickRate(rng);
+            const double outRate = pickRate(rng);
+            const int srcBlock = rng.genInt(-16, 1024);
+            const int outBlock = rng.genInt(-16, 1024);
+            bridge->prepare(srcRate, outRate, srcBlock, outBlock);
 
-                      std::array<float, 256> inL{};
-                      std::array<float, 256> inR{};
-                      for (size_t i = 0; i < inL.size(); ++i) {
-                          inL[i] = rng.genFloat(-1.0f, 1.0f);
-                          inR[i] = rng.genFloat(-1.0f, 1.0f);
-                      }
-                      std::array<float, 128> outL{};
-                      std::array<float, 128> outR{};
+            std::array<float, 256> inL{};
+            std::array<float, 256> inR{};
+            for (size_t i = 0; i < inL.size(); ++i) {
+                inL[i] = rng.genFloat(-1.0f, 1.0f);
+                inR[i] = rng.genFloat(-1.0f, 1.0f);
+            }
+            std::array<float, 128> outL{};
+            std::array<float, 128> outR{};
 
-                      for (int b = 0; b < 4; ++b)
-                          bridge->push(inL.data(), inR.data(), 256);
+            for (int b = 0; b < 4; ++b)
+                bridge->push(inL.data(), inR.data(), 256);
 
-                      for (int b = 0; b < 4; ++b) {
-                          (void)bridge->render(outL.data(), outR.data(), 128);
-                          for (size_t i = 0; i < outL.size(); ++i) {
-                              if (!std::isfinite(outL[i]) || !std::isfinite(outR[i])) {
-                                  detail = "non-finite output from Bridge::render for srcRate=" +
-                                           std::to_string(srcRate) + " outRate=" + std::to_string(outRate);
-                                  return false;
-                              }
-                          }
-                      }
+            for (int b = 0; b < 4; ++b) {
+                (void)bridge->render(outL.data(), outR.data(), 128);
+                for (size_t i = 0; i < outL.size(); ++i) {
+                    if (!std::isfinite(outL[i]) || !std::isfinite(outR[i])) {
+                        detail = "non-finite output from Bridge::render for srcRate=" + std::to_string(srcRate) +
+                                 " outRate=" + std::to_string(outRate);
+                        return false;
+                    }
+                }
+            }
 
-                      // Every 5th iteration also verify valid streaming escapes Result::buffering.
-                      if (iter % 5 == 0) {
-                          static constexpr double kValidRates[] = {44100.0, 48000.0, 96000.0};
-                          const double sr = kValidRates[rng.nextU64() % 3];
-                          const double oor = kValidRates[rng.nextU64() % 3];
-                          bridge->prepare(sr, oor, 128, 128);
-                          bool escaped = false;
-                          for (int step = 0; step < 64; ++step) {
-                              bridge->push(inL.data(), inR.data(), 256);
-                              const auto res = bridge->render(outL.data(), outR.data(), 128);
-                              for (size_t i = 0; i < outL.size(); ++i) {
-                                  if (!std::isfinite(outL[i]) || !std::isfinite(outR[i])) {
-                                      detail = "non-finite output during valid streaming";
-                                      return false;
-                                  }
-                              }
-                              if (res != roomstream::Bridge::Result::buffering) {
-                                  escaped = true;
-                                  break;
-                              }
-                          }
-                          if (!escaped) {
-                              detail = "Bridge never escaped Result::buffering for sr=" + std::to_string(sr) +
-                                       " outRate=" + std::to_string(oor);
-                              return false;
-                          }
-                      }
-                      return true;
-                  },
-                  300);
+            // Every 5th iteration also verify valid streaming escapes Result::buffering.
+            if (iter % 5 == 0) {
+                static constexpr double kValidRates[] = {44100.0, 48000.0, 96000.0};
+                const double sr = kValidRates[rng.nextU64() % 3];
+                const double oor = kValidRates[rng.nextU64() % 3];
+                bridge->prepare(sr, oor, 128, 128);
+                bool escaped = false;
+                for (int step = 0; step < 64; ++step) {
+                    bridge->push(inL.data(), inR.data(), 256);
+                    const auto res = bridge->render(outL.data(), outR.data(), 128);
+                    for (size_t i = 0; i < outL.size(); ++i) {
+                        if (!std::isfinite(outL[i]) || !std::isfinite(outR[i])) {
+                            detail = "non-finite output during valid streaming";
+                            return false;
+                        }
+                    }
+                    if (res != roomstream::Bridge::Result::buffering) {
+                        escaped = true;
+                        break;
+                    }
+                }
+                if (!escaped) {
+                    detail = "Bridge never escaped Result::buffering for sr=" + std::to_string(sr) +
+                             " outRate=" + std::to_string(oor);
+                    return false;
+                }
+            }
+            return true;
+        },
+        300);
 
     return runner.finish("test_room_pbt_audio");
 }

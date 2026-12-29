@@ -34,8 +34,7 @@ inline juce::File manifestFile()
     return dataDirectory().getChildFile("shared-reverb-plugins.manifest.tsv");
 }
 
-inline bool knownContainsIdentifier(const juce::KnownPluginList& plugins,
-                                    const juce::String& identifier,
+inline bool knownContainsIdentifier(const juce::KnownPluginList& plugins, const juce::String& identifier,
                                     const juce::String& formatName)
 {
     for (const auto& desc : plugins.getTypes()) {
@@ -77,9 +76,7 @@ struct Progress
 class Scan
 {
 public:
-    Scan(juce::KnownPluginList& list,
-         juce::AudioPluginFormatManager& manager,
-         juce::File guardFile,
+    Scan(juce::KnownPluginList& list, juce::AudioPluginFormatManager& manager, juce::File guardFile,
          roompluginmanifest::Manifest* manifestPtr = nullptr)
         : plugins(list), formats(manager), guard(std::move(guardFile)), manifest(manifestPtr)
     {
@@ -93,13 +90,13 @@ public:
             auto& format = *formats.getFormat(formatIndex);
 
             if (!formatInitialized) {
-                publish(Progress { formatIndex == 0 ? -1.0 : fraction(0.0), {} });
+                publish(Progress{formatIndex == 0 ? -1.0 : fraction(0.0), {}});
                 candidates = format.searchPathsForPlugins(format.getDefaultLocationsToSearch(), true, false);
                 reorderForDeadMansPedal(candidates);
                 candidateIndex = 0;
                 formatInitialized = true;
-                scanner = std::make_unique<juce::PluginDirectoryScanner>(
-                    plugins, format, juce::FileSearchPath(), false, guard);
+                scanner = std::make_unique<juce::PluginDirectoryScanner>(plugins, format, juce::FileSearchPath(), false,
+                                                                         guard);
             }
 
             while (candidateIndex < candidates.size()) {
@@ -126,15 +123,15 @@ public:
                 const double localProgress =
                     candidates.isEmpty() ? 0.0 : static_cast<double>(candidateIndex) / candidates.size();
                 if (name.isNotEmpty())
-                    publish(Progress { fraction(localProgress), name });
+                    publish(Progress{fraction(localProgress), name});
 
                 const bool forceRescan = isPath && manifest != nullptr && !manifestMatches;
                 juce::String scannedName;
-                scanner->setFilesOrIdentifiersToScan(juce::StringArray { identifier });
+                scanner->setFilesOrIdentifiersToScan(juce::StringArray{identifier});
                 scanner->scanNextFile(!forceRescan, scannedName);
 
-                if (isPath && manifest != nullptr && !plugins.getBlacklistedFiles().contains(identifier)
-                    && knownContainsIdentifier(plugins, identifier, format.getName())) {
+                if (isPath && manifest != nullptr && !plugins.getBlacklistedFiles().contains(identifier) &&
+                    knownContainsIdentifier(plugins, identifier, format.getName())) {
                     manifest->recordPath(identifier.toStdString());
                 }
 
@@ -268,8 +265,7 @@ public:
     void saveManifest() const
     {
         if (workerManifest().existsAsFile()) {
-            const auto loaded =
-                roompluginmanifest::loadFromFile(workerManifest().getFullPathName().toStdString());
+            const auto loaded = roompluginmanifest::loadFromFile(workerManifest().getFullPathName().toStdString());
             roompluginmanifest::saveToFileAtomic(manifestFile().getFullPathName().toStdString(), loaded);
         }
     }

@@ -7,26 +7,26 @@
 
 #include <algorithm>
 
-namespace {
+namespace
+{
 String makeRandomRoomName()
 {
     static constexpr const char* adjectives[] = {
-        "Amber", "Bright", "Calm", "Clear", "Crisp", "Deep", "Echo", "Fine",
-        "Gentle", "Golden", "Hollow", "Indigo", "Kind", "Lively", "Mellow", "Mint",
-        "North", "Open", "Quiet", "Rapid", "Silver", "Smooth", "Soft", "Solar",
-        "Steady", "Sunny", "Swift", "Timber", "Velvet", "Warm", "Wild", "Winter",
+        "Amber",  "Bright", "Calm",   "Clear",  "Crisp", "Deep",   "Echo",   "Fine",  "Gentle", "Golden", "Hollow",
+        "Indigo", "Kind",   "Lively", "Mellow", "Mint",  "North",  "Open",   "Quiet", "Rapid",  "Silver", "Smooth",
+        "Soft",   "Solar",  "Steady", "Sunny",  "Swift", "Timber", "Velvet", "Warm",  "Wild",   "Winter",
     };
     static constexpr const char* nouns[] = {
-        "Atelier", "Beacon", "Bridge", "Cabin", "Chamber", "Chorus", "Cloud", "Cove",
-        "Drift", "Field", "Garden", "Groove", "Harbor", "Haven", "Hollow", "Lagoon",
-        "Loft", "Meadow", "Mirror", "Oasis", "Orbit", "Parlor", "Pavilion", "Porch",
-        "Quarry", "Ridge", "Session", "Signal", "Studio", "Summit", "Terrace", "Valley",
+        "Atelier", "Beacon", "Bridge",  "Cabin",  "Chamber", "Chorus", "Cloud",    "Cove",
+        "Drift",   "Field",  "Garden",  "Groove", "Harbor",  "Haven",  "Hollow",   "Lagoon",
+        "Loft",    "Meadow", "Mirror",  "Oasis",  "Orbit",   "Parlor", "Pavilion", "Porch",
+        "Quarry",  "Ridge",  "Session", "Signal", "Studio",  "Summit", "Terrace",  "Valley",
     };
     auto& rng = Random::getSystemRandom();
-    return String(adjectives[rng.nextInt(numElementsInArray(adjectives))]) + " "
-         + String(nouns[rng.nextInt(numElementsInArray(nouns))]);
+    return String(adjectives[rng.nextInt(numElementsInArray(adjectives))]) + " " +
+           String(nouns[rng.nextInt(numElementsInArray(nouns))]);
 }
-}
+} // namespace
 
 using namespace SonoAudio;
 
@@ -273,7 +273,7 @@ ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo& i
     mRecentsListBox->setColour (ListBox::backgroundColourId, Colour::fromFloatRGBA(0.1, 0.12, 0.1, 0.0f));
     mRecentsListBox->setColour (ListBox::textColourId, Colours::whitesmoke.withAlpha(0.8f));
     mRecentsListBox->setTitle(TRANS("Recents List"));
-    mRecentsListBox->setOutlineThickness (1);
+    mRecentsListBox->setOutlineThickness(1);
     mRecentsListBox->getViewport()->setScrollBarsShown(true, false);
     mRecentsListBox->setMultipleSelectionEnabled (false);
     mRecentsListBox->setRowHeight(50);
@@ -286,7 +286,7 @@ ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo& i
     mPublicGroupsListBox->setColour (ListBox::backgroundColourId, Colour::fromFloatRGBA(0.1, 0.12, 0.1, 0.0f));
     mPublicGroupsListBox->setColour (ListBox::textColourId, Colours::whitesmoke.withAlpha(0.8f));
     mPublicGroupsListBox->setTitle(TRANS("Public Rooms List"));
-    mPublicGroupsListBox->setOutlineThickness (1);
+    mPublicGroupsListBox->setOutlineThickness(1);
     mPublicGroupsListBox->getViewport()->setScrollBarsShown(true, false);
     mPublicGroupsListBox->setMultipleSelectionEnabled (false);
     mPublicGroupsListBox->setRowHeight(38);
@@ -585,9 +585,15 @@ void ConnectView::updateLayout()
 
     servStatusBox.items.clear();
     servStatusBox.flexDirection = FlexBox::Direction::row;
-    servStatusBox.items.add(FlexItem(minPannerWidth, minitemheight, *mServerPasteButton).withMargin(2).withFlex(0).withMaxHeight(minitemheight));
+    servStatusBox.items.add(FlexItem(minPannerWidth, minitemheight, *mServerPasteButton)
+                                .withMargin(2)
+                                .withFlex(0)
+                                .withMaxHeight(minitemheight));
     servStatusBox.items.add(FlexItem(servLabelWidth, minpassheight, *mServerStatusLabel).withMargin(2).withFlex(1));
-    servStatusBox.items.add(FlexItem(minPannerWidth, minitemheight, *mServerCopyButton).withMargin(2).withFlex(0).withMaxHeight(minitemheight));
+    servStatusBox.items.add(FlexItem(minPannerWidth, minitemheight, *mServerCopyButton)
+                                .withMargin(2)
+                                .withFlex(0)
+                                .withMaxHeight(minitemheight));
 
     servButtonBox.items.clear();
     servButtonBox.flexDirection = FlexBox::Direction::row;

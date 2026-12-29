@@ -3912,22 +3912,21 @@ void View::tickMeters()
     }
     if (!strips.empty()) {
         size_t cursor = 0;
-        processor.forEachMixerPeerPeak(
-            [this, &cursor](const std::weak_ptr<roompeerreceive::Insert>& insert, float peakL, float peakR,
-                            int numChannels) {
-                if (cursor < strips.size() && strips[cursor] && strips[cursor]->matchesInsert(insert)) {
-                    strips[cursor]->pushPeerPeak(peakL, peakR, numChannels);
-                    ++cursor;
+        processor.forEachMixerPeerPeak([this, &cursor](const std::weak_ptr<roompeerreceive::Insert>& insert,
+                                                       float peakL, float peakR, int numChannels) {
+            if (cursor < strips.size() && strips[cursor] && strips[cursor]->matchesInsert(insert)) {
+                strips[cursor]->pushPeerPeak(peakL, peakR, numChannels);
+                ++cursor;
+                return;
+            }
+            if (auto locked = insert.lock()) {
+                const auto it = peerStripLookup.find(locked.get());
+                if (it != peerStripLookup.end() && it->second && it->second->matchesInsert(insert)) {
+                    it->second->pushPeerPeak(peakL, peakR, numChannels);
                     return;
                 }
-                if (auto locked = insert.lock()) {
-                    const auto it = peerStripLookup.find(locked.get());
-                    if (it != peerStripLookup.end() && it->second && it->second->matchesInsert(insert)) {
-                        it->second->pushPeerPeak(peakL, peakR, numChannels);
-                        return;
-                    }
-                }
-            });
+            }
+        });
         for (auto& strip : strips) {
             if (strip) {
                 strip->meter.tick(nowSec);

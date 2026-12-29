@@ -292,23 +292,21 @@ int main()
 
         // 11. Regression: NaN / +/-Inf thresholdDb and ceilingDb never bypass limiting.
         constexpr SoftLimiterParams kDefaults;
-        const float nonFiniteParams[] {
-            kNan, kInf, -kInf
-        };
+        const float nonFiniteParams[]{kNan, kInf, -kInf};
         for (const float bad : nonFiniteParams) {
-            const auto c1 = SoftLimiter::clampParams({ true, bad, -0.2f });
+            const auto c1 = SoftLimiter::clampParams({true, bad, -0.2f});
             check(std::isfinite(c1.thresholdDb) && std::isfinite(c1.ceilingDb),
                   "clampParams replaces non-finite thresholdDb with finite value");
             check(c1.thresholdDb == kDefaults.thresholdDb && c1.ceilingDb == -0.2f,
                   "clampParams resets non-finite thresholdDb to default");
 
-            const auto c2 = SoftLimiter::clampParams({ true, -1.0f, bad });
+            const auto c2 = SoftLimiter::clampParams({true, -1.0f, bad});
             check(std::isfinite(c2.thresholdDb) && std::isfinite(c2.ceilingDb),
                   "clampParams replaces non-finite ceilingDb with finite value");
             check(c2.ceilingDb == kDefaults.ceilingDb && c2.thresholdDb == -1.0f,
                   "clampParams resets non-finite ceilingDb to default");
 
-            const auto c3 = SoftLimiter::clampParams({ true, bad, bad });
+            const auto c3 = SoftLimiter::clampParams({true, bad, bad});
             check(std::isfinite(c3.thresholdDb) && std::isfinite(c3.ceilingDb),
                   "clampParams replaces non-finite pair with finite values");
             check(c3.ceilingDb >= c3.thresholdDb + SoftLimiter::kMinHeadroomDb - 1.0e-6f,
@@ -316,10 +314,10 @@ int main()
 
             SoftLimiter nanLimiter;
             const float expectedCeilingLin = std::pow(10.0f, c3.ceilingDb / 20.0f);
-            std::array<float, 4> hot0 { 5.0f, -10.0f, 100.0f, -0.25f };
-            std::array<float, 4> hot1 { -2.0f, 3.0f, 0.0f, kNan };
-            float* hotPtrs[2] { hot0.data(), hot1.data() };
-            const auto hotRes = nanLimiter.processBlock(hotPtrs, 2, 4, { true, bad, bad });
+            std::array<float, 4> hot0{5.0f, -10.0f, 100.0f, -0.25f};
+            std::array<float, 4> hot1{-2.0f, 3.0f, 0.0f, kNan};
+            float* hotPtrs[2]{hot0.data(), hot1.data()};
+            const auto hotRes = nanLimiter.processBlock(hotPtrs, 2, 4, {true, bad, bad});
             check(hotRes.nonFiniteSamples == 1, "SoftLimiter with non-finite params still zeroes NaN sample");
             check(hotRes.softClippedSamples > 0, "SoftLimiter with non-finite params still limits hot signal");
             check(std::isfinite(hotRes.postPeakLinear) && hotRes.postPeakLinear <= expectedCeilingLin + 1.0e-5f,

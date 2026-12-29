@@ -33,8 +33,7 @@ constexpr int kWarmupIters = 100;
 constexpr int kMeasureIters = 1000;
 constexpr double kPi = 3.14159265358979323846;
 
-template <typename T>
-inline void doNotOptimize(const T& value) noexcept
+template <typename T> inline void doNotOptimize(const T& value) noexcept
 {
 #if defined(__clang__) || defined(__GNUC__)
     asm volatile("" : : "g"(value) : "memory");
@@ -65,8 +64,7 @@ double percentile(std::vector<double>& sorted, double p) noexcept
     return sorted[lo] * (1.0 - frac) + sorted[hi] * frac;
 }
 
-template <typename Fn>
-BenchResult measure(std::string name, int blockSize, int count, int warmup, int iters, Fn&& fn)
+template <typename Fn> BenchResult measure(std::string name, int blockSize, int count, int warmup, int iters, Fn&& fn)
 {
     for (int i = 0; i < warmup; ++i)
         fn(i);
@@ -171,8 +169,7 @@ BenchResult benchLoudnessMeter(int blockSize, int numPeers)
     return measure("LoudnessMeter::processBlock", blockSize, numPeers, kWarmupIters, kMeasureIters, [&](int) {
         float acc = 0.0f;
         for (int p = 0; p < numPeers; ++p) {
-            const float* ch[2] = {left[static_cast<std::size_t>(p)].data(),
-                                  right[static_cast<std::size_t>(p)].data()};
+            const float* ch[2] = {left[static_cast<std::size_t>(p)].data(), right[static_cast<std::size_t>(p)].data()};
             meters[static_cast<std::size_t>(p)].processBlock(ch, 2, blockSize);
             acc += meters[static_cast<std::size_t>(p)].getIntegratedLufs();
         }
@@ -212,9 +209,9 @@ BenchResult benchStreamBridge(int blockSize, double sourceRate)
 BenchResult benchObsRingBuffer(int blockSize)
 {
     const std::size_t bytes = roomstream::obs::requiredSharedMemoryBytes();
-    auto raw = std::unique_ptr<uint8_t, void (*)(void*)>(
-        static_cast<uint8_t*>(::operator new(bytes, std::align_val_t{64})),
-        [](void* p) { ::operator delete(p, std::align_val_t{64}); });
+    auto raw =
+        std::unique_ptr<uint8_t, void (*)(void*)>(static_cast<uint8_t*>(::operator new(bytes, std::align_val_t{64})),
+                                                  [](void* p) { ::operator delete(p, std::align_val_t{64}); });
     roomstream::obs::RingBuffer::initialize(raw.get(), bytes);
     roomstream::obs::RingBuffer ring(raw.get(), bytes);
 
@@ -328,16 +325,11 @@ void printJson(const std::vector<BenchResult>& results)
         const auto& r = results[i];
         const double p50Pct = (r.p50Us / r.budgetUs) * 100.0;
         const double p99Pct = (r.p99Us / r.budgetUs) * 100.0;
-        std::cout << "    {"
-                  << "\"name\": \"" << r.name << "\", "
-                  << "\"block_size\": " << r.blockSize << ", "
-                  << "\"count\": " << r.count << ", "
-                  << "\"budget_us\": " << r.budgetUs << ", "
-                  << "\"p50_us\": " << r.p50Us << ", "
-                  << "\"p95_us\": " << r.p95Us << ", "
-                  << "\"p99_us\": " << r.p99Us << ", "
-                  << "\"p50_pct_budget\": " << p50Pct << ", "
-                  << "\"p99_pct_budget\": " << p99Pct << "}" << (i + 1 < results.size() ? "," : "") << "\n";
+        std::cout << "    {" << "\"name\": \"" << r.name << "\", " << "\"block_size\": " << r.blockSize << ", "
+                  << "\"count\": " << r.count << ", " << "\"budget_us\": " << r.budgetUs << ", "
+                  << "\"p50_us\": " << r.p50Us << ", " << "\"p95_us\": " << r.p95Us << ", " << "\"p99_us\": " << r.p99Us
+                  << ", " << "\"p50_pct_budget\": " << p50Pct << ", " << "\"p99_pct_budget\": " << p99Pct << "}"
+                  << (i + 1 < results.size() ? "," : "") << "\n";
     }
     std::cout << "  ]\n";
     std::cout << "}\n";

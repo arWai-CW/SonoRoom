@@ -88,22 +88,15 @@ public:
 
         In all instances, the settingsToUse will take precedence over the "preferred" options if not null.
     */
-    StandalonePluginHolder (PropertySet* settingsToUse,
-                            bool takeOwnershipOfSettings = true,
-                            const String& preferredDefaultDeviceName = String(),
-                            const AudioDeviceManager::AudioDeviceSetup* preferredSetupOptions = nullptr,
-                            const Array<PluginInOuts>& channels = Array<PluginInOuts>(),
-                            bool shouldAutoOpenMidiDevices = false,
-                            bool allowAutoReconnect = true)
+    StandalonePluginHolder(PropertySet* settingsToUse, bool takeOwnershipOfSettings = true,
+                           const String& preferredDefaultDeviceName = String(),
+                           const AudioDeviceManager::AudioDeviceSetup* preferredSetupOptions = nullptr,
+                           const Array<PluginInOuts>& channels = Array<PluginInOuts>(),
+                           bool shouldAutoOpenMidiDevices = false, bool allowAutoReconnect = true)
 
-        : settings (settingsToUse, takeOwnershipOfSettings),
-          channelConfiguration (channels),
-          shouldMuteInput (var(false)),
-          autoOpenMidiDevices (shouldAutoOpenMidiDevices),
-          allowAutoReconnectOnLoad (allowAutoReconnect),
-          shouldOverrideSampleRate (var(true)),
-          allowBluetoothInput (var(false)),
-          shouldCheckForNewVersion (var(true))
+        : settings(settingsToUse, takeOwnershipOfSettings), channelConfiguration(channels), shouldMuteInput(var(false)),
+          autoOpenMidiDevices(shouldAutoOpenMidiDevices), allowAutoReconnectOnLoad(allowAutoReconnect),
+          shouldOverrideSampleRate(var(true)), allowBluetoothInput(var(false)), shouldCheckForNewVersion(var(true))
     {
         createPlugin();
 
@@ -279,10 +272,7 @@ public:
     }
 
     //==============================================================================
-    void startPlaying()
-    {
-        player.setProcessor (processor.get());
-    }
+    void startPlaying() { player.setProcessor(processor.get()); }
 
     void stopPlaying()
     {
@@ -441,7 +431,7 @@ public:
 
             lastRecentsSetupFolder = settings->getValue("lastRecentsSetupFolder", lastRecentsSetupFolder);
 
-            shouldMuteInput.setValue (settings->getBoolValue ("shouldMuteInput", false));
+            shouldMuteInput.setValue(settings->getBoolValue("shouldMuteInput", false));
 
             // now remove samplerate from saved state if necessary
             // as well as preferredSetupOptions
@@ -990,7 +980,7 @@ private:
         player.setMidiOutput (deviceManager.getDefaultMidiOutput());
        #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
         streamOutput.sourceStarted (device);
-       #endif
+#endif
     }
 
     void audioDeviceStopped() override
@@ -1069,8 +1059,7 @@ private:
 
     @tags{Audio}
 */
-class StandaloneFilterWindow    : public DocumentWindow,
-                                  public Button::Listener
+class StandaloneFilterWindow : public DocumentWindow, public Button::Listener
 {
 public:
     //==============================================================================
@@ -1082,16 +1071,11 @@ public:
         store its settings (it can also be null). If takeOwnershipOfSettings is
         true, then the settings object will be owned and deleted by this object.
     */
-    StandaloneFilterWindow (const String& title,
-                            Colour backgroundColour,
-                            PropertySet* settingsToUse,
-                            bool takeOwnershipOfSettings,
-                            const String& preferredDefaultDeviceName = String(),
-                            const AudioDeviceManager::AudioDeviceSetup* preferredSetupOptions = nullptr,
-                            const Array<PluginInOuts>& constrainToConfiguration = {},
-                            bool autoOpenMidiDevices = false)
-        : DocumentWindow (title, backgroundColour, DocumentWindow::allButtons),
-          optionsButton ("Options")
+    StandaloneFilterWindow(const String& title, Colour backgroundColour, PropertySet* settingsToUse,
+                           bool takeOwnershipOfSettings, const String& preferredDefaultDeviceName = String(),
+                           const AudioDeviceManager::AudioDeviceSetup* preferredSetupOptions = nullptr,
+                           const Array<PluginInOuts>& constrainToConfiguration = {}, bool autoOpenMidiDevices = false)
+        : DocumentWindow(title, backgroundColour, DocumentWindow::allButtons), optionsButton("Options")
     {
         setTitleBarButtonsRequired (DocumentWindow::minimiseButton | DocumentWindow::closeButton | DocumentWindow::maximiseButton, false);
 
@@ -1164,8 +1148,8 @@ public:
     
     //==============================================================================
     AudioProcessor* getAudioProcessor() const noexcept      { return pluginHolder->processor.get(); }
-    AudioDeviceManager& getDeviceManager() const noexcept   { return pluginHolder->deviceManager; }
-    
+    AudioDeviceManager& getDeviceManager() const noexcept { return pluginHolder->deviceManager; }
+
     /** Deletes and re-creates the plugin, resetting it to its default state. */
     void resetToDefaultState()
     {
@@ -1373,9 +1357,10 @@ private:
         public:
             enum { height = 60 };
 
-            NotificationArea (Button::Listener* settingsButtonListener)
-                : notification ("notification", "Audio input is muted to avoid\nfeedback loop.\nHeadphones recommended!"),
-                  settingsButton ("Unmute Input")
+            NotificationArea(Button::Listener* settingsButtonListener)
+                : notification("notification",
+                               "Audio input is muted to avoid\nfeedback loop.\nHeadphones recommended!"),
+                  settingsButton("Unmute Input")
             {
                 setOpaque (true);
 
@@ -1419,16 +1404,11 @@ private:
             shouldShowNotification = newInputMutedValue;
             notification.setVisible (shouldShowNotification);
 
-            setSize (editor->getWidth(),
-                     editor->getHeight()
-                     + (shouldShowNotification ? NotificationArea::height : 0));
+            setSize(editor->getWidth(), editor->getHeight() + (shouldShowNotification ? NotificationArea::height : 0));
         }
 
         void valueChanged (Value& value) override     { inputMutedChanged (value.getValue()); }
-        void buttonClicked (Button*) override
-        {
-            owner.pluginHolder->getMuteInputValue().setValue (false);
-        }
+        void buttonClicked(Button*) override { owner.pluginHolder->getMuteInputValue().setValue(false); }
 
         //==============================================================================
         void componentMovedOrResized (Component&, bool, bool wasResized) override
@@ -1460,7 +1440,7 @@ private:
 
 inline StandalonePluginHolder* StandalonePluginHolder::getInstance()
 {
-   #if JucePlugin_Build_Standalone
+#if JucePlugin_Build_Standalone
     if (PluginHostType::getPluginLoadedAs() == AudioProcessor::wrapperType_Standalone)
     {
         auto& desktop = Desktop::getInstance();
@@ -1470,7 +1450,7 @@ inline StandalonePluginHolder* StandalonePluginHolder::getInstance()
             if (auto window = dynamic_cast<StandaloneFilterWindow*> (desktop.getComponent (i)))
                 return window->getPluginHolder();
     }
-   #endif
+#endif
 
     return nullptr;
 }

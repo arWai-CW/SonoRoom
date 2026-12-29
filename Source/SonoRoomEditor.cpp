@@ -615,7 +615,7 @@ public:
         auto bounds = getLocalBounds().toFloat().reduced(1.5f);
         Path tilePath;
         tilePath.addRoundedRectangle(bounds, 14.0f);
-        roomstyle::drawSoftShadow(g, bounds, 14.0f, 5.0f, { 0.0f, 4.0f }, Colour(0x44000000));
+        roomstyle::drawSoftShadow(g, bounds, 14.0f, 5.0f, {0.0f, 4.0f}, Colour(0x44000000));
         g.setColour(surface.withAlpha(0.72f));
         g.fillPath(tilePath);
         g.setColour(edge);
@@ -1342,7 +1342,7 @@ public:
         if (!chip.isVisible())
             return;
         auto b = chip.getBounds().toFloat().expanded(10.0f, 5.0f);
-        roomstyle::drawSoftShadow(g, b, b.getHeight() * 0.5f, 5.0f, { 0.0f, 3.0f }, Colour(0x66000000));
+        roomstyle::drawSoftShadow(g, b, b.getHeight() * 0.5f, 5.0f, {0.0f, 3.0f}, Colour(0x66000000));
         g.setColour(Colour(0xf22c2740));
         g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
         g.setColour(edge);
@@ -2261,7 +2261,7 @@ public:
                 g.setColour(focusRing);
                 g.drawEllipse(b.reduced(1.0f), 2.0f);
             }
-            roomstyle::drawSoftShadow(g, b, b.getHeight() * 0.5f, 6.0f, { 0.0f, 3.0f }, Colour(0x66000000));
+            roomstyle::drawSoftShadow(g, b, b.getHeight() * 0.5f, 6.0f, {0.0f, 3.0f}, Colour(0x66000000));
             g.setColour(active ? violetAccent.withAlpha(hovered ? 0.42f : 0.30f)
                                : Colour(0xf21c1827).interpolatedWith(surfaceHigh, hovered ? 0.4f : 0.0f));
             g.fillEllipse(b);
@@ -2404,7 +2404,7 @@ public:
             tail.lineTo(tipX + 8.0f, card.getBottom() - 1.0f);
             tail.closeSubPath();
 
-            roomstyle::drawSoftShadow(g, card, 16.0f, 9.0f, { 0.0f, 6.0f }, Colour(0x80000000));
+            roomstyle::drawSoftShadow(g, card, 16.0f, 9.0f, {0.0f, 6.0f}, Colour(0x80000000));
             g.setColour(Colour(0xf71b1726));
             g.fillPath(bubble);
             g.fillPath(tail);
@@ -3072,7 +3072,7 @@ public:
                 g.drawEllipse(b.reduced(1.0f), 2.0f);
             }
             // floating circular surface matching the control bar pill style
-            roomstyle::drawSoftShadow(g, b, b.getHeight() * 0.5f, 6.0f, { 0.0f, 3.0f }, Colour(0x66000000));
+            roomstyle::drawSoftShadow(g, b, b.getHeight() * 0.5f, 6.0f, {0.0f, 3.0f}, Colour(0x66000000));
             g.setColour(active ? violetAccent.withAlpha(hovered ? 0.42f : 0.30f)
                                : Colour(0xf21c1827).interpolatedWith(surfaceHigh, hovered ? 0.4f : 0.0f));
             g.fillEllipse(b);
@@ -3347,7 +3347,7 @@ public:
         {
             // one continuous rounded dock surface, radius 18, one shadow, one border
             auto b = getLocalBounds().toFloat().reduced(0.5f);
-            roomstyle::drawSoftShadow(g, b, 18.0f, 8.0f, { 0.0f, 5.0f }, Colour(0x66000000));
+            roomstyle::drawSoftShadow(g, b, 18.0f, 8.0f, {0.0f, 5.0f}, Colour(0x66000000));
             g.setColour(Colour(0xf21c1827));
             g.fillRoundedRectangle(b, 18.0f);
             g.setColour(Colour(0x1effffff));

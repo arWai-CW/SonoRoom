@@ -114,42 +114,40 @@ int main(int argc, char* argv[])
     });
 
     // 2. RoomLockState — encodeAllowedUsers / decodeAllowedUsers bijection & no injection
-    runner.forAll("RoomLockState.allowlist_bijection_no_injection",
-                  [](roompbt::Rng& rng, size_t, std::string& detail) {
-                      const size_t count = rng.genInt<size_t>(0, 16);
-                      std::set<std::string> expected;
-                      std::set<std::string> raw;
-                      for (size_t i = 0; i < count; ++i) {
-                          const std::string s = rng.genAdversarialString(16);
-                          raw.insert(s);
-                          const std::string clean = roomlock::sanitizeUserName(s);
-                          if (!clean.empty())
-                              expected.insert(clean);
-                      }
+    runner.forAll("RoomLockState.allowlist_bijection_no_injection", [](roompbt::Rng& rng, size_t, std::string& detail) {
+        const size_t count = rng.genInt<size_t>(0, 16);
+        std::set<std::string> expected;
+        std::set<std::string> raw;
+        for (size_t i = 0; i < count; ++i) {
+            const std::string s = rng.genAdversarialString(16);
+            raw.insert(s);
+            const std::string clean = roomlock::sanitizeUserName(s);
+            if (!clean.empty())
+                expected.insert(clean);
+        }
 
-                      const std::string encoded = roomlock::encodeAllowedUsers(raw);
-                      const std::vector<std::string> decoded = roomlock::decodeAllowedUsers(encoded);
-                      if (decoded.size() != expected.size()) {
-                          detail = "size mismatch: decoded=" + std::to_string(decoded.size()) +
-                                   " expected=" + std::to_string(expected.size());
-                          return false;
-                      }
-                      size_t idx = 0;
-                      for (const auto& exp : expected) {
-                          if (decoded[idx] != exp) {
-                              detail = "element mismatch at " + std::to_string(idx) + ": got " +
-                                       roompbt::escapeForLog(decoded[idx]) + " expected " +
-                                       roompbt::escapeForLog(exp);
-                              return false;
-                          }
-                          if (decoded[idx].find(roomlock::kAllowListSeparator) != std::string::npos) {
-                              detail = "separator leaked into decoded username";
-                              return false;
-                          }
-                          ++idx;
-                      }
-                      return true;
-                  });
+        const std::string encoded = roomlock::encodeAllowedUsers(raw);
+        const std::vector<std::string> decoded = roomlock::decodeAllowedUsers(encoded);
+        if (decoded.size() != expected.size()) {
+            detail = "size mismatch: decoded=" + std::to_string(decoded.size()) +
+                     " expected=" + std::to_string(expected.size());
+            return false;
+        }
+        size_t idx = 0;
+        for (const auto& exp : expected) {
+            if (decoded[idx] != exp) {
+                detail = "element mismatch at " + std::to_string(idx) + ": got " + roompbt::escapeForLog(decoded[idx]) +
+                         " expected " + roompbt::escapeForLog(exp);
+                return false;
+            }
+            if (decoded[idx].find(roomlock::kAllowListSeparator) != std::string::npos) {
+                detail = "separator leaked into decoded username";
+                return false;
+            }
+            ++idx;
+        }
+        return true;
+    });
 
 #if SONOROOM_HAS_PENDING_PEERS
     runner.forAll("RoomPendingPeers.model", [](roompbt::Rng& rng, size_t, std::string& detail) {
@@ -510,8 +508,7 @@ int main(int argc, char* argv[])
         restored.deserializeGains(gCsv);
         restored.deserializeMutes(mCsv);
         for (int g = 0; g < roomvca::kNumGroups; ++g) {
-            if (std::fabs(restored.getGain(g) - bank.getGain(g)) > 1e-4f ||
-                restored.isMuted(g) != bank.isMuted(g)) {
+            if (std::fabs(restored.getGain(g) - bank.getGain(g)) > 1e-4f || restored.isMuted(g) != bank.isMuted(g)) {
                 detail = "VCA CSV round-trip mismatch at group " + std::to_string(g);
                 return false;
             }

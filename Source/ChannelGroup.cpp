@@ -116,14 +116,12 @@ void ChannelGroup::setMonitoringDelayTimeMs(double delayms)
     }
 }
 
-
-void ChannelGroup::processBlock (AudioBuffer<float>& frombuffer,
-                                 AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans,
-                                 int numSamples, float gainfactor, ProcessState * oprocstate)
+void ChannelGroup::processBlock(AudioBuffer<float>& frombuffer, AudioBuffer<float>& tobuffer, int destStartChan,
+                                int destNumChans, int numSamples, float gainfactor, ProcessState* oprocstate)
 {
     // called from audio thread context
 
-    auto & procstate = oprocstate != nullptr ? *oprocstate : mainProcState;
+    auto& procstate = oprocstate != nullptr ? *oprocstate : mainProcState;
 
     int chstart = params.chanStartIndex;
     int numchan = params.numChannels;
@@ -148,7 +146,6 @@ void ChannelGroup::processBlock (AudioBuffer<float>& frombuffer,
             tobuffer.addFromWithRamp(desti, 0, frombuffer.getReadPointer(i), numSamples, procstate.lastlevel, dogain);
         }
     }
-
 
     procstate.lastlevel = dogain;
 }
@@ -227,9 +224,9 @@ void ChannelGroup::processPan (AudioBuffer<float>& frombuffer, int fromStartChan
     }
 }
 
-void ChannelGroup::processMonitor (AudioBuffer<float>& frombuffer, int fromStartChan,
-                                   AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans,
-                                   int numSamples, float gainfactor, ProcessState * oprocstate)
+void ChannelGroup::processMonitor(AudioBuffer<float>& frombuffer, int fromStartChan, AudioBuffer<float>& tobuffer,
+                                  int destStartChan, int destNumChans, int numSamples, float gainfactor,
+                                  ProcessState* oprocstate)
 {
 
     // apply monitor level
@@ -239,8 +236,7 @@ void ChannelGroup::processMonitor (AudioBuffer<float>& frombuffer, int fromStart
     int fromNumChan = frombuffer.getNumChannels();
     int toNumChan = tobuffer.getNumChannels();
 
-    auto & procstate = oprocstate != nullptr ? *oprocstate : monProcState;
-
+    auto& procstate = oprocstate != nullptr ? *oprocstate : monProcState;
 
     bool domondelay = _monitorDelayActive.load();
     int mondelayfade = 0;

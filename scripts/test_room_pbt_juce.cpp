@@ -32,24 +32,23 @@ namespace
 
 constexpr size_t kMinIters = 300;
 
-struct WrapperPair
-{
+struct WrapperPair {
     juce::juce_wchar open;
     juce::juce_wchar close;
 };
 
-constexpr std::array<WrapperPair, 11> kWrappers {{
-    { '"', '"' },
-    { '\'', '\'' },
-    { '(', ')' },
-    { '[', ']' },
-    { '{', '}' },
-    { '<', '>' },
-    { U'\u201c', U'\u201d' },
-    { U'\u2018', U'\u2019' },
-    { U'\u300c', U'\u300d' },
-    { U'\u300e', U'\u300f' },
-    { U'\uff08', U'\uff09' },
+constexpr std::array<WrapperPair, 11> kWrappers{{
+    {'"', '"'},
+    {'\'', '\''},
+    {'(', ')'},
+    {'[', ']'},
+    {'{', '}'},
+    {'<', '>'},
+    {U'\u201c', U'\u201d'},
+    {U'\u2018', U'\u2019'},
+    {U'\u300c', U'\u300d'},
+    {U'\u300e', U'\u300f'},
+    {U'\uff08', U'\uff09'},
 }};
 
 juce::String toJuceUtf8(const std::string& s)
@@ -180,11 +179,29 @@ juce::String wrapWithPairs(const juce::String& inner, const std::vector<size_t>&
 juce::String genNoiseWord(roompbt::Rng& rng)
 {
     static const char* const kWords[] = {
-        "Join", "room", "please", "now", "hello", "copy", "paste", "link:",
+        "Join",
+        "room",
+        "please",
+        "now",
+        "hello",
+        "copy",
+        "paste",
+        "link:",
         "\xE9\x82\x80\xe8\xab\x8b", // 邀請
         "\xE9\x9F\xB3\xE6\xA8\x82", // 音樂
-        "---", "***", "!!!", "alice@example.com", "foo=bar", "12345",
-        "check", "this", "out!", "server", "port", "test", "ok",
+        "---",
+        "***",
+        "!!!",
+        "alice@example.com",
+        "foo=bar",
+        "12345",
+        "check",
+        "this",
+        "out!",
+        "server",
+        "port",
+        "test",
+        "ok",
     };
     constexpr size_t kCount = sizeof(kWords) / sizeof(kWords[0]);
     if (rng.chance(1, 5))
@@ -229,12 +246,34 @@ bool isStrictSemver(const juce::String& v)
 std::string genAdversarialJuceUtf8(roompbt::Rng& rng, size_t maxTokens = 40)
 {
     static const char* const kExtra[] = {
-        "sonoroom://join/", "sonoroom://join?", "sonoroom://other/",
-        "sonobus://", "https://go.sonobus.net/sblaunch?g=", "http://go.sonobus.net/sblaunch?",
-        "https://example.org/", "room:", "@", ":10998", ":0", ":65536", ":99999999",
-        "../", "..\\", "/etc/passwd", "C:\\Windows\\", "a:b", ".. ", "foo.",
-        "\xE2\x80\x9C", "\xE2\x80\x9D", "\xE3\x80\x8C", "\xE3\x80\x8D",
-        "\xE3\x80\x8E", "\xE3\x80\x8F", "\xEF\xBC\x88", "\xEF\xBC\x89",
+        "sonoroom://join/",
+        "sonoroom://join?",
+        "sonoroom://other/",
+        "sonobus://",
+        "https://go.sonobus.net/sblaunch?g=",
+        "http://go.sonobus.net/sblaunch?",
+        "https://example.org/",
+        "room:",
+        "@",
+        ":10998",
+        ":0",
+        ":65536",
+        ":99999999",
+        "../",
+        "..\\",
+        "/etc/passwd",
+        "C:\\Windows\\",
+        "a:b",
+        ".. ",
+        "foo.",
+        "\xE2\x80\x9C",
+        "\xE2\x80\x9D",
+        "\xE3\x80\x8C",
+        "\xE3\x80\x8D",
+        "\xE3\x80\x8E",
+        "\xE3\x80\x8F",
+        "\xEF\xBC\x88",
+        "\xEF\xBC\x89",
     };
     constexpr size_t kNumExtra = sizeof(kExtra) / sizeof(kExtra[0]);
     if (rng.chance(1, 3))
@@ -286,21 +325,21 @@ bool propInvitePairedWrapperRoundTrip(roompbt::Rng& rng, size_t, std::string& de
     const auto wrapped = wrapWithPairs(target, layers);
     const auto extracted = RoomInvite::extractLink(wrapped);
     if (extracted != target) {
-        detail = "wrapped=" + roompbt::escapeForLog(toStdUtf8(wrapped))
-                 + " expected=" + roompbt::escapeForLog(toStdUtf8(target))
-                 + " got=" + roompbt::escapeForLog(toStdUtf8(extracted));
+        detail = "wrapped=" + roompbt::escapeForLog(toStdUtf8(wrapped)) +
+                 " expected=" + roompbt::escapeForLog(toStdUtf8(target)) +
+                 " got=" + roompbt::escapeForLog(toStdUtf8(extracted));
         return false;
     }
 
     if (isShort) {
         const auto parsed = RoomInvite::parseShortInvite(extracted);
-        if (parsed.code != code.toUpperCase() || parsed.server.host != server.host
-            || (withServer && parsed.server.port != server.port) || (!withServer && static_cast<bool>(parsed.server))) {
-            detail = "extracted=" + roompbt::escapeForLog(toStdUtf8(extracted))
-                     + " expectedCode=" + roompbt::escapeForLog(toStdUtf8(code.toUpperCase()))
-                     + " gotCode=" + roompbt::escapeForLog(toStdUtf8(parsed.code))
-                     + " expectedServer=" + roompbt::escapeForLog(toStdUtf8(server.toString()))
-                     + " gotServer=" + roompbt::escapeForLog(toStdUtf8(parsed.server.toString()));
+        if (parsed.code != code.toUpperCase() || parsed.server.host != server.host ||
+            (withServer && parsed.server.port != server.port) || (!withServer && static_cast<bool>(parsed.server))) {
+            detail = "extracted=" + roompbt::escapeForLog(toStdUtf8(extracted)) +
+                     " expectedCode=" + roompbt::escapeForLog(toStdUtf8(code.toUpperCase())) +
+                     " gotCode=" + roompbt::escapeForLog(toStdUtf8(parsed.code)) +
+                     " expectedServer=" + roompbt::escapeForLog(toStdUtf8(server.toString())) +
+                     " gotServer=" + roompbt::escapeForLog(toStdUtf8(parsed.server.toString()));
             return false;
         }
     }
@@ -309,7 +348,7 @@ bool propInvitePairedWrapperRoundTrip(roompbt::Rng& rng, size_t, std::string& de
 
 bool propInviteClipboardNoiseExtraction(roompbt::Rng& rng, size_t, std::string& detail)
 {
-    static const char* const kSeps[] = { " ", "  ", "\t", "\n", "\r\n" };
+    static const char* const kSeps[] = {" ", "  ", "\t", "\n", "\r\n"};
     constexpr size_t kNumSeps = sizeof(kSeps) / sizeof(kSeps[0]);
 
     // First half: valid invite links embedded in random surrounding text.
@@ -322,8 +361,8 @@ bool propInviteClipboardNoiseExtraction(roompbt::Rng& rng, size_t, std::string& 
         target = RoomInvite::link(code, server);
         isSonoRoom = true;
     } else if (kind == 1) {
-        target = RoomInvite::parameterLink(genSafeRoomToken(rng), rng.genBool() ? genSafeRoomToken(rng) : juce::String(),
-                                           rng.genBool(), server);
+        target = RoomInvite::parameterLink(
+            genSafeRoomToken(rng), rng.genBool() ? genSafeRoomToken(rng) : juce::String(), rng.genBool(), server);
         isSonoRoom = true;
     } else {
         target = "https://go.sonobus.net/sblaunch?s=" + genValidHost(rng) + "&g=" + genSafeRoomToken(rng);
@@ -346,27 +385,27 @@ bool propInviteClipboardNoiseExtraction(roompbt::Rng& rng, size_t, std::string& 
 
     const auto extracted = RoomInvite::extractLink(text);
     if (extracted != target) {
-        detail = "extract mismatch: text=" + roompbt::escapeForLog(toStdUtf8(text))
-                 + " expected=" + roompbt::escapeForLog(toStdUtf8(target))
-                 + " got=" + roompbt::escapeForLog(toStdUtf8(extracted));
+        detail = "extract mismatch: text=" + roompbt::escapeForLog(toStdUtf8(text)) +
+                 " expected=" + roompbt::escapeForLog(toStdUtf8(target)) +
+                 " got=" + roompbt::escapeForLog(toStdUtf8(extracted));
         return false;
     }
 
     const auto implicitClip = RoomInvite::clipboardInvite(text, false);
     const auto explicitClip = RoomInvite::clipboardInvite(text, true);
     if (isSonoRoom && implicitClip != target) {
-        detail = "implicit clipboardInvite rejected sonoroom link: got="
-                 + roompbt::escapeForLog(toStdUtf8(implicitClip));
+        detail =
+            "implicit clipboardInvite rejected sonoroom link: got=" + roompbt::escapeForLog(toStdUtf8(implicitClip));
         return false;
     }
     if (!isSonoRoom && implicitClip.isNotEmpty()) {
-        detail = "implicit clipboardInvite accepted non-sonoroom link: got="
-                 + roompbt::escapeForLog(toStdUtf8(implicitClip));
+        detail = "implicit clipboardInvite accepted non-sonoroom link: got=" +
+                 roompbt::escapeForLog(toStdUtf8(implicitClip));
         return false;
     }
     if (explicitClip != target) {
-        detail = "explicit clipboardInvite mismatch: expected=" + roompbt::escapeForLog(toStdUtf8(target))
-                 + " got=" + roompbt::escapeForLog(toStdUtf8(explicitClip));
+        detail = "explicit clipboardInvite mismatch: expected=" + roompbt::escapeForLog(toStdUtf8(target)) +
+                 " got=" + roompbt::escapeForLog(toStdUtf8(explicitClip));
         return false;
     }
 
@@ -399,22 +438,22 @@ bool propInviteShortCodeRoundTrip(roompbt::Rng& rng, size_t, std::string& detail
 
     const auto shared = RoomInvite::shareableCode(code, server);
     const auto parsedShared = RoomInvite::parseShortInvite(shared);
-    if (parsedShared.code != code.toUpperCase() || parsedShared.server.host != server.host
-        || (withServer && parsedShared.server.port != server.port)
-        || (!withServer && static_cast<bool>(parsedShared.server))) {
-        detail = "shareableCode round-trip failed: input=" + roompbt::escapeForLog(toStdUtf8(shared))
-                 + " code=" + roompbt::escapeForLog(toStdUtf8(code))
-                 + " gotCode=" + roompbt::escapeForLog(toStdUtf8(parsedShared.code))
-                 + " server=" + roompbt::escapeForLog(toStdUtf8(server.toString()))
-                 + " gotServer=" + roompbt::escapeForLog(toStdUtf8(parsedShared.server.toString()));
+    if (parsedShared.code != code.toUpperCase() || parsedShared.server.host != server.host ||
+        (withServer && parsedShared.server.port != server.port) ||
+        (!withServer && static_cast<bool>(parsedShared.server))) {
+        detail = "shareableCode round-trip failed: input=" + roompbt::escapeForLog(toStdUtf8(shared)) +
+                 " code=" + roompbt::escapeForLog(toStdUtf8(code)) +
+                 " gotCode=" + roompbt::escapeForLog(toStdUtf8(parsedShared.code)) +
+                 " server=" + roompbt::escapeForLog(toStdUtf8(server.toString())) +
+                 " gotServer=" + roompbt::escapeForLog(toStdUtf8(parsedShared.server.toString()));
         return false;
     }
 
     const auto fullLink = RoomInvite::link(code, server);
     const auto parsedLink = RoomInvite::parseShortInvite(fullLink);
-    if (parsedLink.code != code.toUpperCase() || parsedLink.server.host != server.host
-        || (withServer && parsedLink.server.port != server.port)
-        || (!withServer && static_cast<bool>(parsedLink.server))) {
+    if (parsedLink.code != code.toUpperCase() || parsedLink.server.host != server.host ||
+        (withServer && parsedLink.server.port != server.port) ||
+        (!withServer && static_cast<bool>(parsedLink.server))) {
         detail = "link round-trip failed: input=" + roompbt::escapeForLog(toStdUtf8(fullLink));
         return false;
     }
@@ -466,15 +505,15 @@ bool propInviteAdversarialNoCrash(roompbt::Rng& rng, size_t iter, std::string& d
     try {
         const auto code = RoomInvite::parseCode(input);
         if (code.isNotEmpty() && !isNormalizedInviteCode(code)) {
-            detail = "parseCode produced invalid code=" + roompbt::escapeForLog(toStdUtf8(code))
-                     + " from input=" + roompbt::escapeForLog(raw);
+            detail = "parseCode produced invalid code=" + roompbt::escapeForLog(toStdUtf8(code)) +
+                     " from input=" + roompbt::escapeForLog(raw);
             return false;
         }
 
         const auto invite = RoomInvite::parseShortInvite(input);
         if (invite.code.isNotEmpty() && !isNormalizedInviteCode(invite.code)) {
-            detail = "parseShortInvite produced invalid code=" + roompbt::escapeForLog(toStdUtf8(invite.code))
-                     + " from input=" + roompbt::escapeForLog(raw);
+            detail = "parseShortInvite produced invalid code=" + roompbt::escapeForLog(toStdUtf8(invite.code)) +
+                     " from input=" + roompbt::escapeForLog(raw);
             return false;
         }
         if (invite.server && (invite.server.port <= 0 || invite.server.port > 65535)) {
@@ -484,8 +523,8 @@ bool propInviteAdversarialNoCrash(roompbt::Rng& rng, size_t iter, std::string& d
 
         const auto extracted = RoomInvite::extractLink(input);
         if (extracted.length() > input.length()) {
-            detail = "extractLink grew beyond input length: " + std::to_string(extracted.length()) + " > "
-                     + std::to_string(input.length());
+            detail = "extractLink grew beyond input length: " + std::to_string(extracted.length()) + " > " +
+                     std::to_string(input.length());
             return false;
         }
 
@@ -517,20 +556,20 @@ bool propServerAddressHostPortRoundTrip(roompbt::Rng& rng, size_t, std::string& 
     if (addr.port == RoomServerAddress::defaultPort && rng.genBool()) {
         // Bare host defaults to defaultPort.
         const auto parsed = RoomServerAddress::parse(padL + addr.host + padR);
-        if (!parsed || parsed.host != addr.host || parsed.port != RoomServerAddress::defaultPort
-            || parsed.toString() != addr.host) {
-            detail = "bare host round-trip failed: host=" + roompbt::escapeForLog(toStdUtf8(addr.host))
-                     + " got=" + roompbt::escapeForLog(toStdUtf8(parsed.toString()))
-                     + " port=" + std::to_string(parsed.port);
+        if (!parsed || parsed.host != addr.host || parsed.port != RoomServerAddress::defaultPort ||
+            parsed.toString() != addr.host) {
+            detail = "bare host round-trip failed: host=" + roompbt::escapeForLog(toStdUtf8(addr.host)) +
+                     " got=" + roompbt::escapeForLog(toStdUtf8(parsed.toString())) +
+                     " port=" + std::to_string(parsed.port);
             return false;
         }
     } else {
         const auto input = padL + addr.host + ":" + juce::String(addr.port) + padR;
         const auto parsed = RoomServerAddress::parse(input);
         if (!parsed || parsed.host != addr.host || parsed.port != addr.port) {
-            detail = "host:port parse failed: input=" + roompbt::escapeForLog(toStdUtf8(input))
-                     + " got=" + roompbt::escapeForLog(toStdUtf8(parsed.toString()))
-                     + " port=" + std::to_string(parsed.port);
+            detail = "host:port parse failed: input=" + roompbt::escapeForLog(toStdUtf8(input)) +
+                     " got=" + roompbt::escapeForLog(toStdUtf8(parsed.toString())) +
+                     " port=" + std::to_string(parsed.port);
             return false;
         }
         const auto canonical = parsed.toString();
@@ -555,11 +594,7 @@ bool propServerAddressHostPortRoundTrip(roompbt::Rng& rng, size_t, std::string& 
 bool propServerAddressIpv6RoundTrip(roompbt::Rng& rng, size_t, std::string& detail)
 {
     static const char* const kIpv6Hosts[] = {
-        "::1",
-        "2001:db8::1",
-        "fe80::1",
-        "2001:db8:85a3::8a2e:370:7334",
-        "::ffff:192.0.2.1",
+        "::1", "2001:db8::1", "fe80::1", "2001:db8:85a3::8a2e:370:7334", "::ffff:192.0.2.1",
     };
     const juce::String ipv6 = kIpv6Hosts[rng.nextU64() % (sizeof(kIpv6Hosts) / sizeof(kIpv6Hosts[0]))];
     const int port = rng.genBool() ? RoomServerAddress::defaultPort : rng.genInt<int>(1, 65535);
@@ -567,15 +602,15 @@ bool propServerAddressIpv6RoundTrip(roompbt::Rng& rng, size_t, std::string& deta
 
     const auto parsed = RoomServerAddress::parse(input);
     if (!parsed || parsed.port != port) {
-        detail = "IPv6 address rejected or wrong port: input=" + roompbt::escapeForLog(toStdUtf8(input))
-                 + " parsedHost=" + roompbt::escapeForLog(toStdUtf8(parsed.host))
-                 + " parsedPort=" + std::to_string(parsed.port);
+        detail = "IPv6 address rejected or wrong port: input=" + roompbt::escapeForLog(toStdUtf8(input)) +
+                 " parsedHost=" + roompbt::escapeForLog(toStdUtf8(parsed.host)) +
+                 " parsedPort=" + std::to_string(parsed.port);
         return false;
     }
     const auto reparsed = RoomServerAddress::parse(parsed.toString());
     if (!reparsed || reparsed.host != parsed.host || reparsed.port != parsed.port) {
-        detail = "IPv6 toString failed round-trip: input=" + roompbt::escapeForLog(toStdUtf8(input))
-                 + " toString=" + roompbt::escapeForLog(toStdUtf8(parsed.toString()));
+        detail = "IPv6 toString failed round-trip: input=" + roompbt::escapeForLog(toStdUtf8(input)) +
+                 " toString=" + roompbt::escapeForLog(toStdUtf8(parsed.toString()));
         return false;
     }
     return true;
@@ -584,9 +619,23 @@ bool propServerAddressIpv6RoundTrip(roompbt::Rng& rng, size_t, std::string& deta
 bool propServerAddressAdversarial(roompbt::Rng& rng, size_t, std::string& detail)
 {
     static const char* const kInvalid[] = {
-        "", "   ", ":10998", " :10998", "host:", "host:0", "host:65536", "host:99999",
-        "host:9999999999999999", "host:-1", "host:+123", "host:12x", "https://host",
-        "host:1:2", "host name:10998", "host/path", "host?a=b",
+        "",
+        "   ",
+        ":10998",
+        " :10998",
+        "host:",
+        "host:0",
+        "host:65536",
+        "host:99999",
+        "host:9999999999999999",
+        "host:-1",
+        "host:+123",
+        "host:12x",
+        "https://host",
+        "host:1:2",
+        "host name:10998",
+        "host/path",
+        "host?a=b",
     };
     const auto bad = kInvalid[rng.nextU64() % (sizeof(kInvalid) / sizeof(kInvalid[0]))];
     if (static_cast<bool>(RoomServerAddress::parse(bad))) {
@@ -603,14 +652,13 @@ bool propServerAddressAdversarial(roompbt::Rng& rng, size_t, std::string& detail
                 return false;
             }
             if (parsed.port <= 0 || parsed.port > 65535) {
-                detail = "port out of range: " + std::to_string(parsed.port)
-                         + " input=" + roompbt::escapeForLog(raw);
+                detail = "port out of range: " + std::to_string(parsed.port) + " input=" + roompbt::escapeForLog(raw);
                 return false;
             }
             const auto reparsed = RoomServerAddress::parse(parsed.toString());
             if (!reparsed || reparsed.host != parsed.host || reparsed.port != parsed.port) {
-                detail = "parsed Address failed canonical round-trip: input=" + roompbt::escapeForLog(raw)
-                         + " toString=" + roompbt::escapeForLog(toStdUtf8(parsed.toString()));
+                detail = "parsed Address failed canonical round-trip: input=" + roompbt::escapeForLog(raw) +
+                         " toString=" + roompbt::escapeForLog(toStdUtf8(parsed.toString()));
                 return false;
             }
         }
@@ -627,17 +675,9 @@ bool propServerAddressAdversarial(roompbt::Rng& rng, size_t, std::string& detail
 //==============================================================================
 // Group 3: RoomPendingPeers.h (Stateful Model-Based PBT)
 
-enum class PeerOpKind
-{
-    pending,
-    failed,
-    blocked,
-    left,
-    reset
-};
+enum class PeerOpKind { pending, failed, blocked, left, reset };
 
-struct PeerOp
-{
+struct PeerOp {
     PeerOpKind kind = PeerOpKind::pending;
     size_t groupIdx = 0;
     size_t userIdx = 0;
@@ -647,17 +687,21 @@ struct PeerOp
 const char* peerOpName(PeerOpKind k)
 {
     switch (k) {
-        case PeerOpKind::pending: return "pending";
-        case PeerOpKind::failed: return "failed";
-        case PeerOpKind::blocked: return "blocked";
-        case PeerOpKind::left: return "left";
-        case PeerOpKind::reset: return "reset";
+    case PeerOpKind::pending:
+        return "pending";
+    case PeerOpKind::failed:
+        return "failed";
+    case PeerOpKind::blocked:
+        return "blocked";
+    case PeerOpKind::left:
+        return "left";
+    case PeerOpKind::reset:
+        return "reset";
     }
     return "?";
 }
 
-std::string formatPeerOps(const std::vector<PeerOp>& ops,
-                          const std::vector<juce::String>& groups,
+std::string formatPeerOps(const std::vector<PeerOp>& ops, const std::vector<juce::String>& groups,
                           const std::vector<juce::String>& users)
 {
     std::ostringstream oss;
@@ -674,10 +718,8 @@ std::string formatPeerOps(const std::vector<PeerOp>& ops,
     return oss.str();
 }
 
-bool checkPendingPeersSequence(const std::vector<PeerOp>& ops,
-                               const std::vector<juce::String>& groups,
-                               const std::vector<juce::String>& users,
-                               std::string* why = nullptr)
+bool checkPendingPeersSequence(const std::vector<PeerOp>& ops, const std::vector<juce::String>& groups,
+                               const std::vector<juce::String>& users, std::string* why = nullptr)
 {
     using State = RoomPendingPeers::PendingPeerStatus::State;
     using Key = std::pair<juce::String, juce::String>;
@@ -688,37 +730,38 @@ bool checkPendingPeersSequence(const std::vector<PeerOp>& ops,
         const auto& op = ops[step];
         const auto& group = groups[op.groupIdx];
         const auto& user = users[op.userIdx];
-        const Key key { group, user };
+        const Key key{group, user};
 
         switch (op.kind) {
-            case PeerOpKind::pending:
-                dut.peerPendingJoin(group, user);
-                model[key] = State::connecting;
-                break;
-            case PeerOpKind::failed:
-                dut.peerFailedJoin(group, user);
-                if (auto it = model.find(key); it != model.end() && it->second != State::blocked)
-                    it->second = State::failed;
-                break;
-            case PeerOpKind::blocked:
-                dut.peerBlockedJoin(group, user, "192.0.2.1", op.port);
-                if (auto it = model.find(key); it != model.end())
-                    it->second = State::blocked;
-                break;
-            case PeerOpKind::left:
-                dut.peerLeftGroup(group, user);
-                model.erase(key);
-                break;
-            case PeerOpKind::reset:
-                dut.reset();
-                model.clear();
-                break;
+        case PeerOpKind::pending:
+            dut.peerPendingJoin(group, user);
+            model[key] = State::connecting;
+            break;
+        case PeerOpKind::failed:
+            dut.peerFailedJoin(group, user);
+            if (auto it = model.find(key); it != model.end() && it->second != State::blocked)
+                it->second = State::failed;
+            break;
+        case PeerOpKind::blocked:
+            dut.peerBlockedJoin(group, user, "192.0.2.1", op.port);
+            if (auto it = model.find(key); it != model.end())
+                it->second = State::blocked;
+            break;
+        case PeerOpKind::left:
+            dut.peerLeftGroup(group, user);
+            model.erase(key);
+            break;
+        case PeerOpKind::reset:
+            dut.reset();
+            model.clear();
+            break;
         }
 
         if (dut.getPendingPeerCount() != static_cast<int>(model.size())) {
             if (why != nullptr) {
-                *why = "step=" + std::to_string(step) + " count mismatch: dut="
-                       + std::to_string(dut.getPendingPeerCount()) + " model=" + std::to_string(model.size());
+                *why = "step=" + std::to_string(step) +
+                       " count mismatch: dut=" + std::to_string(dut.getPendingPeerCount()) +
+                       " model=" + std::to_string(model.size());
             }
             return false;
         }
@@ -736,9 +779,9 @@ bool checkPendingPeersSequence(const std::vector<PeerOp>& ops,
 
             if (actualInGroup != expectedInGroup) {
                 if (why != nullptr) {
-                    *why = "step=" + std::to_string(step) + " group=" + toStdUtf8(g)
-                           + " peers mismatch: dutCount=" + std::to_string(actualInGroup.size())
-                           + " modelCount=" + std::to_string(expectedInGroup.size());
+                    *why = "step=" + std::to_string(step) + " group=" + toStdUtf8(g) +
+                           " peers mismatch: dutCount=" + std::to_string(actualInGroup.size()) +
+                           " modelCount=" + std::to_string(expectedInGroup.size());
                 }
                 return false;
             }
@@ -749,19 +792,24 @@ bool checkPendingPeersSequence(const std::vector<PeerOp>& ops,
 
 bool propPendingPeersSingleGroupModel(roompbt::Rng& rng, size_t, std::string& detail)
 {
-    const std::vector<juce::String> groups { "roomA" };
-    const std::vector<juce::String> users { "alice", "bob", "carol", "dave", "eve" };
+    const std::vector<juce::String> groups{"roomA"};
+    const std::vector<juce::String> users{"alice", "bob", "carol", "dave", "eve"};
     const size_t nOps = rng.genInt<size_t>(1, 64);
     std::vector<PeerOp> ops;
     ops.reserve(nOps);
     for (size_t i = 0; i < nOps; ++i) {
         const uint32_t roll = rng.genInt<uint32_t>(0, 19);
         PeerOp op;
-        if (roll < 7) op.kind = PeerOpKind::pending;
-        else if (roll < 11) op.kind = PeerOpKind::failed;
-        else if (roll < 14) op.kind = PeerOpKind::blocked;
-        else if (roll < 18) op.kind = PeerOpKind::left;
-        else op.kind = PeerOpKind::reset;
+        if (roll < 7)
+            op.kind = PeerOpKind::pending;
+        else if (roll < 11)
+            op.kind = PeerOpKind::failed;
+        else if (roll < 14)
+            op.kind = PeerOpKind::blocked;
+        else if (roll < 18)
+            op.kind = PeerOpKind::left;
+        else
+            op.kind = PeerOpKind::reset;
         op.groupIdx = 0;
         op.userIdx = rng.genInt<size_t>(0, users.size() - 1);
         op.port = rng.genInt<int>(1024, 65535);
@@ -782,19 +830,24 @@ bool propPendingPeersSingleGroupModel(roompbt::Rng& rng, size_t, std::string& de
 
 bool propPendingPeersMultiGroupModel(roompbt::Rng& rng, size_t, std::string& detail)
 {
-    const std::vector<juce::String> groups { "roomA", "roomB", "roomC" };
-    const std::vector<juce::String> users { "alice", "bob", "carol" };
+    const std::vector<juce::String> groups{"roomA", "roomB", "roomC"};
+    const std::vector<juce::String> users{"alice", "bob", "carol"};
     const size_t nOps = rng.genInt<size_t>(1, 48);
     std::vector<PeerOp> ops;
     ops.reserve(nOps);
     for (size_t i = 0; i < nOps; ++i) {
         const uint32_t roll = rng.genInt<uint32_t>(0, 19);
         PeerOp op;
-        if (roll < 7) op.kind = PeerOpKind::pending;
-        else if (roll < 11) op.kind = PeerOpKind::failed;
-        else if (roll < 14) op.kind = PeerOpKind::blocked;
-        else if (roll < 18) op.kind = PeerOpKind::left;
-        else op.kind = PeerOpKind::reset;
+        if (roll < 7)
+            op.kind = PeerOpKind::pending;
+        else if (roll < 11)
+            op.kind = PeerOpKind::failed;
+        else if (roll < 14)
+            op.kind = PeerOpKind::blocked;
+        else if (roll < 18)
+            op.kind = PeerOpKind::left;
+        else
+            op.kind = PeerOpKind::reset;
         op.groupIdx = rng.genInt<size_t>(0, groups.size() - 1);
         op.userIdx = rng.genInt<size_t>(0, users.size() - 1);
         op.port = rng.genInt<int>(1024, 65535);
@@ -850,13 +903,12 @@ bool propReleaseUpdateZipEntrySecurity(roompbt::Rng& rng, size_t, std::string& d
 
     const juce::String unsafePath = kUnsafePaths[rng.nextU64() % (sizeof(kUnsafePaths) / sizeof(kUnsafePaths[0]))];
     if (isSafeRelativeZipEntryPath(unsafePath) || isSafeZipEntry(unsafePath, symFlag, attrs)) {
-        detail = "unsafe zip path accepted: path=" + roompbt::escapeForLog(toStdUtf8(unsafePath))
-                 + " sym=" + (symFlag ? "1" : "0") + " attrs=0x"
-                 + [&] {
-                       std::ostringstream oss;
-                       oss << std::hex << attrs;
-                       return oss.str();
-                   }();
+        detail = "unsafe zip path accepted: path=" + roompbt::escapeForLog(toStdUtf8(unsafePath)) +
+                 " sym=" + (symFlag ? "1" : "0") + " attrs=0x" + [&] {
+                     std::ostringstream oss;
+                     oss << std::hex << attrs;
+                     return oss.str();
+                 }();
         return false;
     }
 
@@ -876,7 +928,7 @@ bool propReleaseUpdateZipEntrySecurity(roompbt::Rng& rng, size_t, std::string& d
     const bool expectedSafe = (!symFlag && allowedType);
     const bool actualSafe = isSafeZipEntry(safePath, symFlag, attrs);
 
-    juce::ZipFile::ZipEntry entry {};
+    juce::ZipFile::ZipEntry entry{};
     entry.filename = safePath;
     entry.isSymbolicLink = symFlag;
     entry.externalFileAttributes = attrs;
@@ -884,9 +936,9 @@ bool propReleaseUpdateZipEntrySecurity(roompbt::Rng& rng, size_t, std::string& d
 
     if (actualSafe != expectedSafe || actualEntrySafe != expectedSafe) {
         std::ostringstream oss;
-        oss << "zip entry verdict mismatch: path=" << roompbt::escapeForLog(toStdUtf8(safePath))
-            << " sym=" << symFlag << " unixType=0x" << std::hex << anyType
-            << " expected=" << expectedSafe << " actual=" << actualSafe << " entryActual=" << actualEntrySafe;
+        oss << "zip entry verdict mismatch: path=" << roompbt::escapeForLog(toStdUtf8(safePath)) << " sym=" << symFlag
+            << " unixType=0x" << std::hex << anyType << " expected=" << expectedSafe << " actual=" << actualSafe
+            << " entryActual=" << actualEntrySafe;
         detail = oss.str();
         return false;
     }
@@ -924,8 +976,8 @@ bool propReleaseUpdateTagAndDigest(roompbt::Rng& rng, size_t iter, std::string& 
     const juce::String tag = toJuceUtf8(rawTag);
     const auto parsedVersion = versionFromTag(tag);
     if (parsedVersion.isNotEmpty() && (!isStrictSemver(parsedVersion) || tag != "v" + parsedVersion)) {
-        detail = "versionFromTag accepted non-semver tag=" + roompbt::escapeForLog(rawTag)
-                 + " returned=" + roompbt::escapeForLog(toStdUtf8(parsedVersion));
+        detail = "versionFromTag accepted non-semver tag=" + roompbt::escapeForLog(rawTag) +
+                 " returned=" + roompbt::escapeForLog(toStdUtf8(parsedVersion));
         return false;
     }
 
@@ -971,7 +1023,7 @@ bool propReleaseUpdateAdversarialJsonApi(roompbt::Rng& rng, size_t, std::string&
     const juce::String otherAsset = targetAsset == macInstallerName ? windowsInstallerName : macInstallerName;
 
     Response resp;
-    static constexpr int kStatuses[] = { 0, 200, 301, 302, 403, 404, 429, 500 };
+    static constexpr int kStatuses[] = {0, 200, 301, 302, 403, 404, 429, 500};
     resp.status = kStatuses[rng.nextU64() % (sizeof(kStatuses) / sizeof(kStatuses[0]))];
 
     try {
@@ -995,8 +1047,8 @@ bool propReleaseUpdateAdversarialJsonApi(roompbt::Rng& rng, size_t, std::string&
             }
 
             const bool includeTarget = rng.genBool();
-            juce::String assetsJson = "[{\"name\":\"" + otherAsset + "\",\"digest\":\"sha256:"
-                                      + genValidHexDigest(rng, false) + "\"}";
+            juce::String assetsJson =
+                "[{\"name\":\"" + otherAsset + "\",\"digest\":\"sha256:" + genValidHexDigest(rng, false) + "\"}";
             if (includeTarget) {
                 assetsJson += ",{\"name\":\"" + targetAsset + "\",\"digest\":\"" + targetDigestField + "\"}";
             } else {
@@ -1013,8 +1065,8 @@ bool propReleaseUpdateAdversarialJsonApi(roompbt::Rng& rng, size_t, std::string&
                 }
             } else {
                 if (release.digest != expectedDigest) {
-                    detail = "parseApi digest mismatch: expected=" + roompbt::escapeForLog(toStdUtf8(expectedDigest))
-                             + " got=" + roompbt::escapeForLog(toStdUtf8(release.digest));
+                    detail = "parseApi digest mismatch: expected=" + roompbt::escapeForLog(toStdUtf8(expectedDigest)) +
+                             " got=" + roompbt::escapeForLog(toStdUtf8(release.digest));
                     return false;
                 }
                 if (release.digest.isNotEmpty() && !isLowerHex64(release.digest)) {
@@ -1027,13 +1079,13 @@ bool propReleaseUpdateAdversarialJsonApi(roompbt::Rng& rng, size_t, std::string&
             resp.body = toJuceUtf8(genAdversarialJuceUtf8(rng, 48));
             const auto release = parseApi(resp, targetAsset);
             if (release.digest.isNotEmpty() && !isLowerHex64(release.digest)) {
-                detail = "adversarial parseApi returned invalid digest="
-                         + roompbt::escapeForLog(toStdUtf8(release.digest));
+                detail =
+                    "adversarial parseApi returned invalid digest=" + roompbt::escapeForLog(toStdUtf8(release.digest));
                 return false;
             }
             if (release.version.isNotEmpty() && !isStrictSemver(release.version)) {
-                detail = "adversarial parseApi returned non-semver version="
-                         + roompbt::escapeForLog(toStdUtf8(release.version));
+                detail = "adversarial parseApi returned non-semver version=" +
+                         roompbt::escapeForLog(toStdUtf8(release.version));
                 return false;
             }
             (void)versionFromRedirect(resp);
@@ -1061,18 +1113,15 @@ int main(int argc, char* argv[])
                   std::max<size_t>(cfg.iterations, 400));
     runner.forAll("invite_clipboard_noise_extraction", propInviteClipboardNoiseExtraction,
                   std::max<size_t>(cfg.iterations, 400));
-    runner.forAll("invite_short_code_round_trip", propInviteShortCodeRoundTrip,
-                  std::max<size_t>(cfg.iterations, 400));
-    runner.forAll("invite_adversarial_no_crash", propInviteAdversarialNoCrash,
-                  std::max<size_t>(cfg.iterations, 400));
+    runner.forAll("invite_short_code_round_trip", propInviteShortCodeRoundTrip, std::max<size_t>(cfg.iterations, 400));
+    runner.forAll("invite_adversarial_no_crash", propInviteAdversarialNoCrash, std::max<size_t>(cfg.iterations, 400));
 
     // Group 2: RoomServerAddress.h
     runner.forAll("server_address_host_port_round_trip", propServerAddressHostPortRoundTrip,
                   std::max<size_t>(cfg.iterations, 400));
     runner.forAll("server_address_ipv6_round_trip", propServerAddressIpv6RoundTrip,
                   std::max<size_t>(cfg.iterations, 300));
-    runner.forAll("server_address_adversarial", propServerAddressAdversarial,
-                  std::max<size_t>(cfg.iterations, 500));
+    runner.forAll("server_address_adversarial", propServerAddressAdversarial, std::max<size_t>(cfg.iterations, 500));
 
     // Group 3: RoomPendingPeers.h
     runner.forAll("pending_peers_single_group_model", propPendingPeersSingleGroupModel,

@@ -96,10 +96,10 @@ static_assert (std::atomic<uint64_t>::is_always_lock_free,
                "RingHeader requires lock-free 64-bit atomics for cross-process shared memory");
 static_assert (std::atomic<uint32_t>::is_always_lock_free,
                "RingHeader requires lock-free 32-bit atomics for cross-process shared memory");
-static_assert (sizeof (std::atomic<uint32_t>) == sizeof (uint32_t),
-               "RingHeader atomic uint32_t layout must match uint32_t");
-static_assert (alignof (std::atomic<uint32_t>) == alignof (uint32_t),
-               "RingHeader atomic uint32_t alignment must match uint32_t");
+static_assert(sizeof(std::atomic<uint32_t>) == sizeof(uint32_t),
+              "RingHeader atomic uint32_t layout must match uint32_t");
+static_assert(alignof(std::atomic<uint32_t>) == alignof(uint32_t),
+              "RingHeader atomic uint32_t alignment must match uint32_t");
 static_assert (alignof (RingHeader) == 64, "RingHeader must be cache-line aligned");
 
 inline constexpr size_t headerStorageBytes() noexcept
@@ -333,8 +333,8 @@ public:
         {
             header_ = reinterpret_cast<RingHeader*> (memory_);
             data_ = memory_ + headerStorageBytes();
-            if (header_->initState.load (std::memory_order_acquire) == kInitReady)
-                capacityFrames_ = header_->capacityFrames.load (std::memory_order_relaxed);
+            if (header_->initState.load(std::memory_order_acquire) == kInitReady)
+                capacityFrames_ = header_->capacityFrames.load(std::memory_order_relaxed);
         }
     }
 
@@ -358,11 +358,11 @@ public:
         std::memset (memory, 0, required);
 
         RingHeader* header = ::new (static_cast<void*> (memory)) RingHeader;
-        header->magic.store (kProtocolMagic, std::memory_order_relaxed);
-        header->version.store (kProtocolVersion, std::memory_order_relaxed);
-        header->sampleRate.store (sampleRate, std::memory_order_relaxed);
-        header->channels.store (channels, std::memory_order_relaxed);
-        header->capacityFrames.store (capacityFrames, std::memory_order_relaxed);
+        header->magic.store(kProtocolMagic, std::memory_order_relaxed);
+        header->version.store(kProtocolVersion, std::memory_order_relaxed);
+        header->sampleRate.store(sampleRate, std::memory_order_relaxed);
+        header->channels.store(channels, std::memory_order_relaxed);
+        header->capacityFrames.store(capacityFrames, std::memory_order_relaxed);
         header->writePos.store (0, std::memory_order_relaxed);
         header->readPos.store (0, std::memory_order_relaxed);
         header->consumerHeartbeatNs.store (0, std::memory_order_relaxed);
@@ -386,28 +386,24 @@ public:
         if (probe.isCompatible())
             return true;
 
-        const size_t required = requiredSharedMemoryBytes (capacityFrames, channels);
-        if (capacityFrames == 0 || (capacityFrames & (capacityFrames - 1u)) != 0
-            || channels == 0 || bytes < required)
+        const size_t required = requiredSharedMemoryBytes(capacityFrames, channels);
+        if (capacityFrames == 0 || (capacityFrames & (capacityFrames - 1u)) != 0 || channels == 0 || bytes < required)
             return false;
 
         auto* header = reinterpret_cast<RingHeader*> (memory);
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (50);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
         constexpr int kMaxReinitAttempts = 8;
         int attempts = 0;
-        while (attempts < kMaxReinitAttempts)
-        {
-            uint32_t expected = header->initState.load (std::memory_order_acquire);
-            if (expected == kInitInProgress)
-            {
-                while (header->initState.load (std::memory_order_acquire) == kInitInProgress)
-                {
+        while (attempts < kMaxReinitAttempts) {
+            uint32_t expected = header->initState.load(std::memory_order_acquire);
+            if (expected == kInitInProgress) {
+                while (header->initState.load(std::memory_order_acquire) == kInitInProgress) {
                     if (std::chrono::steady_clock::now() >= deadline)
                         return false;
                     std::this_thread::yield();
                 }
 
-                RingBuffer verified (memory, bytes);
+                RingBuffer verified(memory, bytes);
                 if (verified.isCompatible())
                     return true;
                 if (std::chrono::steady_clock::now() >= deadline)
@@ -416,31 +412,28 @@ public:
                 continue;
             }
 
-            if (expected == kInitReady)
-            {
-                RingBuffer verified (memory, bytes);
+            if (expected == kInitReady) {
+                RingBuffer verified(memory, bytes);
                 if (verified.isCompatible())
                     return true;
             }
 
             // Transition uninitialized, incompatible/corrupt kInitReady, or bogus
             // state atomically to kInitInProgress so at most one caller initializes.
-            if (header->initState.compare_exchange_strong (expected, kInitInProgress,
-                                                           std::memory_order_acq_rel,
-                                                           std::memory_order_acquire))
-            {
-                std::memset (memory + headerStorageBytes(), 0,
-                             size_t (capacityFrames) * size_t (channels) * sizeof (float));
-                header->magic.store (kProtocolMagic, std::memory_order_relaxed);
-                header->version.store (kProtocolVersion, std::memory_order_relaxed);
-                header->sampleRate.store (sampleRate, std::memory_order_relaxed);
-                header->channels.store (channels, std::memory_order_relaxed);
-                header->capacityFrames.store (capacityFrames, std::memory_order_relaxed);
-                header->writePos.store (0, std::memory_order_relaxed);
-                header->readPos.store (0, std::memory_order_relaxed);
-                header->consumerHeartbeatNs.store (0, std::memory_order_relaxed);
-                header->producerHeartbeatNs.store (0, std::memory_order_relaxed);
-                header->initState.store (kInitReady, std::memory_order_release);
+            if (header->initState.compare_exchange_strong(expected, kInitInProgress, std::memory_order_acq_rel,
+                                                          std::memory_order_acquire)) {
+                std::memset(memory + headerStorageBytes(), 0,
+                            size_t(capacityFrames) * size_t(channels) * sizeof(float));
+                header->magic.store(kProtocolMagic, std::memory_order_relaxed);
+                header->version.store(kProtocolVersion, std::memory_order_relaxed);
+                header->sampleRate.store(sampleRate, std::memory_order_relaxed);
+                header->channels.store(channels, std::memory_order_relaxed);
+                header->capacityFrames.store(capacityFrames, std::memory_order_relaxed);
+                header->writePos.store(0, std::memory_order_relaxed);
+                header->readPos.store(0, std::memory_order_relaxed);
+                header->consumerHeartbeatNs.store(0, std::memory_order_relaxed);
+                header->producerHeartbeatNs.store(0, std::memory_order_relaxed);
+                header->initState.store(kInitReady, std::memory_order_release);
                 return true;
             }
 
@@ -450,7 +443,7 @@ public:
             std::this_thread::yield();
         }
 
-        RingBuffer finalCheck (memory, bytes);
+        RingBuffer finalCheck(memory, bytes);
         return finalCheck.isCompatible();
     }
 
@@ -461,16 +454,16 @@ public:
 
         if (header_->initState.load (std::memory_order_acquire) != kInitReady)
             return false;
-        if (header_->magic.load (std::memory_order_relaxed) != kProtocolMagic)
+        if (header_->magic.load(std::memory_order_relaxed) != kProtocolMagic)
             return false;
-        if (header_->version.load (std::memory_order_relaxed) != kProtocolVersion)
+        if (header_->version.load(std::memory_order_relaxed) != kProtocolVersion)
             return false;
-        if (header_->sampleRate.load (std::memory_order_relaxed) != kSampleRate)
+        if (header_->sampleRate.load(std::memory_order_relaxed) != kSampleRate)
             return false;
-        if (header_->channels.load (std::memory_order_relaxed) != kChannels)
+        if (header_->channels.load(std::memory_order_relaxed) != kChannels)
             return false;
 
-        const uint32_t capacity = header_->capacityFrames.load (std::memory_order_relaxed);
+        const uint32_t capacity = header_->capacityFrames.load(std::memory_order_relaxed);
         if (capacity == 0 || (capacity & (capacity - 1u)) != 0)
             return false;
         if (capacityFrames_ == 0 || capacity != capacityFrames_)
