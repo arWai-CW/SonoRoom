@@ -28,6 +28,7 @@
 #include "RoomServerAddress.h"
 #include "RoomPeerReceiveInsert.h"
 #include "RoomSharedReverbHost.h"
+#include "RoomSharedReverbSync.h"
 #include "RoomEffectPresets.h"
 #include "RoomInputMute.h"
 #include "RoomStreamMix.h"
@@ -1380,6 +1381,7 @@ private:
     std::unique_ptr<DocumentWindow> sharedReverbPluginEditor;
     aoo::isource::pointer sharedReverbSource;
     std::vector<std::pair<EndpointState*, int32_t>> sharedReverbDestinations;
+    roomsharedreverb::DestinationDirtyFlag sharedReverbDestinationsDirty { true };
     String sharedReverbRoom, sharedReverbHost;
     std::atomic<bool> sharedReverbAvailable { false };
     std::atomic<bool> sharedReverbHosting { false };
@@ -1398,6 +1400,7 @@ private:
     roomloudness::IntegratedLoudnessMeter sharedReverbHostLoudnessMeter;
     roomloudness::IntegratedLoudnessMeter sharedReverbReturnLoudnessMeter;
     void setSharedReverbStatus(const String& room, const String& host);
+    void markSharedReverbDestinationsDirty() noexcept { sharedReverbDestinationsDirty.markDirty(); }
     bool canSendSharedReverbTo(const RemotePeer& peer) const;
     void updateSharedReverbDestinations();
     void setupSharedReverbSource(double sampleRate, int blockSize);

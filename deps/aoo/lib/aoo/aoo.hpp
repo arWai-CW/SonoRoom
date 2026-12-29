@@ -347,6 +347,9 @@ public:
                                    int32_t opt, void *ptr, int32_t size) = 0;
     virtual int32_t get_sourceoption(void *endpoint, int32_t id,
                                    int32_t opt, void *ptr, int32_t size) = 0;
+
+    // query whether outgoing messages are pending for send() (always thread safe, read-only)
+    virtual int32_t needs_send() = 0;
 protected:
     ~isink(){} // non-virtual!
 };

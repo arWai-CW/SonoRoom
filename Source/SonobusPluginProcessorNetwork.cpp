@@ -20,6 +20,7 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
 
     sharedReverbDestinations.clear();
     sharedReverbSourceRunning = false;
+    markSharedReverbDestinationsDirty();
 
     //mAooSink.reset(aoo::isink::create(1));
 
@@ -215,6 +216,7 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
         sharedReverbHost.clear();
         sharedReverbAvailable.store(false, std::memory_order_release);
         sharedReverbHosting.store(false, std::memory_order_release);
+        markSharedReverbDestinationsDirty();
 
         mAnythingSoloed = mMainMonitorSolo.get();
     }
@@ -750,6 +752,7 @@ void SonobusAudioProcessor::doReceiveData()
             }
             return;
         }
+        bool shouldNotifySend = false;
         {
             
             if (type == AOO_TYPE_SINK){
@@ -769,6 +772,9 @@ void SonobusAudioProcessor::doReceiveData()
                             if (remote->resetSafetyMuted) {
                                 updateSafetyMuting(remote);
                             }
+                            if (remote->oursink->needs_send()) {
+                                shouldNotifySend = true;
+                            }
                             break;
                         }
                     }
@@ -783,16 +789,25 @@ void SonobusAudioProcessor::doReceiveData()
                                 updateSafetyMuting(remote);
                             }
                         }
+                        if (remote->oursink->needs_send()) {
+                            shouldNotifySend = true;
+                        }
                         
                         if (id != AOO_ID_WILDCARD) break;
                     }
                     
                     if (remote->echosink->get_id(dummyid) && id == dummyid) {
                         remote->echosink->handle_message(buf, nbytes, endpoint, endpoint_send);
+                        if (remote->echosink->needs_send()) {
+                            shouldNotifySend = true;
+                        }
                         break;
                     }
                     else if (remote->latencysink->get_id(dummyid) && id == dummyid) {
                         remote->latencysink->handle_message(buf, nbytes, endpoint, endpoint_send);
+                        if (remote->latencysink->needs_send()) {
+                            shouldNotifySend = true;
+                        }
                         break;
                     }
                     
@@ -825,6 +840,7 @@ void SonobusAudioProcessor::doReceiveData()
                         }
                     }
                 }
+                shouldNotifySend = true;
 
                 
             } else if (type == AOO_TYPE_CLIENT || type == AOO_TYPE_PEER){
@@ -835,6 +851,7 @@ void SonobusAudioProcessor::doReceiveData()
                 if (mAooClient && !endpoint->relayId) {
                     mAooClient->handle_message(buf, nbytes, endpoint->getRawAddr());
                 }
+                shouldNotifySend = true;
                 
                 /*
                  for (int i = 0; i < x->x_numclients; ++i){
@@ -860,8 +877,10 @@ void SonobusAudioProcessor::doReceiveData()
             }
         }
 
-        // notify send thread
-        notifySendThread();
+        if (shouldNotifySend) {
+            // notify send thread
+            notifySendThread();
+        }
 
     }
     else if (handleOtherMessage(endpoint, buf, nbytes)) {
@@ -907,7 +926,8 @@ void SonobusAudioProcessor::doSendData()
             sharedReverbSource->stop();
         sharedReverbSourceRunning = sendSharedReverb;
     }
-    updateSharedReverbDestinations();
+    if (sharedReverbDestinationsDirty.isDirty())
+        updateSharedReverbDestinations();
 
     while (didsomething) {
         //mAooSource->send();
@@ -1503,6 +1523,7 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void * sockaddr, const String & 
                 remote->endpoint = endpoint;
                 remote->remoteSinkId = AOO_ID_NONE;
                 remote->remoteSourceId = AOO_ID_NONE;
+                markSharedReverbDestinationsDirty();
                 remote->haveSentFirstPeerInfo = false;
                 remote->transportModeFailed = false;
                 if (!relayId && remote->relayCappedPacketsize) {
@@ -1623,6 +1644,7 @@ bool SonobusAudioProcessor::disconnectRemotePeer(const String & host, int port, 
             
             remote->connected = false;
             remote->sharedReverbSinkReady = false;
+            markSharedReverbDestinationsDirty();
             remote->recvActive = false;
             remote->sendActive = false;
         }
@@ -1665,6 +1687,7 @@ bool SonobusAudioProcessor::disconnectRemotePeer(int index)
             
             remote->connected = false;
             remote->sharedReverbSinkReady = false;
+            markSharedReverbDestinationsDirty();
             remote->recvActive = false;
             remote->sendActive = false;
             

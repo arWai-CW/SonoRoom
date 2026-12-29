@@ -460,6 +460,15 @@ int32_t aoo::sink::send(){
     return didsomething;
 }
 
+int32_t aoo::sink::needs_send(){
+    for (auto& s : sources_){
+        if (s.needs_send()){
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int32_t aoo_sink_process(aoo_sink *sink, aoo_sample **data,
                          int32_t nsamples, uint64_t t) {
     return sink->process(data, nsamples, t);
