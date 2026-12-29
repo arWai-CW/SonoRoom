@@ -57,13 +57,13 @@ jobs:
           CXX: clang++-20
           CCACHE_DIR: ${{ runner.temp }}/ccache
           CCACHE_MAXSIZE: 500M
-          CMAKE_BUILD_PARALLEL_LEVEL: 3
         run: |
+          export CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)"
           ccache -z
           cmake --preset rt-sanitize \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build build/rt-sanitize --target sonoroom_rt_test
+          cmake --build build/rt-sanitize --target sonoroom_rt_test --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
           ccache -s
       - name: Exercise variable-size realtime audio callbacks
         run: xvfb-run -a ctest --test-dir build/rt-sanitize --output-on-failure -R '^sonoroom_rt$'

@@ -133,10 +133,14 @@ if(_sonoroom_opus_universal)
         if(CMAKE_C_COMPILER_LAUNCHER)
             list(APPEND _opus_cmake_args -DCMAKE_C_COMPILER_LAUNCHER=${CMAKE_C_COMPILER_LAUNCHER})
         endif()
+        if(CMAKE_MAKE_PROGRAM)
+            list(APPEND _opus_cmake_args -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM})
+        endif()
         ExternalProject_Add(${_opus_arch_name}
             SOURCE_DIR "${opus_SOURCE_DIR}"
             BINARY_DIR "${_opus_arch_dir}"
             STAMP_DIR "${_opus_universal_stamp_dir}"
+            CMAKE_GENERATOR "${CMAKE_GENERATOR}"
             DOWNLOAD_COMMAND ""
             UPDATE_COMMAND ""
             PATCH_COMMAND ""
