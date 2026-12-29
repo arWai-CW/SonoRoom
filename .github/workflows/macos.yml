@@ -14,13 +14,17 @@ on:
         type: boolean
         default: false
       macos_runner:
-        description: macOS runner image to build the universal binary on
+        description: macOS runner image for the primary single-arch build
         type: choice
-        default: macos-15-intel
+        default: macos-15
         options:
-          - macos-15-intel
           - macos-15
           - macos-latest
+          - macos-15-intel
+      build_universal:
+        description: Also build macOS x86_64 in parallel and lipo a universal binary
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -31,9 +35,10 @@ permissions:
 
 jobs:
   build:
-    # Use macos-15-intel by default to avoid frequent GitHub macOS arm64 pool
-    # capacity timeouts; Xcode still builds the arm64+x86_64 universal binary.
-    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
+    # Build single-arch natively on Apple Silicon (macos-15) for PRs/main.
+    # Release tags (or workflow_dispatch build_universal=true) build x86_64 in
+    # parallel on build-macos-x64 and lipo both slices in package-mac-universal.
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     outputs:
       project_version: ${{ steps.build.outputs.project_version }}
     steps:
@@ -84,18 +89,18 @@ jobs:
         uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         continue-on-error: true
         with:
-          key: macos-${{ inputs.macos_runner || 'macos-15-intel' }}-clang-universal-release
+          key: macos-${{ inputs.macos_runner || 'macos-15' }}-clang-single-release
           max-size: 1G
       - name: Run SonoRoom unit tests
         run: bash scripts/run_room_tests.sh
-      - name: Build universal Release
+      - name: Build single-arch Release
         id: build
         run: |
           cmake_args=(
             -S .
             -B build
             -DCMAKE_BUILD_TYPE=Release
-            -DUniversalBinary=ON
+            -DUniversalBinary=OFF
             -DSONOROOM_BUILD_TESTS=ON
             "-DFETCHCONTENT_SOURCE_DIR_OPUS=$RUNNER_TEMP/opus-src/opus-1.6.1"
           )
@@ -122,12 +127,32 @@ jobs:
           ctest --test-dir build --output-on-failure
       - name: Run plugin scan worker test
         run: python3 scripts/test_room_plugin_scan.py build/SonoBus_artefacts/Release/Standalone/SonoRoom.app/Contents/MacOS/SonoRoom
-      - name: Sign and package
+      - name: Stage arm64 slice for universal packaging
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.build_universal
         run: |
           app=build/SonoBus_artefacts/Release/Standalone/SonoRoom.app
           obs_plugin=build/plugins/obs-source/sonoroom-obs-source.plugin
-          lipo "$app/Contents/MacOS/SonoRoom" -verify_arch arm64 x86_64
-          lipo "$obs_plugin/Contents/MacOS/sonoroom-obs-source" -verify_arch arm64 x86_64
+          lipo "$app/Contents/MacOS/SonoRoom" -verify_arch "$(uname -m)"
+          lipo "$obs_plugin/Contents/MacOS/sonoroom-obs-source" -verify_arch "$(uname -m)"
+          mkdir -p "$app/Contents/Resources/obs-plugin"
+          ditto "$obs_plugin" "$app/Contents/Resources/obs-plugin/sonoroom-obs-source.plugin"
+          mkdir -p slice
+          tar -C "$(dirname "$app")" -cf slice/SonoRoom-mac-arm64.tar "$(basename "$app")"
+      - name: Upload arm64 slice
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.build_universal
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: SonoRoom-mac-arm64-slice
+          path: slice/SonoRoom-mac-arm64.tar
+          if-no-files-found: error
+      - name: Sign and package single-arch preview
+        if: "!((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.build_universal)"
+        run: |
+          app=build/SonoBus_artefacts/Release/Standalone/SonoRoom.app
+          obs_plugin=build/plugins/obs-source/sonoroom-obs-source.plugin
+          expected_arch=$(uname -m)
+          lipo "$app/Contents/MacOS/SonoRoom" -verify_arch "$expected_arch"
+          lipo "$obs_plugin/Contents/MacOS/sonoroom-obs-source" -verify_arch "$expected_arch"
           mkdir -p "$app/Contents/Resources/obs-plugin"
           ditto "$obs_plugin" "$app/Contents/Resources/obs-plugin/sonoroom-obs-source.plugin"
           codesign --force --deep -s - "$app"
@@ -137,6 +162,150 @@ jobs:
           stage=$(mktemp -d)
           trap 'rm -rf "$stage"' EXIT
           ditto "$app" "$stage/SonoRoom.app"
+          ln -s /Applications "$stage/Applications"
+          cp "release/How to open SonoRoom.txt" "$stage/"
+          hdiutil create -srcfolder "$stage" -volname SonoRoom -format UDZO dist/SonoRoom-mac.dmg
+      - name: Upload single-arch preview artifact
+        if: "!((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.build_universal)"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: SonoRoom-mac-arm64
+          path: dist/
+          if-no-files-found: error
+
+  build-macos-x64:
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.build_universal
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Cache Opus 1.6.1 source archive
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/opus-cache/opus-1.6.1.tar.gz
+          key: ${{ runner.os }}-opus-1.6.1-6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+      - name: Prepare Opus 1.6.1 source
+        run: |
+          cache_dir="$RUNNER_TEMP/opus-cache"
+          archive="$cache_dir/opus-1.6.1.tar.gz"
+          expected_sha="6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1"
+          mkdir -p "$cache_dir"
+          if [[ ! -f "$archive" ]]; then
+            curl -fsSL https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz -o "$archive"
+          fi
+          printf '%s  %s\n' "$expected_sha" "$archive" | shasum -a 256 -c -
+          extract_dir="$RUNNER_TEMP/opus-src"
+          rm -rf "$extract_dir"
+          mkdir -p "$extract_dir"
+          tar -xzf "$archive" -C "$extract_dir"
+          test -f "$extract_dir/opus-1.6.1/CMakeLists.txt"
+      - name: Install precompiled ccache
+        id: install_ccache
+        continue-on-error: true
+        run: |
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --version
+            exit 0
+          fi
+          ccache_ver="4.14.4"
+          expected_sha="de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72"
+          archive="$RUNNER_TEMP/ccache-${ccache_ver}-darwin.tar.gz"
+          bin_dir="$RUNNER_TEMP/ccache-bin"
+          curl -fsSL "https://github.com/ccache/ccache/releases/download/v${ccache_ver}/ccache-${ccache_ver}-darwin.tar.gz" -o "$archive"
+          printf '%s  %s\n' "$expected_sha" "$archive" | shasum -a 256 -c -
+          rm -rf "$bin_dir"
+          mkdir -p "$bin_dir"
+          tar -xzf "$archive" -C "$RUNNER_TEMP" "ccache-${ccache_ver}-darwin/ccache"
+          mv "$RUNNER_TEMP/ccache-${ccache_ver}-darwin/ccache" "$bin_dir/ccache"
+          chmod +x "$bin_dir/ccache"
+          "$bin_dir/ccache" --version
+          printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+      - name: Set up ccache
+        if: steps.install_ccache.outcome == 'success'
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        continue-on-error: true
+        with:
+          key: macos-15-intel-clang-x86_64-release
+          max-size: 1G
+      - name: Build x86_64 Release
+        run: |
+          cmake_args=(
+            -S .
+            -B build
+            -DCMAKE_BUILD_TYPE=Release
+            -DUniversalBinary=OFF
+            -DSONOROOM_BUILD_TESTS=OFF
+            "-DFETCHCONTENT_SOURCE_DIR_OPUS=$RUNNER_TEMP/opus-src/opus-1.6.1"
+          )
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --zero-stats || true
+            cmake_args+=(
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache
+              -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+              -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache
+              -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache
+            )
+          fi
+          cmake "${cmake_args[@]}"
+          cmake --build build --target SonoBus_Standalone sonoroom_obs_source --parallel 3
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --show-stats --verbose || true
+          fi
+      - name: Stage x86_64 slice for universal packaging
+        run: |
+          app=build/SonoBus_artefacts/Release/Standalone/SonoRoom.app
+          obs_plugin=build/plugins/obs-source/sonoroom-obs-source.plugin
+          lipo "$app/Contents/MacOS/SonoRoom" -verify_arch x86_64
+          lipo "$obs_plugin/Contents/MacOS/sonoroom-obs-source" -verify_arch x86_64
+          mkdir -p "$app/Contents/Resources/obs-plugin"
+          ditto "$obs_plugin" "$app/Contents/Resources/obs-plugin/sonoroom-obs-source.plugin"
+          mkdir -p slice
+          tar -C "$(dirname "$app")" -cf slice/SonoRoom-mac-x86_64.tar "$(basename "$app")"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: SonoRoom-mac-x86_64-slice
+          path: slice/SonoRoom-mac-x86_64.tar
+          if-no-files-found: error
+
+  package-mac-universal:
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.build_universal
+    needs: [build, build-macos-x64]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: |
+            release/How to open SonoRoom.txt
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: SonoRoom-mac-arm64-slice
+          path: slices/arm64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: SonoRoom-mac-x86_64-slice
+          path: slices/x86_64
+      - name: Merge slices with lipo, sign, and package universal DMG/ZIP
+        run: |
+          mkdir -p unpacked/arm64 unpacked/x86_64 universal dist
+          tar -xf slices/arm64/SonoRoom-mac-arm64.tar -C unpacked/arm64
+          tar -xf slices/x86_64/SonoRoom-mac-x86_64.tar -C unpacked/x86_64
+          ditto unpacked/arm64/SonoRoom.app universal/SonoRoom.app
+          lipo -create \
+            unpacked/arm64/SonoRoom.app/Contents/MacOS/SonoRoom \
+            unpacked/x86_64/SonoRoom.app/Contents/MacOS/SonoRoom \
+            -output universal/SonoRoom.app/Contents/MacOS/SonoRoom
+          lipo -create \
+            unpacked/arm64/SonoRoom.app/Contents/Resources/obs-plugin/sonoroom-obs-source.plugin/Contents/MacOS/sonoroom-obs-source \
+            unpacked/x86_64/SonoRoom.app/Contents/Resources/obs-plugin/sonoroom-obs-source.plugin/Contents/MacOS/sonoroom-obs-source \
+            -output universal/SonoRoom.app/Contents/Resources/obs-plugin/sonoroom-obs-source.plugin/Contents/MacOS/sonoroom-obs-source
+          lipo universal/SonoRoom.app/Contents/MacOS/SonoRoom -verify_arch arm64 x86_64
+          lipo universal/SonoRoom.app/Contents/Resources/obs-plugin/sonoroom-obs-source.plugin/Contents/MacOS/sonoroom-obs-source -verify_arch arm64 x86_64
+          codesign --force --deep -s - universal/SonoRoom.app
+          codesign --verify --deep --strict universal/SonoRoom.app
+          ditto -c -k --keepParent universal/SonoRoom.app dist/SonoRoom-mac.zip
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          ditto universal/SonoRoom.app "$stage/SonoRoom.app"
           ln -s /Applications "$stage/Applications"
           cp "release/How to open SonoRoom.txt" "$stage/"
           hdiutil create -srcfolder "$stage" -volname SonoRoom -format UDZO dist/SonoRoom-mac.dmg
@@ -421,7 +590,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build, windows]
+    needs: [build, package-mac-universal, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
