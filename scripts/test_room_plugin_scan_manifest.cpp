@@ -60,8 +60,15 @@ void setMtimeSeconds(const fs::path& file, int64_t sec)
     tv[1].tv_usec = 0;
     assert(::utimes(file.c_str(), tv) == 0);
 #else
-    (void)file;
-    (void)sec;
+    // Offset by +500 ms so C++17 file_time_type <-> system_clock conversion jitter
+    // cannot flip duration_cast<seconds> across a whole-second boundary.
+    const auto targetSys =
+        std::chrono::system_clock::time_point(std::chrono::seconds(sec) + std::chrono::milliseconds(500));
+    const auto targetFile = std::chrono::time_point_cast<fs::file_time_type::duration>(
+        targetSys - std::chrono::system_clock::now() + fs::file_time_type::clock::now());
+    std::error_code ec;
+    fs::last_write_time(file, targetFile, ec);
+    assert(!ec);
 #endif
 }
 
@@ -73,8 +80,12 @@ int64_t getMtimeSeconds(const fs::path& file)
     assert(::stat(file.c_str(), &st) == 0);
     return static_cast<int64_t>(st.st_mtime);
 #else
-    (void)file;
-    return 0;
+    std::error_code ec;
+    const auto ft = fs::last_write_time(file, ec);
+    assert(!ec);
+    const auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+        ft - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+    return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(sctp.time_since_epoch()).count());
 #endif
 }
 
