@@ -73,7 +73,8 @@ void ChannelGroup::reset()
 
 void ChannelGroup::setMonitoringDelayEnabled(bool enabled, int numchans)
 {
-    if (enabled) {
+    numchans = jlimit(0, MAX_CHANNELS, numchans);
+    if (enabled && numchans > 0) {
         if (!monitorDelayLine) {
             // need to initialize it
             monitorDelayLine = std::make_unique<juce::dsp::DelayLine<float,juce::dsp::DelayLineInterpolationTypes::None> >(MAX_DELAY_SAMPLES);
@@ -99,8 +100,7 @@ void ChannelGroup::setMonitoringDelayEnabled(bool enabled, int numchans)
         // if monitorDelayActive is ever true, it means it has already been initialized
         params.monitorDelayParams.enabled = true;
         _monitorDelayActive = true;
-    }
-    else {
+    } else {
         params.monitorDelayParams.enabled = false;
         _monitorDelayActive = false;
     }
@@ -123,103 +123,127 @@ void ChannelGroup::processBlock(AudioBuffer<float>& frombuffer, AudioBuffer<floa
 
     auto& procstate = oprocstate != nullptr ? *oprocstate : mainProcState;
 
-    int chstart = params.chanStartIndex;
-    int numchan = params.numChannels;
+    const int chstart = params.chanStartIndex;
+    const int numchan = params.numChannels;
     const int frombufNumChan = frombuffer.getNumChannels();
     const int tobufNumChan = tobuffer.getNumChannels();
     // apply input gain
-
 
     float dogain = (params.muted ? 0.0f : params.gain) * gainfactor;
     //dogain = 0.0f;
 
     dogain *= params.invertPolarity ? -1.0f : 1.0f;
 
-    if (&frombuffer == &tobuffer) {
-        // inplace, just apply gain, ignore destchans
-        for (int i = chstart; i < chstart+numchan && i < frombufNumChan ; ++i) {
-            tobuffer.applyGainRamp(i, 0, numSamples, procstate.lastlevel, dogain);
-        }
-    }
-    else {
-        for (int i = chstart, desti=destStartChan; i < chstart+numchan && i < frombufNumChan && desti < destStartChan+destNumChans && desti < tobufNumChan; ++i, ++desti) {
-            tobuffer.addFromWithRamp(desti, 0, frombuffer.getReadPointer(i), numSamples, procstate.lastlevel, dogain);
+    if (numSamples > 0 && chstart >= 0 && chstart < frombufNumChan && numchan > 0) {
+        const int maxSrcCount = jmin(numchan, frombufNumChan - chstart);
+        if (&frombuffer == &tobuffer) {
+            // inplace, just apply gain, ignore destchans
+            for (int offset = 0; offset < maxSrcCount; ++offset) {
+                const int i = chstart + offset;
+                tobuffer.applyGainRamp(i, 0, numSamples, procstate.lastlevel, dogain);
+            }
+        } else if (destStartChan >= 0 && destStartChan < tobufNumChan && destNumChans > 0) {
+            const int maxDestCount = jmin(destNumChans, tobufNumChan - destStartChan);
+            const int count = jmin(maxSrcCount, maxDestCount);
+            for (int offset = 0; offset < count; ++offset) {
+                const int i = chstart + offset;
+                const int desti = destStartChan + offset;
+                tobuffer.addFromWithRamp(desti, 0, frombuffer.getReadPointer(i), numSamples, procstate.lastlevel,
+                                         dogain);
+            }
         }
     }
 
     procstate.lastlevel = dogain;
 }
 
-void ChannelGroup::processPan (AudioBuffer<float>& frombuffer, int fromStartChan,
-                               AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans,
-                               int numSamples, float gainfactor, ProcessState * oprocstate)
+void ChannelGroup::processPan(AudioBuffer<float>& frombuffer, int fromStartChan, AudioBuffer<float>& tobuffer,
+                              int destStartChan, int destNumChans, int numSamples, float gainfactor,
+                              ProcessState* oprocstate)
 {
-    int fromNumChan = frombuffer.getNumChannels();
-    int toNumChan = tobuffer.getNumChannels();
+    const int fromNumChan = frombuffer.getNumChannels();
+    const int toNumChan = tobuffer.getNumChannels();
 
-    if (fromNumChan == 0) return;
+    if (fromNumChan <= 0)
+        return;
 
-    auto & procstate = oprocstate != nullptr ? *oprocstate : mainProcState;
+    auto& procstate = oprocstate != nullptr ? *oprocstate : mainProcState;
 
+    const int safeNumChans = jlimit(0, MAX_CHANNELS, params.numChannels);
+    const int srcCount = (numSamples > 0 && fromStartChan >= 0 && fromStartChan < fromNumChan && safeNumChans > 0)
+                             ? jmin(safeNumChans, fromNumChan - fromStartChan)
+                             : 0;
+    const bool destValid = (destStartChan >= 0 && destStartChan < toNumChan && destNumChans > 0);
 
     const bool gainChanged = fabsf(gainfactor - procstate.lastPanGainFactor) > 0.00001f;
 
-    if (destNumChans == 2) {
-        //tobuffer.clear(0, numSamples);
+    if (srcCount > 0 && destValid) {
+        if (destNumChans == 2) {
+            const int destCount = jmin(destNumChans, toNumChan - destStartChan);
 
-        for (int channel = destStartChan; channel < destStartChan + destNumChans && channel < toNumChan; ++channel) {
-            int pani = 0;
-            for (int i=fromStartChan; i < fromStartChan + params.numChannels && i < fromNumChan; ++i, ++pani) {
-                const float upan = (params.numChannels != 2 ? params.pan[pani] : i==fromStartChan ? params.panStereo[0] : params.panStereo[1]);
-                const float lastpan = (params.numChannels != 2 ? procstate.lastpan[pani] : i==fromStartChan ? procstate.laststereopan[0] : procstate.laststereopan[1]);
+            for (int d = 0; d < destCount; ++d) {
+                const int channel = destStartChan + d;
+                for (int pani = 0; pani < srcCount; ++pani) {
+                    const int i = fromStartChan + pani;
+                    const float upan = (safeNumChans != 2 ? params.pan[pani]
+                                        : pani == 0       ? params.panStereo[0]
+                                                          : params.panStereo[1]);
+                    const float lastpan = (safeNumChans != 2 ? procstate.lastpan[pani]
+                                           : pani == 0       ? procstate.laststereopan[0]
+                                                             : procstate.laststereopan[1]);
 
-                // -1 is left, 1 is right
-                float pgain = channel == destStartChan ? (upan >= 0.0f ? (1.0f - upan) : 1.0f) : (upan >= 0.0f ? 1.0f : (1.0f+upan)) ;
+                    // -1 is left, 1 is right
+                    float pgain =
+                        d == 0 ? (upan >= 0.0f ? (1.0f - upan) : 1.0f) : (upan >= 0.0f ? 1.0f : (1.0f + upan));
 
-                // apply pan law
-                pgain *= params.centerPanLaw + (fabsf(upan) * (1.0f - params.centerPanLaw));
-                pgain *= gainfactor;
+                    // apply pan law
+                    pgain *= params.centerPanLaw + (fabsf(upan) * (1.0f - params.centerPanLaw));
+                    pgain *= gainfactor;
 
-                if (fabsf(upan - lastpan) > 0.00001f || gainChanged) {
-                    float plastgain = channel == destStartChan ? (lastpan >= 0.0f ? (1.0f - lastpan) : 1.0f) : (lastpan >= 0.0f ? 1.0f : (1.0f+lastpan));
-                    plastgain *= params.centerPanLaw + (fabsf(lastpan) * (1.0f - params.centerPanLaw));
-                    plastgain *= procstate.lastPanGainFactor;
+                    if (fabsf(upan - lastpan) > 0.00001f || gainChanged) {
+                        float plastgain = d == 0 ? (lastpan >= 0.0f ? (1.0f - lastpan) : 1.0f)
+                                                 : (lastpan >= 0.0f ? 1.0f : (1.0f + lastpan));
+                        plastgain *= params.centerPanLaw + (fabsf(lastpan) * (1.0f - params.centerPanLaw));
+                        plastgain *= procstate.lastPanGainFactor;
 
-                    tobuffer.addFromWithRamp(channel, 0, frombuffer.getReadPointer(i), numSamples, plastgain, pgain);
-                } else {
-                    tobuffer.addFrom (channel, 0, frombuffer, i, 0, numSamples, pgain);
+                        tobuffer.addFromWithRamp(channel, 0, frombuffer.getReadPointer(i), numSamples, plastgain,
+                                                 pgain);
+                    } else {
+                        tobuffer.addFrom(channel, 0, frombuffer, i, 0, numSamples, pgain);
+                    }
                 }
+            }
+        } else if (destNumChans == 1) {
+            // sum all into destChan
+            const int channel = destStartChan;
+            for (int offset = 0; offset < srcCount; ++offset) {
+                const int srcchan = fromStartChan + offset;
+                if (gainChanged)
+                    tobuffer.addFromWithRamp(channel, 0, frombuffer.getReadPointer(srcchan), numSamples,
+                                             procstate.lastPanGainFactor, gainfactor);
+                else
+                    tobuffer.addFrom(channel, 0, frombuffer, srcchan, 0, numSamples, gainfactor);
+            }
+        } else {
+            // straight thru to dests - no panning
+            const int count = jmin(srcCount, toNumChan - destStartChan);
+            for (int offset = 0; offset < count; ++offset) {
+                const int srcchan = fromStartChan + offset;
+                const int channel = destStartChan + offset;
+
+                if (gainChanged)
+                    tobuffer.addFromWithRamp(channel, 0, frombuffer.getReadPointer(srcchan), numSamples,
+                                             procstate.lastPanGainFactor, gainfactor);
+                else
+                    tobuffer.addFrom(channel, 0, frombuffer, srcchan, 0, numSamples, gainfactor);
             }
         }
     }
-    else if (destNumChans == 1){
-        // sum all into destChan
-        int channel = destStartChan;
-        for (int srcchan = fromStartChan; srcchan < fromStartChan + params.numChannels && srcchan < fromNumChan && channel < toNumChan; ++srcchan) {
-            if (gainChanged)
-                tobuffer.addFromWithRamp(channel, 0, frombuffer.getReadPointer(srcchan), numSamples, procstate.lastPanGainFactor, gainfactor);
-            else
-                tobuffer.addFrom(channel, 0, frombuffer, srcchan, 0, numSamples, gainfactor);
-        }
-    }
-    else {
-        // straight thru to dests - no panning
-        int srcchan = fromStartChan;
-        for (int channel = destStartChan; srcchan < fromStartChan + params.numChannels && srcchan < fromNumChan && channel < toNumChan; ++channel, ++srcchan) {
-            //int srcchan = channel < mainBusInputChannels ? channel : mainBusInputChannels - 1;
-            //int srcchan = chanStartIndex  channel < mainBusInputChannels ? channel : mainBusInputChannels - 1;
 
-            if (gainChanged)
-                tobuffer.addFromWithRamp(channel, 0, frombuffer.getReadPointer(srcchan), numSamples, procstate.lastPanGainFactor, gainfactor);
-            else
-                tobuffer.addFrom(channel, 0, frombuffer, srcchan, 0, numSamples, gainfactor);
-        }
-    }
-    
     procstate.lastPanGainFactor = gainfactor;
     procstate.laststereopan[0] = params.panStereo[0];
     procstate.laststereopan[1] = params.panStereo[1];
-    for (int pani=0; pani < params.numChannels; ++pani) {
+    for (int pani = 0; pani < safeNumChans; ++pani) {
         procstate.lastpan[pani] = params.pan[pani];
     }
 }
@@ -233,29 +257,29 @@ void ChannelGroup::processMonitor(AudioBuffer<float>& frombuffer, int fromStartC
 
     float targmon = params.monitor * gainfactor;
 
-    int fromNumChan = frombuffer.getNumChannels();
-    int toNumChan = tobuffer.getNumChannels();
+    const int fromNumChan = frombuffer.getNumChannels();
+    const int toNumChan = tobuffer.getNumChannels();
+    const int safeNumChans = jlimit(0, MAX_CHANNELS, params.numChannels);
 
     auto& procstate = oprocstate != nullptr ? *oprocstate : monProcState;
 
     bool domondelay = _monitorDelayActive.load();
     int mondelayfade = 0;
 
-    auto * usefrombuffer = &frombuffer;
+    auto* usefrombuffer = &frombuffer;
     auto useFromStartChan = fromStartChan;
     auto useFromNumChan = fromNumChan;
 
     if (domondelay || _monitorDelayLastActive != domondelay) {
         const SpinLock::ScopedTryLockType lock(_monitorDelayLock);
-        if (lock.isLocked() && numSamples <= delayWorkBuffer.getNumSamples()) {
+        if (lock.isLocked() && numSamples > 0 && numSamples <= delayWorkBuffer.getNumSamples()) {
 
             // transition between delayed and not
             if (_monitorDelayLastActive != domondelay) {
                 if (domondelay) {
                     monitorDelayLine->reset();
                     mondelayfade = 1; // fade in
-                }
-                else {
+                } else {
                     mondelayfade = -1; // fade out
                 }
             }
@@ -263,10 +287,9 @@ void ChannelGroup::processMonitor(AudioBuffer<float>& frombuffer, int fromStartC
             if (domondelay) {
                 if (_monitorDelayTimeChanged.load() && !_monitorDelayTimeChanging) {
                     _monitorDelayTimeChanged = false;
-                    mondelayfade = -1.0f; // fade out
+                    mondelayfade = -1; // fade out
                     _monitorDelayTimeChanging = true;
-                }
-                else if (_monitorDelayTimeChanging) {
+                } else if (_monitorDelayTimeChanging) {
                     // already faded out, now apply new delay time
                     _monitorDelayTimeChanging = false;
                     monitorDelayLine->setDelay(_monitorDelayTimeSamples);
@@ -276,99 +299,119 @@ void ChannelGroup::processMonitor(AudioBuffer<float>& frombuffer, int fromStartC
 
             if ((domondelay || mondelayfade != 0)) {
                 // should match dest num channels, but we need to make sure of it
-                if (params.numChannels == _monitorDelayChans) {
-                    auto delayinoutBlock = dsp::AudioBlock<float>(delayWorkBuffer).getSubsetChannelBlock(0, (size_t)params.numChannels).getSubBlock(0, numSamples);
+                if (safeNumChans > 0 && safeNumChans == _monitorDelayChans &&
+                    safeNumChans <= delayWorkBuffer.getNumChannels()) {
+                    auto delayinoutBlock = dsp::AudioBlock<float>(delayWorkBuffer)
+                                               .getSubsetChannelBlock(0, (size_t)safeNumChans)
+                                               .getSubBlock(0, (size_t)numSamples);
 
                     // apply it going in
-                    for (int srcchan = fromStartChan, chan = 0; chan < delayWorkBuffer.getNumChannels() && srcchan < fromStartChan + params.numChannels && srcchan < fromNumChan; ++srcchan, ++chan) {
+                    const int delayCopyChans = (fromStartChan >= 0 && fromStartChan < fromNumChan)
+                                                   ? jmin(safeNumChans, fromNumChan - fromStartChan)
+                                                   : 0;
+                    for (int chan = 0; chan < delayCopyChans; ++chan) {
+                        const int srcchan = fromStartChan + chan;
                         if (mondelayfade != 0) {
                             delayWorkBuffer.copyFromWithRamp(chan, 0, frombuffer.getReadPointer(srcchan), numSamples,
-                                mondelayfade > 0 ? 0.0f : 1.0f, mondelayfade > 0 ? 1.0f : 0.0f);
-                            //tobuffer.applyGainRamp(0, numSamples, mondelayfade > 0 ? 0.0f : 1.0f, mondelayfade > 0 ? 1.0f : 0.0f);
-                        }
-                        else {
+                                                             mondelayfade > 0 ? 0.0f : 1.0f,
+                                                             mondelayfade > 0 ? 1.0f : 0.0f);
+                        } else {
                             delayWorkBuffer.copyFrom(chan, 0, frombuffer.getReadPointer(srcchan), numSamples);
                         }
+                    }
+                    for (int chan = delayCopyChans; chan < safeNumChans; ++chan) {
+                        delayWorkBuffer.clear(chan, 0, numSamples);
                     }
 
                     monitorDelayLine->process(dsp::ProcessContextReplacing<float>(delayinoutBlock));
 
                     // apply it coming out
-                    for (int chan = 0; chan < params.numChannels && chan < delayWorkBuffer.getNumChannels(); ++chan) {
+                    for (int chan = 0; chan < safeNumChans; ++chan) {
                         if (mondelayfade != 0) {
-                            delayWorkBuffer.applyGainRamp(chan, 0, numSamples, mondelayfade > 0 ? 0.0f : 1.0f, mondelayfade > 0 ? 1.0f : 0.0f);
+                            delayWorkBuffer.applyGainRamp(chan, 0, numSamples, mondelayfade > 0 ? 0.0f : 1.0f,
+                                                          mondelayfade > 0 ? 1.0f : 0.0f);
                         }
                     }
 
                     usefrombuffer = &delayWorkBuffer;
                     useFromStartChan = 0;
-                    useFromNumChan = jmin(params.numChannels, delayWorkBuffer.getNumChannels());
+                    useFromNumChan = safeNumChans;
                 }
             }
 
             _monitorDelayLastActive = domondelay;
-
-            
         }
     }
 
-    if (useFromNumChan > 0 && destNumChans == 2) {
-        //tobuffer.clear(0, numSamples);
+    const int useSrcCount =
+        (numSamples > 0 && useFromStartChan >= 0 && useFromStartChan < useFromNumChan && safeNumChans > 0)
+            ? jmin(safeNumChans, useFromNumChan - useFromStartChan)
+            : 0;
+    const bool destValid = (destStartChan >= 0 && destStartChan < toNumChan && destNumChans > 0);
 
-        for (int channel = destStartChan; channel < destStartChan + destNumChans && channel < toNumChan; ++channel) {
-            int pani = 0;
-            for (int i=useFromStartChan; i < useFromStartChan + params.numChannels && i < useFromNumChan; ++i, ++pani) {
-                const float upan = (params.numChannels != 2 ? params.pan[pani] : i==useFromStartChan ? params.panStereo[0] : params.panStereo[1]);
-                const float lastpan = (params.numChannels != 2 ? procstate.lastpan[pani] : i==useFromStartChan ? procstate.laststereopan[0] : procstate.laststereopan[1]);
+    if (useSrcCount > 0 && destValid) {
+        if (destNumChans == 2) {
+            const int destCount = jmin(destNumChans, toNumChan - destStartChan);
 
-                // -1 is left, 1 is right
-                float pgain = channel == destStartChan ? (upan >= 0.0f ? (1.0f - upan) : 1.0f) : (upan >= 0.0f ? 1.0f : (1.0f+upan)) ;
+            for (int d = 0; d < destCount; ++d) {
+                const int channel = destStartChan + d;
+                for (int pani = 0; pani < useSrcCount; ++pani) {
+                    const int i = useFromStartChan + pani;
+                    const float upan = (safeNumChans != 2 ? params.pan[pani]
+                                        : pani == 0       ? params.panStereo[0]
+                                                          : params.panStereo[1]);
+                    const float lastpan = (safeNumChans != 2 ? procstate.lastpan[pani]
+                                           : pani == 0       ? procstate.laststereopan[0]
+                                                             : procstate.laststereopan[1]);
 
-                // apply pan law
-                pgain *= params.centerPanLaw + (fabsf(upan) * (1.0f - params.centerPanLaw));
-                pgain *= targmon;
+                    // -1 is left, 1 is right
+                    float pgain =
+                        d == 0 ? (upan >= 0.0f ? (1.0f - upan) : 1.0f) : (upan >= 0.0f ? 1.0f : (1.0f + upan));
 
-                if (fabsf(upan - lastpan) > 0.00001f || fabsf(procstate.lastlevel - targmon) > 0.00001f) {
-                    float plastgain = channel == destStartChan ? (lastpan >= 0.0f ? (1.0f - lastpan) : 1.0f) : (lastpan >= 0.0f ? 1.0f : (1.0f+lastpan));
-                    plastgain *= params.centerPanLaw + (fabsf(lastpan) * (1.0f - params.centerPanLaw));
-                    plastgain *= procstate.lastlevel;
+                    // apply pan law
+                    pgain *= params.centerPanLaw + (fabsf(upan) * (1.0f - params.centerPanLaw));
+                    pgain *= targmon;
 
-                    tobuffer.addFromWithRamp(channel, 0, usefrombuffer->getReadPointer(i), numSamples, plastgain, pgain);
-                } else {
-                    tobuffer.addFrom (channel, 0, *usefrombuffer, i, 0, numSamples, pgain);
+                    if (fabsf(upan - lastpan) > 0.00001f || fabsf(procstate.lastlevel - targmon) > 0.00001f) {
+                        float plastgain = d == 0 ? (lastpan >= 0.0f ? (1.0f - lastpan) : 1.0f)
+                                                 : (lastpan >= 0.0f ? 1.0f : (1.0f + lastpan));
+                        plastgain *= params.centerPanLaw + (fabsf(lastpan) * (1.0f - params.centerPanLaw));
+                        plastgain *= procstate.lastlevel;
+
+                        tobuffer.addFromWithRamp(channel, 0, usefrombuffer->getReadPointer(i), numSamples, plastgain,
+                                                 pgain);
+                    } else {
+                        tobuffer.addFrom(channel, 0, *usefrombuffer, i, 0, numSamples, pgain);
+                    }
                 }
             }
-        }
-    }
-    else if (useFromNumChan > 0 && destNumChans == 1){
-        // sum all into destChan
-        int channel = destStartChan;
-        for (int srcchan = useFromStartChan; srcchan < useFromStartChan + params.numChannels && srcchan < useFromNumChan && channel < toNumChan; ++srcchan) {
-
-            tobuffer.addFromWithRamp(channel, 0, usefrombuffer->getReadPointer(srcchan), numSamples, procstate.lastlevel, targmon);
-
-        }
-    }
-    else if (useFromNumChan > 0){
-        // straight thru to dests - no panning
-        int srcchan = useFromStartChan;
-        for (int channel = destStartChan; srcchan < useFromStartChan + params.numChannels && srcchan < useFromNumChan && channel < toNumChan; ++channel, ++srcchan) {
-//        for (int channel = destStartChan + chanStartIndex; channel < destStartChan + destNumChans && srcchan < chanStartIndex + numChannels && srcchan < fromNumChan && channel < toNumChan; ++channel, ++srcchan) {
-            //int srcchan = channel < mainBusInputChannels ? channel : mainBusInputChannels - 1;
-            //int srcchan = chanStartIndex  channel < mainBusInputChannels ? channel : mainBusInputChannels - 1;
-
-            tobuffer.addFromWithRamp(channel, 0, usefrombuffer->getReadPointer(srcchan), numSamples, procstate.lastlevel, targmon);
+        } else if (destNumChans == 1) {
+            // sum all into destChan
+            const int channel = destStartChan;
+            for (int offset = 0; offset < useSrcCount; ++offset) {
+                const int srcchan = useFromStartChan + offset;
+                tobuffer.addFromWithRamp(channel, 0, usefrombuffer->getReadPointer(srcchan), numSamples,
+                                         procstate.lastlevel, targmon);
+            }
+        } else {
+            // straight thru to dests - no panning
+            const int count = jmin(useSrcCount, toNumChan - destStartChan);
+            for (int offset = 0; offset < count; ++offset) {
+                const int srcchan = useFromStartChan + offset;
+                const int channel = destStartChan + offset;
+                tobuffer.addFromWithRamp(channel, 0, usefrombuffer->getReadPointer(srcchan), numSamples,
+                                         procstate.lastlevel, targmon);
+            }
         }
     }
 
     procstate.laststereopan[0] = params.panStereo[0];
     procstate.laststereopan[1] = params.panStereo[1];
-    for (int pani=0; pani < params.numChannels; ++pani) {
+    for (int pani = 0; pani < safeNumChans; ++pani) {
         procstate.lastpan[pani] = params.pan[pani];
     }
 
     procstate.lastlevel = targmon;
-
 }
 
 String ChannelGroupParams::getValueTreeKey() const
@@ -415,7 +458,17 @@ ValueTree ChannelGroupParams::getValueTree() const
     return channelGroupTree;
 }
 
-void ChannelGroupParams::setFromValueTree(const ValueTree & channelGroupTree)
+void ChannelGroupParams::clampChannelBounds()
+{
+    chanStartIndex = jlimit(0, MAX_CHANNELS - 1, chanStartIndex);
+    numChannels = jlimit(0, MAX_CHANNELS - chanStartIndex, numChannels);
+    panDestStartIndex = jlimit(0, MAX_CHANNELS - 1, panDestStartIndex);
+    panDestChannels = jlimit(0, MAX_CHANNELS - panDestStartIndex, panDestChannels);
+    monDestStartIndex = jlimit(0, MAX_CHANNELS - 1, monDestStartIndex);
+    monDestChannels = jlimit(0, MAX_CHANNELS - monDestStartIndex, monDestChannels);
+}
+
+void ChannelGroupParams::setFromValueTree(const ValueTree& channelGroupTree)
 {
     gain = channelGroupTree.getProperty(gainKey, gain);
     chanStartIndex = channelGroupTree.getProperty(channelStartIndexKey, chanStartIndex);
@@ -440,10 +493,11 @@ void ChannelGroupParams::setFromValueTree(const ValueTree & channelGroupTree)
 
     ValueTree panListTree = channelGroupTree.getChildWithName(stereoPanListKey);
     if (panListTree.isValid()) {
-
-        int i=0;
+        int i = 0;
         for (auto panner : panListTree) {
-            if (panner.isValid() && i < MAX_CHANNELS) {
+            if (i >= MAX_CHANNELS)
+                break;
+            if (panner.isValid()) {
                 pan[i] = panner.getProperty(panAttrKey, pan[i]);
             }
 
@@ -455,6 +509,8 @@ void ChannelGroupParams::setFromValueTree(const ValueTree & channelGroupTree)
     if (mondelayTree.isValid()) {
         monitorDelayParams.setFromValueTree(mondelayTree);
     }
+
+    clampChannelBounds();
 }
 
 ValueTree ChannelGroupParams::getChannelLayoutValueTree()
@@ -481,13 +537,13 @@ ValueTree ChannelGroupParams::getChannelLayoutValueTree()
     return channelGroupTree;
 }
 
-void ChannelGroupParams::setFromChannelLayoutValueTree(const ValueTree & layoutval)
+void ChannelGroupParams::setFromChannelLayoutValueTree(const ValueTree& layoutval)
 {
     chanStartIndex = layoutval.getProperty(channelStartIndexKey, chanStartIndex);
     numChannels = layoutval.getProperty(numChannelsKey, numChannels);
     name = layoutval.getProperty(nameKey, name);
     if (layoutval.hasProperty("isMetronome"))
-        isMetronome = (bool) layoutval.getProperty("isMetronome", false);
+        isMetronome = (bool)layoutval.getProperty("isMetronome", false);
     else
         isMetronome = name.equalsIgnoreCase("Metronome") || name == TRANS("Metronome");
     panStereo[0] = layoutval.getProperty(peerPan1Key, panStereo[0]);
@@ -496,14 +552,18 @@ void ChannelGroupParams::setFromChannelLayoutValueTree(const ValueTree & layoutv
 
     ValueTree panListTree = layoutval.getChildWithName(stereoPanListKey);
     if (panListTree.isValid()) {
-        int i=0;
+        int i = 0;
         for (auto panner : panListTree) {
-            if (panner.isValid() && i < MAX_CHANNELS) {
+            if (i >= MAX_CHANNELS)
+                break;
+            if (panner.isValid()) {
                 pan[i] = panner.getProperty(panAttrKey, pan[i]);
             }
             ++i;
         }
     }
+
+    clampChannelBounds();
 }
 
 

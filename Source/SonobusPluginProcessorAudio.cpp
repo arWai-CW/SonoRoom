@@ -997,12 +997,13 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
 
         if (recordPreFX) {
             // copy input as-is for later recording
-            for (int ch = 0;
-                 ch < mInputChannelGroups[i].params.numChannels && destch + ch < inputPreBuffer.getNumChannels();
+            const int groupChans = jlimit(0, MAX_CHANNELS, mInputChannelGroups[i].params.numChannels);
+            for (int ch = 0; ch < groupChans && destch + ch >= 0 && destch + ch < inputPreBuffer.getNumChannels();
                  ++ch) {
-                int usech = mInputChannelGroups[i].params.chanStartIndex + ch;
-                const auto* srcbuf =
-                    usech < buffer.getNumChannels() ? buffer.getReadPointer(usech) : silentBuffer.getReadPointer(0);
+                const int startCh = mInputChannelGroups[i].params.chanStartIndex;
+                const int usech = (startCh >= 0 && startCh < MAX_CHANNELS) ? (startCh + ch) : -1;
+                const auto* srcbuf = (usech >= 0 && usech < buffer.getNumChannels()) ? buffer.getReadPointer(usech)
+                                                                                     : silentBuffer.getReadPointer(0);
                 inputPreBuffer.copyFrom(destch + ch, 0, srcbuf, numSamples);
             }
         }
@@ -1050,7 +1051,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     inputBuffer.clear(0, numSamples);
 
     bool anyinputsoloed = false;
-    for (auto i = 0; i < mInputChannelGroupCount; ++i) {
+    for (auto i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
         if (mInputChannelGroups[i].params.soloed) {
             anyinputsoloed = true;
             break;
@@ -1062,7 +1063,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                        ? (1.0f / std::max(1.0f, (float)(mainBusInputChannels * 0.5f)))
                        : 1.0f;
     int srcstart = 0;
-    for (auto i = 0; i < mInputChannelGroupCount; ++i) {
+    for (auto i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
         float utmgain = anyinputsoloed && !mInputChannelGroups[i].params.soloed ? 0.0f : tmgain;
         int dstch = mInputChannelGroups[i].params.monDestStartIndex;
         int dstcnt = jmin(monPanChannels, mInputChannelGroups[i].params.monDestChannels);
@@ -1200,12 +1201,16 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                 // SonoRoom: extract any remote metronome channel into the shared local metronome
                 // mix bus before peer gain/mute/insert/metering so every listener independently
                 // controls mute, volume, and stream output for remote metronomes.
-                for (auto cgi = 0; cgi < remote->numChanGroups; ++cgi) {
+                const int remoteGroupCount = jlimit(0, MAX_CHANGROUPS, remote->numChanGroups);
+                for (auto cgi = 0; cgi < remoteGroupCount; ++cgi) {
                     const auto& cgParams = remote->chanGroups[cgi].params;
                     if (!cgParams.isMetronome)
                         continue;
                     anyRemoteMet = true;
-                    for (int c = 0; c < cgParams.numChannels; ++c) {
+                    if (cgParams.chanStartIndex < 0 || cgParams.chanStartIndex >= MAX_CHANNELS)
+                        continue;
+                    const int safeNumChans = jlimit(0, MAX_CHANNELS - cgParams.chanStartIndex, cgParams.numChannels);
+                    for (int c = 0; c < safeNumChans; ++c) {
                         const int ch = cgParams.chanStartIndex + c;
                         if (ch >= 0 && ch < remote->workBuffer.getNumChannels()) {
                             if (!remote->resetSafetyMuted && !mMainRecvMute.get() && hasMetMixBuffer)
@@ -1283,14 +1288,14 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                 }
 
                 bool anysubsolo = false;
-                for (auto cgi = 0; cgi < remote->numChanGroups; ++cgi) {
+                for (auto cgi = 0; cgi < remoteGroupCount; ++cgi) {
                     if (remote->chanGroups[cgi].params.soloed) {
                         anysubsolo = true;
                         break;
                     }
                 }
 
-                for (auto cgi = 0; cgi < remote->numChanGroups; ++cgi) {
+                for (auto cgi = 0; cgi < remoteGroupCount; ++cgi) {
                     remote->chanGroups[cgi].processBlock(
                         remote->workBuffer, remote->workBuffer, remote->chanGroups[cgi].params.chanStartIndex,
                         remote->chanGroups[cgi].params.numChannels, numSamples, usegain);
@@ -1343,7 +1348,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
 
                 remote->receiveInsert->withLocalAudio(
                     remote->workBuffer, remote->recvChannels, numSamples, [&](auto& localAudio) {
-                        for (auto i = 0; i < remote->numChanGroups; ++i) {
+                        for (auto i = 0; i < remoteGroupCount; ++i) {
                             // apply solo muting to the gain here
                             float adjgain = anysubsolo && !remote->chanGroups[i].params.soloed ? 0.0f : tgain;
                             // todo change dest ch target
