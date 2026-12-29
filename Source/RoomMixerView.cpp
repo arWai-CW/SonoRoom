@@ -4430,8 +4430,8 @@ void View::applyMixSnapshotWithUndo(const juce::String& name)
         1024));
 
     if (onRecordingMessage)
-        onRecordingMessage(TRANS("Applied snapshot: ") + name + " (" + juce::String(*appliedPeers) + " " +
-                           TRANS("peers") + ")");
+        onRecordingMessage(
+            TRANS("Applied snapshot: %1 (%2 peers)").replace("%1", name).replace("%2", juce::String(*appliedPeers)));
 }
 
 void View::applyLiveSmoothSettings()
@@ -4477,10 +4477,9 @@ void View::syncToolbarFromProcessor()
     const uint64_t dropped = isRec ? processor.getRecordingDroppedSamples() : 0;
     recButton.setRecordingState(isRec, elapsed, dropped);
     if (isRec) {
-        juce::String tip = TRANS("Stop multitrack recording");
         const int stems = processor.getActiveRecordingStemCount();
-        if (stems > 0)
-            tip << " (" << juce::String(stems) << " " << TRANS("stems") << ")";
+        juce::String tip = stems > 0 ? TRANS("Stop multitrack recording (%1 stems)").replace("%1", juce::String(stems))
+                                     : TRANS("Stop multitrack recording");
         if (dropped > 0)
             tip << " - " << TRANS("Dropped samples:") << " " << juce::String(dropped);
         recButton.setTooltip(tip);
@@ -4522,7 +4521,7 @@ void View::handleRecordButtonClick()
         juce::String msg;
         if (dir.exists()) {
             if (stems > 0)
-                msg = TRANS("Saved ") + juce::String(stems) + " " + TRANS("stems to ") + dir.getFileName();
+                msg = TRANS("Saved %1 stems to %2").replace("%1", juce::String(stems)).replace("%2", dir.getFileName());
             else
                 msg = TRANS("Saved stems to ") + dir.getFileName();
             if (processor.getRecordFinishOpens())

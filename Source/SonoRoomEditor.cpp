@@ -905,7 +905,7 @@ public:
             String msg;
             if (dir.exists()) {
                 if (stems > 0)
-                    msg = TRANS("Saved ") + String(stems) + " " + TRANS("stems to ") + dir.getFileName();
+                    msg = TRANS("Saved %1 stems to %2").replace("%1", String(stems)).replace("%2", dir.getFileName());
                 else
                     msg = TRANS("Saved stems to ") + dir.getFileName();
                 if (processor.getRecordFinishOpens())
@@ -3681,6 +3681,8 @@ public:
         else if (auto* insertsView = dynamic_cast<roompeerreceive::View*>(drawer.contentComponent()))
             insertsView->refreshLocalizedText();
 
+        if (recIndicatorButton.isVisible() && getWidth() > 0)
+            resized();
         repaint();
     }
 
