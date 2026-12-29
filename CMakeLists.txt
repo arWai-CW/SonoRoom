@@ -36,9 +36,9 @@ endif()
 # `project()` command. `project()` sets up some helpful variables that describe source/binary
 # directories, and the current project version. This is a standard CMake command.
 
-project(SonoBus VERSION 1.17.0)
+project(SonoBus VERSION 2.0.0)
 
-set(BUILDVERSION 80)
+set(BUILDVERSION 81)
 
 # Opus 1.6.1 source build (DRED + Deep PLC). Pinned archive with SHA-256 so
 # macOS, Windows and Linux all compile the same modern codec. For offline
