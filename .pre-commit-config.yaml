@@ -1,0 +1,18 @@
+exclude: '^(deps/|Source/faust.*\.h$|Source/zitaRev\.h$)'
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+
+  - repo: local
+    hooks:
+      - id: git-clang-format
+        name: git-clang-format (staged lines only)
+        entry: git-clang-format --style=file --staged --diff --
+        language: system
+        files: '^(Source|scripts|plugins/obs-source)/'
+        types_or: [c, c++, objective-c, objective-c++]
