@@ -1147,13 +1147,12 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         // SonoRoom: never block the RT audio thread on mCoreLock
         tempBuffer.clear(0, numSamples);
         mAudioPeerRoster.withPeers([&](const std::vector<RemotePeer*>& audioPeers) {
-
             // mAooSource->process( buffer.getArrayOfReadPointers(), numSamples, t);
 
-            anysoloed = mMainMonitorSolo.get() ||
-                        std::any_of(audioPeers.begin(), audioPeers.end(), [](const RemotePeer* peer) {
-                            return peer->soloed && (peer->recvActive || !peer->awaitingRoomRoster);
-                        });
+            anysoloed =
+                mMainMonitorSolo.get() || std::any_of(audioPeers.begin(), audioPeers.end(), [](const RemotePeer* peer) {
+                    return peer->soloed && (peer->recvActive || !peer->awaitingRoomRoster);
+                });
 
             // SonoRoom RT fix: pre-clear sharedReverbBuffer before the peer loop so
             // pre-fader peers can accumulate directly into it before channel faders

@@ -87,13 +87,14 @@ public:
         float lastPanGainFactor = 1.0f;
     };
 
-
-    void processBlock (AudioBuffer<float>& frombuffer, AudioBuffer<float>& tobuffer,  int destStartChan, int destNumChans, int numSamples, float gainfactor, ProcessState * procstate=nullptr);
+    void processBlock(AudioBuffer<float>& frombuffer, AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans,
+                      int numSamples, float gainfactor, ProcessState* procstate = nullptr);
 
     void processPan (AudioBuffer<float>& frombuffer, int fromStartChan, AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans, int numSamples, float gainfactor, ProcessState * procstate=nullptr);
 
-
-    void processMonitor (AudioBuffer<float>& frombuffer, int fromStartChan, AudioBuffer<float>& tobuffer, int destStartChan, int destNumChans, int numSamples, float gainfactor, ProcessState * procstate = nullptr);
+    void processMonitor(AudioBuffer<float>& frombuffer, int fromStartChan, AudioBuffer<float>& tobuffer,
+                        int destStartChan, int destNumChans, int numSamples, float gainfactor,
+                        ProcessState* procstate = nullptr);
 
     // shallow copy of parameters and state
     // Non-realtime: commits monitor delay and may allocate.

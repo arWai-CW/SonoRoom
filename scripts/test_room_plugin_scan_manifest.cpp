@@ -23,8 +23,7 @@ namespace fs = std::filesystem;
 namespace
 {
 
-struct TempDir
-{
+struct TempDir {
     fs::path path;
 
     TempDir()
@@ -69,7 +68,8 @@ void setMtimeSeconds(const fs::path& file, int64_t sec)
 int64_t getMtimeSeconds(const fs::path& file)
 {
 #if !defined(_WIN32)
-    struct stat st {};
+    struct stat st {
+    };
     assert(::stat(file.c_str(), &st) == 0);
     return static_cast<int64_t>(st.st_mtime);
 #else
@@ -174,7 +174,7 @@ void testPruneMissing(const fs::path& root)
     writeBytes(extra, "extra");
     assert(manifest.recordPath(extra.string()));
     assert(manifest.size() == 2u);
-    std::unordered_set<std::string> known { keep.string() };
+    std::unordered_set<std::string> known{keep.string()};
     manifest.pruneMissing(known);
     assert(manifest.size() == 1u);
     assert(manifest.get(keep.string()).has_value());
@@ -184,14 +184,14 @@ void testPruneMissing(const fs::path& root)
 void testRoundTripAndAtomicSave(const fs::path& root)
 {
     roompluginmanifest::Manifest manifest;
-    manifest.record({ "/Library/Audio/Plug-Ins/VST3/My Plugin\\v1.vst3", 1700001234, 987654321ULL });
-    manifest.record({ "/tmp/odd\tname\nplugin.vst3", -5, 42ULL });
+    manifest.record({"/Library/Audio/Plug-Ins/VST3/My Plugin\\v1.vst3", 1700001234, 987654321ULL});
+    manifest.record({"/tmp/odd\tname\nplugin.vst3", -5, 42ULL});
 
     const std::string encoded = roompluginmanifest::serialize(manifest);
     const auto decoded = roompluginmanifest::deserialize(encoded);
     assert(decoded.size() == 2u);
-    assert(*decoded.get("/Library/Audio/Plug-Ins/VST3/My Plugin\\v1.vst3")
-           == *manifest.get("/Library/Audio/Plug-Ins/VST3/My Plugin\\v1.vst3"));
+    assert(*decoded.get("/Library/Audio/Plug-Ins/VST3/My Plugin\\v1.vst3") ==
+           *manifest.get("/Library/Audio/Plug-Ins/VST3/My Plugin\\v1.vst3"));
     assert(*decoded.get("/tmp/odd\tname\nplugin.vst3") == *manifest.get("/tmp/odd\tname\nplugin.vst3"));
 
     const auto manifestPath = root / "nested" / "manifest.tsv";

@@ -125,8 +125,7 @@ public:
         return (nextU64() % denominator) < numerator;
     }
 
-    template <typename Int>
-    Int genInt(Int lo, Int hi) noexcept
+    template <typename Int> Int genInt(Int lo, Int hi) noexcept
     {
         if (lo >= hi)
             return lo;
@@ -248,18 +247,57 @@ public:
     std::string genAdversarialString(size_t maxTokens = 24)
     {
         static const char* const kTokens[] = {
-            "a", "Z", "0", " ", "\t", "\r", "\n", "\x1f", "\x01", "\x7f", "'", "\"", "$", "`", ";", "|", "&",
-            "<", ">", "(", ")", "{", "}", "[", "]", "/", "\\", ":", "*", "?", ".", ",", "=", "%", "!", "^",
-            "$(id)", "`whoami`", "&amp;", "&quot;", "/>", "]]>",
-            "\xE2\x80\x98", // U+2018 ‘
-            "\xE2\x80\x99", // U+2019 ’
-            "\xE2\x80\x9A", // U+201A ‚
-            "\xE2\x80\x9B", // U+201B ‛
-            "\xE6\xB8\xAC", // 測
-            "\xE8\xA9\xA6", // 試
-            "\xE9\x9F\xB3", // 音
-            "\xE6\xA8\x82", // 樂
-            "\xC3\xA9",     // é
+            "a",
+            "Z",
+            "0",
+            " ",
+            "\t",
+            "\r",
+            "\n",
+            "\x1f",
+            "\x01",
+            "\x7f",
+            "'",
+            "\"",
+            "$",
+            "`",
+            ";",
+            "|",
+            "&",
+            "<",
+            ">",
+            "(",
+            ")",
+            "{",
+            "}",
+            "[",
+            "]",
+            "/",
+            "\\",
+            ":",
+            "*",
+            "?",
+            ".",
+            ",",
+            "=",
+            "%",
+            "!",
+            "^",
+            "$(id)",
+            "`whoami`",
+            "&amp;",
+            "&quot;",
+            "/>",
+            "]]>",
+            "\xE2\x80\x98",     // U+2018 ‘
+            "\xE2\x80\x99",     // U+2019 ’
+            "\xE2\x80\x9A",     // U+201A ‚
+            "\xE2\x80\x9B",     // U+201B ‛
+            "\xE6\xB8\xAC",     // 測
+            "\xE8\xA9\xA6",     // 試
+            "\xE9\x9F\xB3",     // 音
+            "\xE6\xA8\x82",     // 樂
+            "\xC3\xA9",         // é
             "\xF0\x9F\x8E\xB5", // 🎵
         };
         constexpr size_t kNumTokens = sizeof(kTokens) / sizeof(kTokens[0]);
@@ -277,8 +315,7 @@ public:
         return out;
     }
 
-    template <typename T, typename GenFn>
-    std::vector<T> genVector(size_t minLen, size_t maxLen, GenFn&& elemGen)
+    template <typename T, typename GenFn> std::vector<T> genVector(size_t minLen, size_t maxLen, GenFn&& elemGen)
     {
         const size_t len = genInt<size_t>(minLen, maxLen);
         std::vector<T> vec;
@@ -288,8 +325,7 @@ public:
         return vec;
     }
 
-    template <typename T>
-    void shuffle(std::vector<T>& vec) noexcept
+    template <typename T> void shuffle(std::vector<T>& vec) noexcept
     {
         for (size_t i = vec.size(); i > 1; --i) {
             const size_t j = static_cast<size_t>(nextU64() % i);
@@ -311,8 +347,7 @@ private:
 };
 
 // Shrinks integer `value` toward `target` while `fails(candidate)` remains true.
-template <typename Int, typename FailsFn>
-Int shrinkInt(Int value, Int target, FailsFn&& fails)
+template <typename Int, typename FailsFn> Int shrinkInt(Int value, Int target, FailsFn&& fails)
 {
     Int best = value;
     if (!fails(best))
@@ -322,14 +357,12 @@ Int shrinkInt(Int value, Int target, FailsFn&& fails)
 
     for (int step = 0; step < 64 && best != target; ++step) {
         // Compute midpoint safely without overflow.
-        const auto diff = (best > target)
-            ? static_cast<uint64_t>(best) - static_cast<uint64_t>(target)
-            : static_cast<uint64_t>(target) - static_cast<uint64_t>(best);
+        const auto diff = (best > target) ? static_cast<uint64_t>(best) - static_cast<uint64_t>(target)
+                                          : static_cast<uint64_t>(target) - static_cast<uint64_t>(best);
         if (diff <= 1)
             break;
-        const Int mid = (best > target)
-            ? static_cast<Int>(static_cast<uint64_t>(target) + diff / 2)
-            : static_cast<Int>(static_cast<uint64_t>(best) + diff / 2);
+        const Int mid = (best > target) ? static_cast<Int>(static_cast<uint64_t>(target) + diff / 2)
+                                        : static_cast<Int>(static_cast<uint64_t>(best) + diff / 2);
         if (mid == best || mid == target)
             break;
         if (fails(mid))
@@ -341,8 +374,7 @@ Int shrinkInt(Int value, Int target, FailsFn&& fails)
 }
 
 // Shrinks vector `vec` by trying empty, halving chunks, and dropping single elements.
-template <typename T, typename FailsFn>
-std::vector<T> shrinkVector(const std::vector<T>& vec, FailsFn&& fails)
+template <typename T, typename FailsFn> std::vector<T> shrinkVector(const std::vector<T>& vec, FailsFn&& fails)
 {
     std::vector<T> best = vec;
     if (best.empty() || !fails(best))
@@ -412,8 +444,7 @@ public:
 
     // Runs `prop(rng, iter, failureDetail)` for `iters` iterations (defaults to config_.iterations).
     // Returns true if all iterations passed.
-    template <typename PropFn>
-    bool forAll(std::string_view name, PropFn&& prop, size_t iters = 0)
+    template <typename PropFn> bool forAll(std::string_view name, PropFn&& prop, size_t iters = 0)
     {
         const size_t count = (iters > 0) ? iters : config_.iterations;
         ++properties_;
@@ -443,12 +474,10 @@ public:
 
     int finish(std::string_view suiteName) const
     {
-        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                   std::chrono::steady_clock::now() - start_)
-                                   .count();
-        std::cout << suiteName << ": " << (properties_ - failures_) << "/" << properties_
-                  << " properties passed, " << totalIterations_ << " total iterations, " << elapsedMs
-                  << " ms (seed=" << config_.seed << ")\n";
+        const auto elapsedMs =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start_).count();
+        std::cout << suiteName << ": " << (properties_ - failures_) << "/" << properties_ << " properties passed, "
+                  << totalIterations_ << " total iterations, " << elapsedMs << " ms (seed=" << config_.seed << ")\n";
         return failures_ == 0 ? 0 : 1;
     }
 

@@ -134,7 +134,7 @@ namespace roompeerreceive { class Insert; }
 //==============================================================================
 /**
 */
-class SonobusAudioProcessor  : public AudioProcessor, public AudioProcessorValueTreeState::Listener, private Timer
+class SonobusAudioProcessor : public AudioProcessor, public AudioProcessorValueTreeState::Listener, private Timer
 {
 public:
     //==============================================================================
@@ -147,9 +147,9 @@ public:
         AutoNetBufferModeAutoFull,        
         AutoNetBufferModeInitAuto
     };
-    
+
     enum AudioCodecFormatCodec { CodecPCM = 0, CodecOpus };
-    
+
     // treated as bitmask options
     enum RecordFileOptions {
         RecordDefaultOptions = 0,
@@ -205,7 +205,10 @@ public:
     // SonoRoom: audio thread heartbeat and safety telemetry
     std::int64_t getLastProcessBlockMs() const noexcept { return mLastProcessBlockMs.load(std::memory_order_relaxed); }
     std::uint64_t getSafetyNonFiniteCount() const noexcept { return mSafetyNonFiniteCount.load(std::memory_order_relaxed); }
-    std::uint64_t getSafetySoftClipCount() const noexcept { return mSafetySoftClipCount.load(std::memory_order_relaxed); }
+    std::uint64_t getSafetySoftClipCount() const noexcept
+    {
+        return mSafetySoftClipCount.load(std::memory_order_relaxed);
+    }
 
     static BusesProperties getDefaultLayout();
 
@@ -760,9 +763,9 @@ public:
         bool estimated = false;
         bool legacy = false;
     };
-    
-    bool getRemotePeerLatencyInfo(int index, LatencyInfo & retinfo) const;
-    
+
+    bool getRemotePeerLatencyInfo(int index, LatencyInfo& retinfo) const;
+
     bool isAnyRemotePeerRecording() const;
     bool isRemotePeerRecording(int index) const;
 
@@ -811,7 +814,10 @@ public:
 
     bool getInputEffectsActive(int changroup) const { return mInputChannelGroups[changroup].params.invertPolarity; }
 
-    bool getInputMonitorEffectsActive(int changroup) const { return mInputChannelGroups[changroup].params.monitorDelayParams.enabled; }
+    bool getInputMonitorEffectsActive(int changroup) const
+    {
+        return mInputChannelGroups[changroup].params.monitorDelayParams.enabled;
+    }
 
     int getNumberAudioCodecFormats() const {  return mAudioFormats.size(); }
 
@@ -1081,9 +1087,7 @@ public:
     void addClientListener(ClientListener * l) {
         clientListeners.add(l);
     }
-    void removeClientListener(ClientListener * l) {
-        clientListeners.remove(l);
-    }
+    void removeClientListener(ClientListener* l) { clientListeners.remove(l); }
 
     void setMetronomeMonitorDelayParams(SonoAudio::DelayParams & params);
     bool getMetronomeMonitorDelayParams(SonoAudio::DelayParams & retparams);
@@ -1262,8 +1266,7 @@ private:
 
     void setupSourceUserFormat(RemotePeer * peer, aoo::isource * source);
 
-    
-    RemotePeer *  findRemotePeer(EndpointState * endpoint, int32_t ourId);
+    RemotePeer* findRemotePeer(EndpointState* endpoint, int32_t ourId);
     RemotePeer *  findRemotePeerByRemoteSourceId(EndpointState * endpoint, int32_t sourceId);
     RemotePeer *  findRemotePeerByRemoteSinkId(EndpointState * endpoint, int32_t sinkId);
     RemotePeer *  doAddRemotePeerIfNecessary(EndpointState * endpoint, int32_t ourId=AOO_ID_NONE, const String & username={}, const String & groupname={});
@@ -1420,13 +1423,13 @@ private:
     roomsharedreverb::PluginHost sharedReverbHostPlugin;
     std::unique_ptr<DocumentWindow> sharedReverbPluginEditor;
     aoo::isource::pointer sharedReverbSource;
-    std::atomic<aoo::isource*> sharedReverbSourceAudio { nullptr };
+    std::atomic<aoo::isource*> sharedReverbSourceAudio{nullptr};
     std::vector<std::pair<EndpointState*, int32_t>> sharedReverbDestinations;
     roomsharedreverb::DestinationDirtyFlag sharedReverbDestinationsDirty{true};
     String sharedReverbRoom, sharedReverbHost;
     std::atomic<bool> sharedReverbAvailable { false };
     std::atomic<bool> sharedReverbHosting { false };
-    std::atomic<bool> sharedReverbHasHost { false };
+    std::atomic<bool> sharedReverbHasHost{false};
     bool sharedReverbSourceRunning = false;
     Atomic<bool> sharedReverbSendMuted { false };
     Atomic<bool> sharedReverbBypassed { false };
@@ -1452,8 +1455,8 @@ private:
     AudioSampleBuffer silentBuffer; // only ever has one channel
     SpinLock mAudioBufferLock;
     std::atomic<bool> mBuffersResizeNeeded { false };
-    std::atomic<int> mRequestedBufferSamples { 0 };
-    
+    std::atomic<int> mRequestedBufferSamples{0};
+
     Atomic<float>   mInGain    { 1.0 };
     Atomic<float>   mInMonMonoPan    {   0.0 };
     Atomic<float>   mInMonPan1    {   -1.0 };
@@ -1474,12 +1477,12 @@ private:
     Atomic<int>   mSendChannels  { 1 }; // 0 is match inputs, 1 is 1, etc
     Atomic<float>   mMetGain    { 0.5f };
     Atomic<double>   mMetTempo    { 100.0f };
-    Atomic<int>     mMetTimeSig  { 3 }; // 4/4 (SonoAudio::Metronome::defaultTimeSignatureIndex)
-    Atomic<bool>   mMetIsRecorded  { true };
+    Atomic<int> mMetTimeSig{3}; // 4/4 (SonoAudio::Metronome::defaultTimeSignatureIndex)
+    Atomic<bool> mMetIsRecorded{true};
     Atomic<bool>   mDynamicResampling  { true }; // SonoRoom: default ON to prevent clock-drift glitches
     Atomic<bool>   mAutoReconnectLast  { false };
     Atomic<float>   mDefUserLevel    { 1.0f };
-    Atomic<bool>   mSyncMetToHost  { false };
+    Atomic<bool> mSyncMetToHost{false};
     Atomic<bool>   mReconnectAfterServerLoss  { true };
 
     float mLastInputGain    = 0.0f;
@@ -1506,8 +1509,8 @@ private:
 
     RangedAudioParameter * mDefaultAutoNetbufModeParam;
     RangedAudioParameter * mTempoParameter;
-    std::atomic<float> mPendingHostTempo { 0.0f };
-    std::atomic<bool> mPendingHostTempoDirty { false };
+    std::atomic<float> mPendingHostTempo{0.0f};
+    std::atomic<bool> mPendingHostTempoDirty{false};
 
     int mUseSpecificUdpPort = 0;
 
@@ -1610,21 +1613,24 @@ private:
     CriticalSection  mSourceFormatLock;
 
     struct EndpointKey {
-        uint8_t addr[16] {};
+        uint8_t addr[16]{};
         uint16_t port = 0;
         uint8_t family = 0; // 1 = IPv4, 2 = IPv6
         uint8_t reserved = 0;
-        bool operator==(const EndpointKey& o) const noexcept {
+        bool operator==(const EndpointKey& o) const noexcept
+        {
             return family == o.family && port == o.port && std::memcmp(addr, o.addr, sizeof(addr)) == 0;
         }
     };
     struct EndpointKeyHash {
-        size_t operator()(const EndpointKey& k) const noexcept {
+        size_t operator()(const EndpointKey& k) const noexcept
+        {
             uint64_t h1 = 0, h2 = 0;
             std::memcpy(&h1, k.addr, 8);
             std::memcpy(&h2, k.addr + 8, 8);
             size_t h = std::hash<uint64_t>{}(h1) ^ (std::hash<uint64_t>{}(h2) * 0x9e3779b97f4a7c15ULL);
-            h ^= std::hash<uint32_t>{}((static_cast<uint32_t>(k.port) << 8) | k.family) + 0x9e3779b9U + (h << 6) + (h >> 2);
+            h ^= std::hash<uint32_t>{}((static_cast<uint32_t>(k.port) << 8) | k.family) + 0x9e3779b9U + (h << 6) +
+                 (h >> 2);
             return h;
         }
     };
@@ -1632,10 +1638,9 @@ private:
     OwnedArray<EndpointState> mEndpoints;
     std::unordered_map<EndpointKey, EndpointState*, EndpointKeyHash> mEndpointByAddr;
     std::unordered_map<int64_t, EndpointState*> mEndpointByRelayId;
-    
+
     OwnedArray<RemotePeer> mRemotePeers;
     roomaudio::PeerRoster<RemotePeer> mAudioPeerRoster;
-
 
     Array<AooServerConnectionInfo> mRecentConnectionInfos;
     CriticalSection  mRecentsLock;
@@ -1699,12 +1704,12 @@ private:
 
 
     void initFormats();
-    
+
     void notifySendThread();
     void notifyEventThread();
-    
+
     WaitableEvent  mSendWaitable;
-    WaitableEvent  mEventWaitable;
+    WaitableEvent mEventWaitable;
     Atomic<int>   mNeedSendSentinel  { 0 };
 
 
@@ -1720,12 +1725,11 @@ private:
     int mInputChannelGroupCount = 0;
 
     // met channel groups
-    SonoAudio::ChannelGroup  mMetChannelGroup;
+    SonoAudio::ChannelGroup mMetChannelGroup;
 
     // and a replicant one for recording purposes
-    SonoAudio::ChannelGroup  mRecMetChannelGroup;
+    SonoAudio::ChannelGroup mRecMetChannelGroup;
 
-    
     // recording stuff
     bool registerPeerRecorderStem(uint64_t recorderId, const String& userName, int recvChannels);
     void unregisterPeerRecorderStem(uint64_t recorderId);

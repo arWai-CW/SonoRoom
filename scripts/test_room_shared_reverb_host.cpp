@@ -15,19 +15,13 @@
 namespace
 {
 
-struct FakeMidi
-{
+struct FakeMidi {
 };
 
-struct FakePlugin
-{
-    FakePlugin(std::string nameIn, std::string idIn, int latencyIn,
-               std::atomic<int>* aliveCount = nullptr,
+struct FakePlugin {
+    FakePlugin(std::string nameIn, std::string idIn, int latencyIn, std::atomic<int>* aliveCount = nullptr,
                std::atomic<int>* activeReprepareCount = nullptr)
-        : name(std::move(nameIn)),
-          identifier(std::move(idIn)),
-          latency(latencyIn),
-          alive(aliveCount),
+        : name(std::move(nameIn)), identifier(std::move(idIn)), latency(latencyIn), alive(aliveCount),
           activeReprepare(activeReprepareCount)
     {
         if (alive)
@@ -77,33 +71,29 @@ struct FakePlugin
             std::this_thread::sleep_for(std::chrono::microseconds(sleepUs));
     }
 
-    int getLatencySamples() const noexcept
-    {
-        return latency.load(std::memory_order_relaxed);
-    }
+    int getLatencySamples() const noexcept { return latency.load(std::memory_order_relaxed); }
 
     std::string name;
     std::string identifier;
-    std::atomic<int> latency { 0 };
-    std::atomic<int> preparedLatency { 0 };
-    std::atomic<int> releasedCount { 0 };
-    std::atomic<int> preparedCount { 0 };
-    std::atomic<int> resetCount { 0 };
-    std::atomic<double> lastRate { 0.0 };
-    std::atomic<int> lastBlockSize { 0 };
-    std::atomic<bool> destroyed { false };
+    std::atomic<int> latency{0};
+    std::atomic<int> preparedLatency{0};
+    std::atomic<int> releasedCount{0};
+    std::atomic<int> preparedCount{0};
+    std::atomic<int> resetCount{0};
+    std::atomic<double> lastRate{0.0};
+    std::atomic<int> lastBlockSize{0};
+    std::atomic<bool> destroyed{false};
     int sleepUs = 0;
     std::function<void()> onRelease;
     std::atomic<int>* alive = nullptr;
     std::atomic<int>* activeReprepare = nullptr;
 };
 
-struct FakeExtractor
-{
+struct FakeExtractor {
     using Core = roomsharedreverb::PluginHostCore<FakePlugin, std::string, FakeMidi, FakeExtractor>;
     static typename Core::Metadata extract(const FakePlugin& p)
     {
-        return { p.name, p.identifier, p.getLatencySamples() };
+        return {p.name, p.identifier, p.getLatencySamples()};
     }
 };
 
@@ -152,7 +142,8 @@ void testBasicLifecycleAndMetadata()
     require(host.tryProcessOnAudioThread([&](FakePlugin& p, int bs, FakeMidi&) {
         processed = (&p == p1Raw);
         seenBlockSize = bs;
-    }), "audio thread processes installed plugin");
+    }),
+            "audio thread processes installed plugin");
     require(processed && seenBlockSize == 512, "audio thread sees updated block size");
 
     auto cleared = host.swapPlugin(nullptr, 0);
@@ -167,14 +158,14 @@ void testBasicLifecycleAndMetadata()
 void testSwapAndReprepareSerialization()
 {
     Host host;
-    std::atomic<int> alive { 0 };
-    std::atomic<int> activeReprepare { 0 };
+    std::atomic<int> alive{0};
+    std::atomic<int> activeReprepare{0};
 
     // Deterministic barrier test: swapPlugin MUST wait for an in-flight reprepare
     // to finish, so the replacement plugin is never lost or destroyed and metadata
     // always matches the live plugin pointer.
-    std::atomic<bool> reprepareEntered { false };
-    std::atomic<bool> allowReprepareExit { false };
+    std::atomic<bool> reprepareEntered{false};
+    std::atomic<bool> allowReprepareExit{false};
 
     auto p1 = std::make_unique<FakePlugin>("Verb1", "id-1", 10, &alive, &activeReprepare);
     p1->preparedLatency.store(20, std::memory_order_relaxed);
@@ -186,14 +177,12 @@ void testSwapAndReprepareSerialization()
     auto* p1Raw = p1.get();
     (void)host.swapPlugin(std::move(p1), 128);
 
-    std::atomic<bool> swapFinished { false };
+    std::atomic<bool> swapFinished{false};
     FakePlugin* returnedPrev = nullptr;
     auto p2 = std::make_unique<FakePlugin>("Verb2", "id-2", 48, &alive, &activeReprepare);
     auto* p2Raw = p2.get();
 
-    std::thread reprepareThread([&] {
-        require(host.reprepare(48000.0, 256), "reprepare reports plugin present");
-    });
+    std::thread reprepareThread([&] { require(host.reprepare(48000.0, 256), "reprepare reports plugin present"); });
 
     while (!reprepareEntered.load(std::memory_order_acquire))
         std::this_thread::yield();
@@ -206,8 +195,7 @@ void testSwapAndReprepareSerialization()
 
     // Give swapThread a chance to contend on controlMutex; it must stay blocked.
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    require(!swapFinished.load(std::memory_order_acquire),
-            "swapPlugin serializes behind in-flight reprepare");
+    require(!swapFinished.load(std::memory_order_acquire), "swapPlugin serializes behind in-flight reprepare");
 
     allowReprepareExit.store(true, std::memory_order_release);
     reprepareThread.join();
@@ -230,8 +218,8 @@ void testSwapAndReprepareSerialization()
 void testConcurrentStress()
 {
     Host host;
-    std::atomic<int> alive { 0 };
-    std::atomic<bool> stop { false };
+    std::atomic<int> alive{0};
+    std::atomic<bool> stop{false};
 
     std::thread audioThread([&] {
         while (!stop.load(std::memory_order_relaxed)) {
@@ -263,8 +251,7 @@ void testConcurrentStress()
         require(host.getIdentifier() == "id-" + tag, "id matches just-installed plugin");
         require(host.getLatencySamples() == i, "latency matches just-installed plugin");
         auto* live = host.getForEditorOnMessageThread();
-        require(live != nullptr && live->identifier == "id-" + tag,
-                "editor pointer matches metadata after swap");
+        require(live != nullptr && live->identifier == "id-" + tag, "editor pointer matches metadata after swap");
     }
 
     stop.store(true, std::memory_order_relaxed);

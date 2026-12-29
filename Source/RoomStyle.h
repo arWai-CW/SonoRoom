@@ -327,13 +327,13 @@ public:
 };
 
 // Lightweight 3-layer rounded-rect soft shadow (zero image allocation, zero CPU blur).
-inline void drawSoftShadow(Graphics& g, Rectangle<float> bounds, float radius, float spread,
-                           Point<float> offset, Colour colour)
+inline void drawSoftShadow(Graphics& g, Rectangle<float> bounds, float radius, float spread, Point<float> offset,
+                           Colour colour)
 {
     const float baseAlpha = colour.getFloatAlpha();
     const auto base = bounds.translated(offset.x, offset.y);
-    const float spreads[3] = { spread, spread * 0.55f, spread * 0.25f };
-    const float weights[3] = { 0.16f, 0.26f, 0.40f };
+    const float spreads[3] = {spread, spread * 0.55f, spread * 0.25f};
+    const float weights[3] = {0.16f, 0.26f, 0.40f};
     for (int i = 0; i < 3; ++i) {
         const float s = spreads[i];
         g.setColour(colour.withAlpha(baseAlpha * weights[i]));
@@ -415,7 +415,7 @@ public:
 
         if (style == Style::primary) {
             auto fill = violetDeep.interpolatedWith(violetDeepHover, hover).darker(press * 0.08f);
-            drawSoftShadow(g, bounds, radius, 5.0f, { 0.0f, 3.0f }, Colour(0x66000000));
+            drawSoftShadow(g, bounds, radius, 5.0f, {0.0f, 3.0f}, Colour(0x66000000));
             g.setColour(fill.withMultipliedAlpha(alpha));
             g.fillRoundedRectangle(bounds, radius);
         } else if (style == Style::danger) {

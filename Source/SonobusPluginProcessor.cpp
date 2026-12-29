@@ -27,12 +27,12 @@ String SonobusAudioProcessor::paramMetTimeSig   ("mettimesig");
 String SonobusAudioProcessor::paramSendChannels    ("sendchannels");
 String SonobusAudioProcessor::paramSendMetAudio    ("sendmetaudio");
 String SonobusAudioProcessor::paramMetMuted        ("metmuted");
-String SonobusAudioProcessor::paramMetSendToStream ("metsendtostream");
-String SonobusAudioProcessor::paramMetIsRecorded   ("metisrecorded");
+String SonobusAudioProcessor::paramMetSendToStream("metsendtostream");
+String SonobusAudioProcessor::paramMetIsRecorded("metisrecorded");
 String SonobusAudioProcessor::paramDynamicResampling  ("dynamicresampling");
 String SonobusAudioProcessor::paramAutoReconnectLast  ("reconnectlast");
 String SonobusAudioProcessor::paramDefaultPeerLevel  ("defPeerLevel");
-String SonobusAudioProcessor::paramSyncMetToHost  ("syncMetHost");
+String SonobusAudioProcessor::paramSyncMetToHost("syncMetHost");
 
 SonobusAudioProcessor::BusesProperties SonobusAudioProcessor::getDefaultLayout()
 {
@@ -84,8 +84,7 @@ SonobusAudioProcessor::BusesProperties SonobusAudioProcessor::getDefaultLayout()
 
 //==============================================================================
 SonobusAudioProcessor::SonobusAudioProcessor()
-    : AudioProcessor(getDefaultLayout()), mReconnectTimer(*this),
-      mGlobalState("SonobusGlobalState"),
+    : AudioProcessor(getDefaultLayout()), mReconnectTimer(*this), mGlobalState("SonobusGlobalState"),
       mState(
           *this, &mUndoManager, "SonoBusAoO",
           {
@@ -266,15 +265,15 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mState.addParameterListener (paramMetTimeSig, this);
     mState.addParameterListener (paramSendMetAudio, this);
     mState.addParameterListener (paramMetMuted, this);
-    mState.addParameterListener (paramMetSendToStream, this);
-    mState.addParameterListener (paramMetIsRecorded, this);
+    mState.addParameterListener(paramMetSendToStream, this);
+    mState.addParameterListener(paramMetIsRecorded, this);
     mState.addParameterListener (paramSendChannels, this);
     mState.addParameterListener (paramDynamicResampling, this);
     mState.addParameterListener (paramAutoReconnectLast, this);
     mState.addParameterListener (paramMainInMute, this);
     mState.addParameterListener (paramMainMonitorSolo, this);
     mState.addParameterListener (paramDefaultPeerLevel, this);
-    mState.addParameterListener (paramSyncMetToHost, this);
+    mState.addParameterListener(paramSyncMetToHost, this);
 
     // SonoRoom: the self stream-output insert chain is always stereo
     // (our send mix is folded into 2 channels for the stream device).
@@ -364,7 +363,7 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mRecMetChannelGroup.params.name = TRANS("Metronome");
     mRecMetChannelGroup.params.numChannels = 1;
     mRecMetChannelGroup.params.isMetronome = true;
-    
+
     initializeAoo();
 
     mFreshInit = false; // need to ensure this before loaddefaultpluginstate
@@ -390,9 +389,7 @@ SonobusAudioProcessor::~SonobusAudioProcessor()
 
     stopRecordingToFile();
     cleanupAoo();
-    mAudioPeerRoster.withControlSwap([this] {
-        sharedReverbSourceAudio.store(nullptr, std::memory_order_release);
-    });
+    mAudioPeerRoster.withControlSwap([this] { sharedReverbSourceAudio.store(nullptr, std::memory_order_release); });
     mAudioPeerRoster.clear();
 }
 

@@ -16,11 +16,10 @@
 namespace
 {
 
-struct FakePeer
-{
+struct FakePeer {
     uint64_t magic = 0x504545524c495645ULL; // "PEERLIVE"
     int id = 0;
-    std::atomic<uint64_t> reads { 0 };
+    std::atomic<uint64_t> reads{0};
 
     explicit FakePeer(int peerId) : id(peerId) {}
 
@@ -34,7 +33,7 @@ void testBasicOperations()
 
     auto p1 = std::make_unique<FakePeer>(1);
     auto p2 = std::make_unique<FakePeer>(2);
-    roster.publish({ p1.get(), p2.get() });
+    roster.publish({p1.get(), p2.get()});
     assert(roster.activeCount() == 2u);
 
     std::vector<int> seen;
@@ -48,19 +47,17 @@ void testBasicOperations()
     roster.clear();
     assert(roster.activeCount() == 0u);
     seen.clear();
-    assert(roster.withPeers([&](const std::vector<FakePeer*>& peers) {
-        assert(peers.empty());
-    }));
+    assert(roster.withPeers([&](const std::vector<FakePeer*>& peers) { assert(peers.empty()); }));
 }
 
 void testConcurrentPublishDeleteStress()
 {
     roomaudio::PeerRoster<FakePeer> roster;
-    std::atomic<bool> audioStarted { false };
-    std::atomic<bool> stop { false };
-    std::atomic<uint64_t> enteredCount { 0 };
-    std::atomic<uint64_t> skippedCount { 0 };
-    std::atomic<uint64_t> visitedPeers { 0 };
+    std::atomic<bool> audioStarted{false};
+    std::atomic<bool> stop{false};
+    std::atomic<uint64_t> enteredCount{0};
+    std::atomic<uint64_t> skippedCount{0};
+    std::atomic<uint64_t> visitedPeers{0};
 
     std::thread audioThread([&] {
         audioStarted.store(true, std::memory_order_release);
@@ -140,9 +137,9 @@ void testRealisticNonSkippedRate()
     }
     roster.publish(initialPtrs);
 
-    std::atomic<bool> stop { false };
-    std::atomic<uint64_t> entered { 0 };
-    std::atomic<uint64_t> skipped { 0 };
+    std::atomic<bool> stop{false};
+    std::atomic<uint64_t> entered{0};
+    std::atomic<uint64_t> skipped{0};
 
     std::thread audioThread([&] {
         while (!stop.load(std::memory_order_acquire)) {

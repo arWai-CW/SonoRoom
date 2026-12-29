@@ -15,32 +15,31 @@ public:
     // Only call while the consumer is stopped; the producer may still be running.
     void prepare (double sourceRate, double outputRate, int sourceBlock, int outputBlock)
     {
-        if (! std::isfinite (sourceRate) || sourceRate <= 0.0)
+        if (!std::isfinite(sourceRate) || sourceRate <= 0.0)
             sourceRate = 48000.0;
-        if (! std::isfinite (outputRate) || outputRate <= 0.0)
+        if (!std::isfinite(outputRate) || outputRate <= 0.0)
             outputRate = 48000.0;
-        sourceBlock = std::max (0, sourceBlock);
-        outputBlock = std::max (0, outputBlock);
+        sourceBlock = std::max(0, sourceBlock);
+        outputBlock = std::max(0, outputBlock);
 
         nominalStep = sourceRate / outputRate;
         secondsPerSample = 1.0 / sourceRate;
         secondsPerOutputSample = 1.0 / outputRate;
-        if (! std::isfinite (nominalStep) || nominalStep <= 0.0
-            || ! std::isfinite (secondsPerSample) || ! std::isfinite (secondsPerOutputSample))
-        {
+        if (!std::isfinite(nominalStep) || nominalStep <= 0.0 || !std::isfinite(secondsPerSample) ||
+            !std::isfinite(secondsPerOutputSample)) {
             sourceRate = 48000.0;
             outputRate = 48000.0;
             nominalStep = 1.0;
             secondsPerSample = 1.0 / sourceRate;
             secondsPerOutputSample = 1.0 / outputRate;
         }
-        nominalStep = std::clamp (nominalStep, minNominalStep, maxNominalStep);
+        nominalStep = std::clamp(nominalStep, minNominalStep, maxNominalStep);
 
-        const auto needed = std::ceil (outputBlock * nominalStep * (1.0 + maxCorrection)) + taps;
-        const auto maxTarget = std::max (0.0, static_cast<double> (capacity) - needed / 2.0);
-        const auto upperTarget = std::min (static_cast<double> (capacity / 4), maxTarget);
-        const auto minTarget = std::min (sourceRate * 0.04, upperTarget);
-        target = std::clamp (2.0 * (sourceBlock + outputBlock * nominalStep), minTarget, upperTarget);
+        const auto needed = std::ceil(outputBlock * nominalStep * (1.0 + maxCorrection)) + taps;
+        const auto maxTarget = std::max(0.0, static_cast<double>(capacity) - needed / 2.0);
+        const auto upperTarget = std::min(static_cast<double>(capacity / 4), maxTarget);
+        const auto minTarget = std::min(sourceRate * 0.04, upperTarget);
+        target = std::clamp(2.0 * (sourceBlock + outputBlock * nominalStep), minTarget, upperTarget);
 
         constexpr auto pi = 3.14159265358979323846;
         const auto cutoff = 0.96 / std::max (1.0, nominalStep * (1.0 + maxCorrection));
@@ -59,9 +58,9 @@ public:
                 weights[tap] = static_cast<float> (weight);
                 sum += weight;
             }
-            if (sum > 0.0 && std::isfinite (sum))
+            if (sum > 0.0 && std::isfinite(sum))
                 for (auto& weight : weights)
-                    weight = static_cast<float> (weight / sum);
+                    weight = static_cast<float>(weight / sum);
         }
         discard();
         fadeOut = 0;
@@ -108,11 +107,10 @@ public:
         const auto start = read.load (std::memory_order_relaxed);
         const auto available = written.load (std::memory_order_acquire) - start;
         const auto needed = std::ceil (frames * nominalStep * (1.0 + maxCorrection)) + taps;
-        const auto primeThreshold = std::min (target + needed / 2.0, static_cast<double> (capacity));
+        const auto primeThreshold = std::min(target + needed / 2.0, static_cast<double>(capacity));
         if (! primed)
         {
-            if (available < primeThreshold)
-            {
+            if (available < primeThreshold) {
                 silence (left, right, frames);
                 return Result::buffering;
             }
@@ -133,8 +131,8 @@ public:
         for (; i < frames && offset + taps <= available; ++i)
         {
             const auto phase = fraction * phases;
-            const auto index = std::clamp (static_cast<int> (phase), 0, phases - 1);
-            const auto blend = static_cast<float> (std::clamp (phase - index, 0.0, 1.0));
+            const auto index = std::clamp(static_cast<int>(phase), 0, phases - 1);
+            const auto blend = static_cast<float>(std::clamp(phase - index, 0.0, 1.0));
             Stereo value {};
             for (int tap = 0; tap < taps; ++tap)
             {

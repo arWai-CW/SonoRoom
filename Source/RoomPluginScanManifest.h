@@ -29,8 +29,7 @@ namespace roompluginmanifest
 inline constexpr const char* kManifestHeader = "SONOROOM_PLUGIN_MANIFEST_V1";
 inline constexpr uint64_t kMaxManifestFileBytes = 32u * 1024u * 1024u;
 
-struct Entry
-{
+struct Entry {
     std::string path;
     int64_t mtimeSeconds = 0;
     uint64_t sizeBytes = 0;
@@ -46,8 +45,7 @@ struct Entry
 namespace detail
 {
 
-struct StatInfo
-{
+struct StatInfo {
     bool exists = false;
     bool isDirectory = false;
     bool isRegularFile = false;
@@ -62,7 +60,8 @@ inline StatInfo statPath(const std::string& path)
         return info;
 
 #if !defined(_WIN32)
-    struct stat st {};
+    struct stat st {
+    };
     if (::stat(path.c_str(), &st) != 0)
         return info;
     info.exists = true;
@@ -103,8 +102,8 @@ inline void accumulateDirectoryFiles(const std::filesystem::path& dir, int64_t& 
     maxMtime = std::max(maxMtime, dirStat.mtimeSeconds);
 
     std::error_code ec;
-    for (const auto& item : std::filesystem::directory_iterator(
-             dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+    for (const auto& item :
+         std::filesystem::directory_iterator(dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
         if (ec)
             break;
         const auto itemStat = statPath(item.path().string());
@@ -404,7 +403,7 @@ inline Manifest deserialize(const std::string& text)
         if (!detail::unescapeField(line.substr(secondTab + 1), unescapedPath) || unescapedPath.empty())
             return {};
 
-        manifest.record(Entry { std::move(unescapedPath), mtimeSeconds, sizeBytes });
+        manifest.record(Entry{std::move(unescapedPath), mtimeSeconds, sizeBytes});
     }
 
     return manifest;
@@ -441,8 +440,7 @@ inline bool saveToFileAtomic(const std::string& filePath, const Manifest& manife
             return false;
     }
 
-    const auto tmpPath =
-        std::filesystem::path(filePath + ".tmp." + detail::currentProcessIdString());
+    const auto tmpPath = std::filesystem::path(filePath + ".tmp." + detail::currentProcessIdString());
     const std::string data = serialize(manifest);
 
     {
