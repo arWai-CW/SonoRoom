@@ -226,6 +226,7 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
             }
         }
         mRemotePeers.clearQuick(false);
+        mKnownGroupPeerEndpoints.clear();
         publishAudioPeerRoster();
         {
             const ScopedLock epLock(mEndpointsLock);
@@ -1351,6 +1352,13 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event** events, int3
                 {
                     const ScopedWriteLock stateLock(mCoreLock);
                     discardedPreserved = mPreservedPeerRebuildStates.clearIfDifferentRoomAndExtract(joinedGroupName);
+                    const String joinedGroupJuce = String::fromUTF8(joinedGroupName.c_str());
+                    for (auto it = mKnownGroupPeerEndpoints.begin(); it != mKnownGroupPeerEndpoints.end();) {
+                        if (it->second.groupName != joinedGroupJuce)
+                            it = mKnownGroupPeerEndpoints.erase(it);
+                        else
+                            ++it;
+                    }
                 }
             } else {
                 DBG("Couldn't join group " << e->name << " - " << String::fromUTF8(e->errormsg));
@@ -1482,56 +1490,64 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event** events, int3
 
                         // after a short delay
                         Timer::callAfterDelay(400, [this, endpoint] { sendBlockedInfoMessage(endpoint, true); });
-                    } else if ([&]() -> bool {
-                                   bool lockedNow = false;
-                                   bool admitted = true;
-                                   String hostName;
-                                   uint64_t revision = 0;
-                                   String encodedAllowed;
-                                   {
-                                       const ScopedLock sl(mRoomLockMutex);
-                                       lockedNow = mRoomLock.isLocked();
-                                       if (lockedNow) {
-                                           admitted =
-                                               mRoomLock.isAdmitted(e->user ? std::string(e->user) : std::string());
-                                           if (!admitted) {
-                                               hostName = String::fromUTF8(mRoomLock.hostName().c_str());
-                                               revision = mRoomLock.revision();
-                                               encodedAllowed = String::fromUTF8(
-                                                   roomlock::encodeAllowedUsers(mRoomLock.allowedUsers()).c_str());
-                                           }
-                                       }
-                                   }
-                                   if (lockedNow && !admitted) {
-                                       const String userStr = CharPointer_UTF8(e->user);
-                                       clientListeners.call(
-                                           &SonobusAudioProcessor::ClientListener::aooClientPeerJoinBlocked, this,
-                                           CharPointer_UTF8(e->group), userStr, endpoint->ipaddr, endpoint->port);
-                                       clientListeners.call(&SonobusAudioProcessor::ClientListener::roomLockBlockedJoin,
-                                                            this, userStr, false);
-                                       sendRoomLockToEndpoint(endpoint, true, hostName, revision, encodedAllowed, true);
-                                       sendBlockedInfoMessage(endpoint, true);
-                                       Timer::callAfterDelay(400, [this, endpoint, hostName, revision, encodedAllowed] {
-                                           sendRoomLockToEndpoint(endpoint, true, hostName, revision, encodedAllowed,
-                                                                  true);
-                                           sendBlockedInfoMessage(endpoint, true);
-                                       });
-                                       return true;
-                                   }
-                                   return false;
-                               }()) {
-                        // Rejected by active room lock; do not connect peer.
                     } else {
-                        if (mAutoconnectGroupPeers) {
-                            connectRemotePeerRaw(e->address, CharPointer_UTF8(e->user), CharPointer_UTF8(e->group),
-                                                 !mMainRecvMute.get(), e->relay_id);
+                        const String peerGroup = e->group ? String(CharPointer_UTF8(e->group)) : String();
+                        const String peerUser = e->user ? String(CharPointer_UTF8(e->user)) : String();
+                        if (peerGroup.isNotEmpty() && peerUser.isNotEmpty()) {
+                            const ScopedWriteLock peersLock(mCoreLock);
+                            mKnownGroupPeerEndpoints[endpoint] = {peerGroup, peerUser};
                         }
 
-                        // aoo_node_add_peer(x->x_node, gensym(e->group), gensym(e->user),
-                        //                   (const struct sockaddr *)e->address, e->length);
+                        if ([&]() -> bool {
+                                bool lockedNow = false;
+                                bool admitted = true;
+                                String hostName;
+                                uint64_t revision = 0;
+                                String encodedAllowed;
+                                {
+                                    const ScopedLock sl(mRoomLockMutex);
+                                    lockedNow = mRoomLock.isLocked();
+                                    if (lockedNow) {
+                                        admitted = mRoomLock.isAdmitted(e->user ? std::string(e->user) : std::string());
+                                        if (!admitted) {
+                                            hostName = String::fromUTF8(mRoomLock.hostName().c_str());
+                                            revision = mRoomLock.revision();
+                                            encodedAllowed = String::fromUTF8(
+                                                roomlock::encodeAllowedUsers(mRoomLock.allowedUsers()).c_str());
+                                        }
+                                    }
+                                }
+                                if (lockedNow && !admitted) {
+                                    const String userStr = CharPointer_UTF8(e->user);
+                                    clientListeners.call(
+                                        &SonobusAudioProcessor::ClientListener::aooClientPeerJoinBlocked, this,
+                                        CharPointer_UTF8(e->group), userStr, endpoint->ipaddr, endpoint->port);
+                                    clientListeners.call(&SonobusAudioProcessor::ClientListener::roomLockBlockedJoin,
+                                                         this, userStr, false);
+                                    sendRoomLockToEndpoint(endpoint, true, hostName, revision, encodedAllowed, true);
+                                    sendBlockedInfoMessage(endpoint, true);
+                                    Timer::callAfterDelay(400, [this, endpoint, hostName, revision, encodedAllowed] {
+                                        sendRoomLockToEndpoint(endpoint, true, hostName, revision, encodedAllowed,
+                                                               true);
+                                        sendBlockedInfoMessage(endpoint, true);
+                                    });
+                                    return true;
+                                }
+                                return false;
+                            }()) {
+                            // Rejected by active room lock; do not connect peer.
+                        } else {
+                            if (mAutoconnectGroupPeers) {
+                                connectRemotePeerRaw(e->address, CharPointer_UTF8(e->user), CharPointer_UTF8(e->group),
+                                                     !mMainRecvMute.get(), e->relay_id);
+                            }
 
-                        clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerJoined, this,
-                                             CharPointer_UTF8(e->group), CharPointer_UTF8(e->user));
+                            // aoo_node_add_peer(x->x_node, gensym(e->group), gensym(e->user),
+                            //                   (const struct sockaddr *)e->address, e->length);
+
+                            clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientPeerJoined, this,
+                                                 CharPointer_UTF8(e->group), CharPointer_UTF8(e->user));
+                        }
                     }
                 }
 
@@ -1577,11 +1593,18 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event** events, int3
 
                 {
                     const ScopedWriteLock peersLock(mCoreLock);
+                    const String leaveGroup = e->group ? String(CharPointer_UTF8(e->group)) : String();
+                    const String leaveUser = e->user ? String(CharPointer_UTF8(e->user)) : String();
                     for (int index = mRemotePeers.size() - 1; index >= 0; --index) {
                         const auto* peer = mRemotePeers.getUnchecked(index);
-                        if (peer->groupName == CharPointer_UTF8(e->group) &&
-                            peer->userName == CharPointer_UTF8(e->user))
+                        if (peer->groupName == leaveGroup && peer->userName == leaveUser)
                             removeRemotePeer(index, false);
+                    }
+                    for (auto it = mKnownGroupPeerEndpoints.begin(); it != mKnownGroupPeerEndpoints.end();) {
+                        if (it->second.groupName == leaveGroup && it->second.userName == leaveUser)
+                            it = mKnownGroupPeerEndpoints.erase(it);
+                        else
+                            ++it;
                     }
                 }
 

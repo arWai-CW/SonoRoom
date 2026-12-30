@@ -744,6 +744,7 @@ bool SonobusAudioProcessor::removeAllRemotePeers()
     }
 
     mRemotePeers.clearQuick(false);
+    mKnownGroupPeerEndpoints.clear();
     publishAudioPeerRoster();
     markSharedReverbDestinationsDirty();
     mSendDisabledRoomPeers.clear();
