@@ -29,6 +29,8 @@ struct ChannelGroupParams
     ValueTree getChannelLayoutValueTree();
     void setFromChannelLayoutValueTree(const ValueTree & layoutval);
 
+    void clampChannelBounds();
+
     // group info
     String name;
     int chanStartIndex = 0; // source channel

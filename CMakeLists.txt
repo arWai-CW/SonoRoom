@@ -716,6 +716,7 @@ if(SONOROOM_BUILD_TESTS)
             JUCE_MODULE_AVAILABLE_juce_audio_formats=1
             JUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1
             JUCE_MODULE_AVAILABLE_juce_audio_processors=1
+            JUCE_MODULE_AVAILABLE_juce_dsp=1
             $<IF:$<CONFIG:Debug>,DEBUG=1 _DEBUG=1,NDEBUG=1 _NDEBUG=1>
             $<$<OR:$<PLATFORM_ID:Linux>,$<PLATFORM_ID:FreeBSD>,$<PLATFORM_ID:OpenBSD>,$<PLATFORM_ID:NetBSD>>:LINUX=1>
             $<$<PLATFORM_ID:Windows>:_CONSOLE=1>
@@ -728,6 +729,7 @@ if(SONOROOM_BUILD_TESTS)
         PRIVATE
             juce::juce_audio_processors
             juce::juce_audio_formats
+            juce::juce_dsp
     )
 
     set(_sonoroom_test_juce_header_dir "${CMAKE_CURRENT_BINARY_DIR}/sonoroom_test_juce_include")
@@ -741,6 +743,7 @@ if(SONOROOM_BUILD_TESTS)
 #include <juce_graphics/juce_graphics.h>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_dsp/juce_dsp.h>
 #if !defined(DONT_SET_USING_JUCE_NAMESPACE)
  using namespace juce;
 #endif
@@ -851,6 +854,15 @@ if(SONOROOM_BUILD_TESTS)
     target_include_directories(room_render_cache_test PRIVATE "${_sonoroom_test_juce_header_dir}")
     target_link_libraries(room_render_cache_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_render_cache COMMAND room_render_cache_test)
+
+    add_executable(channel_group_bounds_test
+        scripts/test_channel_group_bounds.cpp
+        Source/ChannelGroup.cpp
+        Source/EffectParams.cpp
+    )
+    target_include_directories(channel_group_bounds_test PRIVATE "${_sonoroom_test_juce_header_dir}")
+    target_link_libraries(channel_group_bounds_test PRIVATE sonoroom_test_juce)
+    add_test(NAME channel_group_bounds COMMAND channel_group_bounds_test)
 
     add_executable(room_mixer_polling_test scripts/test_room_mixer_polling.cpp)
     target_compile_features(room_mixer_polling_test PRIVATE cxx_std_17)

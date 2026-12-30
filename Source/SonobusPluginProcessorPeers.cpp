@@ -1533,19 +1533,22 @@ void SonobusAudioProcessor::updateRemotePeerUserFormat(int index, RemotePeer* on
 void SonobusAudioProcessor::restoreLayoutFormatForPeer(RemotePeer* remote, bool resetmulti)
 {
     DBG("Restoring layout userformat for peer");
-    remote->numChanGroups = remote->origNumChanGroups;
+    remote->numChanGroups = jlimit(0, MAX_CHANGROUPS, remote->origNumChanGroups);
+    const int totalOutChans = jlimit(0, MAX_CHANNELS, getTotalNumOutputChannels());
 
     for (int i = 0; i < MAX_CHANGROUPS && i < remote->numChanGroups; ++i) {
         remote->chanGroups[i].params = remote->origChanParams[i];
+        remote->chanGroups[i].params.clampChannelBounds();
 
         // possibly reset monitoring pan
         if (remote->chanGroups[i].params.numChannels > remote->chanGroups[i].params.panDestChannels) {
             // set the monDestChannel count to be equal (but not more than total output channels)
             remote->chanGroups[i].params.panDestChannels =
-                jmin(remote->chanGroups[i].params.numChannels, getTotalNumOutputChannels());
+                jmin(remote->chanGroups[i].params.numChannels, totalOutChans);
             remote->chanGroups[i].params.panDestStartIndex =
                 jmax(0, jmin(remote->chanGroups[i].params.panDestStartIndex,
-                             getTotalNumOutputChannels() - remote->chanGroups[i].params.panDestChannels));
+                             totalOutChans - remote->chanGroups[i].params.panDestChannels));
+            remote->chanGroups[i].params.clampChannelBounds();
         }
 
         remote->chanGroups[i].commitAllParams();
@@ -1561,30 +1564,34 @@ void SonobusAudioProcessor::applyLayoutFormatToPeer(RemotePeer* remote, const Va
 {
     DBG("Got layout userformat for peer: " << valtree.toXmlString());
 
+    const int numChildren = jlimit(0, MAX_CHANGROUPS, valtree.getNumChildren());
+
     // apply this valtree to the channelgroups for this peer
-    for (int i = 0; i < valtree.getNumChildren(); ++i) {
+    for (int i = 0; i < numChildren; ++i) {
         const auto& child = valtree.getChild(i);
-        if (i < MAX_CHANGROUPS) {
-            // first copy from our active
-            remote->origChanParams[i] = remote->chanGroups[i].params;
-            // then override with stuff from value tree
-            remote->origChanParams[i].setFromChannelLayoutValueTree(child);
-        }
+        // first copy from our active
+        remote->origChanParams[i] = remote->chanGroups[i].params;
+        // then override with stuff from value tree
+        remote->origChanParams[i].setFromChannelLayoutValueTree(child);
     }
 
-    remote->origNumChanGroups = jmin(valtree.getNumChildren(), MAX_CHANGROUPS);
+    remote->origNumChanGroups = numChildren;
 
     // check conditions for applying these changes
     bool doapply = !remote->modifiedChanGroups;
 
-    int origchans = 0;
+    int64_t origchans = 0;
     for (int i = 0; i < remote->origNumChanGroups; ++i) {
+        remote->origChanParams[i].clampChannelBounds();
         origchans += remote->origChanParams[i].numChannels;
     }
 
-    int modchans = 0;
-    for (int i = 0; i < remote->numChanGroups; ++i) {
-        modchans += remote->chanGroups[i].params.numChannels;
+    const int safeNumChanGroups = jlimit(0, MAX_CHANGROUPS, remote->numChanGroups);
+    const int safeLastMultiNumChanGroups = jlimit(0, MAX_CHANGROUPS, remote->lastMultiNumChanGroups);
+
+    int64_t modchans = 0;
+    for (int i = 0; i < safeNumChanGroups; ++i) {
+        modchans += jlimit(0, MAX_CHANNELS, remote->chanGroups[i].params.numChannels);
     }
 
     // if the total number of channels changed do apply
@@ -1596,25 +1603,26 @@ void SonobusAudioProcessor::applyLayoutFormatToPeer(RemotePeer* remote, const Va
     // save our old one to multichan state for possible later restore
     if (origchans <= 2 && modchans > 2 && remote->modifiedMultiChanGroups) {
         DBG("Saving last multchan");
-        for (int i = 0; i < remote->numChanGroups; ++i) {
+        for (int i = 0; i < safeNumChanGroups; ++i) {
             remote->lastMultiChanParams[i] = remote->chanGroups[i].params;
+            remote->lastMultiChanParams[i].clampChannelBounds();
         }
-        remote->lastMultiNumChanGroups = remote->numChanGroups;
-    } else if (origchans > 2 && modchans <= 2 && remote->lastMultiNumChanGroups > 0 &&
-               remote->modifiedMultiChanGroups) {
+        remote->lastMultiNumChanGroups = safeNumChanGroups;
+    } else if (origchans > 2 && modchans <= 2 && safeLastMultiNumChanGroups > 0 && remote->modifiedMultiChanGroups) {
         // if it's now switched from mono/stereo to multichannel, possibly restore last multichanparams
-        int multchans = 0;
-        for (int i = 0; i < remote->lastMultiNumChanGroups; ++i) {
-            multchans += remote->lastMultiChanParams[i].numChannels;
+        int64_t multchans = 0;
+        for (int i = 0; i < safeLastMultiNumChanGroups; ++i) {
+            multchans += jlimit(0, MAX_CHANNELS, remote->lastMultiChanParams[i].numChannels);
         }
 
         if (multchans == origchans) {
             DBG("Restoring last saved multichannel");
-            for (int i = 0; i < remote->numChanGroups; ++i) {
+            for (int i = 0; i < safeLastMultiNumChanGroups; ++i) {
                 remote->chanGroups[i].params = remote->lastMultiChanParams[i];
+                remote->chanGroups[i].params.clampChannelBounds();
                 remote->chanGroups[i].commitAllParams();
             }
-            remote->numChanGroups = remote->lastMultiNumChanGroups;
+            remote->numChanGroups = safeLastMultiNumChanGroups;
             remote->modifiedChanGroups = true;
             doapply = false;
         }
