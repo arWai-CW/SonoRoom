@@ -214,7 +214,18 @@ jobs:
           ditto "$app" "$stage/SonoRoom.app"
           ln -s /Applications "$stage/Applications"
           cp "release/How to open SonoRoom.txt" "$stage/"
-          hdiutil create -srcfolder "$stage" -volname SonoRoom -format UDZO dist/SonoRoom-mac.dmg
+          for attempt in 1 2 3; do
+            rm -f dist/SonoRoom-mac.dmg
+            if hdiutil create -srcfolder "$stage" -volname SonoRoom -format UDZO dist/SonoRoom-mac.dmg; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "hdiutil create failed after 3 attempts" >&2
+              exit 1
+            fi
+            echo "hdiutil create failed (attempt $attempt/3); retrying in 5s..." >&2
+            sleep 5
+          done
       - name: Upload single-arch preview artifact
         if: "!((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.build_universal)"
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -382,7 +393,18 @@ jobs:
           ditto universal/SonoRoom.app "$stage/SonoRoom.app"
           ln -s /Applications "$stage/Applications"
           cp "release/How to open SonoRoom.txt" "$stage/"
-          hdiutil create -srcfolder "$stage" -volname SonoRoom -format UDZO dist/SonoRoom-mac.dmg
+          for attempt in 1 2 3; do
+            rm -f dist/SonoRoom-mac.dmg
+            if hdiutil create -srcfolder "$stage" -volname SonoRoom -format UDZO dist/SonoRoom-mac.dmg; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "hdiutil create failed after 3 attempts" >&2
+              exit 1
+            fi
+            echo "hdiutil create failed (attempt $attempt/3); retrying in 5s..." >&2
+            sleep 5
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: SonoRoom-mac-universal
