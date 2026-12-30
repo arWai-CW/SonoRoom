@@ -327,8 +327,8 @@ public:
 };
 
 // Lightweight 3-layer rounded-rect soft shadow (zero image allocation, zero CPU blur).
-inline void drawSoftShadow(Graphics& g, juce::Rectangle<float> bounds, float radius, float spread,
-                           juce::Point<float> offset, Colour colour)
+inline void drawSoftShadow(Graphics& g, juce::Rectangle<float> bounds, float radius, float spread, Point<float> offset,
+                           Colour colour)
 {
     const float baseAlpha = colour.getFloatAlpha();
     const auto base = bounds.translated(offset.x, offset.y);
