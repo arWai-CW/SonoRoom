@@ -227,11 +227,32 @@ int32_t aoo::net::server::run(){
     // need to close all the clients sockets without
     // having them send anything out, so that active communication
     // between connected peers can continue if the server goes down for maintainence
-    for (int i = 0; i < clients_.size(); ++i){
+    for (size_t i = 0; i < clients_.size(); ++i){
         clients_[i]->close(false);
     }
+    clients_.clear();
+    client_count_.store(0, std::memory_order_release);
     
     return 1;
+}
+
+void aoo::net::server::set_max_clients(size_t max_clients){
+    if (max_clients < 1){
+        max_clients = 1;
+    }
+#ifdef _WIN32
+    if (max_clients > max_supported_clients){
+        max_clients = max_supported_clients;
+    }
+#endif
+    max_clients_.store(max_clients, std::memory_order_release);
+}
+
+void aoo::net::server::set_login_timeout_ms(int32_t timeout_ms){
+    if (timeout_ms < 0){
+        timeout_ms = 0;
+    }
+    login_timeout_ms_.store(timeout_ms, std::memory_order_release);
 }
 
 int32_t aoonet_server_quit(aoonet_server *server){
@@ -261,8 +282,8 @@ int32_t aoo::net::server::handle_events(aoo_eventhandler fn, void *user){
     auto n = events_.read_available();
     if (n > 0){
         // copy events
-        auto events = (ievent **)alloca(sizeof(ievent *) * n);
-        auto vec = (const aoo_event **)alloca(sizeof(aoo_event *) * n); // adjusted pointers
+        std::vector<ievent *> events(n);
+        std::vector<const aoo_event *> vec(n); // adjusted pointers
         for (int i = 0; i < n; ++i){
             std::unique_ptr<ievent> ptr;
             events_.read(ptr);
@@ -270,7 +291,7 @@ int32_t aoo::net::server::handle_events(aoo_eventhandler fn, void *user){
             vec[i] = &events[i]->event_; // adjust pointer
         }
         // send events
-        fn(user, vec, n);
+        fn(user, vec.data(), n);
         // manually free events
         for (int i = 0; i < n; ++i){
             delete events[i];
@@ -540,151 +561,194 @@ void server::on_public_group_removed(group& grp)
 
 void server::wait_for_event(){
     bool didclose = false;
+    const size_t max_clients = max_clients_.load(std::memory_order_acquire);
+    const int32_t login_timeout_ms = login_timeout_ms_.load(std::memory_order_acquire);
+    const int32_t poll_timeout_ms = (login_timeout_ms > 0)
+        ? (std::min)(default_poll_timeout_ms, (std::max)(50, login_timeout_ms / 2))
+        : default_poll_timeout_ms;
 #ifdef _WIN32
     // allocate three extra slots for master TCP socket, UDP socket and wait event
-    int numevents = (clients_.size() + 3);
-    auto events = (HANDLE *)alloca(numevents * sizeof(HANDLE));
-    int numclients = clients_.size();
+    const size_t numclients_sz = (std::min)(clients_.size(), max_supported_clients);
+    const int numclients = (int)numclients_sz;
+    const int numevents = numclients + 3;
+    wait_events_.resize((size_t)numevents);
     for (int i = 0; i < numclients; ++i){
-        events[i] = clients_[i]->event;
+        wait_events_[i] = clients_[i]->event;
     }
     int tcpindex = numclients;
     int udpindex = numclients + 1;
     int waitindex = numclients + 2;
-    events[tcpindex] = tcpevent_;
-    events[udpindex] = udpevent_;
-    events[waitindex] = waitevent_;
+    wait_events_[tcpindex] = tcpevent_;
+    wait_events_[udpindex] = udpevent_;
+    wait_events_[waitindex] = waitevent_;
 
-    DWORD result = WaitForMultipleObjects(numevents, events, FALSE, INFINITE);
+    DWORD result = WaitForMultipleObjects((DWORD)numevents, wait_events_.data(), FALSE, (DWORD)poll_timeout_ms);
+    if (result == WAIT_FAILED){
+        DWORD err = GetLastError();
+        LOG_ERROR("aoo_server: WaitForMultipleObjects failed (" << err << ")");
+        if (!quit_.load()){
+            Sleep(10);
+            if (expire_unauthenticated_clients()){
+                update();
+            }
+        }
+        return;
+    }
 
-    WSANETWORKEVENTS ne;
-    memset(&ne, 0, sizeof(ne));
+    if (quit_.load()){
+        return;
+    }
 
-    int index = result - WAIT_OBJECT_0;
-    if (index == tcpindex){
-        WSAEnumNetworkEvents(tcpsocket_, tcpevent_, &ne);
+    if (result != WAIT_TIMEOUT){
+        WSANETWORKEVENTS ne;
+        memset(&ne, 0, sizeof(ne));
 
-        if (ne.lNetworkEvents & FD_ACCEPT){
-            // accept new clients
-            while (true){
-                ip_address addr;
-                auto sock = accept(tcpsocket_, (struct sockaddr *)&addr.address, &addr.length);
-                if (sock != INVALID_SOCKET){
-                    clients_.push_back(std::make_unique<client_endpoint>(*this, sock, addr));
-                    LOG_VERBOSE("aoo_server: accepted client (IP: "
-                                << addr.name() << ", port: " << addr.port() << ")");
-                } else {
-                    int err = socket_errno();
-                    if (err != WSAEWOULDBLOCK){
-                        LOG_ERROR("aoo_server: couldn't accept client (" << err << ")");
+        int index = (int)(result - WAIT_OBJECT_0);
+        if (index == waitindex){
+            // woken up by signal()
+        } else if (index == tcpindex){
+            WSAEnumNetworkEvents(tcpsocket_, tcpevent_, &ne);
+
+            if (ne.lNetworkEvents & FD_ACCEPT){
+                // accept new clients
+                while (true){
+                    ip_address addr;
+                    auto sock = accept(tcpsocket_, (struct sockaddr *)&addr.address, &addr.length);
+                    if (sock != INVALID_SOCKET){
+                        if (clients_.size() >= max_clients){
+                            LOG_WARNING("aoo_server: max client limit (" << max_clients
+                                        << ") reached, rejecting connection from "
+                                        << addr.name() << ":" << addr.port());
+                            socket_close((int)sock);
+                            continue;
+                        }
+                        clients_.push_back(std::make_unique<client_endpoint>(*this, (int)sock, addr));
+                        client_count_.store((int32_t)clients_.size(), std::memory_order_release);
+                        LOG_VERBOSE("aoo_server: accepted client (IP: "
+                                    << addr.name() << ", port: " << addr.port() << ")");
+                    } else {
+                        int err = socket_errno();
+                        if (err != WSAEWOULDBLOCK){
+                            LOG_ERROR("aoo_server: couldn't accept client (" << err << ")");
+                        }
+                        break;
                     }
-                    break;
                 }
             }
-        }
-    } else if (index == udpindex){
-        WSAEnumNetworkEvents(udpsocket_, udpevent_, &ne);
-
-        if (ne.lNetworkEvents & FD_READ){
-            receive_udp();
-        }
-    } else if (index >= 0 && index < numclients){
-        // iterate over all clients, starting at index (= the first item which caused an event)
-        for (int i = index; i < numclients; ++i){
-            result = WaitForMultipleObjects(1, &events[i], TRUE, 0);
-            if (result == WAIT_FAILED || result == WAIT_TIMEOUT){
-                continue;
-            }
-            WSAEnumNetworkEvents(clients_[i]->socket, clients_[i]->event, &ne);
+        } else if (index == udpindex){
+            WSAEnumNetworkEvents(udpsocket_, udpevent_, &ne);
 
             if (ne.lNetworkEvents & FD_READ){
-                // receive data from client
-                if (!clients_[i]->receive_data()){
+                receive_udp();
+            }
+        } else if (index >= 0 && index < numclients){
+            // iterate over all clients, starting at index (= the first item which caused an event)
+            for (int i = index; i < numclients; ++i){
+                result = WaitForMultipleObjects(1, &wait_events_[i], TRUE, 0);
+                if (result == WAIT_FAILED || result == WAIT_TIMEOUT){
+                    continue;
+                }
+                WSAEnumNetworkEvents(clients_[i]->socket, clients_[i]->event, &ne);
+
+                if (ne.lNetworkEvents & FD_READ){
+                    // receive data from client
+                    if (!clients_[i]->receive_data()){
+                        clients_[i]->close();
+                        didclose = true;
+                    }
+                } else if (ne.lNetworkEvents & FD_CLOSE){
+                    // connection was closed
+                    int err = ne.iErrorCode[FD_CLOSE_BIT];
+                    LOG_VERBOSE("aoo_server: client connection was closed (" << err << ")");
+
                     clients_[i]->close();
                     didclose = true;
+                } else {
+                    // ignore FD_WRITE
                 }
-            } else if (ne.lNetworkEvents & FD_CLOSE){
-                // connection was closed
-                int err = ne.iErrorCode[FD_CLOSE_BIT];
-                LOG_VERBOSE("aoo_server: client connection was closed (" << err << ")");
-
-                clients_[i]->close();
-                didclose = true;
-            } else {
-                // ignore FD_WRITE
             }
         }
     }
 #else
     // allocate three extra slots for master TCP socket, UDP socket and wait pipe
-    int numfds = (int)(clients_.size() + 3);
-    auto fds = (struct pollfd *)alloca(numfds * sizeof(struct pollfd));
+    const int numclients = (int)clients_.size();
+    const int numfds = numclients + 3;
+    poll_fds_.resize((size_t)numfds);
     for (int i = 0; i < numfds; ++i){
-        fds[i].events = POLLIN;
-        fds[i].revents = 0;
+        poll_fds_[i].events = POLLIN;
+        poll_fds_[i].revents = 0;
     }
-    int numclients = (int)clients_.size();
     for (int i = 0; i < numclients; ++i){
-        fds[i].fd = clients_[i]->socket;
+        poll_fds_[i].fd = clients_[i]->socket;
     }
     int tcpindex = numclients;
     int udpindex = numclients + 1;
     int waitindex = numclients + 2;
-    fds[tcpindex].fd = tcpsocket_;
-    fds[udpindex].fd = udpsocket_;
-    fds[waitindex].fd = waitpipe_[0];
+    poll_fds_[tcpindex].fd = tcpsocket_;
+    poll_fds_[udpindex].fd = udpsocket_;
+    poll_fds_[waitindex].fd = waitpipe_[0];
 
-    // NOTE: macOS requires the negative timeout to be exactly -1!
-    int result = poll(fds, numfds, -1);
+    int result = poll(poll_fds_.data(), (nfds_t)numfds, poll_timeout_ms);
     if (result < 0){
         int err = errno;
         if (err == EINTR){
-            // ?
+            // interrupted by signal
         } else {
             LOG_ERROR("aoo_server: poll failed (" << err << ")");
-            // what to do?
         }
         return;
     }
 
-    if (fds[waitindex].revents & POLLIN){
+    if (poll_fds_[waitindex].revents & POLLIN){
         // clear pipe
         char c;
-        read(waitpipe_[0], &c, 1);
+        (void)read(waitpipe_[0], &c, 1);
     }
 
     if (quit_.load()) {
         return;
     }
     
-    if (fds[tcpindex].revents & POLLIN){
-        // accept new clients
-        while (true){
-            ip_address addr;
-            int sock = accept(tcpsocket_, (struct sockaddr *)&addr.address, &addr.length);
-            if (sock >= 0){
-                clients_.push_back(std::make_unique<client_endpoint>(*this, sock, addr));
-                LOG_VERBOSE("aoo_server: accepted client (IP: "
-                            << addr.name() << ", port: " << addr.port() << ")");
-            } else {
-                int err = socket_errno();
-                if (err != EWOULDBLOCK){
-                    LOG_ERROR("aoo_server: couldn't accept client (" << err << ")");
+    if (result > 0){
+        if (poll_fds_[tcpindex].revents & POLLIN){
+            // accept new clients
+            while (true){
+                ip_address addr;
+                int sock = accept(tcpsocket_, (struct sockaddr *)&addr.address, &addr.length);
+                if (sock >= 0){
+                    if (clients_.size() >= max_clients){
+                        LOG_WARNING("aoo_server: max client limit (" << max_clients
+                                    << ") reached, rejecting connection from "
+                                    << addr.name() << ":" << addr.port());
+                        socket_close(sock);
+                        continue;
+                    }
+                    clients_.push_back(std::make_unique<client_endpoint>(*this, sock, addr));
+                    client_count_.store((int32_t)clients_.size(), std::memory_order_release);
+                    LOG_VERBOSE("aoo_server: accepted client (IP: "
+                                << addr.name() << ", port: " << addr.port() << ")");
+                } else {
+                    int err = socket_errno();
+                    if (err != EWOULDBLOCK){
+                        LOG_ERROR("aoo_server: couldn't accept client (" << err << ")");
+                    }
+                    break;
                 }
-                break;
             }
         }
-    }
 
-    if (fds[udpindex].revents & POLLIN){
-        receive_udp();
-    }
+        if (poll_fds_[udpindex].revents & POLLIN){
+            receive_udp();
+        }
 
-
-    for (int i = 0; i < numclients; ++i){
-        if (fds[i].revents & POLLIN){
-            // receive data from client
-            if (!clients_[i]->receive_data()){
+        for (int i = 0; i < numclients; ++i){
+            if (poll_fds_[i].revents & (POLLIN | POLLHUP | POLLERR)){
+                // receive data from client
+                if (!clients_[i]->receive_data()){
+                    clients_[i]->close();
+                    didclose = true;
+                }
+            } else if (poll_fds_[i].revents & POLLNVAL){
                 clients_[i]->close();
                 didclose = true;
             }
@@ -692,9 +756,36 @@ void server::wait_for_event(){
     }
 #endif
 
+    if (expire_unauthenticated_clients()){
+        didclose = true;
+    }
+
     if (didclose){
         update();
     }
+}
+
+bool server::expire_unauthenticated_clients(){
+    const int32_t timeout_ms = login_timeout_ms_.load(std::memory_order_acquire);
+    if (timeout_ms <= 0){
+        return false;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    bool closed_any = false;
+    for (auto& client : clients_){
+        if (client->is_active() && !client->is_authenticated()){
+            const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                now - client->created_at()).count();
+            if (elapsed_ms >= timeout_ms){
+                LOG_WARNING("aoo_server: closing unauthenticated client after "
+                            << elapsed_ms << " ms (IP: " << client->addr_.name()
+                            << ", port: " << client->addr_.port() << ")");
+                client->close(false);
+                closed_any = true;
+            }
+        }
+    }
+    return closed_any;
 }
 
 void server::update(){
@@ -702,6 +793,7 @@ void server::update(){
     auto result = std::remove_if(clients_.begin(), clients_.end(),
                                  [](auto& c){ return !c->is_active(); });
     clients_.erase(result, clients_.end());
+    client_count_.store((int32_t)clients_.size(), std::memory_order_release);
     // automatically purge stale users
     // LATER add an option so that users will persist
     for (auto it = users_.begin(); it != users_.end(); ){
@@ -1016,7 +1108,7 @@ bool group::remove_user(const user& usr){
 /*///////////////////////// client_endpoint /////////////////////////////*/
 
 client_endpoint::client_endpoint(server &s, int sock, const ip_address &addr)
-    : server_(&s), socket(sock), addr_(addr)
+    : server_(&s), socket(sock), addr_(addr), created_at_(std::chrono::steady_clock::now())
 {
     int val = 0;
     // NOTE: on POSIX systems, the socket returned by accept() does *not*
@@ -1092,14 +1184,28 @@ client_endpoint::client_endpoint(server &s, int sock, const ip_address &addr)
     }
 #endif
 
-    sendbuffer_.setup(65536);
-    recvbuffer_.setup(65536);
+    // Defer allocating the 64 KiB SLIP send/receive buffers until first use
+    // so idle unauthenticated connections do not consume 128 KiB immediately.
 
     // generate random token
     //std::random_device randdev;
     //std::default_random_engine reng(randdev());
     //std::uniform_int_distribution<int64_t> uniform_dist(1); // minimum of 1, max of maxint
     //token = uniform_dist(reng);
+}
+
+void client_endpoint::ensure_send_buffer(){
+    if (!sendbuffer_ready_){
+        sendbuffer_.setup(65536);
+        sendbuffer_ready_ = true;
+    }
+}
+
+void client_endpoint::ensure_recv_buffer(){
+    if (!recvbuffer_ready_){
+        recvbuffer_.setup(65536);
+        recvbuffer_ready_ = true;
+    }
 }
 
 client_endpoint::~client_endpoint(){
@@ -1122,6 +1228,7 @@ void client_endpoint::close(bool notify){
 }
 
 void client_endpoint::send_message(const char *msg, int32_t size){
+    ensure_send_buffer();
     if (sendbuffer_.write_packet((const uint8_t *)msg, size)){
         while (true){
             uint8_t buf[1024];
@@ -1205,6 +1312,7 @@ bool client_endpoint::receive_data(){
             }
         }
 
+        ensure_recv_buffer();
         recvbuffer_.write_bytes((uint8_t *)buffer, (int32_t)result);
 
         // handle packets

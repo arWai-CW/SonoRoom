@@ -22,7 +22,7 @@ if (APPLE)
     set (CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE INTERNAL "")
     if (UniversalBinary)
         set(CMAKE_OSX_ARCHITECTURES "x86_64;arm64" CACHE INTERNAL "")
-        #set(CMAKE_OSX_ARCHITECTURES arm64 x86_64)        
+        #set(CMAKE_OSX_ARCHITECTURES arm64 x86_64)
     endif()
 endif()
 
@@ -182,7 +182,7 @@ endif()
 set(CMAKE_XCODE_GENERATE_SCHEME OFF)
 
 # No ZERO_CHECK target (it helps bust cache for cmake)
-set(CMAKE_SUPPRESS_REGENERATION true) 
+set(CMAKE_SUPPRESS_REGENERATION true)
 
 # prevent install all
 #set(CMAKE_SKIP_INSTALL_ALL_DEPENDENCY true)
@@ -254,7 +254,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         set (vst3cats Instrument Network)
         set (bundle_id "com.Sonosaurus.SonoBus")
     else()
-        set (vst3cats Fx Network)        
+        set (vst3cats Fx Network)
         set (bundle_id "com.arwai.sonoroom")
    endif()
 
@@ -266,21 +266,21 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         COMPANY_NAME "Sonosaurus"
         BUNDLE_ID "${bundle_id}"
         MICROPHONE_PERMISSION_ENABLED TRUE
-        
+
         ICON_BIG "images/sonobus_icon_mac_1024.png"
         ICON_SMALL "images/sonobus_icon_mac_256.png"
         NEEDS_WEB_BROWSER FALSE
         VST3_CATEGORIES "${vst3cats}"
 
 	LV2URI "https://sonobus.net/lv2/sonobus"
-	
+
         # mac settings
         HARDENED_RUNTIME_ENABLED TRUE
         HARDENED_RUNTIME_OPTIONS "com.apple.security.device.audio-input"
         PLIST_TO_MERGE "${MacPList}"
         AU_MAIN_TYPE "kAudioUnitType_MusicEffect"
-        
-        
+
+
         # other settings...
         PLUGIN_MANUFACTURER_CODE Sono
         PLUGIN_CODE ${plugincode}
@@ -382,7 +382,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/VersionInfo.cpp
         Source/VersionInfo.h
     )
-    set(AOOSourceFiles        
+    set(AOOSourceFiles
         deps/aoo/lib/src/SLIP.hpp
         deps/aoo/lib/src/client.cpp
         deps/aoo/lib/src/client.hpp
@@ -412,7 +412,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         deps/aoo/lib/aoo/aoo_pcm.h
         deps/aoo/lib/aoo/aoo_types.h
         deps/aoo/lib/aoo/aoo_utils.hpp
-        
+
         deps/aoo/deps/md5/md5.c
         deps/aoo/deps/md5/md5.h
         deps/aoo/deps/oscpack/osc/OscOutboundPacketStream.cpp
@@ -429,8 +429,8 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         deps/aoo/deps/oscpack/osc/OscTypes.h
     )
 
-    target_sources("${target_name}" PRIVATE 
-           ${SourceFiles} 
+    target_sources("${target_name}" PRIVATE
+           ${SourceFiles}
            ${AOOSourceFiles}
        )
 
@@ -449,7 +449,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
     #        INTERFACE
     #            $<TARGET_PROPERTY:"${target_name}",INCLUDE_DIRECTORIES>)
 
-    
+
 
     target_include_directories("${target_name}"
         PUBLIC
@@ -459,7 +459,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
 
     # Require at least C++17 to build `my_target`
     target_compile_features("${target_name}" PRIVATE cxx_std_17)
-        
+
 
     # This cleans up the folder organization, especially on Xcode.
     # It tucks the Plugin varieties into a "Targets" folder and generate an Xcode Scheme manually
@@ -472,17 +472,17 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
             set_target_properties(${target_name}_${target} PROPERTIES
                 # Tuck the actual plugin targets into a folder where they won't bother us
                 FOLDER "Targets"
-            
+
                 # MacOS only: Sets the default executable that Xcode will open on build
-                # For this exact path to to work, manually build the AudioPluginHost.xcodeproj in the JUCE subdir 
+                # For this exact path to to work, manually build the AudioPluginHost.xcodeproj in the JUCE subdir
                 # XCODE_SCHEME_EXECUTABLE "${CMAKE_CURRENT_SOURCE_DIR}/deps/juce/extras/AudioPluginHost/Builds/MacOSX/build/Debug/AudioPluginHost.app"
-            
-                # Let us build the target in Xcode 
+
+                # Let us build the target in Xcode
                 XCODE_GENERATE_SCHEME ON)
         endif()
     endforeach()
-    
-    
+
+
     target_compile_definitions("${target_name}"
         PUBLIC
         JUCE_WEB_BROWSER=0
@@ -546,7 +546,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
            -march=native
           )
        endif()
-     
+
        if (TARGET ${target_name}_Standalone)
            # make linux executable all lower case
            string(TOLOWER ${target_name} tmptargname)
@@ -560,15 +560,15 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
    endif()
 
 
-    target_link_libraries("${target_name}" 
+    target_link_libraries("${target_name}"
         PRIVATE
             juce::juce_audio_utils
             juce::juce_dsp
 	    juce::juce_cryptography
             juce::juce_audio_plugin_client
-            
+
             ff_meters
-            
+
             ${target_name}_SBData
 
             opus
@@ -577,7 +577,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
             sonoroom_lto_flags
         #   juce::juce_recommended_warning_flags
         )
-            
+
 endfunction()
 
 # Link-time optimization policy:
@@ -817,6 +817,27 @@ if(SONOROOM_BUILD_TESTS)
         target_compile_features(aoo_transport_mode_test PRIVATE cxx_std_17)
         target_link_libraries(aoo_transport_mode_test PRIVATE Threads::Threads)
         add_test(NAME aoo_transport_mode COMMAND aoo_transport_mode_test)
+
+        add_executable(aoo_server_limits_test
+            scripts/test_aoo_server_limits.cpp
+            deps/aoo/lib/src/client.cpp
+            deps/aoo/lib/src/server.cpp
+            deps/aoo/lib/src/net_utils.cpp
+            deps/aoo/lib/src/time.cpp
+            deps/aoo/lib/src/common.cpp
+            deps/aoo/lib/src/sync.cpp
+            deps/aoo/lib/src/codec_pcm.cpp
+            deps/aoo/deps/oscpack/osc/OscOutboundPacketStream.cpp
+            deps/aoo/deps/oscpack/osc/OscReceivedElements.cpp
+            deps/aoo/deps/oscpack/osc/OscTypes.cpp
+            deps/aoo/deps/oscpack/osc/OscPrintReceivedElements.cpp
+            deps/aoo/deps/md5/md5.c
+        )
+        target_include_directories(aoo_server_limits_test PRIVATE deps/aoo/lib deps/aoo/lib/src deps/aoo/deps)
+        target_compile_definitions(aoo_server_limits_test PRIVATE USE_CODEC_OPUS=0 AOO_TIMEFILTER_CHECK=0 AOO_STATIC)
+        target_compile_features(aoo_server_limits_test PRIVATE cxx_std_17)
+        target_link_libraries(aoo_server_limits_test PRIVATE Threads::Threads)
+        add_test(NAME aoo_server_limits COMMAND aoo_server_limits_test)
     endif()
 
     add_executable(room_opus_dred_test
