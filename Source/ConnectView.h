@@ -71,6 +71,7 @@ public:
     void showActiveGroupTab();
     void showPrivateGroupTab();
     void showPublicGroupTab();
+    void showRecentsTab();
 
     String getServerHostText() const { return mServerHostEditor->getText(); }
 

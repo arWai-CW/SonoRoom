@@ -811,6 +811,18 @@ void ConnectView::showPublicGroupTab()
     mConnectTab->setCurrentTabIndex(mConnectTab->getNumTabs() > 2 ? 2 : 1);
 }
 
+void ConnectView::showRecentsTab()
+{
+    updateRecents();
+    if (mConnectTab->getNumTabs() > 2) {
+        mConnectTab->setCurrentTabIndex(0);
+    } else if (mRecentsListBox) {
+        mRecentsListBox->setWantsKeyboardFocus(true);
+        if (mRecentsListBox->isShowing())
+            mRecentsListBox->grabKeyboardFocus();
+    }
+}
+
 bool ConnectView::getServerGroupAndPasswordText(String & retgroup, String & retpass) const
 {
     if (mConnectTab->getCurrentContentComponent() == mServerConnectViewport.get()) {

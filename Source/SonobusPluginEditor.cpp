@@ -858,6 +858,8 @@ void SonobusAudioProcessorEditor::componentVisibilityChanged(Component& componen
 {
     if (&component == mConnectView.get()) {
         setRoomHomeEnabled(!mConnectView->isVisible());
+        if (!mConnectView->isVisible())
+            refreshSimpleRoomHomeData();
     }
 }
 
@@ -1379,21 +1381,7 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
         }
 #if !(JUCE_IOS || JUCE_ANDROID)
         case SonobusCommands::ToggleBuiltInServer: {
-            if (JUCEApplicationBase::isStandaloneApp()) {
-                const bool enable = !processor.isAooServerRunning();
-                processor.setAooServerEnabled(enable);
-                if (enable) {
-                    if (processor.isAooServerRunning())
-                        showRoomChip(TRANS("Built-in server started (port 10999)."));
-                    else
-                        showRoomChip(TRANS("Failed to start built-in server (port 10999)."));
-                } else {
-                    showRoomChip(TRANS("Built-in server stopped."));
-                }
-                if (menuBarModel)
-                    menuBarModel->menuItemsChanged();
-                commandManager.commandStatusChanged();
-            }
+            toggleBuiltInServerFromUI(false);
             break;
         }
 #endif

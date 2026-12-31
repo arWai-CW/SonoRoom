@@ -171,6 +171,13 @@ private:
     void updateSimpleRoomServerField();
     void updateSimpleRoom();
     void finishInviteJoin(const String& status);
+    void openRecentsFromHome();
+    void connectRecentRoomFromHome(AooServerConnectionInfo info);
+    void refreshSimpleRoomHomeData();
+#if !(JUCE_IOS || JUCE_ANDROID)
+    void toggleBuiltInServerFromUI(bool fillAddressOnStart);
+    void fillBuiltInServerAddressFromHome();
+#endif
 
     std::unique_ptr<ConnectView> mConnectView;
     RoomPendingPeers pendingPeers;
