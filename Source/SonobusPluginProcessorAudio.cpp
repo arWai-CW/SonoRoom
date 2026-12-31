@@ -1138,6 +1138,64 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         RoomSafetyGuard::sanitizeBlock(&metChanPtr, 1, numSamples);
     }
 
+    // SonoRoom: lock-free backing track decode read & three-way routing.
+    // Reads from SPSC ring buffer into pre-allocated stereo backingTrackBuffer (zero locks/allocs).
+    const bool backingMuted = mBackingTrackMuted.get();
+    const bool backingSendToRoom = mBackingTrackSendToRoom.get();
+    const bool backingSendToStream = mBackingTrackSendToStream.get();
+    const float backingLocalGain = backingMuted ? 0.0f : jlimit(0.0f, 1.0f, mBackingTrackGain.get());
+    const float backingSendGain = backingSendToRoom ? jlimit(0.0f, 1.0f, mBackingTrackSendGain.get()) : 0.0f;
+    const bool hasBackingBuf = fits(backingTrackBuffer, 2);
+    const bool backingActive = hasBackingBuf && mBackingTrackPlayer.processBlock(backingTrackBuffer, numSamples);
+
+    if (backingActive) {
+        RoomSafetyGuard::sanitizeBlock(backingTrackBuffer.getArrayOfWritePointers(), 2, numSamples);
+
+        // Update stereo peak meter atomics (post-fader local level).
+        const float peakL = backingTrackBuffer.getMagnitude(0, 0, numSamples) * backingLocalGain;
+        const float peakR = backingTrackBuffer.getMagnitude(1, 0, numSamples) * backingLocalGain;
+        float prevL = mBackingTrackPeakL.load(std::memory_order_relaxed);
+        while (peakL > prevL && !mBackingTrackPeakL.compare_exchange_weak(prevL, peakL, std::memory_order_relaxed)) {
+        }
+        float prevR = mBackingTrackPeakR.load(std::memory_order_relaxed);
+        while (peakR > prevR && !mBackingTrackPeakR.compare_exchange_weak(prevR, peakR, std::memory_order_relaxed)) {
+        }
+
+        // Room broadcast: mix into first 2 channels of sendWorkBuffer after voice metering
+        // so all remote peers receive backing audio via the existing AOO send pipeline.
+        if ((backingSendGain > 0.0f || mLastBackingTrackSendGain > 0.0f) && sendWorkBuffer.getNumChannels() >= 1) {
+            const int targetSendCh = jmin(2, sendWorkBuffer.getNumChannels());
+            if (targetSendCh >= 2 && sendPanChannels >= 2) {
+                for (int ch = 0; ch < 2; ++ch) {
+                    if (backingSendGain != mLastBackingTrackSendGain) {
+                        sendWorkBuffer.addFromWithRamp(ch, 0, backingTrackBuffer.getReadPointer(ch), numSamples,
+                                                       mLastBackingTrackSendGain, backingSendGain);
+                    } else {
+                        sendWorkBuffer.addFrom(ch, 0, backingTrackBuffer, ch, 0, numSamples, backingSendGain);
+                    }
+                }
+                float* sendPtrs[2] = {sendWorkBuffer.getWritePointer(0), sendWorkBuffer.getWritePointer(1)};
+                RoomSafetyGuard::sanitizeBlock(sendPtrs, 2, numSamples);
+            } else {
+                // Mono send: sum stereo backing track L+R at -6 dB into channel 0.
+                if (backingSendGain != mLastBackingTrackSendGain) {
+                    sendWorkBuffer.addFromWithRamp(0, 0, backingTrackBuffer.getReadPointer(0), numSamples,
+                                                   0.5f * mLastBackingTrackSendGain, 0.5f * backingSendGain);
+                    sendWorkBuffer.addFromWithRamp(0, 0, backingTrackBuffer.getReadPointer(1), numSamples,
+                                                   0.5f * mLastBackingTrackSendGain, 0.5f * backingSendGain);
+                } else {
+                    sendWorkBuffer.addFrom(0, 0, backingTrackBuffer, 0, 0, numSamples, 0.5f * backingSendGain);
+                    sendWorkBuffer.addFrom(0, 0, backingTrackBuffer, 1, 0, numSamples, 0.5f * backingSendGain);
+                }
+                float* sendPtr0 = sendWorkBuffer.getWritePointer(0);
+                RoomSafetyGuard::sanitizeBlock(&sendPtr0, 1, numSamples);
+            }
+        }
+    } else {
+        mBackingTrackPeakL.store(0.0f, std::memory_order_relaxed);
+        mBackingTrackPeakR.store(0.0f, std::memory_order_relaxed);
+    }
+
     bool anysoloed = mAnythingSoloed.get();
     float sharedWetLevel = 0.0f;
     bool sharedReverbReadyForMix = false;
@@ -1740,6 +1798,16 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
             if (metChannels == 1)
                 streamMixBuffer.addFrom(1, 0, metOutBuffer, 0, 0, numSamples);
         }
+        if (backingActive && backingSendToStream && (backingLocalGain > 0.0f || mLastBackingTrackLocalGain > 0.0f)) {
+            for (int ch = 0; ch < 2; ++ch) {
+                if (backingLocalGain != mLastBackingTrackLocalGain) {
+                    streamMixBuffer.addFromWithRamp(ch, 0, backingTrackBuffer.getReadPointer(ch), numSamples,
+                                                    mLastBackingTrackLocalGain, backingLocalGain);
+                } else {
+                    streamMixBuffer.addFrom(ch, 0, backingTrackBuffer, ch, 0, numSamples, backingLocalGain);
+                }
+            }
+        }
         applyOutputGain(streamMixBuffer, 2);
     }
 
@@ -1762,6 +1830,30 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         for (int ch = 0; ch < totalOutputChannels; ++ch)
             buffer.addFrom(ch, 0, metOutBuffer, ch, 0, numSamples);
     }
+    if (backingActive && !micTestLoopback && (backingLocalGain > 0.0f || mLastBackingTrackLocalGain > 0.0f)) {
+        if (totalOutputChannels >= 2) {
+            for (int ch = 0; ch < 2; ++ch) {
+                if (backingLocalGain != mLastBackingTrackLocalGain) {
+                    buffer.addFromWithRamp(ch, 0, backingTrackBuffer.getReadPointer(ch), numSamples,
+                                           mLastBackingTrackLocalGain, backingLocalGain);
+                } else {
+                    buffer.addFrom(ch, 0, backingTrackBuffer, ch, 0, numSamples, backingLocalGain);
+                }
+            }
+        } else if (totalOutputChannels == 1) {
+            if (backingLocalGain != mLastBackingTrackLocalGain) {
+                buffer.addFromWithRamp(0, 0, backingTrackBuffer.getReadPointer(0), numSamples,
+                                       0.5f * mLastBackingTrackLocalGain, 0.5f * backingLocalGain);
+                buffer.addFromWithRamp(0, 0, backingTrackBuffer.getReadPointer(1), numSamples,
+                                       0.5f * mLastBackingTrackLocalGain, 0.5f * backingLocalGain);
+            } else {
+                buffer.addFrom(0, 0, backingTrackBuffer, 0, 0, numSamples, 0.5f * backingLocalGain);
+                buffer.addFrom(0, 0, backingTrackBuffer, 1, 0, numSamples, 0.5f * backingLocalGain);
+            }
+        }
+    }
+    mLastBackingTrackLocalGain = backingActive ? backingLocalGain : 0.0f;
+    mLastBackingTrackSendGain = backingActive ? backingSendGain : 0.0f;
     applyOutputGain(buffer, mainBusOutputChannels);
 
     // output to lock-free multitrack recorder if active

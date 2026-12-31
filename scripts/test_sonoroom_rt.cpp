@@ -136,6 +136,50 @@ int main()
         recRoot.deleteRecursively();
     }
 
+    {
+        // Exercise lock-free backing track player during [[clang::nonblocking]] processBlock()
+        const juce::File wavFile =
+            juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("sonoroom_rt_backing_test.wav");
+        wavFile.deleteFile();
+        {
+            juce::WavAudioFormat wavFormat;
+            if (auto stream = std::unique_ptr<juce::FileOutputStream>(wavFile.createOutputStream())) {
+                std::unique_ptr<juce::OutputStream> outStream(std::move(stream));
+                const auto opts =
+                    juce::AudioFormatWriterOptions{}.withSampleRate(44100.0).withNumChannels(2).withBitsPerSample(16);
+                if (auto writer = wavFormat.createWriterFor(outStream, opts)) {
+                    juce::AudioBuffer<float> tone(2, 44100);
+                    for (int i = 0; i < 44100; ++i) {
+                        const float s = 0.25f * std::sin(2.0f * juce::MathConstants<float>::pi * 440.0f * i / 44100.0f);
+                        tone.setSample(0, i, s);
+                        tone.setSample(1, i, -s);
+                    }
+                    writer->writeFromAudioSampleBuffer(tone, 0, 44100);
+                }
+            }
+        }
+        if (!processor.loadBackingTrackFile(wavFile) || !processor.hasBackingTrack()) {
+            std::cerr << "Failed to load backing track WAV in RT test\n";
+            wavFile.deleteFile();
+            return 1;
+        }
+        auto& vts = processor.getValueTreeState();
+        vts.getParameter(SonobusAudioProcessor::paramBackingTrackSendToRoom)->setValueNotifyingHost(1.0f);
+        vts.getParameter(SonobusAudioProcessor::paramBackingTrackSendToStream)->setValueNotifyingHost(1.0f);
+        processor.setBackingTrackLooping(true);
+        processor.playBackingTrack();
+        juce::Thread::sleep(25);
+        run(128, 0.0f);
+        run(256, 0.0f);
+        processor.seekBackingTrackNormalized(0.5);
+        juce::Thread::sleep(15);
+        run(128, 0.0f);
+        processor.stopBackingTrack();
+        run(128, 0.0f);
+        processor.clearBackingTrack();
+        wavFile.deleteFile();
+    }
+
     run(8192, 0.25f);
     if (audio.getMagnitude(4096, 4096) != 0.0f) {
         std::cerr << "Oversized callback did not clear the unprocessed output tail\n";

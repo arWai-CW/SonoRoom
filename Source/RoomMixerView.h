@@ -316,6 +316,58 @@ private:
 };
 
 // ---------------------------------------------------------------------------
+// BackingTrackStrip: lock-free single-track backing track player strip in the
+// right busBay beside MetronomeStrip. Supports async file picker + drag/drop,
+// Play/Pause/Stop/Loop, seek bar + time display, Room Broadcast toggle + send
+// gain, Stream toggle, Mute, volume fader, and stereo peak meter.
+// ---------------------------------------------------------------------------
+class BackingTrackStrip final : public StripBase, public juce::FileDragAndDropTarget
+{
+public:
+    static constexpr int width = 100;
+
+    explicit BackingTrackStrip(SonobusAudioProcessor& p);
+    ~BackingTrackStrip() override = default;
+
+    void layoutContent() override;
+    void paintOverChildren(juce::Graphics& g) override;
+    void refreshLocalizedText() override;
+    void pollPeak();
+    void refresh();
+
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragEnter(const juce::StringArray& files, int x, int y) override;
+    void fileDragExit(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
+
+private:
+    void openFileChooser();
+    void loadDroppedOrChosenFile(const juce::File& file);
+    static juce::String formatTime(double seconds);
+
+    SonobusAudioProcessor& processor;
+    std::unique_ptr<juce::FileChooser> fileChooser;
+    AddIcon loadIcon;
+    StudioButton loadButton{{}, juce::Colour(0xff34b3c8)};
+    juce::Label trackNameLabel;
+    StudioButton playPauseButton{">", juce::Colour(0xff34b3c8)};
+    StudioButton stopButton{"[]", console::blue};
+    StudioButton loopButton{"L", console::amberSolo};
+    juce::Slider seekSlider;
+    juce::Label timeLabel;
+    PowerIcon sendsPower;
+    StudioButton sendRoomRow{{}, juce::Colour(0xff34b3c8)};
+    juce::Slider sendGainSlider;
+    StudioButton muteButton{"M", console::redMute};
+    StudioButton streamButton{"STR", juce::Colour(0xff2ea67a)};
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sendsPowerAttach, sendRoomAttach, muteAttach,
+        streamBtnAttach;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> gainAttach, sendGainAttach;
+    bool fileDragHover = false;
+    bool userSeeking = false;
+};
+
+// ---------------------------------------------------------------------------
 // SharedReverbStrip
 // ---------------------------------------------------------------------------
 class SharedReverbStrip final : public StripBase
@@ -634,10 +686,11 @@ class View final : public juce::Component, public juce::DragAndDropContainer, pr
 public:
     static constexpr int toolbarHeight = 32;
     static constexpr int defaultInputBayWidth = 116;
-    static constexpr int embeddedMinWidth = LocalInputsStrip::collapsedWidth + 6 +
-                                            (12 + MetronomeStrip::width + 5 + SharedReverbStrip::width + 5 +
-                                             SharedAux2Strip::width + 5 + MasterStrip::width) +
-                                            4 + 5 + SelfStreamStrip::width + 5;
+    static constexpr int embeddedMinWidth =
+        LocalInputsStrip::collapsedWidth + 6 +
+        (12 + MetronomeStrip::width + 5 + BackingTrackStrip::width + 5 + SharedReverbStrip::width + 5 +
+         SharedAux2Strip::width + 5 + MasterStrip::width) +
+        4 + 5 + SelfStreamStrip::width + 5;
     int getBusBayWidth() const noexcept;
     static constexpr int kMeterTimerId = 1;
     static constexpr int kControlTimerId = 2;
@@ -766,6 +819,7 @@ private:
     std::unique_ptr<SelfStreamStrip> selfStrip;
     std::unique_ptr<LocalInputsStrip> inputsStrip;
     std::unique_ptr<MetronomeStrip> metStrip;
+    std::unique_ptr<BackingTrackStrip> backingTrackStrip;
     std::unique_ptr<SharedReverbStrip> reverbStrip;
     std::unique_ptr<SharedAux2Strip> aux2Strip;
     std::unique_ptr<MasterStrip> masterStrip;

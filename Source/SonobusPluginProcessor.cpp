@@ -29,6 +29,11 @@ String SonobusAudioProcessor::paramSendMetAudio    ("sendmetaudio");
 String SonobusAudioProcessor::paramMetMuted        ("metmuted");
 String SonobusAudioProcessor::paramMetSendToStream("metsendtostream");
 String SonobusAudioProcessor::paramMetIsRecorded("metisrecorded");
+String SonobusAudioProcessor::paramBackingTrackGain("backingtrackgain");
+String SonobusAudioProcessor::paramBackingTrackSendGain("backingtracksendgain");
+String SonobusAudioProcessor::paramBackingTrackMuted("backingtrackmuted");
+String SonobusAudioProcessor::paramBackingTrackSendToRoom("backingtracksendtoroom");
+String SonobusAudioProcessor::paramBackingTrackSendToStream("backingtracksendtostream");
 String SonobusAudioProcessor::paramDynamicResampling  ("dynamicresampling");
 String SonobusAudioProcessor::paramAutoReconnectLast  ("reconnectlast");
 String SonobusAudioProcessor::paramDefaultPeerLevel  ("defPeerLevel");
@@ -213,6 +218,36 @@ SonobusAudioProcessor::SonobusAudioProcessor()
               std::make_unique<AudioParameterBool>(ParameterID(paramMetIsRecorded, 1),
                                                    TRANS("Record Metronome to File"), mMetIsRecorded.get()),
 
+              std::make_unique<AudioParameterFloat>(
+                  ParameterID(paramBackingTrackGain, 1), TRANS("Backing Track Gain"),
+                  NormalisableRange<float>(0.0, 1.0, 0.0, 0.5), mBackingTrackGain.get(),
+                  AudioParameterFloatAttributes()
+                      .withLabel("")
+                      .withCategory(AudioProcessorParameter::genericParameter)
+                      .withStringFromValueFunction([](float v, int /*maxlen*/) -> String {
+                          return Decibels::toString(Decibels::gainToDecibels(v), 1);
+                      })
+                      .withValueFromStringFunction(
+                          [](const String& s) -> float { return Decibels::decibelsToGain(s.getFloatValue()); })),
+              std::make_unique<AudioParameterFloat>(
+                  ParameterID(paramBackingTrackSendGain, 1), TRANS("Backing Track Send Gain"),
+                  NormalisableRange<float>(0.0, 1.0, 0.0, 0.5), mBackingTrackSendGain.get(),
+                  AudioParameterFloatAttributes()
+                      .withLabel("")
+                      .withCategory(AudioProcessorParameter::genericParameter)
+                      .withStringFromValueFunction([](float v, int /*maxlen*/) -> String {
+                          return Decibels::toString(Decibels::gainToDecibels(v), 1);
+                      })
+                      .withValueFromStringFunction(
+                          [](const String& s) -> float { return Decibels::decibelsToGain(s.getFloatValue()); })),
+              std::make_unique<AudioParameterBool>(ParameterID(paramBackingTrackMuted, 1), TRANS("Backing Track Mute"),
+                                                   mBackingTrackMuted.get()),
+              std::make_unique<AudioParameterBool>(ParameterID(paramBackingTrackSendToRoom, 1),
+                                                   TRANS("Send Backing Track to Room"), mBackingTrackSendToRoom.get()),
+              std::make_unique<AudioParameterBool>(ParameterID(paramBackingTrackSendToStream, 1),
+                                                   TRANS("Send Backing Track to Stream"),
+                                                   mBackingTrackSendToStream.get()),
+
               std::make_unique<AudioParameterBool>(ParameterID(paramMainSendMute, 1), TRANS("Main Send Mute"),
                                                    mMainSendMute.get()),
               std::make_unique<AudioParameterBool>(ParameterID(paramMainRecvMute, 1), TRANS("Main Receive Mute"),
@@ -267,6 +302,11 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mState.addParameterListener (paramMetMuted, this);
     mState.addParameterListener(paramMetSendToStream, this);
     mState.addParameterListener(paramMetIsRecorded, this);
+    mState.addParameterListener(paramBackingTrackGain, this);
+    mState.addParameterListener(paramBackingTrackSendGain, this);
+    mState.addParameterListener(paramBackingTrackMuted, this);
+    mState.addParameterListener(paramBackingTrackSendToRoom, this);
+    mState.addParameterListener(paramBackingTrackSendToStream, this);
     mState.addParameterListener (paramSendChannels, this);
     mState.addParameterListener (paramDynamicResampling, this);
     mState.addParameterListener (paramAutoReconnectLast, this);
@@ -294,8 +334,6 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
     mSupportDir = options.getDefaultFile().getParentDirectory();
 
-   
-    
 #if (JUCE_IOS)
     mDefaultRecordDir = URL(File::getSpecialLocation (File::userDocumentsDirectory));
     if (mDefaultRecordDir.isLocalFile()) {
@@ -317,7 +355,7 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
 
     initFormats();
-    
+
     mDefaultAutoNetbufModeParam = mState.getParameter(paramDefaultAutoNetbuf);
     mDefaultAudioFormatParam = mState.getParameter(paramDefaultSendQual);
 
@@ -336,9 +374,9 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mState.getParameter(paramSendChannels)->setValue(mState.getParameter(paramSendChannels)->convertTo0to1(mSendChannels.get()));
 
     mTempoParameter = mState.getParameter(paramMetTempo);
-    
+
     mMetronome = std::make_unique<SonoAudio::Metronome>();
-    
+
     mMetronome->loadBarSoundFromBinaryData(BinaryData::bar_click_wav, BinaryData::bar_click_wavSize);
     mMetronome->loadBeatSoundFromBinaryData(BinaryData::beat_click_wav, BinaryData::beat_click_wavSize);
     mMetronome->setTempo(100.0);
@@ -371,9 +409,9 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     if (isplugin) {
         loadDefaultPluginSettings();
     }
-    
+
     loadGlobalState();
-    
+
     moveOldMisplacedFiles();
 
     mFreshInit = true;
@@ -406,7 +444,7 @@ void SonobusAudioProcessor::moveOldMisplacedFiles()
     dummyoptions.folderName          = "";
    #endif
     auto dummyloc = dummyoptions.getDefaultFile().getParentDirectory();
-    
+
     if (dummyloc.getFullPathName().contains("dummy") && dummyloc.exists()) {
         // move any files from here into our real one... (and outside the iterator loop in case it gets mad)
         std::vector<File> tomove;
@@ -420,14 +458,13 @@ void SonobusAudioProcessor::moveOldMisplacedFiles()
             }
         }
     }
-    
 }
 
 
 void SonobusAudioProcessor::setUseSpecificUdpPort(int port)
 {
     mUseSpecificUdpPort = port;
-    
+
     if (port != 0) {
         if (port != mUdpLocalPort) {
             cleanupAoo();
@@ -602,6 +639,16 @@ void SonobusAudioProcessor::parameterChanged(const String& parameterID, float ne
         mMetMuted = newValue > 0;
     } else if (parameterID == paramMetSendToStream) {
         mMetSendToStream = newValue > 0;
+    } else if (parameterID == paramBackingTrackGain) {
+        mBackingTrackGain = newValue;
+    } else if (parameterID == paramBackingTrackSendGain) {
+        mBackingTrackSendGain = newValue;
+    } else if (parameterID == paramBackingTrackMuted) {
+        mBackingTrackMuted = newValue > 0;
+    } else if (parameterID == paramBackingTrackSendToRoom) {
+        mBackingTrackSendToRoom = newValue > 0;
+    } else if (parameterID == paramBackingTrackSendToStream) {
+        mBackingTrackSendToStream = newValue > 0;
     } else if (parameterID == paramMainInMute) {
         mMainInMute = newValue > 0;
     } else if (parameterID == paramMainMonitorSolo) {
@@ -793,8 +840,11 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     mLastSharedReverbLevel = 0.0f;
     mLastSharedAux2ReturnGain = 0.0f;
     mLastMetGain = 0.0f;
+    mLastBackingTrackLocalGain = 0.0f;
+    mLastBackingTrackSendGain = 0.0f;
 
     mMetronome->setSampleRate(sampleRate);
+    mBackingTrackPlayer.prepare(sampleRate, samplesPerBlock);
 
     // mAooSource->set_format(fmt->header);
     setupSourceFormat(0, mAooDummySource.get());
@@ -957,6 +1007,7 @@ void SonobusAudioProcessor::releaseResources()
     selfStreamInsert->release();
     masterInsert->release();
     masterPostInsert->release();
+    mBackingTrackPlayer.releaseResources();
 }
 
 #ifndef JucePlugin_PreferredChannelConfigurations
@@ -1109,6 +1160,10 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
     if (!roomaudio::fits(metOutBuffer, maxchans, numSamples)) {
         metOutBuffer.setSize(maxchans, numSamples, false, false, true);
         metOutBuffer.clear();
+    }
+    if (!roomaudio::fits(backingTrackBuffer, 2, numSamples)) {
+        backingTrackBuffer.setSize(2, numSamples, false, false, true);
+        backingTrackBuffer.clear();
     }
     // SonoRoom: pre-size the shared reverb work buffer here so the RT callback never
     // has to allocate. Without this, sharedReverbBuffer stays 0x0, every fits() check
