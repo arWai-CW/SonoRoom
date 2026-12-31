@@ -303,6 +303,9 @@ public:
     // server stuff
     void startAooServer();
     void stopAooServer();
+    void setAooServerEnabled(bool enabled);
+    bool isAooServerEnabled() const noexcept { return mAooServerEnabled.load(std::memory_order_acquire); }
+    bool isAooServerRunning() const;
 
     // client stuff
 
@@ -1570,6 +1573,7 @@ private:
     aoo::isource::pointer mAooDummySource;
 
     aoo::net::iserver::pointer mAooServer;
+    std::atomic<bool> mAooServerEnabled{false};
     aoo::net::iclient::pointer mAooClient;
 
     std::unique_ptr<EndpointState> mServerEndpoint;
