@@ -436,6 +436,37 @@ void SonobusAudioProcessor::broadcastRoomLock()
     }
 }
 
+bool SonobusAudioProcessor::resolveAuthorizedOscPeer(EndpointState* endpoint, AuthorizedOscPeer& outPeer,
+                                                     bool requireJoinedGroup)
+{
+    outPeer = {};
+    if (endpoint == nullptr || isAddressBlocked(endpoint->ipaddr))
+        return false;
+
+    const String currentGroup = getCurrentJoinedGroup();
+    if (requireJoinedGroup && currentGroup.isEmpty())
+        return false;
+
+    const ScopedReadLock rl(mCoreLock);
+    RemotePeer* peer = findRemotePeer(endpoint, -1);
+    if (peer == nullptr)
+        return false;
+
+    if (currentGroup.isNotEmpty() && peer->groupName != currentGroup)
+        return false;
+
+    String resolvedUserName = peer->userName;
+    if (resolvedUserName.isEmpty()) {
+        const ScopedLock nicknameLock(peer->advertisedNicknameLock);
+        resolvedUserName = peer->advertisedNickname;
+    }
+
+    outPeer.userName = resolvedUserName;
+    outPeer.groupName = peer->groupName;
+    outPeer.currentGroup = currentGroup;
+    return true;
+}
+
 bool SonobusAudioProcessor::handleOtherMessage(EndpointState* endpoint, const char* msg, int32_t n)
 {
     // try to parse it as an OSC /sb  message
@@ -560,20 +591,25 @@ bool SonobusAudioProcessor::handleOtherMessage(EndpointState* endpoint, const ch
             }
 
         } else if (type == SONOBUS_MSGTYPE_CHAT) {
-            // layout info message arguments:
+            // chat message arguments:
             // s:groupname s:from s:targets s:tags s:message
             auto it = message.ArgumentsBegin();
 
             String group(CharPointer_UTF8((it++)->AsString()));
-            String from(CharPointer_UTF8((it++)->AsString()));
+            (void)(it++)->AsString(); // untrusted 'from' field; replaced with authenticated peer identity
             String targets(CharPointer_UTF8((it++)->AsString()));
             String tags(CharPointer_UTF8((it++)->AsString()));
-            String message(CharPointer_UTF8((it++)->AsString()));
+            String chatMessage(CharPointer_UTF8((it++)->AsString()));
 
-            SBChatEvent chatevent(SBChatEvent::UserType, group, from, targets, tags, message);
+            AuthorizedOscPeer authPeer;
+            if (resolveAuthorizedOscPeer(endpoint, authPeer)) {
+                if (authPeer.currentGroup.isNotEmpty()) {
+                    if (group.isNotEmpty() && group != authPeer.currentGroup)
+                        return true;
+                    group = authPeer.currentGroup;
+                }
 
-            if (!isAddressBlocked(endpoint->ipaddr)) {
-
+                SBChatEvent chatevent(SBChatEvent::UserType, group, authPeer.userName, targets, tags, chatMessage);
                 mAllChatEvents.add(chatevent);
                 clientListeners.call(&SonobusAudioProcessor::ClientListener::sbChatEventReceived, this, chatevent);
             }
@@ -582,7 +618,8 @@ bool SonobusAudioProcessor::handleOtherMessage(EndpointState* endpoint, const ch
             // received from the other side
             // args: none
 
-            if (!isAddressBlocked(endpoint->ipaddr)) {
+            AuthorizedOscPeer authPeer;
+            if (resolveAuthorizedOscPeer(endpoint, authPeer)) {
 
                 auto latinfo = getAllLatInfo();
 
@@ -610,7 +647,7 @@ bool SonobusAudioProcessor::handleOtherMessage(EndpointState* endpoint, const ch
             }
 
         } else if (type == SONOBUS_MSGTYPE_LATINFO) {
-            // peerinfo message arguments:
+            // latinfo message arguments:
             // blob containing JSON
             auto it = message.ArgumentsBegin();
 
@@ -618,6 +655,11 @@ bool SonobusAudioProcessor::handleOtherMessage(EndpointState* endpoint, const ch
             osc::osc_bundle_element_size_t size;
 
             (it++)->AsBlob(infojson, size);
+
+            AuthorizedOscPeer authPeer;
+            if (!resolveAuthorizedOscPeer(endpoint, authPeer)) {
+                return true;
+            }
 
             String jsonstr = String::createStringFromData(infojson, size);
 
@@ -628,23 +670,24 @@ bool SonobusAudioProcessor::handleOtherMessage(EndpointState* endpoint, const ch
                 return false;
             }
 
-            handleLatInfo(infodata);
+            handleLatInfo(infodata, authPeer.userName);
 
         } else if (type == SONOBUS_MSGTYPE_SUGGESTLAT) {
             // received from the other side
             // args: s:username  f:latency
 
             auto it = message.ArgumentsBegin();
-            auto username = String(CharPointer_UTF8((it++)->AsString()));
+            (void)(it++)->AsString(); // untrusted 'username' field; replaced with authenticated peer identity
             auto latency = (it++)->AsFloat();
 
-            if (!isAddressBlocked(endpoint->ipaddr)) {
-                clientListeners.call(&SonobusAudioProcessor::ClientListener::peerRequestedLatencyMatch, this, username,
-                                     latency);
+            AuthorizedOscPeer authPeer;
+            if (resolveAuthorizedOscPeer(endpoint, authPeer) && std::isfinite(latency) && latency >= 0.0f) {
+                clientListeners.call(&SonobusAudioProcessor::ClientListener::peerRequestedLatencyMatch, this,
+                                     authPeer.userName, latency);
             }
         } else if (type == SONOBUS_MSGTYPE_SUGGESTGROUP) {
             // received from the other side
-            // args: s:username  s:newgroup s:ispublic
+            // args: b:<json blob>
 
             auto it = message.ArgumentsBegin();
             if (message.ArgumentCount() >= 1) {
@@ -653,13 +696,17 @@ bool SonobusAudioProcessor::handleOtherMessage(EndpointState* endpoint, const ch
 
                 (it++)->AsBlob(infojson, size);
 
+                AuthorizedOscPeer authPeer;
+                if (!resolveAuthorizedOscPeer(endpoint, authPeer)) {
+                    return true;
+                }
+
                 String jsonstr = String::createStringFromData(infojson, size);
 
                 juce::var infodata;
                 auto result = juce::JSON::parse(jsonstr, infodata);
 
-                if (!isAddressBlocked(endpoint->ipaddr) && infodata.isObject()) {
-                    auto username = infodata.getProperty("user", "");
+                if (result.wasOk() && infodata.isObject()) {
                     auto newgroup = infodata.getProperty("group", "");
                     auto grouppass = infodata.getProperty("group_pass", "");
                     auto ispublic = infodata.getProperty("public", false);
@@ -671,8 +718,8 @@ bool SonobusAudioProcessor::handleOtherMessage(EndpointState* endpoint, const ch
                         }
                     }
 
-                    clientListeners.call(&SonobusAudioProcessor::ClientListener::peerSuggestedNewGroup, this, username,
-                                         newgroup, grouppass, ispublic, otherpeers);
+                    clientListeners.call(&SonobusAudioProcessor::ClientListener::peerSuggestedNewGroup, this,
+                                         authPeer.userName, newgroup, grouppass, ispublic, otherpeers);
                 }
             }
         } else if (type == SONOBUS_MSGTYPE_BLOCKEDINFO) {
@@ -708,35 +755,19 @@ bool SonobusAudioProcessor::handleOtherMessage(EndpointState* endpoint, const ch
             auto it = message.ArgumentsBegin();
             int32_t modeVal = (it++)->AsInt32();
 
-            if (!isAddressBlocked(endpoint->ipaddr)) {
-                const String currentGroup = getCurrentJoinedGroup();
-                bool isCurrentGroupPeer = false;
-                if (currentGroup.isNotEmpty()) {
-                    const ScopedReadLock rl(mCoreLock);
-                    const RemotePeer* peer = findRemotePeer(endpoint, -1);
-                    isCurrentGroupPeer = (peer != nullptr && peer->groupName == currentGroup);
-                }
-                if (isCurrentGroupPeer) {
-                    // Never rebroadcast received mode changes; prevents broadcast storms / loops.
-                    setSessionMode(RoomSessionMode::modeFromInt(modeVal), false);
-                }
+            AuthorizedOscPeer authPeer;
+            if (resolveAuthorizedOscPeer(endpoint, authPeer, true)) {
+                // Never rebroadcast received mode changes; prevents broadcast storms / loops.
+                setSessionMode(RoomSessionMode::modeFromInt(modeVal), false);
             }
         } else if (type == SONOBUS_MSGTYPE_ROOMTITLE) {
             // args: s:title (empty string resets to default room code title)
             auto it = message.ArgumentsBegin();
             const char* rawTitle = (it++)->AsString();
 
-            if (!isAddressBlocked(endpoint->ipaddr) && rawTitle != nullptr) {
-                const String currentGroup = getCurrentJoinedGroup();
-                bool isCurrentGroupPeer = false;
-                if (currentGroup.isNotEmpty()) {
-                    const ScopedReadLock rl(mCoreLock);
-                    const RemotePeer* peer = findRemotePeer(endpoint, -1);
-                    isCurrentGroupPeer = (peer != nullptr && peer->groupName == currentGroup);
-                }
-                if (isCurrentGroupPeer) {
-                    setRoomTitle(String::fromUTF8(rawTitle), false);
-                }
+            AuthorizedOscPeer authPeer;
+            if (rawTitle != nullptr && resolveAuthorizedOscPeer(endpoint, authPeer, true)) {
+                setRoomTitle(String::fromUTF8(rawTitle), false);
             }
         } else if (type == SONOBUS_MSGTYPE_ROOMLOCK) {
             // args: i:locked s:hostName h:revision s:encodedAllowedUsers i:rejectedFlag
@@ -860,31 +891,69 @@ bool SonobusAudioProcessor::sendChatEvent(const SBChatEvent& event)
     return true;
 }
 
-void SonobusAudioProcessor::handleLatInfo(const juce::var& infolist)
+void SonobusAudioProcessor::applyLatInfoEntriesLocked(const juce::var& infolist, const String& expectedDestName,
+                                                      int peerCount)
 {
-    const ScopedLock sl(mLatInfoLock);
-
-    // received a latinfo list from elsewhere, add it to our list
-    // todo remove any duplicates
-
-    if (!infolist.isArray())
+    if (!infolist.isArray() || expectedDestName.isEmpty() || peerCount <= 0)
         return;
 
-    for (int i = 0; i < infolist.size(); ++i) {
-        auto infodata = infolist[i];
+    const int64_t dynamicTotalCap = static_cast<int64_t>(peerCount + 1) * static_cast<int64_t>(peerCount);
+    const int maxTotalEntries = static_cast<int>(std::min<int64_t>(kMaxLatInfoTotalEntries, dynamicTotalCap));
+    const int maxEntriesPerDest = std::min(kMaxLatInfoEntriesPerMessage, peerCount);
+    const int maxInspect = std::min(infolist.size(), kMaxLatInfoEntriesPerMessage);
+
+    int existingForDest = 0;
+    for (const auto& existing : mLatInfoList) {
+        if (existing.destName == expectedDestName)
+            ++existingForDest;
+    }
+
+    for (int i = 0; i < maxInspect; ++i) {
+        const auto& infodata = infolist[i];
+        if (!infodata.isObject())
+            continue;
 
         LatInfo latinfo;
-        latinfo.sourceName = infodata.getProperty("srcname", "");
-        latinfo.destName = infodata.getProperty("destname", "");
-        latinfo.latencyMs = infodata.getProperty("latms", 0.0f);
+        latinfo.sourceName = infodata.getProperty("srcname", "").toString();
+        latinfo.destName = infodata.getProperty("destname", "").toString();
+        latinfo.latencyMs = static_cast<float>(infodata.getProperty("latms", 0.0f));
 
-        if (latinfo.sourceName.isNotEmpty() && latinfo.destName.isNotEmpty()) {
+        if (latinfo.sourceName.isEmpty() || latinfo.destName != expectedDestName)
+            continue;
+
+        if (!std::isfinite(latinfo.latencyMs) || latinfo.latencyMs < 0.0f)
+            continue;
+
+        bool updated = false;
+        for (int j = 0; j < mLatInfoList.size(); ++j) {
+            auto& existing = mLatInfoList.getReference(j);
+            if (existing.sourceName == latinfo.sourceName && existing.destName == latinfo.destName) {
+                existing.latencyMs = latinfo.latencyMs;
+                updated = true;
+                break;
+            }
+        }
+
+        if (!updated && existingForDest < maxEntriesPerDest && mLatInfoList.size() < maxTotalEntries) {
             mLatInfoList.add(latinfo);
+            ++existingForDest;
         }
 
         DBG("latinfo: srcname: " << latinfo.sourceName << "  dest: " << latinfo.destName
                                  << "  latms: " << latinfo.latencyMs);
     }
+}
+
+void SonobusAudioProcessor::handleLatInfo(const juce::var& infolist, const String& expectedDestName)
+{
+    int peerCount = 0;
+    {
+        const ScopedReadLock rl(mCoreLock);
+        peerCount = mRemotePeers.size();
+    }
+
+    const ScopedLock sl(mLatInfoLock);
+    applyLatInfoEntriesLocked(infolist, expectedDestName, peerCount);
 }
 
 juce::var SonobusAudioProcessor::getAllLatInfo()
@@ -980,12 +1049,20 @@ void SonobusAudioProcessor::sendLatencyMatchToAll(float latency)
 
 void SonobusAudioProcessor::beginLatencyMatchProcedure()
 {
+    const auto localLatInfo = getAllLatInfo();
+    const auto localUser = getCurrentUsername();
+    int peerCount = 0;
+    {
+        const ScopedReadLock rl(mCoreLock);
+        peerCount = mRemotePeers.size();
+    }
+
     {
         const ScopedLock sl(mLatInfoLock);
         mLatInfoList.clearQuick();
 
         // add our own info
-        handleLatInfo(getAllLatInfo());
+        applyLatInfoEntriesLocked(localLatInfo, localUser, peerCount);
     }
 
     sendReqLatInfoToAll();
@@ -994,9 +1071,15 @@ void SonobusAudioProcessor::beginLatencyMatchProcedure()
 bool SonobusAudioProcessor::isLatencyMatchProcedureReady()
 {
     // we expect an entry for every directional path in the mesh
+    int peerCount = 0;
+    {
+        const ScopedReadLock rl(mCoreLock);
+        peerCount = mRemotePeers.size();
+    }
     const ScopedLock sl(mLatInfoLock);
-    int totpeers = mRemotePeers.size() + 1;
-    int predictedSize = (totpeers * (totpeers - 1));
+    int totpeers = peerCount + 1;
+    int predictedSize =
+        static_cast<int>(std::min<int64_t>(kMaxLatInfoTotalEntries, static_cast<int64_t>(totpeers) * (totpeers - 1)));
 
     return mLatInfoList.size() >= predictedSize;
 }
