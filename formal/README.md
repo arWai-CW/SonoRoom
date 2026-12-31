@@ -58,6 +58,10 @@ clang++ -fsyntax-only -O1 -std=c++17 -pthread -Wall -Wextra -Werror \
 
 ## 2. TLA+ Model Checking (TLC)
 
+Both TLA+ specifications are checked automatically in CI via
+`.github/workflows/sanitizers.yml` (`thread-safety-and-formal` job) using
+pinned `tla2tools.jar` (`v1.7.4`).
+
 Models:
 - `RoomLockProtocol.tla` / `.cfg`: 3-node join-semilattice lock protocol with
   arbitrary reordering, duplication, loss, and concurrent mutations.
@@ -66,14 +70,24 @@ Models:
   `MultitrackRecorderEngine`. Checks `TypeOK`, `NoSlotLeakBeforeSession`,
   `ActiveSlotCountBounded`, `NoDoubleActivation`, and `BlocksMatched`.
 
-Run with `tla2tools.jar`:
+Run locally with `tla2tools.jar` (passing `-metadir` to a temporary directory
+so TLC state files do not pollute the working tree):
 
 ```bash
+META_DIR="$(mktemp -d)"
+
+# Bounded deterministic simulation matching CI (~940k states checked):
 java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC \
+  -workers auto -metadir "$META_DIR/RoomLockProtocol" \
+  -simulate num=500 -depth 50 -seed 1 \
   -config formal/RoomLockProtocol.cfg formal/RoomLockProtocol.tla
 
+# Exhaustive BFS model check matching CI:
 java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC \
+  -workers auto -metadir "$META_DIR/MultitrackRecorderLifecycle" \
   -config formal/MultitrackRecorderLifecycle.cfg formal/MultitrackRecorderLifecycle.tla
+
+rm -rf "$META_DIR"
 ```
 
 ## 3. CBMC Bounded Model Checking (`cbmc_invariants.cpp`)
