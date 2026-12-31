@@ -16,3 +16,9 @@ repos:
         language: system
         files: '^(Source|scripts|plugins/obs-source)/'
         types_or: [c, c++, objective-c, objective-c++]
+      - id: python-syntax-check
+        name: python-syntax-check (scripts/)
+        entry: python3 -m py_compile
+        language: system
+        files: '^scripts/.*\.py$'
+        types: [python]
