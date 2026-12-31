@@ -24,6 +24,8 @@ String SonobusAudioProcessor::paramMetEnabled ("metenabled");
 String SonobusAudioProcessor::paramMetGain     ("metgain");
 String SonobusAudioProcessor::paramMetTempo     ("mettempo");
 String SonobusAudioProcessor::paramMetTimeSig   ("mettimesig");
+String SonobusAudioProcessor::paramMetSound("metsound");
+String SonobusAudioProcessor::paramMetSubdivision("metsubdiv");
 String SonobusAudioProcessor::paramSendChannels    ("sendchannels");
 String SonobusAudioProcessor::paramSendMetAudio    ("sendmetaudio");
 String SonobusAudioProcessor::paramMetMuted        ("metmuted");
@@ -210,6 +212,13 @@ SonobusAudioProcessor::SonobusAudioProcessor()
                                                      SonoAudio::Metronome::getTimeSignatureChoices(),
                                                      mMetTimeSig.get()),
 
+              std::make_unique<AudioParameterChoice>(ParameterID(paramMetSound, 1), TRANS("Metronome Sound"),
+                                                     SonoAudio::Metronome::getSoundPresetChoices(), mMetSound.get()),
+
+              std::make_unique<AudioParameterChoice>(
+                  ParameterID(paramMetSubdivision, 1), TRANS("Metronome Subdivision"),
+                  SonoAudio::Metronome::getSubdivisionChoices(), mMetSubdivision.get()),
+
               std::make_unique<AudioParameterBool>(ParameterID(paramMetIsRecorded, 1),
                                                    TRANS("Record Metronome to File"), mMetIsRecorded.get()),
 
@@ -263,6 +272,8 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mState.addParameterListener (paramMetGain, this);
     mState.addParameterListener (paramMetTempo, this);
     mState.addParameterListener (paramMetTimeSig, this);
+    mState.addParameterListener(paramMetSound, this);
+    mState.addParameterListener(paramMetSubdivision, this);
     mState.addParameterListener (paramSendMetAudio, this);
     mState.addParameterListener (paramMetMuted, this);
     mState.addParameterListener(paramMetSendToStream, this);
@@ -294,8 +305,6 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
     mSupportDir = options.getDefaultFile().getParentDirectory();
 
-   
-    
 #if (JUCE_IOS)
     mDefaultRecordDir = URL(File::getSpecialLocation (File::userDocumentsDirectory));
     if (mDefaultRecordDir.isLocalFile()) {
@@ -317,7 +326,7 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
 
     initFormats();
-    
+
     mDefaultAutoNetbufModeParam = mState.getParameter(paramDefaultAutoNetbuf);
     mDefaultAudioFormatParam = mState.getParameter(paramDefaultSendQual);
 
@@ -336,15 +345,17 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mState.getParameter(paramSendChannels)->setValue(mState.getParameter(paramSendChannels)->convertTo0to1(mSendChannels.get()));
 
     mTempoParameter = mState.getParameter(paramMetTempo);
-    
+
     mMetronome = std::make_unique<SonoAudio::Metronome>();
-    
+
     mMetronome->loadBarSoundFromBinaryData(BinaryData::bar_click_wav, BinaryData::bar_click_wavSize);
     mMetronome->loadBeatSoundFromBinaryData(BinaryData::beat_click_wav, BinaryData::beat_click_wavSize);
     mMetronome->setTempo(100.0);
     {
         const auto& metTs = SonoAudio::Metronome::getTimeSignaturePreset(mMetTimeSig.get());
         mMetronome->setTimeSignature(metTs.beatsPerBar, metTs.beatUnit);
+        mMetronome->setSoundPreset(SonoAudio::Metronome::soundPresetFromIndex(mMetSound.get()));
+        mMetronome->setSubdivision(SonoAudio::Metronome::subdivisionFactorFromIndex(mMetSubdivision.get()));
     }
 
     for (int i=0; i < MAX_CHANGROUPS; ++i) {
@@ -371,9 +382,9 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     if (isplugin) {
         loadDefaultPluginSettings();
     }
-    
+
     loadGlobalState();
-    
+
     moveOldMisplacedFiles();
 
     mFreshInit = true;
@@ -406,7 +417,7 @@ void SonobusAudioProcessor::moveOldMisplacedFiles()
     dummyoptions.folderName          = "";
    #endif
     auto dummyloc = dummyoptions.getDefaultFile().getParentDirectory();
-    
+
     if (dummyloc.getFullPathName().contains("dummy") && dummyloc.exists()) {
         // move any files from here into our real one... (and outside the iterator loop in case it gets mad)
         std::vector<File> tomove;
@@ -420,14 +431,13 @@ void SonobusAudioProcessor::moveOldMisplacedFiles()
             }
         }
     }
-    
 }
 
 
 void SonobusAudioProcessor::setUseSpecificUdpPort(int port)
 {
     mUseSpecificUdpPort = port;
-    
+
     if (port != 0) {
         if (port != mUdpLocalPort) {
             cleanupAoo();
@@ -577,6 +587,11 @@ void SonobusAudioProcessor::parameterChanged(const String& parameterID, float ne
         mMetTempo = newValue;
     } else if (parameterID == paramMetTimeSig) {
         mMetTimeSig = (int)newValue;
+    } else if (parameterID == paramMetSound) {
+        mMetSound = (int)newValue;
+        applyMetronomeSoundPresetOnMessageThread();
+    } else if (parameterID == paramMetSubdivision) {
+        mMetSubdivision = (int)newValue;
     } else if (parameterID == paramMetEnabled) {
         mMetEnabled = newValue > 0;
     } else if (parameterID == paramDynamicResampling) {
@@ -1194,6 +1209,62 @@ double SonobusAudioProcessor::getMonitoringDelayTimeFromAvgPeerLatency(float sca
 
     return deltimems;
     //setMonitoringDelayTimeMs(deltimems);
+}
+
+SonoAudio::MetronomeBeatState SonobusAudioProcessor::getMetronomeBeatVisualState() const noexcept
+{
+    SonoAudio::MetronomeBeatState state;
+    const auto& ts = SonoAudio::Metronome::getTimeSignaturePreset(mMetTimeSig.get());
+    state.beatsPerBar = std::max(1, ts.beatsPerBar);
+    if (!mMetEnabled.get() || !mMetronome) {
+        state.active = false;
+        state.beatRemainRatio = 0.0f;
+        return state;
+    }
+    state = mMetronome->getBeatVisualState();
+    state.beatsPerBar = std::max(1, ts.beatsPerBar);
+    state.beatIndex = std::clamp(state.beatIndex, 0, state.beatsPerBar - 1);
+    state.active = true;
+    return state;
+}
+
+std::optional<double> SonobusAudioProcessor::tapMetronomeTempo(double nowMs)
+{
+    const auto result = mTapTempo.tap(nowMs);
+    if (!result.has_value())
+        return std::nullopt;
+
+    const double roundedBpm = std::clamp(std::round(*result), roomtaptempo::TapTempoCalculator::kDefaultMinBpm,
+                                         roomtaptempo::TapTempoCalculator::kDefaultMaxBpm);
+    if (mTapTempo.getTapCount() == 2)
+        mUndoManager.beginNewTransaction(TRANS("Tap Tempo"));
+
+    if (auto* param = mState.getParameter(paramMetTempo))
+        param->setValueNotifyingHost(param->convertTo0to1((float)roundedBpm));
+
+    return roundedBpm;
+}
+
+void SonobusAudioProcessor::resetMetronomeTapTempo()
+{
+    mTapTempo.reset();
+}
+
+void SonobusAudioProcessor::applyMetronomeSoundPresetNow()
+{
+    if (mMetronome)
+        mMetronome->setSoundPreset(SonoAudio::Metronome::soundPresetFromIndex(mMetSound.get()));
+}
+
+void SonobusAudioProcessor::applyMetronomeSoundPresetOnMessageThread()
+{
+    if (!mMetronome)
+        return;
+    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm != nullptr && !mm->isThisTheMessageThread()) {
+        mMetSoundUpdater.triggerAsyncUpdate();
+        return;
+    }
+    applyMetronomeSoundPresetNow();
 }
 
 //==============================================================================
