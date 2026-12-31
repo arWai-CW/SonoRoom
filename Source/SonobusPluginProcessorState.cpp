@@ -683,6 +683,7 @@ SonobusAudioProcessor::capturePersistentStateSnapshot(bool includecache, bool in
     extraTree.setProperty(linkMonitoringDelayTimesKey, mLinkMonitoringDelayTimes, nullptr);
     extraTree.setProperty(lastUsernameKey, getCurrentUsername(), nullptr);
     extraTree.setProperty(roomServerAddressKey, getRoomServerAddress(), nullptr);
+    extraTree.setProperty(aooServerEnabledKey, isAooServerEnabled(), nullptr);
     extraTree.setProperty(sharedReverbSendMutedKey, isSharedReverbSendMuted(), nullptr);
     extraTree.setProperty(sharedReverbBypassedKey, isSharedReverbBypassed(), nullptr);
     extraTree.setProperty(sharedReverbHearEnabledKey, isSharedReverbHearEnabled(), nullptr);
@@ -1133,6 +1134,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
                 mCurrentUsername = extraTree.getProperty(lastUsernameKey, mCurrentUsername);
                 mRoomServerAddress = extraTree.getProperty(roomServerAddressKey, mRoomServerAddress);
             }
+            setAooServerEnabled((bool)extraTree.getProperty(aooServerEnabledKey, false));
             mLangOverrideCode = extraTree.getProperty(langOverrideCodeKey, mLangOverrideCode);
             mUiScaleFactor =
                 jlimit(0.75f, 2.0f, (float)extraTree.getProperty(uiScaleFactorKey, (double)mUiScaleFactor));
