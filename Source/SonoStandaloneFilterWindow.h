@@ -225,50 +225,53 @@ public:
     }
 
     /** Pops up a dialog letting the user save the processor's state to a file. */
-    void askUserToSaveState (const String& fileSuffix = String())
+    void askUserToSaveState(const String& fileSuffix = String())
     {
-       #if JUCE_MODAL_LOOPS_PERMITTED
-        FileChooser fc (TRANS("Save current state"), getLastFile(), getFilePatterns (fileSuffix));
+        stateFileChooser =
+            std::make_unique<FileChooser>(TRANS("Save current state"), getLastFile(), getFilePatterns(fileSuffix));
+        auto flags = FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles |
+                     FileBrowserComponent::warnAboutOverwriting;
 
-        if (fc.browseForFileToSave (true))
-        {
-            setLastFile (fc);
+        stateFileChooser->launchAsync(flags, [this](const FileChooser& fc) {
+            if (fc.getResult() == File{})
+                return;
+
+            setLastFile(fc);
 
             MemoryBlock data;
-            processor->getStateInformation (data);
+            processor->getStateInformation(data);
 
-            if (! fc.getResult().replaceWithData (data.getData(), data.getSize()))
-                AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon,
-                                                  TRANS("Error while saving"),
-                                                  TRANS("Couldn't write to the specified file!"));
-        }
-       #else
-        ignoreUnused (fileSuffix);
-       #endif
+            if (!fc.getResult().replaceWithData(data.getData(), data.getSize())) {
+                auto opts = MessageBoxOptions::makeOptionsOk(AlertWindow::WarningIcon, TRANS("Error while saving"),
+                                                             TRANS("Couldn't write to the specified file!"));
+                messageBox = AlertWindow::showScopedAsync(opts, nullptr);
+            }
+        });
     }
 
     /** Pops up a dialog letting the user re-load the processor's state from a file. */
-    void askUserToLoadState (const String& fileSuffix = String())
+    void askUserToLoadState(const String& fileSuffix = String())
     {
-       #if JUCE_MODAL_LOOPS_PERMITTED
-        FileChooser fc (TRANS("Load a saved state"), getLastFile(), getFilePatterns (fileSuffix));
+        stateFileChooser =
+            std::make_unique<FileChooser>(TRANS("Load a saved state"), getLastFile(), getFilePatterns(fileSuffix));
+        auto flags = FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles;
 
-        if (fc.browseForFileToOpen())
-        {
-            setLastFile (fc);
+        stateFileChooser->launchAsync(flags, [this](const FileChooser& fc) {
+            if (fc.getResult() == File{})
+                return;
+
+            setLastFile(fc);
 
             MemoryBlock data;
 
-            if (fc.getResult().loadFileAsData (data))
-                processor->setStateInformation (data.getData(), (int) data.getSize());
-            else
-                AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon,
-                                                  TRANS("Error while loading"),
-                                                  TRANS("Couldn't read from the specified file!"));
-        }
-       #else
-        ignoreUnused (fileSuffix);
-       #endif
+            if (fc.getResult().loadFileAsData(data)) {
+                processor->setStateInformation(data.getData(), (int)data.getSize());
+            } else {
+                auto opts = MessageBoxOptions::makeOptionsOk(AlertWindow::WarningIcon, TRANS("Error while loading"),
+                                                             TRANS("Couldn't read from the specified file!"));
+                messageBox = AlertWindow::showScopedAsync(opts, nullptr);
+            }
+        });
     }
 
     //==============================================================================
@@ -584,6 +587,9 @@ public:
 
     std::unique_ptr<AudioDeviceManager::AudioDeviceSetup> options;
     Array<MidiDeviceInfo> lastMidiDevices;
+
+    std::unique_ptr<FileChooser> stateFileChooser;
+    ScopedMessageBox messageBox;
 
 private:
 #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
