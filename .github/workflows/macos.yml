@@ -59,7 +59,16 @@ jobs:
             exit 1
           fi
           echo "Using CXX=$CXX ($("$CXX" --version | head -n 1))"
+          printf 'CXX=%s\n' "$CXX" >> "$GITHUB_ENV"
           bash scripts/run_room_tests.sh
+      - name: Build and smoke-test DSP micro-benchmark
+        run: |
+          set -euo pipefail
+          BIN_DIR="$(mktemp -d)"
+          trap 'rm -rf "$BIN_DIR"' EXIT
+          "$CXX" -O2 -std=c++17 -Wall -Wextra -Werror -ISource -Ideps/aoo/lib/src \
+            scripts/bench_room_dsp.cpp -o "$BIN_DIR/bench_room_dsp"
+          "$BIN_DIR/bench_room_dsp" --json | python3 -m json.tool >/dev/null
 
   build:
     # Build single-arch natively on Apple Silicon (macos-15) for PRs/main.
