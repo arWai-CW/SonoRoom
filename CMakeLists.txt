@@ -792,6 +792,10 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(aoo_sink_needs_send_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_sink_needs_send COMMAND aoo_sink_needs_send_test)
 
+    add_executable(aoo_codec_change_test scripts/test_aoo_codec_change.cpp)
+    target_link_libraries(aoo_codec_change_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_codec_change COMMAND aoo_codec_change_test)
+
     if(NOT WIN32)
         add_executable(aoo_transport_mode_test
             scripts/test_aoo_transport_mode.cpp
