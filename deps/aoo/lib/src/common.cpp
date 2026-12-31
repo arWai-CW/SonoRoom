@@ -915,7 +915,19 @@ int32_t dynamic_resampler::read_available(){
 
 void dynamic_resampler::read(aoo_sample *data, int32_t n){
     auto size = (int32_t)buffer_.size();
+    if (nchannels_ <= 0 || size <= 0 || n <= 0){
+        if (data && n > 0){
+            std::fill(data, data + n, aoo_sample{0});
+        }
+        return;
+    }
     auto limit = size / nchannels_;
+    if (limit <= 0){
+        if (data){
+            std::fill(data, data + n, aoo_sample{0});
+        }
+        return;
+    }
     int32_t intpos = (int32_t)rdpos_;
     if (ratio_ != 1.0 || (rdpos_ - intpos) != 0.0){
         // interpolating version

@@ -931,7 +931,7 @@ void source_desc::update_buffer_size(const sink& s){
     if (is_detached()){
         return;
     }
-    if (target_buffer_blocks_ > 0 && decoder_ && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
+    if (target_buffer_blocks_ > 0 && decoder_ && decoder_->nchannels() > 0 && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
         target_buffer_blocks_ = buffer_blocks(s);
         audioqueue_.resize_preserving(target_buffer_blocks_ * audioqueue_.blocksize());
         infoqueue_.resize_preserving(target_buffer_blocks_);
@@ -950,7 +950,7 @@ void source_desc::update_buffer_size(const sink& s){
 
 void source_desc::do_update(const sink &s, bool format_change){
     // resize audio ring buffer
-    if (decoder_ && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
+    if (decoder_ && decoder_->nchannels() > 0 && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
         const auto nbuffers = buffer_blocks(s);
         target_buffer_blocks_ = nbuffers;
         const bool bridge_format_change = playout_.setup(
@@ -1032,40 +1032,60 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
     // take writer lock!
     unique_lock lock(mutex_);
 
-    if (detached_.load(std::memory_order_relaxed)){
+    const bool was_detached = detached_.load(std::memory_order_relaxed);
+    if (was_detached){
         if (salt == 0 || salt == detached_salt_){
             return 0;
         }
-        reattach_locked(true);
     }
 
-    salt_.store(salt, std::memory_order_release);
+    if (!f.codec){
+        LOG_ERROR("missing codec name in format message!");
+        return 0;
+    }
 
     const bool same_codec = decoder_ && !strcmp(decoder_->name(), f.codec);
     const auto previous_layout = same_codec
         ? sonoroom_playout::source_layout{decoder_->nchannels(), decoder_->samplerate(), decoder_->blocksize()}
         : sonoroom_playout::source_layout{};
 
-    // create/change decoder if needed
+    // create/change decoder if needed, keeping any existing decoder intact until read_format succeeds
+    std::unique_ptr<decoder> new_decoder;
+    decoder *target_decoder = decoder_.get();
     if (!same_codec){
         auto c = aoo::find_codec(f.codec);
         if (c){
-            decoder_ = c->create_decoder();
+            new_decoder = c->create_decoder();
         } else {
             LOG_ERROR("codec '" << f.codec << "' not supported!");
             return 0;
         }
-        if (!decoder_){
+        if (!new_decoder){
             LOG_ERROR("couldn't create decoder!");
             return 0;
         }
+        target_decoder = new_decoder.get();
     }
+
+    // read format before mutating source state
+    const auto format_result = target_decoder->read_format(f, settings, size);
+    if (format_result < 0){
+        LOG_ERROR("couldn't read format for codec '" << f.codec << "'!");
+        return 0;
+    }
+
+    if (was_detached){
+        reattach_locked(true);
+    }
+
+    if (new_decoder){
+        decoder_ = std::move(new_decoder);
+    }
+
+    salt_.store(salt, std::memory_order_release);
 
     // see what protocol flags are in the LSB of the version
     protocol_flags_ = (0xFF & version);
-    
-    // read format
-    const auto format_result = decoder_->read_format(f, settings, size);
 
     // user format
     if (userformat) {
@@ -1074,7 +1094,7 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
 
     const sonoroom_playout::source_layout new_layout{
         decoder_->nchannels(), decoder_->samplerate(), decoder_->blocksize()};
-    do_update(s, same_codec && format_result >= 0 && previous_layout.matches(new_layout));
+    do_update(s, same_codec && previous_layout.matches(new_layout));
 
     // push event
     event e;
@@ -1782,13 +1802,15 @@ void source_desc::process_blocks(const sink& s, int32_t before){
             // fade the samples in
             LOG_VERBOSE("fading in block");
             auto nchannels = decoder_->nchannels();
-            const int sframes = nsamples/nchannels;
-            for (int i = 0; i < nchannels; ++i){
-                float gain = 0.0f;
-                const float gaindelta = 1.0f / sframes;
-                for (int j = 0; j < sframes; ++j){
-                    ptr[j*nchannels+i] *= gain;
-                    gain += gaindelta;
+            if (nchannels > 0 && nsamples >= nchannels){
+                const int sframes = nsamples/nchannels;
+                for (int i = 0; i < nchannels; ++i){
+                    float gain = 0.0f;
+                    const float gaindelta = 1.0f / sframes;
+                    for (int j = 0; j < sframes; ++j){
+                        ptr[j*nchannels+i] *= gain;
+                        gain += gaindelta;
+                    }
                 }
             }                   
             

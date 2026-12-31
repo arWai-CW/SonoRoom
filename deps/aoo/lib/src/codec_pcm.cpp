@@ -5,10 +5,15 @@
 #include "aoo/aoo_pcm.h"
 #include "aoo/aoo_utils.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstring>
+#include <limits>
 
 namespace {
+
+constexpr int32_t kMaxPcmChannels = 255;
+constexpr int32_t kMaxPcmBlockSize = 65536;
 
 // conversion routines between aoo_sample and PCM data
 union convert {
@@ -161,7 +166,7 @@ int32_t codec_setformat(void *enc, aoo_format *f)
         fmt->header.nchannels = 1;
     }
     // validate bitdepth
-    if (fmt->bitdepth < 0 || fmt->bitdepth > AOO_PCM_BITDEPTH_SIZE){
+    if (fmt->bitdepth < 0 || fmt->bitdepth >= AOO_PCM_BITDEPTH_SIZE){
         LOG_WARNING("PCM: bad bitdepth, using 32bit float");
         fmt->bitdepth = AOO_PCM_FLOAT32;
     }
@@ -177,11 +182,12 @@ int32_t codec_setformat(void *enc, aoo_format *f)
 int32_t encoder_readformat(void *enc, aoo_format *fmt,
                            const char *buf, int32_t size)
 {
-    if (size >= 4){
+    if (buf && size >= 4){
         auto c = static_cast<codec *>(enc);
-        // TODO validate
-        if (!strcmp(fmt->codec, AOO_CODEC_PCM) && fmt->blocksize > 0
-                && fmt->samplerate > 0 && fmt->blocksize > 0)
+        if (fmt && fmt->codec && !strcmp(fmt->codec, AOO_CODEC_PCM)
+                && fmt->nchannels > 0 && fmt->nchannels <= kMaxPcmChannels
+                && fmt->blocksize > 0 && fmt->blocksize <= kMaxPcmBlockSize
+                && fmt->samplerate > 0)
         {
             memcpy(&c->format.header, fmt, sizeof(aoo_format));
             c->format.bitdepth = (aoo_pcm_bitdepth)aoo::from_bytes<int32_t>(buf);
@@ -310,17 +316,30 @@ int32_t decoder_decode(void *dec,
     auto c = static_cast<codec *>(dec);
     assert(c->format.header.blocksize != 0);
 
+    if (n <= 0 || !s){
+        return -1;
+    }
+
     if (!buf){
-        for (int i = 0; i < n; ++i){
-            s[i] = 0;
-        }
+        std::fill(s, s + n, aoo_sample{0});
         return 0;
     }
 
-    auto samplesize = bytes_per_sample(c->format.bitdepth);
+    if (size < 0 || c->format.bitdepth < 0 || c->format.bitdepth >= AOO_PCM_BITDEPTH_SIZE){
+        std::fill(s, s + n, aoo_sample{0});
+        return -1;
+    }
 
-    if (n < (size / samplesize)){
-        return 0;
+    const auto samplesize = bytes_per_sample(c->format.bitdepth);
+    if (samplesize <= 0 || n > std::numeric_limits<int32_t>::max() / samplesize){
+        std::fill(s, s + n, aoo_sample{0});
+        return -1;
+    }
+
+    const int32_t avail = size / samplesize;
+    if (size < n * samplesize || avail > n || (size % samplesize) != 0){
+        std::fill(s, s + n, aoo_sample{0});
+        return -1;
     }
 
     auto blob_to_samples = [&](auto convfn){
@@ -345,23 +364,28 @@ int32_t decoder_decode(void *dec,
         break;
     default:
         // unknown bitdepth
-        return 0;
+        std::fill(s, s + n, aoo_sample{0});
+        return -1;
     }
 
-    return size / samplesize;
+    return avail;
 }
 
 int32_t decoder_readformat(void *dec, aoo_format *fmt,
                            const char *buf, int32_t size)
 {
-    if (size >= 4){
+    if (buf && size >= 4){
         auto c = static_cast<codec *>(dec);
-        // TODO validate
-        if (!strcmp(fmt->codec, AOO_CODEC_PCM) && fmt->blocksize > 0
-                && fmt->samplerate > 0 && fmt->blocksize > 0)
+        const int32_t bitdepth = aoo::from_bytes<int32_t>(buf);
+        if (fmt && fmt->codec && !strcmp(fmt->codec, AOO_CODEC_PCM)
+                && fmt->nchannels > 0 && fmt->nchannels <= kMaxPcmChannels
+                && fmt->blocksize > 0 && fmt->blocksize <= kMaxPcmBlockSize
+                && fmt->samplerate > 0
+                && bitdepth >= 0 && bitdepth < AOO_PCM_BITDEPTH_SIZE
+                && bytes_per_sample(bitdepth) > 0)
         {
             memcpy(&c->format.header, fmt, sizeof(aoo_format));
-            c->format.bitdepth = (aoo_pcm_bitdepth)aoo::from_bytes<int32_t>(buf);
+            c->format.bitdepth = (aoo_pcm_bitdepth)bitdepth;
             c->format.header.codec = AOO_CODEC_PCM; // !
             print_settings(c->format);
             
