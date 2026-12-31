@@ -177,7 +177,11 @@ float SonobusAudioProcessor::getInputChannelPan(int changroup, int chan)
 void SonobusAudioProcessor::setInputGroupGain(int changroup, float gain)
 {
     if (changroup >= 0 && changroup < MAX_CHANGROUPS) {
-        mInputChannelGroups[changroup].params.gain = gain;
+        const float clamped = roominput::ChannelGainController::clampGain(gain);
+        if (std::abs(mInputChannelGroups[changroup].params.gain - clamped) > 1e-6f) {
+            mInputChannelGroups[changroup].params.gain = clamped;
+            markPersistentStateDirty();
+        }
     }
 }
 
@@ -187,6 +191,72 @@ float SonobusAudioProcessor::getInputGroupGain(int changroup)
         return mInputChannelGroups[changroup].params.gain;
     }
     return 0.0f;
+}
+
+float SonobusAudioProcessor::getInputChannelGain(int ch) const
+{
+    if (ch < 0 || ch >= roominput::maxChannels)
+        return roominput::ChannelGainController::defaultGain;
+    for (int i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
+        const auto& params = mInputChannelGroups[i].params;
+        if (ch >= params.chanStartIndex && ch < params.chanStartIndex + params.numChannels) {
+            if (params.numChannels == 1)
+                return roominput::ChannelGainController::clampGain(params.gain * inputChannelGain.getGain(ch));
+            return roominput::ChannelGainController::clampGain(params.gain * inputChannelGain.getGain(ch));
+        }
+    }
+    return inputChannelGain.getGain(ch);
+}
+
+void SonobusAudioProcessor::setInputChannelGain(int ch, float gain)
+{
+    if (ch < 0 || ch >= roominput::maxChannels)
+        return;
+    const float clamped = roominput::ChannelGainController::clampGain(gain);
+    for (int i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
+        auto& params = mInputChannelGroups[i].params;
+        if (ch >= params.chanStartIndex && ch < params.chanStartIndex + params.numChannels) {
+            if (params.numChannels == 1) {
+                setInputGroupGain(i, clamped);
+                inputChannelGain.setGain(ch, 1.0f);
+                return;
+            }
+            float groupGain = params.gain;
+            if (groupGain <= 1e-4f) {
+                // Recover from a zeroed group gain by moving existing channels to 0 and setting group gain to unity.
+                for (int c = params.chanStartIndex;
+                     c < params.chanStartIndex + params.numChannels && c < roominput::maxChannels; ++c)
+                    inputChannelGain.setGain(c, 0.0f);
+                params.gain = 1.0f;
+                groupGain = 1.0f;
+            }
+            inputChannelGain.setGain(ch, clamped / groupGain);
+            markPersistentStateDirty();
+            return;
+        }
+    }
+    inputChannelGain.setGain(ch, clamped);
+    markPersistentStateDirty();
+}
+
+void SonobusAudioProcessor::resetAllInputChannelGains()
+{
+    for (int i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i)
+        mInputChannelGroups[i].params.gain = 1.0f;
+    inputChannelGain.resetAll();
+    markPersistentStateDirty();
+}
+
+void SonobusAudioProcessor::setInputDynamicsParams(const roominput::InputDynamicsParams& params)
+{
+    inputDynamics.setParams(params);
+    markPersistentStateDirty();
+}
+
+void SonobusAudioProcessor::applyInputDynamicsPreset(roominput::InputDynamicsPreset preset)
+{
+    inputDynamics.setParams(roominput::InputDynamicsParams::forPreset(preset));
+    markPersistentStateDirty();
 }
 
 void SonobusAudioProcessor::setInputMonitor(int changroup, float mgain)
@@ -992,15 +1062,15 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     // Input Gain processing
     int destch = 0;
     for (auto i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
-        mInputChannelGroups[i].processBlock(buffer, inputPostBuffer, destch, mInputChannelGroups[i].params.numChannels,
-                                            numSamples, inGain);
+        const int groupChans = jlimit(0, MAX_CHANNELS, mInputChannelGroups[i].params.numChannels);
+        const int startCh = mInputChannelGroups[i].params.chanStartIndex;
+
+        mInputChannelGroups[i].processBlock(buffer, inputPostBuffer, destch, groupChans, numSamples, inGain);
 
         if (recordPreFX) {
-            // copy input as-is for later recording
-            const int groupChans = jlimit(0, MAX_CHANNELS, mInputChannelGroups[i].params.numChannels);
+            // copy input as-is (pre-gain, pre-dynamics) for later recording
             for (int ch = 0; ch < groupChans && destch + ch >= 0 && destch + ch < inputPreBuffer.getNumChannels();
                  ++ch) {
-                const int startCh = mInputChannelGroups[i].params.chanStartIndex;
                 const int usech = (startCh >= 0 && startCh < MAX_CHANNELS) ? (startCh + ch) : -1;
                 const auto* srcbuf = (usech >= 0 && usech < buffer.getNumChannels()) ? buffer.getReadPointer(usech)
                                                                                      : silentBuffer.getReadPointer(0);
@@ -1008,8 +1078,20 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
             }
         }
 
-        destch += mInputChannelGroups[i].params.numChannels;
+        // Per-physical-channel input gain trim (smooth linear ramp, RT-safe)
+        for (int ch = 0; ch < groupChans && destch + ch >= 0 && destch + ch < inputPostBuffer.getNumChannels(); ++ch) {
+            const int usech = (startCh >= 0 && startCh < roominput::maxChannels) ? (startCh + ch) : -1;
+            if (usech >= 0)
+                inputChannelGain.applyToChannel(inputPostBuffer.getWritePointer(destch + ch), usech, numSamples);
+        }
+
+        destch += groupChans;
     }
+
+    // Built-in zero-latency JUCE DSP input dynamics (Noise Gate -> Compressor):
+    // runs after inputChannelMute & input gain, before sendWorkBuffer & inputBuffer routing.
+    if (destch > 0)
+        inputDynamics.processBlock(inputPostBuffer, destch, numSamples);
 
     postinputMeterSource.measureBlock(inputPostBuffer, 0, numSamples);
 
@@ -1835,20 +1917,14 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                                          totalRecordingChannels, numSamples);
             }
 
-            // mix in input
+            // mix in local input at unity gain so adjusting headphone self-monitoring (paramDry)
+            // never attenuates or overdrives the self track in the Master recording.
             for (int channel = 0; channel < totalRecordingChannels; ++channel) {
                 if (channel >= inputBuffer.getNumChannels())
                     continue;
                 const auto usechan = channel;
 
-                if (mDry.get() > 0.0f) {
-                    if (dryrampit) {
-                        workBuffer.addFromWithRamp(channel, 0, inputBuffer.getReadPointer(usechan), numSamples,
-                                                   mLastDry, drynow);
-                    } else {
-                        workBuffer.addFrom(channel, 0, inputBuffer.getReadPointer(usechan), numSamples, drynow);
-                    }
-                } else if (!anysoloed || mMainMonitorSolo.get()) {
+                if (!anysoloed || mMainMonitorSolo.get()) {
                     workBuffer.addFrom(channel, 0, inputBuffer.getReadPointer(usechan), numSamples);
                 }
             }

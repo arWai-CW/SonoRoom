@@ -294,8 +294,6 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
     mSupportDir = options.getDefaultFile().getParentDirectory();
 
-   
-    
 #if (JUCE_IOS)
     mDefaultRecordDir = URL(File::getSpecialLocation (File::userDocumentsDirectory));
     if (mDefaultRecordDir.isLocalFile()) {
@@ -317,7 +315,7 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
 
     initFormats();
-    
+
     mDefaultAutoNetbufModeParam = mState.getParameter(paramDefaultAutoNetbuf);
     mDefaultAudioFormatParam = mState.getParameter(paramDefaultSendQual);
 
@@ -336,9 +334,9 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mState.getParameter(paramSendChannels)->setValue(mState.getParameter(paramSendChannels)->convertTo0to1(mSendChannels.get()));
 
     mTempoParameter = mState.getParameter(paramMetTempo);
-    
+
     mMetronome = std::make_unique<SonoAudio::Metronome>();
-    
+
     mMetronome->loadBarSoundFromBinaryData(BinaryData::bar_click_wav, BinaryData::bar_click_wavSize);
     mMetronome->loadBeatSoundFromBinaryData(BinaryData::beat_click_wav, BinaryData::beat_click_wavSize);
     mMetronome->setTempo(100.0);
@@ -371,9 +369,9 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     if (isplugin) {
         loadDefaultPluginSettings();
     }
-    
+
     loadGlobalState();
-    
+
     moveOldMisplacedFiles();
 
     mFreshInit = true;
@@ -406,7 +404,7 @@ void SonobusAudioProcessor::moveOldMisplacedFiles()
     dummyoptions.folderName          = "";
    #endif
     auto dummyloc = dummyoptions.getDefaultFile().getParentDirectory();
-    
+
     if (dummyloc.getFullPathName().contains("dummy") && dummyloc.exists()) {
         // move any files from here into our real one... (and outside the iterator loop in case it gets mad)
         std::vector<File> tomove;
@@ -420,14 +418,13 @@ void SonobusAudioProcessor::moveOldMisplacedFiles()
             }
         }
     }
-    
 }
 
 
 void SonobusAudioProcessor::setUseSpecificUdpPort(int port)
 {
     mUseSpecificUdpPort = port;
-    
+
     if (port != 0) {
         if (port != mUdpLocalPort) {
             cleanupAoo();
@@ -831,6 +828,7 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
 
     inputChannelMute.clearAbove(inchannels);
     inputChannelMute.resetRamps(inchannels);
+    inputChannelGain.resetRamps();
 
     for (int i = 0; /*i < mInputChannelGroupCount && */ i < MAX_CHANGROUPS; ++i) {
         mInputChannelGroups[i].init(sampleRate);
@@ -867,6 +865,9 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     setupSourceFormatsForAll();
 
     ensureBuffers(samplesPerBlock);
+
+    inputDynamics.prepare(sampleRate, jmax(samplesPerBlock, 2048, inputPostBuffer.getNumSamples()),
+                          jmax(2, inchannels, inputPostBuffer.getNumChannels()));
 
     mMetChannelGroup.init(sampleRate);
     mRecMetChannelGroup.init(sampleRate);
@@ -1098,6 +1099,11 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
         const int channels = jmax(sendCapacity, inputPostBuffer.getNumChannels());
         inputPostBuffer.setSize(channels, numSamples, false, false, true);
         inputPreBuffer.setSize(channels, numSamples, false, false, true);
+    }
+    if (getSampleRate() > 0.0 && (inputDynamics.getPreparedChannels() < inputPostBuffer.getNumChannels() ||
+                                  inputDynamics.getPreparedBlockSize() < inputPostBuffer.getNumSamples())) {
+        inputDynamics.prepare(getSampleRate(), inputPostBuffer.getNumSamples(),
+                              jmax(2, inputPostBuffer.getNumChannels()));
     }
     if (metBuffer.getNumSamples() < numSamples || metBuffer.getNumChannels() != maxchans) {
         metBuffer.setSize(maxchans, numSamples, false, false, true);
