@@ -4,9 +4,9 @@ This guide documents the local build, lint, formatting, and test commands matchi
 
 ## Pre-commit & C++ Formatting
 
-Formatting rules are defined in `.clang-format` (C++17) with vendored code and generated Faust DSP headers excluded via `.clang-format-ignore` (`deps/`, `Source/faust*.h`, `Source/zitaRev.h`).
+Formatting rules are defined in `.clang-format` (C++17) with vendored code and generated Faust DSP headers excluded via `.clang-format-ignore` (`deps/`, `Source/faust*.h`, `Source/zitaRev.h`). `.pre-commit-config.yaml` shares the same exclusion pattern and defines `trailing-whitespace`, `end-of-file-fixer`, `check-yaml`, `git-clang-format`, and `python-syntax-check` (`scripts/**/*.py`).
 
-Install pre-commit hooks so diff-scoped `git-clang-format` (staged lines only; requires `clang-format` / `git-clang-format` on `PATH`) and whitespace/YAML checks run on staged files:
+Install pre-commit hooks so diff-scoped `git-clang-format` (staged lines only; requires `clang-format` / `git-clang-format` on `PATH`), whitespace/EOF checks, YAML checks, and `scripts/` Python syntax checks run on staged files:
 
 ```bash
 pre-commit install
@@ -24,11 +24,15 @@ Format modified C/C++ lines in staged changes without reformatting unrelated leg
 git-clang-format --style=file --staged -- Source/ scripts/ plugins/obs-source/
 ```
 
-Run the exact diff-scoped formatting check enforced by `.github/workflows/lint.yml` against a base branch (for example `origin/main` or `HEAD~1`):
+`.github/workflows/lint.yml` enforces both diff-scoped C/C++ formatting (`clang-format` job) and diff-scoped whitespace/EOF checks plus repository-wide YAML and `scripts/` Python syntax checks (`pre-commit-and-python` job). Run the exact CI checks locally against a base branch (for example `origin/main` or `HEAD~1`):
 
 ```bash
 base_sha="$(git merge-base HEAD origin/main)"
 git-clang-format --style=file --diff "$base_sha" HEAD -- Source/ scripts/ plugins/obs-source/ ':!Source/faust*.h' ':!Source/zitaRev.h'
+pre-commit run trailing-whitespace --from-ref "$base_sha" --to-ref HEAD --show-diff-on-failure
+pre-commit run end-of-file-fixer --from-ref "$base_sha" --to-ref HEAD --show-diff-on-failure
+pre-commit run check-yaml --all-files --show-diff-on-failure
+pre-commit run python-syntax-check --all-files
 ```
 
 ## Quick Standalone Header Unit Tests

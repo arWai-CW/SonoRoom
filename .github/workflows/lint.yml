@@ -2,23 +2,9 @@ name: Lint
 
 on:
   pull_request:
-    paths:
-      - 'Source/**'
-      - 'scripts/**'
-      - 'plugins/obs-source/**'
-      - '.clang-format'
-      - '.clang-format-ignore'
-      - '.github/workflows/lint.yml'
   push:
     branches:
       - main
-    paths:
-      - 'Source/**'
-      - 'scripts/**'
-      - 'plugins/obs-source/**'
-      - '.clang-format'
-      - '.clang-format-ignore'
-      - '.github/workflows/lint.yml'
   workflow_dispatch:
 
 concurrency:
@@ -92,3 +78,63 @@ jobs:
           fi
 
           echo "clang-format check passed."
+
+  pre-commit-and-python:
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Install pre-commit
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/pre-commit-venv"
+          "${RUNNER_TEMP}/pre-commit-venv/bin/pip" install --quiet pre-commit
+          echo "${RUNNER_TEMP}/pre-commit-venv/bin" >> "$GITHUB_PATH"
+          "${RUNNER_TEMP}/pre-commit-venv/bin/pre-commit" --version
+
+      - name: Check whitespace and EOF newlines on changed files
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base_sha="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            base_sha="$PUSH_BEFORE_SHA"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            base_sha="$(git rev-parse HEAD~1)"
+          else
+            base_sha="$(git hash-object -t tree /dev/null)"
+          fi
+
+          mapfile -d '' -t changed_files < <(
+            git diff -z --name-only --diff-filter=ACMR "${base_sha}...HEAD"
+          )
+
+          if [ "${#changed_files[@]}" -eq 0 ]; then
+            echo "No added or modified files since ${base_sha}; skipping diff-scoped whitespace checks."
+            exit 0
+          fi
+
+          echo "Checking trailing whitespace and EOF newlines on ${#changed_files[@]} changed file(s):"
+          printf '  %s\n' "${changed_files[@]}"
+
+          status=0
+          pre-commit run trailing-whitespace --show-diff-on-failure --files "${changed_files[@]}" || status=1
+          pre-commit run end-of-file-fixer --show-diff-on-failure --files "${changed_files[@]}" || status=1
+          exit "$status"
+
+      - name: Check YAML and Python syntax across repository
+        env:
+          PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
+        run: |
+          set -euo pipefail
+          status=0
+          pre-commit run check-yaml --all-files --show-diff-on-failure || status=1
+          pre-commit run python-syntax-check --all-files || status=1
+          exit "$status"
