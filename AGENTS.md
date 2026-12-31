@@ -97,6 +97,46 @@ cmake --build build --config Release --parallel 3
 ctest --test-dir build -C Release --output-on-failure
 ```
 
+## Clang Thread-Safety Static Analysis (`-Wthread-safety`)
+
+CMake automatically enables `-Wthread-safety -Wthread-safety-negative -Werror=thread-safety -Werror=thread-safety-negative` on all first-party `SonoBus` sources and first-party CMake test targets when building with Clang or AppleClang (excluding clang-cl/MSVC frontend).
+
+To run the exact standalone and JUCE-header static checks enforced by `.github/workflows/sanitizers.yml` (`thread-safety-and-formal`) without a full JUCE build:
+
+```bash
+FLAGS=(-O1 -std=c++17 -pthread -Wall -Wextra -Werror -Wthread-safety -Wthread-safety-negative -ISource)
+
+for t in \
+  scripts/test_room_shared_reverb_host.cpp \
+  scripts/test_room_multitrack_recorder.cpp \
+  scripts/test_room_obs_transport.cpp \
+  formal/cbmc_invariants.cpp \
+  formal/genmc_lockfree.cpp; do
+  clang++ "${FLAGS[@]}" "$t" -o "/tmp/$(basename "${t%.cpp}")"
+done
+
+clang++ -fsyntax-only "${FLAGS[@]}" \
+  -Ideps/juce/modules \
+  -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 \
+  -DJUCE_STANDALONE_APPLICATION=1 \
+  -DJUCE_USE_CURL=0 \
+  -DJUCE_WEB_BROWSER=0 \
+  -DJUCE_MODULE_AVAILABLE_juce_core=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_events=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_data_structures=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_graphics=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_gui_basics=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_gui_extra=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_audio_basics=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_audio_formats=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_audio_processors=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_dsp=1 \
+  -DLINUX=1 \
+  -DNDEBUG=1 \
+  scripts/test_room_effect_presets.cpp
+```
+
 ## Realtime Sanitizer Audio Callback Test (Linux)
 
 ```bash
@@ -120,7 +160,7 @@ SONOROOM_EXTRA_CXXFLAGS="-g -fsanitize=address,undefined -fno-omit-frame-pointer
   bash scripts/run_room_tests.sh
 ```
 
-AOO sink tests (`test_aoo_sink_detach` and `test_aoo_sink_needs_send`) under ASan + UBSan:
+AOO sink tests (`test_aoo_sink_detach`, `test_aoo_sink_needs_send`, and `test_aoo_sink_channel_bounds`) under ASan + UBSan:
 
 ```bash
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:strict_string_checks=1 \
@@ -144,7 +184,7 @@ bash -euo pipefail -c '
   for src in "${AOO_SOURCES[@]}"; do
     clang++ "${BASE_FLAGS[@]}" -w "${AOO_FLAGS[@]}" -c "$src" -o "$AOO_OBJ_DIR/${src//\//_}.o"
   done
-  for t in test_aoo_sink_detach test_aoo_sink_needs_send; do
+  for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds; do
     clang++ "${FLAGS[@]}" "${AOO_FLAGS[@]}" -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
     clang++ "${BASE_FLAGS[@]}" "$BIN_DIR/${t}.o" "$AOO_OBJ_DIR"/*.o -o "$BIN_DIR/$t"
     "$BIN_DIR/$t"
@@ -167,21 +207,7 @@ For AOO sink tests under TSan, run the AOO sink command above with `TSAN_OPTIONS
 
 ### Clang Thread Safety Analysis (`-Wthread-safety -Wthread-safety-negative`)
 
-```bash
-bash -euo pipefail -c '
-  BIN_DIR="$(mktemp -d)"
-  trap "rm -rf \"$BIN_DIR\"" EXIT
-  FLAGS=(-O1 -std=c++17 -pthread -Wall -Wextra -Werror -Wthread-safety -Wthread-safety-negative -ISource)
-  for t in \
-    scripts/test_room_shared_reverb_host.cpp \
-    scripts/test_room_multitrack_recorder.cpp \
-    scripts/test_room_obs_transport.cpp \
-    formal/cbmc_invariants.cpp \
-    formal/genmc_lockfree.cpp; do
-    clang++ "${FLAGS[@]}" "$t" -o "$BIN_DIR/$(basename "${t%.cpp}")"
-  done
-'
-```
+See [Clang Thread-Safety Static Analysis (`-Wthread-safety`)](#clang-thread-safety-static-analysis--wthread-safety) above for the exact CMake flags and standalone + JUCE-header static check commands enforced by `.github/workflows/sanitizers.yml` (`thread-safety-and-formal`).
 
 ### Formal Harnesses (`formal/cbmc_invariants.cpp` & `formal/genmc_lockfree.cpp`)
 
