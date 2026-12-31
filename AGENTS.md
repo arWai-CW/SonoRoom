@@ -1,6 +1,6 @@
 # SonoRoom Contributor & Agent Guide
 
-This guide documents the local build, lint, formatting, and test commands matching CI (`.github/workflows/lint.yml`, `.github/workflows/macos.yml`, and `.github/workflows/realtime-sanitizer.yml`).
+This guide documents the local build, lint, formatting, and test commands matching CI (`.github/workflows/lint.yml`, `.github/workflows/macos.yml`, `.github/workflows/realtime-sanitizer.yml`, and `.github/workflows/bench-tests.yml`).
 
 ## Pre-commit & C++ Formatting
 
@@ -113,6 +113,18 @@ Build and run the zero-dependency C++17 RT hot-path benchmark (`128` and `256` s
 clang++ -O2 -std=c++17 -Wall -Wextra -Werror -ISource -Ideps/aoo/lib/src scripts/bench_room_dsp.cpp -o /tmp/bench_room_dsp
 /tmp/bench_room_dsp
 /tmp/bench_room_dsp --json
+```
+
+## Audio Benchmark Unit Tests
+
+Run the 6 standalone Python `unittest` tests under `scripts/bench/` (matching `.github/workflows/bench-tests.yml`; no `aoo_server`, JACK, or compiled SonoRoom binary required). Both `numpy` and `scipy` must be installed (see `doc/benchmark-taipei-tokyo.md`):
+
+```bash
+# With system Python packages (e.g., on Ubuntu: sudo apt-get install -y --no-install-recommends python3-numpy python3-scipy)
+python3 -m unittest discover -s scripts/bench -v
+
+# Or using uv without modifying the system Python environment
+uv run --with numpy --with scipy python -m unittest discover -s scripts/bench -v
 ```
 
 ## Notes
