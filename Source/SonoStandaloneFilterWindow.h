@@ -214,7 +214,6 @@ public:
     StringArray& getRecentSetupFiles()                           { return recentSetupFiles; }
     String& getLastRecentsFolder()                           { return lastRecentsSetupFolder; }
 
-    
     //==============================================================================
     File getLastFile() const
     {
@@ -412,12 +411,11 @@ public:
         std::unique_ptr<XmlElement> savedState;
 
         std::unique_ptr<AudioDeviceManager::AudioDeviceSetup> prefSetupOptions;
-        
+
         if (preferredSetupOptions) {
             prefSetupOptions = std::make_unique<AudioDeviceManager::AudioDeviceSetup>(*preferredSetupOptions);
         }
 
-        
         if (settings != nullptr)
         {
             savedState = settings->getXmlValue ("audioSetup");
@@ -458,7 +456,6 @@ public:
             }
         }
 
-        
         auto totalInChannels  = processor->getMainBusNumInputChannels();
         auto totalOutChannels = processor->getMainBusNumOutputChannels();
 
@@ -745,7 +742,7 @@ private:
         lastXRunTime = now;
         deviceBufferProbeDelay = desired > current || error.isNotEmpty() ? RoomDeviceBuffer::recoveryDelayMs : 30000;
     }
-    
+
     /*  This class can be used to ensure that audio callbacks use buffers with a
         predictable maximum size.
 
@@ -832,7 +829,7 @@ private:
     };
 
     CallbackMaxSizeEnforcer maxSizeEnforcer { *this };
-    
+
     //==============================================================================
     class SettingsComponent : public Component
     {
@@ -1155,7 +1152,7 @@ public:
         setUsingNativeTitleBar(true);
 
         setResizable (true, false);
-        
+
         pluginHolder.reset (new StandalonePluginHolder (settingsToUse, takeOwnershipOfSettings,
                                                         preferredDefaultDeviceName, preferredSetupOptions,
                                                         constrainToConfiguration, autoOpenMidiDevices));
@@ -1181,7 +1178,7 @@ public:
                 if (w != -100 && h != -100) {
                     centreWithSize (w, h);
                 } else {
-                    centreWithSize (getWidth(), getHeight());                    
+                    centreWithSize(getWidth(), getHeight());
                 }
             }
         }
@@ -1215,7 +1212,7 @@ public:
         }
         return nullptr;
     }
-    
+
     //==============================================================================
     AudioProcessor* getAudioProcessor() const noexcept      { return pluginHolder->processor.get(); }
     AudioDeviceManager& getDeviceManager() const noexcept { return pluginHolder->deviceManager; }
@@ -1281,11 +1278,11 @@ public:
         DBG("resized: " << getWidth() << "  " << getHeight());
 
         DocumentWindow::resized();
-        //if (getTitleBarHeight() <= 0) {
-        //    optionsButton.setBounds (8, 6, 60, 34);            
-        //} else {
-            optionsButton.setBounds (8, 6, 60, getTitleBarHeight() - 8);
-       // }
+        // if (getTitleBarHeight() <= 0) {
+        //     optionsButton.setBounds (8, 6, 60, 34);
+        // } else {
+        optionsButton.setBounds(8, 6, 60, getTitleBarHeight() - 8);
+        // }
     }
 
     virtual StandalonePluginHolder* getPluginHolder()    { return pluginHolder.get(); }
@@ -1312,7 +1309,6 @@ public:
     bool pipModeActive = false;
     Rectangle<int> savedBoundsBeforePiP;
 
-    
 private:
     //==============================================================================
     class MainContentComponent  : public Component,
@@ -1351,7 +1347,7 @@ private:
                     sonoeditor->getRecentSetupFiles = [this]() { return &(owner.pluginHolder->getRecentSetupFiles()); };
                     sonoeditor->getLastRecentsFolder = [this]() { return &owner.pluginHolder->getLastRecentsFolder(); };
                 }
-                
+
                 editor->addComponentListener (this);
                 componentMovedOrResized (*editor, false, true);
 
@@ -1383,7 +1379,7 @@ private:
         }
 
         void resized() override
-        {         
+        {
             auto r = getLocalBounds();
 
             bool portrait = getWidth() < getHeight();
@@ -1392,36 +1388,34 @@ private:
                 isPortrait = portrait;
                 isTall = tall;
             }
-            
+
             float safetop=0.0f, safebottom=0.0f, safeleft=0.0f, saferight=0.0f;
             getSafeAreaInsets(getWindowHandle(), safetop, safebottom, safeleft, saferight);
-            
+
             topInset = safetop;
             bottomInset = safebottom;
             leftInset = safeleft;
             rightInset = saferight;
-            
+
             r.removeFromTop((int)safetop);
             r.removeFromBottom((int)safebottom);
             r.removeFromLeft((int)safeleft);
             r.removeFromRight((int)saferight);
-            
-            
+
             if (shouldShowNotification) {
-                notification.setBounds (r.removeFromTop (NotificationArea::height));                
-                topInset += NotificationArea::height; 
+                notification.setBounds(r.removeFromTop(NotificationArea::height));
+                topInset += NotificationArea::height;
             }
 
             editor->setBounds (r);
         }
 
         AudioProcessorEditor * getEditor() const { return editor.get(); }
-        
+
     private:
-        
         bool isPortrait = false;
         bool isTall = false;
-        
+
         //==============================================================================
         class NotificationArea : public Component
         {
@@ -1499,7 +1493,7 @@ private:
         int bottomInset = 0;
         int leftInset = 0;
         int rightInset = 0;
-        
+
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainContentComponent)
     };
 
