@@ -704,6 +704,7 @@ if(SONOROOM_BUILD_TESTS)
         room_plugin_scan_manifest
         room_peer_roster
         room_direct_invite_policy
+        room_status_policy
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
@@ -929,6 +930,12 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_stream_output_test PRIVATE SonoBus)
     add_test(NAME room_stream_output COMMAND room_stream_output_test)
 
+    add_executable(room_status_banner_test scripts/test_room_status_banner.cpp)
+    target_compile_features(room_status_banner_test PRIVATE cxx_std_17)
+    target_include_directories(room_status_banner_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_status_banner_test PRIVATE SonoBus)
+    add_test(NAME room_status_banner COMMAND room_status_banner_test)
+
     if(SONOROOM_THREAD_SAFETY_FLAGS)
         foreach(_first_party_test_target IN ITEMS
             room_invite_test
@@ -944,6 +951,7 @@ if(SONOROOM_BUILD_TESTS)
             channel_group_bounds_test
             room_mixer_polling_test
             room_stream_output_test
+            room_status_banner_test
         )
             target_compile_options(${_first_party_test_target} PRIVATE ${SONOROOM_THREAD_SAFETY_FLAGS})
         endforeach()

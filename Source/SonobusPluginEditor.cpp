@@ -423,9 +423,9 @@ void SonobusAudioProcessorEditor::roomLockBlockedJoin(SonobusAudioProcessor* com
             return;
         const String display = userName.isNotEmpty() ? userName : TRANS("Unknown");
         if (isLocalBlocked)
-            safe->showRoomChip(TRANS("Room is locked by ") + display);
+            safe->showRoomChip(TRANS("Room is locked by ") + display, roomstatus::Severity::Warning);
         else
-            safe->showRoomChip(TRANS("Room locked — blocked ") + display);
+            safe->showRoomChip(TRANS("Room locked — blocked ") + display, roomstatus::Severity::Info);
     });
 }
 
@@ -645,7 +645,12 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     updateState();
                     updateServerStatusLabel(statstr, false);
                     updateSimpleRoom();
-                    setSimpleRoomStatus(statstr);
+                    setSimpleRoomStatus(
+                        statstr, roomstatus::Severity::Error,
+                        {TRANS("Retry"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                             if (safe)
+                                 safe->rebuildCurrentRoomInPlace();
+                         }});
                     continue;
                 }
                 if (!ev.reconnecting && String(ev.message).contains("access denied")) {
@@ -662,7 +667,18 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             if (!ev.success) {
                 retryingNickname = false;
                 mConnectView->lobbyDisconnected();
-                finishInviteJoin(statstr);
+                roomstatus::Action retryAction;
+                if (lastJoinRequest.valid ||
+                    (currConnectionInfo.serverHost.isNotEmpty() && currConnectionInfo.groupName.isNotEmpty())) {
+                    retryAction = {TRANS("Retry"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                                       if (safe)
+                                           safe->retryLastJoin();
+                                   }};
+                }
+                if (roomJoinPending)
+                    finishInviteJoin(statstr, roomstatus::Severity::Error, std::move(retryAction));
+                else if (isSimpleRoomVisible())
+                    setSimpleRoomStatus(statstr, roomstatus::Severity::Error, std::move(retryAction));
                 if (ev.reconnecting && !isSimpleRoomVisible())
                     showConnectPopup(true);
             }
@@ -712,8 +728,23 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
 
             pendingPeers.reset();
             mConnectView->lobbyDisconnected();
-            if (!roomJoinPending && !ev.success)
-                setSimpleRoomStatus(statstr);
+            if (ev.success) {
+                clearSimpleRoomProgressStatus();
+            } else if (!roomJoinPending && statstr.isNotEmpty()) {
+                if (processor.isRetryingServerConnection()) {
+                    setSimpleRoomStatus(
+                        statstr, roomstatus::Severity::Progress,
+                        {TRANS("Cancel"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                             if (!safe)
+                                 return;
+                             safe->processor.disconnectFromServer();
+                             safe->setSimpleRoomStatus({});
+                             safe->updateState(true);
+                         }});
+                } else {
+                    setSimpleRoomStatus(statstr, roomstatus::Severity::Warning);
+                }
+            }
             updateServerStatusLabel(statstr);
             updateState();
         } else if (ev.type == ClientEvent::GroupJoinEvent) {
@@ -756,7 +787,12 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     updateState();
                     updateServerStatusLabel(statstr, false);
                     updateSimpleRoom();
-                    setSimpleRoomStatus(statstr);
+                    setSimpleRoomStatus(
+                        statstr, roomstatus::Severity::Error,
+                        {TRANS("Retry"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                             if (safe)
+                                 safe->rebuildCurrentRoomInPlace();
+                         }});
                     continue;
                 }
 
@@ -770,7 +806,19 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
 
                     if (!roomJoinPending || !isSimpleRoomVisible())
                         showConnectPopup(true);
-                    finishInviteJoin(statstr);
+                    roomstatus::Action retryAction;
+                    if (lastJoinRequest.valid ||
+                        (currConnectionInfo.serverHost.isNotEmpty() && currConnectionInfo.groupName.isNotEmpty())) {
+                        retryAction = {TRANS("Retry"),
+                                       [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                                           if (safe)
+                                               safe->retryLastJoin();
+                                       }};
+                    }
+                    if (roomJoinPending)
+                        finishInviteJoin(statstr, roomstatus::Severity::Error, std::move(retryAction));
+                    else if (isSimpleRoomVisible())
+                        setSimpleRoomStatus(statstr, roomstatus::Severity::Error, std::move(retryAction));
                     if (ev.message == "wrong password")
                         mConnectView->groupJoinFailed();
 
@@ -792,7 +840,15 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 setSimpleRoomStatus({});
             } else {
                 statstr = TRANS("Failed to leave group: ") + ev.message;
-                setSimpleRoomStatus(statstr);
+                setSimpleRoomStatus(
+                    statstr, roomstatus::Severity::Error,
+                    {TRANS("Retry"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                         if (!safe)
+                             return;
+                         safe->processor.disconnectFromServer();
+                         safe->setSimpleRoomStatus({});
+                         safe->updateState(true);
+                     }});
             }
 
             addChatSystemMessage(ev.group, {}, statstr);
@@ -846,7 +902,20 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
         } else if (ev.type == ClientEvent::PeerBlockedInfoChangedEvent) {
             updateState(false);
         } else if (ev.type == ClientEvent::Error) {
-            setSimpleRoomStatus(ev.message);
+            roomstatus::Action errorAction;
+            if (currConnected && currGroup.isNotEmpty()) {
+                errorAction = {TRANS("Rebuild"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                                   if (safe)
+                                       safe->rebuildCurrentRoomInPlace();
+                               }};
+            } else if (lastJoinRequest.valid ||
+                       (currConnectionInfo.serverHost.isNotEmpty() && currConnectionInfo.groupName.isNotEmpty())) {
+                errorAction = {TRANS("Retry"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                                   if (safe)
+                                       safe->retryLastJoin();
+                               }};
+            }
+            setSimpleRoomStatus(ev.message, roomstatus::Severity::Error, std::move(errorAction));
         }
     }
 
@@ -868,6 +937,8 @@ bool SonobusAudioProcessorEditor::keyPressed(const KeyPress& key)
     if (key.isKeyCode(KeyPress::escapeKey)) {
         if (mConnectView && mConnectView->isVisible()) {
             mConnectView->escapePressed();
+            gotone = true;
+        } else if (dismissSimpleRoomStatusOnEscape()) {
             gotone = true;
         }
     }
@@ -1384,9 +1455,24 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
                 processor.setAooServerEnabled(enable);
                 if (enable) {
                     if (processor.isAooServerRunning())
-                        showRoomChip(TRANS("Built-in server started (port 10999)."));
+                        showRoomChip(TRANS("Built-in server started (port 10999)."), roomstatus::Severity::Info);
                     else
-                        showRoomChip(TRANS("Failed to start built-in server (port 10999)."));
+                        showRoomChip(
+                            TRANS("Failed to start built-in server (port 10999)."), roomstatus::Severity::Error,
+                            {TRANS("Retry"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                                 if (!safe)
+                                     return;
+                                 safe->processor.setAooServerEnabled(true);
+                                 if (safe->processor.isAooServerRunning())
+                                     safe->showRoomChip(TRANS("Built-in server started (port 10999)."),
+                                                        roomstatus::Severity::Info);
+                                 else
+                                     safe->showRoomChip(TRANS("Failed to start built-in server (port 10999)."),
+                                                        roomstatus::Severity::Error);
+                                 if (safe->menuBarModel)
+                                     safe->menuBarModel->menuItemsChanged();
+                                 safe->commandManager.commandStatusChanged();
+                             }});
                 } else {
                     showRoomChip(TRANS("Built-in server stopped."));
                 }
