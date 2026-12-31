@@ -904,7 +904,7 @@ void SonobusAudioProcessor::doReceiveData()
                 const ScopedReadLock sl(mCoreLock);
 
                 for (auto& remote : mRemotePeers) {
-                    if (!remote->oursink)
+                    if (!remote->oursink || remote->endpoint != endpoint)
                         continue;
 
                     if (id == AOO_ID_NONE) {

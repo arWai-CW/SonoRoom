@@ -101,7 +101,7 @@ jobs:
             AOO_OBJS+=("$obj")
           done
 
-          for t in test_aoo_sink_detach test_aoo_sink_needs_send; do
+          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_packet_bounds; do
             echo "[asan+ubsan] building & running $t"
             # shellcheck disable=SC2086
             clang++ "${FLAGS[@]}" $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
@@ -157,7 +157,7 @@ jobs:
             AOO_OBJS+=("$obj")
           done
 
-          for t in test_aoo_sink_detach test_aoo_sink_needs_send; do
+          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_packet_bounds; do
             echo "[tsan] building & running $t"
             # shellcheck disable=SC2086
             clang++ "${FLAGS[@]}" $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"

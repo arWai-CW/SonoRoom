@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #if USE_CODEC_OPUS
 #include "aoo/aoo_opus.h"
 #endif
@@ -442,6 +443,8 @@ int32_t aoo::sink::handle_message(const char *data, int32_t n,
         }
     } catch (const osc::Exception& e){
         LOG_ERROR("aoo_sink: exception in handle_message: " << e.what());
+    } catch (const std::exception& e){
+        LOG_ERROR("aoo_sink: std::exception in handle_message: " << e.what());
     }
     return 0;
 }
@@ -587,6 +590,36 @@ int32_t aoo::sink::handle_events(aoo_eventhandler fn, void *user){
 }
 
 namespace aoo {
+
+namespace {
+
+constexpr int32_t kMaxBlockSize = AOO_MAXPACKETSIZE * block::MAX_FRAMES;
+
+bool is_valid_data_packet(const data_packet& d) {
+    if (d.totalsize <= 0 || d.totalsize > kMaxBlockSize) {
+        return false;
+    }
+    if (d.nframes <= 0 || d.nframes > block::MAX_FRAMES) {
+        return false;
+    }
+    if (d.framenum < 0 || d.framenum >= d.nframes) {
+        return false;
+    }
+    if (!d.data || d.size <= 0 || d.size > d.totalsize) {
+        return false;
+    }
+    if (d.nframes == 1) {
+        return d.size == d.totalsize;
+    }
+    const uint64_t total = static_cast<uint64_t>(d.totalsize);
+    const uint64_t frame = static_cast<uint64_t>(d.size);
+    if (d.framenum == d.nframes - 1) {
+        return total - frame >= static_cast<uint64_t>(d.nframes - 1);
+    }
+    return static_cast<uint64_t>(d.nframes - 1) * frame < total;
+}
+
+} // namespace
 
 aoo::source_desc * sink::find_source(void *endpoint, int32_t id){
     for (auto& src : sources_){
@@ -1118,6 +1151,13 @@ int32_t source_desc::handle_data(const sink& s, int32_t salt, const aoo::data_pa
               << ", chn = " << d.channel << ", totalsize = " << d.totalsize
               << ", nframes = " << d.nframes << ", frame = " << d.framenum << ", size " << d.size);
 
+    if (d.totalsize != 0 && !is_valid_data_packet(d)){
+        LOG_WARNING("aoo_sink: invalid data packet (seq=" << d.sequence
+                    << ", totalsize=" << d.totalsize << ", nframes=" << d.nframes
+                    << ", framenum=" << d.framenum << ", size=" << d.size << ")");
+        return 0;
+    }
+
     if (next_ < 0){
         next_ = d.sequence;
         nextneedsfadein_ = next_;
@@ -1617,6 +1657,12 @@ bool source_desc::check_packet(const data_packet &d){
 }
 
 block* source_desc::add_packet(const sink& s, const data_packet& d){
+    if (!is_valid_data_packet(d)){
+        LOG_WARNING("aoo_sink: rejected invalid data packet in add_packet (seq=" << d.sequence
+                    << ", totalsize=" << d.totalsize << ", nframes=" << d.nframes
+                    << ", framenum=" << d.framenum << ", size=" << d.size << ")");
+        return nullptr;
+    }
     auto block = blockqueue_.find(d.sequence);
     if (!block){
         if (s.playout_concealment() && blockqueue_.full()
@@ -1669,13 +1715,32 @@ block* source_desc::add_packet(const sink& s, const data_packet& d){
         int chan = d.channel >= 0 ? d.channel : channel_;
         block = blockqueue_.insert(d.sequence, srate,
                                    chan, d.totalsize, d.nframes);
-    } else if (block->has_frame(d.framenum)){
-        LOG_VERBOSE("frame " << d.framenum << " of block " << d.sequence << " already received!");
-        return nullptr;
+        if (!block){
+            LOG_WARNING("aoo_sink: failed to insert block " << d.sequence);
+            return nullptr;
+        }
+    } else {
+        if (d.totalsize != block->size() || d.nframes != block->num_frames()
+            || d.framenum < 0 || d.framenum >= block->num_frames())
+        {
+            LOG_WARNING("aoo_sink: inconsistent frame metadata for block " << d.sequence
+                        << " (totalsize=" << d.totalsize << " vs " << block->size()
+                        << ", nframes=" << d.nframes << " vs " << block->num_frames()
+                        << ", framenum=" << d.framenum << ")");
+            return nullptr;
+        }
+        if (block->has_frame(d.framenum)){
+            LOG_VERBOSE("frame " << d.framenum << " of block " << d.sequence << " already received!");
+            return nullptr;
+        }
     }
 
     // add frame to block
-    block->add_frame(d.framenum, (const char *)d.data, d.size);
+    if (!block->add_frame(d.framenum, (const char *)d.data, d.size)){
+        LOG_WARNING("aoo_sink: failed to add frame " << d.framenum
+                    << " (" << d.size << " bytes) to block " << d.sequence);
+        return nullptr;
+    }
 
 #if 0
     if (block->complete()){
