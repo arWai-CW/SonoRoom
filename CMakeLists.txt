@@ -22,7 +22,7 @@ if (APPLE)
     set (CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE INTERNAL "")
     if (UniversalBinary)
         set(CMAKE_OSX_ARCHITECTURES "x86_64;arm64" CACHE INTERNAL "")
-        #set(CMAKE_OSX_ARCHITECTURES arm64 x86_64)        
+        #set(CMAKE_OSX_ARCHITECTURES arm64 x86_64)
     endif()
 endif()
 
@@ -182,7 +182,7 @@ endif()
 set(CMAKE_XCODE_GENERATE_SCHEME OFF)
 
 # No ZERO_CHECK target (it helps bust cache for cmake)
-set(CMAKE_SUPPRESS_REGENERATION true) 
+set(CMAKE_SUPPRESS_REGENERATION true)
 
 # prevent install all
 #set(CMAKE_SKIP_INSTALL_ALL_DEPENDENCY true)
@@ -254,7 +254,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         set (vst3cats Instrument Network)
         set (bundle_id "com.Sonosaurus.SonoBus")
     else()
-        set (vst3cats Fx Network)        
+        set (vst3cats Fx Network)
         set (bundle_id "com.arwai.sonoroom")
    endif()
 
@@ -266,21 +266,21 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         COMPANY_NAME "Sonosaurus"
         BUNDLE_ID "${bundle_id}"
         MICROPHONE_PERMISSION_ENABLED TRUE
-        
+
         ICON_BIG "images/sonobus_icon_mac_1024.png"
         ICON_SMALL "images/sonobus_icon_mac_256.png"
         NEEDS_WEB_BROWSER FALSE
         VST3_CATEGORIES "${vst3cats}"
 
 	LV2URI "https://sonobus.net/lv2/sonobus"
-	
+
         # mac settings
         HARDENED_RUNTIME_ENABLED TRUE
         HARDENED_RUNTIME_OPTIONS "com.apple.security.device.audio-input"
         PLIST_TO_MERGE "${MacPList}"
         AU_MAIN_TYPE "kAudioUnitType_MusicEffect"
-        
-        
+
+
         # other settings...
         PLUGIN_MANUFACTURER_CODE Sono
         PLUGIN_CODE ${plugincode}
@@ -382,7 +382,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/VersionInfo.cpp
         Source/VersionInfo.h
     )
-    set(AOOSourceFiles        
+    set(AOOSourceFiles
         deps/aoo/lib/src/SLIP.hpp
         deps/aoo/lib/src/client.cpp
         deps/aoo/lib/src/client.hpp
@@ -412,7 +412,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         deps/aoo/lib/aoo/aoo_pcm.h
         deps/aoo/lib/aoo/aoo_types.h
         deps/aoo/lib/aoo/aoo_utils.hpp
-        
+
         deps/aoo/deps/md5/md5.c
         deps/aoo/deps/md5/md5.h
         deps/aoo/deps/oscpack/osc/OscOutboundPacketStream.cpp
@@ -429,10 +429,16 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         deps/aoo/deps/oscpack/osc/OscTypes.h
     )
 
-    target_sources("${target_name}" PRIVATE 
-           ${SourceFiles} 
+    target_sources("${target_name}" PRIVATE
+           ${SourceFiles}
            ${AOOSourceFiles}
        )
+
+    if(SONOROOM_THREAD_SAFETY_FLAGS)
+        set_source_files_properties(${SourceFiles} PROPERTIES
+            COMPILE_OPTIONS "${SONOROOM_THREAD_SAFETY_FLAGS}"
+        )
+    endif()
 
     # No, we don't want our source buried in extra nested folders
     set_target_properties("${target_name}" PROPERTIES FOLDER "")
@@ -449,7 +455,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
     #        INTERFACE
     #            $<TARGET_PROPERTY:"${target_name}",INCLUDE_DIRECTORIES>)
 
-    
+
 
     target_include_directories("${target_name}"
         PUBLIC
@@ -459,7 +465,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
 
     # Require at least C++17 to build `my_target`
     target_compile_features("${target_name}" PRIVATE cxx_std_17)
-        
+
 
     # This cleans up the folder organization, especially on Xcode.
     # It tucks the Plugin varieties into a "Targets" folder and generate an Xcode Scheme manually
@@ -472,17 +478,17 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
             set_target_properties(${target_name}_${target} PROPERTIES
                 # Tuck the actual plugin targets into a folder where they won't bother us
                 FOLDER "Targets"
-            
+
                 # MacOS only: Sets the default executable that Xcode will open on build
-                # For this exact path to to work, manually build the AudioPluginHost.xcodeproj in the JUCE subdir 
+                # For this exact path to to work, manually build the AudioPluginHost.xcodeproj in the JUCE subdir
                 # XCODE_SCHEME_EXECUTABLE "${CMAKE_CURRENT_SOURCE_DIR}/deps/juce/extras/AudioPluginHost/Builds/MacOSX/build/Debug/AudioPluginHost.app"
-            
-                # Let us build the target in Xcode 
+
+                # Let us build the target in Xcode
                 XCODE_GENERATE_SCHEME ON)
         endif()
     endforeach()
-    
-    
+
+
     target_compile_definitions("${target_name}"
         PUBLIC
         JUCE_WEB_BROWSER=0
@@ -546,7 +552,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
            -march=native
           )
        endif()
-     
+
        if (TARGET ${target_name}_Standalone)
            # make linux executable all lower case
            string(TOLOWER ${target_name} tmptargname)
@@ -560,15 +566,15 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
    endif()
 
 
-    target_link_libraries("${target_name}" 
+    target_link_libraries("${target_name}"
         PRIVATE
             juce::juce_audio_utils
             juce::juce_dsp
 	    juce::juce_cryptography
             juce::juce_audio_plugin_client
-            
+
             ff_meters
-            
+
             ${target_name}_SBData
 
             opus
@@ -577,7 +583,7 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
             sonoroom_lto_flags
         #   juce::juce_recommended_warning_flags
         )
-            
+
 endfunction()
 
 # Link-time optimization policy:
@@ -606,6 +612,20 @@ elseif((_sonoroom_lto_upper STREQUAL "THIN" OR _sonoroom_lto_upper STREQUAL "AUT
     endif()
 else()
     target_link_libraries(sonoroom_lto_flags INTERFACE juce::juce_recommended_lto_flags)
+endif()
+
+# Compile-time Clang thread-safety analysis for first-party SonoRoom sources and tests.
+# Enabled on Clang/AppleClang (excluding clang-cl/MSVC frontend) and scoped away from
+# vendored JUCE/AOO sources so third-party libraries remain unaffected.
+set(SONOROOM_THREAD_SAFETY_FLAGS "")
+if((CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+   AND NOT (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"))
+    set(SONOROOM_THREAD_SAFETY_FLAGS
+        -Wthread-safety
+        -Wthread-safety-negative
+        -Werror=thread-safety
+        -Werror=thread-safety-negative
+    )
 endif()
 
 # Primary Standalone target
@@ -686,6 +706,9 @@ if(SONOROOM_BUILD_TESTS)
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
+        if(SONOROOM_THREAD_SAFETY_FLAGS)
+            target_compile_options(${_room_test_name}_test PRIVATE ${SONOROOM_THREAD_SAFETY_FLAGS})
+        endif()
         add_test(NAME ${_room_test_name} COMMAND ${_room_test_name}_test)
     endforeach()
 
@@ -792,6 +815,10 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(aoo_sink_needs_send_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_sink_needs_send COMMAND aoo_sink_needs_send_test)
 
+    add_executable(aoo_sink_channel_bounds_test scripts/test_aoo_sink_channel_bounds.cpp)
+    target_link_libraries(aoo_sink_channel_bounds_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_sink_channel_bounds COMMAND aoo_sink_channel_bounds_test)
+
     if(NOT WIN32)
         add_executable(aoo_transport_mode_test
             scripts/test_aoo_transport_mode.cpp
@@ -813,6 +840,27 @@ if(SONOROOM_BUILD_TESTS)
         target_compile_features(aoo_transport_mode_test PRIVATE cxx_std_17)
         target_link_libraries(aoo_transport_mode_test PRIVATE Threads::Threads)
         add_test(NAME aoo_transport_mode COMMAND aoo_transport_mode_test)
+
+        add_executable(aoo_server_limits_test
+            scripts/test_aoo_server_limits.cpp
+            deps/aoo/lib/src/client.cpp
+            deps/aoo/lib/src/server.cpp
+            deps/aoo/lib/src/net_utils.cpp
+            deps/aoo/lib/src/time.cpp
+            deps/aoo/lib/src/common.cpp
+            deps/aoo/lib/src/sync.cpp
+            deps/aoo/lib/src/codec_pcm.cpp
+            deps/aoo/deps/oscpack/osc/OscOutboundPacketStream.cpp
+            deps/aoo/deps/oscpack/osc/OscReceivedElements.cpp
+            deps/aoo/deps/oscpack/osc/OscTypes.cpp
+            deps/aoo/deps/oscpack/osc/OscPrintReceivedElements.cpp
+            deps/aoo/deps/md5/md5.c
+        )
+        target_include_directories(aoo_server_limits_test PRIVATE deps/aoo/lib deps/aoo/lib/src deps/aoo/deps)
+        target_compile_definitions(aoo_server_limits_test PRIVATE USE_CODEC_OPUS=0 AOO_TIMEFILTER_CHECK=0 AOO_STATIC)
+        target_compile_features(aoo_server_limits_test PRIVATE cxx_std_17)
+        target_link_libraries(aoo_server_limits_test PRIVATE Threads::Threads)
+        add_test(NAME aoo_server_limits COMMAND aoo_server_limits_test)
     endif()
 
     add_executable(room_opus_dred_test
@@ -869,4 +917,23 @@ if(SONOROOM_BUILD_TESTS)
     target_include_directories(room_mixer_polling_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
     target_link_libraries(room_mixer_polling_test PRIVATE SonoBus)
     add_test(NAME room_mixer_polling COMMAND room_mixer_polling_test)
+
+    if(SONOROOM_THREAD_SAFETY_FLAGS)
+        foreach(_first_party_test_target IN ITEMS
+            room_invite_test
+            room_pbt_juce_test
+            aoo_sink_detach_test
+            aoo_sink_needs_send_test
+            release_update_test
+            room_localization_test
+            metronome_test
+            room_effect_presets_test
+            room_undo_and_ghost_test
+            room_render_cache_test
+            channel_group_bounds_test
+            room_mixer_polling_test
+        )
+            target_compile_options(${_first_party_test_target} PRIVATE ${SONOROOM_THREAD_SAFETY_FLAGS})
+        endforeach()
+    endif()
 endif()
