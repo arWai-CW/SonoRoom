@@ -142,6 +142,7 @@ inline constexpr const char* reconnectServerLossKey = "reconnServLoss";
 
 inline constexpr const char* lastUsernameKey = "lastUsername";
 inline constexpr const char* roomServerAddressKey = "roomServerAddress";
+inline constexpr const char* aooServerEnabledKey = "aooServerEnabled";
 inline constexpr const char* sharedReverbSendMutedKey = "sharedReverbSendMuted";
 inline constexpr const char* sharedReverbBypassedKey = "sharedReverbBypassed";
 inline constexpr const char* sharedReverbHearEnabledKey = "sharedReverbHearEnabled";

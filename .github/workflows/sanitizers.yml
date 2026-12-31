@@ -32,6 +32,7 @@ jobs:
   asan-ubsan:
     name: ASan + UBSan
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang
@@ -102,7 +103,7 @@ jobs:
             AOO_OBJS+=("$obj")
           done
 
-          for t in test_aoo_sink_detach test_aoo_sink_needs_send; do
+          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds; do
             echo "[asan+ubsan] building & running $t"
             # shellcheck disable=SC2086
             clang++ "${FLAGS[@]}" $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
@@ -113,6 +114,7 @@ jobs:
   tsan:
     name: TSan
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang
@@ -158,7 +160,7 @@ jobs:
             AOO_OBJS+=("$obj")
           done
 
-          for t in test_aoo_sink_detach test_aoo_sink_needs_send; do
+          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds; do
             echo "[tsan] building & running $t"
             # shellcheck disable=SC2086
             clang++ "${FLAGS[@]}" $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
@@ -169,6 +171,7 @@ jobs:
   thread-safety-and-formal:
     name: Thread Safety & Formal Harnesses
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang
@@ -191,6 +194,28 @@ jobs:
             echo "[thread-safety] compiling $t"
             clang++ "${FLAGS[@]}" "$t" -o "$BIN_DIR/$(basename "${t%.cpp}")"
           done
+
+          echo "[thread-safety] syntax-checking scripts/test_room_effect_presets.cpp (covers Source/RoomPeerReceiveInsert.h)"
+          clang++ -fsyntax-only "${FLAGS[@]}" \
+            -Ideps/juce/modules \
+            -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 \
+            -DJUCE_STANDALONE_APPLICATION=1 \
+            -DJUCE_USE_CURL=0 \
+            -DJUCE_WEB_BROWSER=0 \
+            -DJUCE_MODULE_AVAILABLE_juce_core=1 \
+            -DJUCE_MODULE_AVAILABLE_juce_events=1 \
+            -DJUCE_MODULE_AVAILABLE_juce_data_structures=1 \
+            -DJUCE_MODULE_AVAILABLE_juce_graphics=1 \
+            -DJUCE_MODULE_AVAILABLE_juce_gui_basics=1 \
+            -DJUCE_MODULE_AVAILABLE_juce_gui_extra=1 \
+            -DJUCE_MODULE_AVAILABLE_juce_audio_basics=1 \
+            -DJUCE_MODULE_AVAILABLE_juce_audio_formats=1 \
+            -DJUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1 \
+            -DJUCE_MODULE_AVAILABLE_juce_audio_processors=1 \
+            -DJUCE_MODULE_AVAILABLE_juce_dsp=1 \
+            -DLINUX=1 \
+            -DNDEBUG=1 \
+            scripts/test_room_effect_presets.cpp
       - name: Run formal/cbmc_invariants.cpp under ASan+UBSan
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:strict_string_checks=1
