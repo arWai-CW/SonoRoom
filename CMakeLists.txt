@@ -692,6 +692,7 @@ if(SONOROOM_BUILD_TESTS)
         room_input_mute
         room_loudness_meter
         room_reconnect_state
+        room_xml_helpers
         room_fx_chain_preset
         room_vca_group
         room_shared_aux_bus
