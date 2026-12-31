@@ -1157,6 +1157,14 @@ public:
     bool getReconnectAfterServerLoss() const { return mReconnectAfterServerLoss.get(); }
     void setReconnectAfterServerLoss(bool flag) { mReconnectAfterServerLoss = flag; }
 
+    bool getAllowDirectBlindInvites() const noexcept
+    {
+        return mAllowDirectBlindInvites.load(std::memory_order_relaxed);
+    }
+    void setAllowDirectBlindInvites(bool flag) noexcept
+    {
+        mAllowDirectBlindInvites.store(flag, std::memory_order_relaxed);
+    }
 
     PeerDisplayMode getPeerDisplayMode() const { return mPeerDisplayMode; }
     void setPeerDisplayMode(PeerDisplayMode mode) { mPeerDisplayMode = mode; }
@@ -1479,6 +1487,7 @@ private:
     Atomic<float>   mDefUserLevel    { 1.0f };
     Atomic<bool> mSyncMetToHost{false};
     Atomic<bool>   mReconnectAfterServerLoss  { true };
+    std::atomic<bool> mAllowDirectBlindInvites{false};
 
     float mLastInputGain    = 0.0f;
     float mLastDry    = 0.0f;

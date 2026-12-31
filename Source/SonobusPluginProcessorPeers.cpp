@@ -65,6 +65,10 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event** events, int3
             // accepts invites
             if (true) {
                 EndpointState* es = (EndpointState*)e->endpoint;
+                if (!es || isAddressBlocked(es->ipaddr)) {
+                    DBG("Ignoring invite from blocked or invalid address");
+                    break;
+                }
                 // handle dummy source specially
 
                 int32_t dummyid;
@@ -73,21 +77,37 @@ int32_t SonobusAudioProcessor::handleSourceEvents(const aoo_event** events, int3
                     // dummy source is special, and creates a remote peer
 
                     RemotePeer* peer = findRemotePeerByRemoteSinkId(es, e->id);
-                    if (peer) {
-                        // we already have a peer for this, interesting
-                        DBG("Already had remote peer for " << es->ipaddr << ":" << es->port
-                                                           << "  ourId: " << peer->ourId);
-                    } else if (!mIsConnectedToServer && !isRetryingServerConnection()) {
-                        peer = doAddRemotePeerIfNecessary(es);
-                    } else {
-                        // connected to server, don't just respond to anyone
+                    if (!peer)
                         peer = findRemotePeer(es, -1);
+
+                    std::size_t currentPeerCount = 0;
+                    {
+                        const ScopedReadLock countLock(mCoreLock);
+                        currentPeerCount = static_cast<std::size_t>(mRemotePeers.size());
+                    }
+
+                    const auto decision = RoomDirectInvitePolicy::evaluateDummySourceInvite({
+                        /*addressBlocked=*/false,
+                        /*knownPeer=*/peer != nullptr,
+                        /*connectedOrRetryingServer=*/mIsConnectedToServer || isRetryingServerConnection(),
+                        /*allowDirectBlindInvites=*/getAllowDirectBlindInvites(),
+                        /*currentPeerCount=*/currentPeerCount,
+                        /*maxPeers=*/MAX_PEERS,
+                    });
+
+                    if (decision == RoomDirectInvitePolicy::DummyInviteDecision::AcceptKnownPeer) {
+                        DBG("Accepted invite for known remote peer " << es->ipaddr << ":" << es->port
+                                                                     << "  ourId: " << peer->ourId);
+                    } else if (decision == RoomDirectInvitePolicy::DummyInviteDecision::CreateDirectPeer) {
+                        peer = doAddRemotePeerIfNecessary(es);
                         if (!peer) {
-                            DBG("Not reacting to invite from a peer not known in the group");
+                            DBG("Refusing direct invite from " << es->ipaddr << ":" << es->port
+                                                               << " - peer limit reached");
                             break;
                         }
-
-                        DBG("Got invite from peer in the group");
+                    } else {
+                        DBG("Ignoring unsolicited invite to dummy source from " << es->ipaddr << ":" << es->port);
+                        break;
                     }
 
                     const ScopedReadLock sl(mCoreLock);
@@ -1019,6 +1039,11 @@ SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::doAddRemotePeerIfNeces
         }
 
         if (doadd) {
+            if (!RoomDirectInvitePolicy::canAddRemotePeer(static_cast<size_t>(mRemotePeers.size()), MAX_PEERS)) {
+                DBG("Refusing to add remote peer: peer limit (" << MAX_PEERS << ") reached");
+                return nullptr;
+            }
+
             // find fresh id
             const int32_t newid =
                 RoomReconnectState::allocateFreshPeerId(mNextPeerId, AOO_ID_NONE, [this](int32_t candidate) {
