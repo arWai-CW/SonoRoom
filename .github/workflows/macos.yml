@@ -75,6 +75,7 @@ jobs:
     # Release tags (or workflow_dispatch build_universal=true) build x86_64 in
     # parallel on build-macos-x64 and lipo both slices in package-mac-universal.
     runs-on: ${{ inputs.macos_runner || vars.CI_MACOS_RUNNER || 'macos-15' }}
+    timeout-minutes: 45
     outputs:
       project_version: ${{ steps.build.outputs.project_version }}
     steps:
@@ -246,6 +247,7 @@ jobs:
   build-macos-x64:
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.build_universal
     runs-on: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Cache Opus 1.6.1 source archive
@@ -364,6 +366,7 @@ jobs:
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.build_universal
     needs: [build, build-macos-x64]
     runs-on: ${{ vars.CI_MACOS_RUNNER || 'macos-15' }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -422,6 +425,7 @@ jobs:
 
   windows:
     runs-on: ${{ vars.CI_WINDOWS_RUNNER || 'windows-2022' }}
+    timeout-minutes: ${{ ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_RELEASE_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && inputs.sign_windows)) && 150 || 45 }}
     outputs:
       signed: ${{ steps.signing.outputs.enabled }}
     defaults:
@@ -703,6 +707,7 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build, package-mac-universal, windows, unit-tests]
     runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
