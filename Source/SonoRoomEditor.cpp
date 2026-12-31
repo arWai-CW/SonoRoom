@@ -12,6 +12,7 @@
 #include "RoomLocalization.h"
 #include "RoomPeerNetworkStats.h"
 #include "RoomRenderCache.h"
+#include "RoomStatusBannerState.h"
 #include "RoomStyle.h"
 #include "RoomTitle.h"
 
@@ -872,6 +873,13 @@ public:
         chip.setInterceptsMouseClicks(false, false);
         chip.setVisible(false);
 
+        addChildComponent(errorBanner);
+        errorBanner.onRetry = [this] {
+            if (errorRetryCallback)
+                errorRetryCallback();
+        };
+        errorBanner.onDismiss = [this] { dismissErrorBanner(); };
+
         peers.setViewedComponent(&participantList, false);
         peers.setScrollBarsShown(true, false);
         peers.setScrollBarThickness(8);
@@ -1481,8 +1489,11 @@ public:
 
     void applyVisibilityForCurrentState()
     {
-        if (pipMode)
+        if (pipMode) {
+            chip.setVisible(false);
+            errorBanner.setVisible(false);
             return;
+        }
 
         // Normal (non-PiP) visibility
         if (inRoom) {
@@ -1509,6 +1520,8 @@ public:
         mixer.setVisible(inRoom);
         chatButton.setVisible(inRoom);
         chatBubble.setVisible(inRoom && chatBubbleOpen);
+        chip.setVisible(statusBannerState.isInfo());
+        errorBanner.setVisible(statusBannerState.isError());
     }
 
     void setRoom(bool joined)
@@ -1523,7 +1536,7 @@ public:
             chatButton.setUnreadCount(0);
             chatButton.setActiveState(false);
             pipOverlay.setUnreadCount(0);
-            chip.setVisible(false);
+            statusBannerState.onRoomChanged(false);
             recIndicatorButton.setVisible(false);
         } else if (!wasInRoom) {
             lastSeenChatEventCount = processor.getAllChatEvents().size();
@@ -1540,26 +1553,57 @@ public:
 
     void showChip(const String& text)
     {
-        if (text.isEmpty()) {
+        const double nowMs = Time::getMillisecondCounterHiRes();
+        statusBannerState.showInfo(text.toStdString(), nowMs);
+        errorRetryCallback = {};
+        errorBanner.setVisible(false);
+        if (!statusBannerState.isInfo()) {
             chip.setVisible(false);
             repaint();
             return;
         }
         chip.setText(text, dontSendNotification);
-        chip.setSize(GlyphArrangement::getStringWidthInt(chip.getFont(), text) + 4, 20);
-        // Anchor near the footer on home, or just above the control bar in-room.
-        const int chipY = inRoom ? controls.getY() - 36 : footerLinksY - 38;
-        chip.setTopLeftPosition(getWidth() / 2 - chip.getWidth() / 2, jmax(48, chipY));
-        chip.setVisible(true);
-        chipSinceMs = Time::getMillisecondCounterHiRes();
+        chip.setVisible(!pipMode);
+        showChipBoundsOnly();
         juce::AccessibilityHandler::postAnnouncement(text, juce::AccessibilityHandler::AnnouncementPriority::medium);
         repaint();
     }
 
+    void showError(const String& text, std::function<void()> retryAction = {}, bool retryEnabled = true)
+    {
+        const double nowMs = Time::getMillisecondCounterHiRes();
+        const bool hasRetry = static_cast<bool>(retryAction);
+        statusBannerState.showError(text.toStdString(), hasRetry, nowMs);
+        errorRetryCallback = std::move(retryAction);
+        chip.setVisible(false);
+        if (!statusBannerState.isError()) {
+            errorBanner.setVisible(false);
+            repaint();
+            return;
+        }
+        errorBanner.setError(text, hasRetry);
+        errorBanner.setRetryEnabled(retryEnabled);
+        errorBanner.setVisible(!pipMode);
+        showChipBoundsOnly();
+        juce::AccessibilityHandler::postAnnouncement(text, juce::AccessibilityHandler::AnnouncementPriority::high);
+        repaint();
+    }
+
+    void dismissErrorBanner()
+    {
+        statusBannerState.dismiss();
+        errorRetryCallback = {};
+        errorBanner.setVisible(false);
+        chip.setVisible(false);
+        repaint();
+    }
+
+    void setErrorRetryEnabled(bool enabled) { errorBanner.setRetryEnabled(enabled); }
+
     void timerCallback() override
     {
         const double nowMs = Time::getMillisecondCounterHiRes();
-        if (chip.isVisible() && nowMs - chipSinceMs > 2600.0) {
+        if (statusBannerState.tick(nowMs)) {
             chip.setVisible(false);
             repaint();
         }
@@ -1934,7 +1978,35 @@ public:
         chatBubble.toFront(false);
     }
 
-    void showChipBoundsOnly() {}
+    void showChipBoundsOnly()
+    {
+        if (pipMode || getWidth() <= 0 || getHeight() <= 0)
+            return;
+
+        const int maxOverlayW = jmax(40, getWidth() - 32);
+
+        if (chip.isVisible()) {
+            const int textW = GlyphArrangement::getStringWidthInt(chip.getFont(), chip.getText()) + 4;
+            const int chipW = jmin(textW, jmax(40, maxOverlayW - 20));
+            chip.setSize(chipW, 20);
+            // Anchor near the footer on home, or just above the control bar in-room.
+            const int chipY = inRoom ? controls.getY() - 36 : footerLinksY - 38;
+            const int clampedY = jlimit(48, jmax(48, getHeight() - chip.getHeight() - 16), chipY);
+            chip.setTopLeftPosition((getWidth() - chip.getWidth()) / 2, clampedY);
+        }
+
+        if (errorBanner.isVisible()) {
+            const int bannerW = jmin(560, maxOverlayW);
+            const int bannerH = errorBanner.preferredHeightForWidth(bannerW);
+            const int anchorBottom = inRoom ? (controls.getY() - 12) : (footerLinksY - 12);
+            const int minY = 64;
+            const int maxY = jmax(minY, getHeight() - bannerH - 12);
+            const int bannerY = jlimit(minY, maxY, anchorBottom - bannerH);
+            errorBanner.setBounds((getWidth() - bannerW) / 2, bannerY, bannerW, bannerH);
+            if (drawerKind == DrawerKind::none)
+                errorBanner.toFront(false);
+        }
+    }
 
     int mixerHeightWithoutScrollBar(int contentWidth, int bar) const
     {
@@ -3641,6 +3713,7 @@ public:
         chatButton.setTooltip(TRANS("Chat"));
         chatBubble.refreshLocalizedText();
         pipOverlay.refreshLocalizedText();
+        errorBanner.refreshLocalizedText();
         meter.setTooltip(TRANS("Your input"));
         mixerHeader.refreshLocalizedText();
         controls.refreshLocalizedText();
@@ -3704,7 +3777,184 @@ public:
     String defaultRoomTitleText;
     Label inputLabel { {}, TRANS("Your input") };
     Label waiting { {}, TRANS("Waiting for someone to join. Send them your link.") };
+    // ------------------------------------------------------------------
+    // Persistent, dismissible error banner with wrapped multi-line text
+    // and inline Retry, Copy details, and Dismiss actions.
+    // ------------------------------------------------------------------
+    class ErrorBanner final : public Component, private Timer
+    {
+    public:
+        ErrorBanner()
+        {
+            setFocusContainerType(Component::FocusContainerType::keyboardFocusContainer);
+            retryButton.setIcon(RoomButton::Icon::refresh);
+            retryButton.setWantsKeyboardFocus(true);
+            retryButton.setMouseClickGrabsKeyboardFocus(false);
+            retryButton.onClick = [this] {
+                if (onRetry)
+                    onRetry();
+            };
+            addChildComponent(retryButton);
+
+            copyButton.setIcon(RoomButton::Icon::copy);
+            copyButton.setWantsKeyboardFocus(true);
+            copyButton.setMouseClickGrabsKeyboardFocus(false);
+            copyButton.onClick = [this] {
+                SystemClipboard::copyTextToClipboard(messageText);
+                copiedFeedback = true;
+                copyButton.setButtonText(TRANS("Copied"));
+                juce::AccessibilityHandler::postAnnouncement(TRANS("Copied"),
+                                                             juce::AccessibilityHandler::AnnouncementPriority::low);
+                startTimer(1500);
+                resized();
+            };
+            addAndMakeVisible(copyButton);
+
+            dismissButton.setIcon(RoomButton::Icon::close);
+            dismissButton.setIconOnly(true);
+            dismissButton.setWantsKeyboardFocus(true);
+            dismissButton.setMouseClickGrabsKeyboardFocus(false);
+            dismissButton.onClick = [this] {
+                if (onDismiss)
+                    onDismiss();
+            };
+            addAndMakeVisible(dismissButton);
+
+            refreshLocalizedText();
+        }
+
+        ~ErrorBanner() override { stopTimer(); }
+
+        void setError(const String& text, bool canRetry)
+        {
+            stopTimer();
+            copiedFeedback = false;
+            messageText = text;
+            showRetry = canRetry;
+            setDescription(text);
+            retryButton.setVisible(showRetry);
+            copyButton.setButtonText(TRANS("Copy details"));
+            resized();
+            repaint();
+        }
+
+        void setRetryEnabled(bool enabled) { retryButton.setEnabled(enabled); }
+
+        void refreshLocalizedText()
+        {
+            setTitle(TRANS("Error"));
+            retryButton.setButtonText(TRANS("Retry"));
+            retryButton.setTitle(TRANS("Retry"));
+            retryButton.setTooltip(TRANS("Retry"));
+            copyButton.setButtonText(copiedFeedback ? TRANS("Copied") : TRANS("Copy details"));
+            copyButton.setTitle(TRANS("Copy details"));
+            copyButton.setTooltip(TRANS("Copy details"));
+            dismissButton.setButtonText(TRANS("Dismiss"));
+            dismissButton.setTitle(TRANS("Dismiss"));
+            dismissButton.setTooltip(TRANS("Dismiss"));
+            resized();
+        }
+
+        int preferredHeightForWidth(int width) const
+        {
+            const int textW = jmax(80, width - kLeftPad - kRightPad - kDismissSize - kGap);
+            TextLayout layout;
+            layout.createLayout(makeAttributedMessage(), (float)textW);
+            const int textH = jmax(22, (int)std::ceil(layout.getHeight()));
+            return jlimit(76, 240, kTopPad + textH + kRowGap + kButtonHeight + kBottomPad);
+        }
+
+        void paint(Graphics& g) override
+        {
+            auto b = getLocalBounds().toFloat().reduced(0.5f);
+            constexpr float radius = 12.0f;
+            roomstyle::drawSoftShadow(g, b, radius, 6.0f, {0.0f, 3.0f}, Colour(0x78000000));
+            g.setColour(Colour(0xf52b1620));
+            g.fillRoundedRectangle(b, radius);
+
+            // Left destructive accent bar.
+            g.setColour(redDestruct);
+            g.fillRoundedRectangle(b.getX() + 5.0f, b.getY() + 10.0f, 3.5f, jmax(8.0f, b.getHeight() - 20.0f), 1.75f);
+
+            g.setColour(redDestruct.withAlpha(0.82f));
+            g.drawRoundedRectangle(b, radius, 1.25f);
+
+            if (messageBounds.getWidth() > 0 && messageBounds.getHeight() > 0) {
+                TextLayout layout;
+                layout.createLayout(makeAttributedMessage(), (float)messageBounds.getWidth());
+                layout.draw(g, messageBounds.toFloat());
+            }
+        }
+
+        void resized() override
+        {
+            auto area = getLocalBounds();
+            dismissButton.setBounds(area.getRight() - kRightPad - kDismissSize, area.getY() + kTopPad - 2, kDismissSize,
+                                    kDismissSize);
+
+            auto content =
+                area.withTrimmedLeft(kLeftPad).withTrimmedRight(kRightPad).withTrimmedTop(kTopPad).withTrimmedBottom(
+                    kBottomPad);
+            auto actionRow = content.removeFromBottom(kButtonHeight);
+            content.removeFromBottom(kRowGap);
+            messageBounds = content.withTrimmedRight(kDismissSize + kGap);
+
+            const auto btnFont = roomFont(13.5f, Font::bold);
+            if (showRetry) {
+                const int retryW =
+                    jlimit(76, 160, GlyphArrangement::getStringWidthInt(btnFont, retryButton.getButtonText()) + 38);
+                retryButton.setBounds(actionRow.removeFromLeft(jmin(retryW, actionRow.getWidth())));
+                actionRow.removeFromLeft(kGap);
+            } else {
+                retryButton.setBounds({});
+            }
+
+            const int copyW =
+                jlimit(96, 200, GlyphArrangement::getStringWidthInt(btnFont, copyButton.getButtonText()) + 38);
+            copyButton.setBounds(actionRow.removeFromLeft(jmin(copyW, actionRow.getWidth())));
+        }
+
+        std::function<void()> onRetry;
+        std::function<void()> onDismiss;
+
+    private:
+        static constexpr int kLeftPad = 18;
+        static constexpr int kRightPad = 12;
+        static constexpr int kTopPad = 12;
+        static constexpr int kBottomPad = 12;
+        static constexpr int kRowGap = 10;
+        static constexpr int kGap = 8;
+        static constexpr int kButtonHeight = 30;
+        static constexpr int kDismissSize = 28;
+
+        AttributedString makeAttributedMessage() const
+        {
+            AttributedString as;
+            as.setJustification(Justification::topLeft);
+            as.setWordWrap(AttributedString::byWord);
+            as.append(messageText, roomFont(13.5f), textPrimary);
+            return as;
+        }
+
+        void timerCallback() override
+        {
+            stopTimer();
+            copiedFeedback = false;
+            copyButton.setButtonText(TRANS("Copy details"));
+            resized();
+        }
+
+        String messageText;
+        bool showRetry = false;
+        bool copiedFeedback = false;
+        Rectangle<int> messageBounds;
+        RoomButton retryButton{RoomButton::Style::danger};
+        RoomButton copyButton{RoomButton::Style::pill};
+        RoomButton dismissButton{RoomButton::Style::ghost};
+    };
+
     Label chip;
+    ErrorBanner errorBanner;
     TextEditor name, server, code, roomNameInput, roomTitleEditor;
     RoomTitleButton roomTitleButton;
 
@@ -3861,7 +4111,8 @@ public:
     int formWidth = 0;
     int controlBarHeight = 0;
     int lastTileCount = -1;
-    double chipSinceMs = 0.0;
+    RoomStatusBanner::RoomStatusBannerState statusBannerState;
+    std::function<void()> errorRetryCallback;
     Array<int> separators;
     String separatorLabel;
     roomrendercache::TileShadowCache tileShadowCache;
@@ -4083,6 +4334,36 @@ void SonobusAudioProcessorEditor::setSimpleRoomStatus(const String& status)
         roomHome->showChip(status);
 }
 
+void SonobusAudioProcessorEditor::setSimpleRoomError(const String& error, std::function<void()> retryAction)
+{
+    if (!roomHome)
+        return;
+    const bool retryBusy = roomJoinPending || roomRebuildState.active || processor.isRetryingServerConnection();
+    roomHome->showError(error, std::move(retryAction), !retryBusy);
+}
+
+std::function<void()> SonobusAudioProcessorEditor::makeConnectRetryAction()
+{
+    if (!mConnectView || currConnectionInfo.serverHost.isEmpty() || currConnectionInfo.serverPort <= 0 ||
+        currConnectionInfo.userName.trim().isEmpty()) {
+        return {};
+    }
+    return [this] {
+        if (!mConnectView || roomJoinPending || roomRebuildState.active || processor.isRetryingServerConnection())
+            return;
+        if (roomHome) {
+            if (currConnectionInfo.groupName.isNotEmpty()) {
+                roomJoinPending = true;
+                roomHome->join.setEnabled(false);
+                roomHome->create.setEnabled(false);
+                roomHome->lobby.setEnabled(false);
+            }
+            roomHome->showChip(TRANS("Joining room..."));
+        }
+        mConnectView->connectWithInfo(currConnectionInfo);
+    };
+}
+
 void SonobusAudioProcessorEditor::refreshSimpleRoomParticipants()
 {
     if (!isSimpleRoomVisible() || !currConnected || currGroup.isEmpty())
@@ -4128,7 +4409,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
     if (name.isEmpty()) {
         if (roomHome) {
             roomHome->code.setText(text, false);
-            roomHome->showChip(TRANS("Enter your name first."));
+            setSimpleRoomError(TRANS("Enter your name first."));
             if (roomHome->name.isShowing())
                 roomHome->name.grabKeyboardFocus();
         }
@@ -4148,7 +4429,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
         && (!mConnectView->handleSonobusURL(url, info)
             || info.groupName.length() > AooServerConnectionInfo::maxRoomNameLength)) {
         if (roomHome)
-            roomHome->showChip(TRANS("Enter a valid room code or invitation link."));
+            setSimpleRoomError(TRANS("Enter a valid room code or invitation link."));
         return;
     }
 
@@ -4186,7 +4467,7 @@ bool SonobusAudioProcessorEditor::readSimpleRoomServer(AooServerConnectionInfo& 
         const auto message = TRANS("Enter a server address (host[:port]).");
         if (roomHome) {
             showSimpleRoom(true);
-            roomHome->showChip(message);
+            setSimpleRoomError(message);
             if (roomHome->server.isShowing())
                 roomHome->server.grabKeyboardFocus();
         } else {
@@ -4206,13 +4487,14 @@ void SonobusAudioProcessorEditor::updateSimpleRoomServerField()
         roomHome->server.setText(processor.getRoomServerAddress(), false);
 }
 
-void SonobusAudioProcessorEditor::finishInviteJoin(const String& status)
+void SonobusAudioProcessorEditor::finishInviteJoin(const String& status, bool isError,
+                                                   std::function<void()> retryAction)
 {
     if (!roomJoinPending)
         return;
     roomJoinPending = false;
     auto copyStatus = status;
-    if (copyStatus.isEmpty() && roomCodeToCopy.isNotEmpty()) {
+    if (!isError && copyStatus.isEmpty() && roomCodeToCopy.isNotEmpty()) {
         SystemClipboard::copyTextToClipboard(roomCodeToCopy);
         copyStatus = TRANS("Room created. Code copied.");
     }
@@ -4221,7 +4503,10 @@ void SonobusAudioProcessorEditor::finishInviteJoin(const String& status)
     roomHome->join.setEnabled(true);
     roomHome->create.setEnabled(true);
     roomHome->lobby.setEnabled(true);
-    roomHome->showChip(copyStatus);
+    if (isError && copyStatus.isNotEmpty())
+        setSimpleRoomError(copyStatus, std::move(retryAction));
+    else
+        roomHome->showChip(copyStatus);
 }
 
 void SonobusAudioProcessorEditor::setPiPMode(bool enabled)
@@ -4318,7 +4603,7 @@ void SonobusAudioProcessorEditor::rebuildCurrentRoomInPlace()
     if (info.serverHost.isEmpty() || info.serverPort <= 0
         || info.userName.trim().isEmpty() || info.groupName.isEmpty()) {
         updateSimpleRoom();
-        setSimpleRoomStatus(TRANS("Failed to rebuild room: ") + TRANS("Not connected to a room"));
+        setSimpleRoomError(TRANS("Failed to rebuild room: ") + TRANS("Not connected to a room"));
         return;
     }
 
@@ -4331,7 +4616,8 @@ void SonobusAudioProcessorEditor::rebuildCurrentRoomInPlace()
     if (!processor.beginInPlaceRoomRebuild(info)) {
         cancelPendingRoomRebuild();
         updateSimpleRoom();
-        setSimpleRoomStatus(TRANS("Failed to rebuild room: ") + TRANS("Could not reset the local connection"));
+        setSimpleRoomError(TRANS("Failed to rebuild room: ") + TRANS("Could not reset the local connection"),
+                           [this] { rebuildCurrentRoomInPlace(); });
         return;
     }
 
@@ -4362,6 +4648,7 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
     roomHome->join.setEnabled(!roomJoinPending && !reconnecting);
     roomHome->lobby.setEnabled(!roomJoinPending && !reconnecting);
     roomHome->rebuildRoom.setEnabled(!roomRebuildState.active && !roomJoinPending);
+    roomHome->setErrorRetryEnabled(!roomJoinPending && !roomRebuildState.active && !reconnecting);
     if (joined && isSimpleRoomVisible()) {
         if (currConnected && currGroup.isNotEmpty())
             refreshSimpleRoomParticipants();

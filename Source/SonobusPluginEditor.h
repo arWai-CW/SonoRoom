@@ -5,6 +5,8 @@
 
 #include <JuceHeader.h>
 
+#include <functional>
+
 #include "SonobusPluginProcessor.h"
 #include "SonoLookAndFeel.h"
 #include "ConnectView.h"
@@ -165,12 +167,14 @@ private:
     bool isSimpleRoomVisible() const;
     bool layoutSimpleRoom(juce::Rectangle<int> bounds);
     void setSimpleRoomStatus(const String& status);
+    void setSimpleRoomError(const String& error, std::function<void()> retryAction = {});
+    std::function<void()> makeConnectRetryAction();
     void refreshSimpleRoomParticipants();
     void joinFromInvite(const String& text, const String& usernameOverride = {}, bool creating = false);
     bool readSimpleRoomServer(AooServerConnectionInfo& info);
     void updateSimpleRoomServerField();
     void updateSimpleRoom();
-    void finishInviteJoin(const String& status);
+    void finishInviteJoin(const String& status, bool isError = false, std::function<void()> retryAction = {});
 
     std::unique_ptr<ConnectView> mConnectView;
     RoomPendingPeers pendingPeers;

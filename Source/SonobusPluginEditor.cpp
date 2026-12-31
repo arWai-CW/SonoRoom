@@ -645,7 +645,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     updateState();
                     updateServerStatusLabel(statstr, false);
                     updateSimpleRoom();
-                    setSimpleRoomStatus(statstr);
+                    setSimpleRoomError(statstr, [this] { rebuildCurrentRoomInPlace(); });
                     continue;
                 }
                 if (!ev.reconnecting && String(ev.message).contains("access denied")) {
@@ -662,7 +662,11 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             if (!ev.success) {
                 retryingNickname = false;
                 mConnectView->lobbyDisconnected();
-                finishInviteJoin(statstr);
+                const auto retryAction = makeConnectRetryAction();
+                if (roomJoinPending)
+                    finishInviteJoin(statstr, true, retryAction);
+                else
+                    setSimpleRoomError(statstr, retryAction);
                 if (ev.reconnecting && !isSimpleRoomVisible())
                     showConnectPopup(true);
             }
@@ -708,12 +712,16 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             } else {
                 if (processor.isRetryingServerConnection())
                     statstr = TRANS("Disconnected from server. Reconnecting...");
+                else if (ev.message.isNotEmpty())
+                    statstr = TRANS("Disconnected from server: ") + ev.message;
+                else
+                    statstr = TRANS("Disconnected from server.");
             }
 
             pendingPeers.reset();
             mConnectView->lobbyDisconnected();
             if (!roomJoinPending && !ev.success)
-                setSimpleRoomStatus(statstr);
+                setSimpleRoomError(statstr, makeConnectRetryAction());
             updateServerStatusLabel(statstr);
             updateState();
         } else if (ev.type == ClientEvent::GroupJoinEvent) {
@@ -756,7 +764,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     updateState();
                     updateServerStatusLabel(statstr, false);
                     updateSimpleRoom();
-                    setSimpleRoomStatus(statstr);
+                    setSimpleRoomError(statstr, [this] { rebuildCurrentRoomInPlace(); });
                     continue;
                 }
 
@@ -770,7 +778,11 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
 
                     if (!roomJoinPending || !isSimpleRoomVisible())
                         showConnectPopup(true);
-                    finishInviteJoin(statstr);
+                    const auto retryAction = makeConnectRetryAction();
+                    if (roomJoinPending)
+                        finishInviteJoin(statstr, true, retryAction);
+                    else
+                        setSimpleRoomError(statstr, retryAction);
                     if (ev.message == "wrong password")
                         mConnectView->groupJoinFailed();
 
@@ -792,7 +804,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 setSimpleRoomStatus({});
             } else {
                 statstr = TRANS("Failed to leave group: ") + ev.message;
-                setSimpleRoomStatus(statstr);
+                setSimpleRoomError(statstr);
             }
 
             addChatSystemMessage(ev.group, {}, statstr);
@@ -846,7 +858,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
         } else if (ev.type == ClientEvent::PeerBlockedInfoChangedEvent) {
             updateState(false);
         } else if (ev.type == ClientEvent::Error) {
-            setSimpleRoomStatus(ev.message);
+            setSimpleRoomError(ev.message);
         }
     }
 
