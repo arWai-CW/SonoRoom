@@ -16,6 +16,7 @@
 #include "RoomSharedAuxBus.h"
 #include "RoomPeerReceiveInsert.h"
 #include "RoomReconnectState.h"
+#include "RoomDirectInvitePolicy.h"
 
 #if defined(SONOROOM_RTSAN)
 #include <sanitizer/rtsan_interface.h>
