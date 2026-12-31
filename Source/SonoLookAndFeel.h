@@ -18,9 +18,9 @@ public:
 class SonoLookAndFeel : public SonoLookAndFeelBase
 {
 public:
-    SonoLookAndFeel(bool useUniversalFont=false);
+    SonoLookAndFeel();
 
-    void setLanguageCode(const String & lang, bool useUniversalFont=false);
+    void setLanguageCode(const String& lang);
 
     //void fillWithBackgroundTexture (Graphics&);
     //static void fillWithBackgroundTexture (Component&, Graphics&);
@@ -130,8 +130,6 @@ protected:
 
     float labelCornerRadius = 4.0f;
     String languageCode;
-
-    bool mUseUniversalFont = false;
 
 public:
 #include "LevelMeterLookAndFeelMethods.h"

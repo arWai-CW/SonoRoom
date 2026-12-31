@@ -42,7 +42,7 @@ static TextLayout sonoLayoutTooltipText (const String& text, Colour colour) noex
     return tl;
 }
 
-SonoLookAndFeel::SonoLookAndFeel(bool useUniversalFont) : mUseUniversalFont(useUniversalFont)
+SonoLookAndFeel::SonoLookAndFeel()
 {
     // setColour (mainBackgroundColourId, Colour::greyLevel (0.8f));
     //DBG("Sonolook and feel");
@@ -151,16 +151,15 @@ SonoLookAndFeel::SonoLookAndFeel(bool useUniversalFont) : mUseUniversalFont(useU
     setupDefaultMeterColours();
 
     if (auto * deflnf = dynamic_cast<SonoLookAndFeel*>(&LookAndFeel::getDefaultLookAndFeel())) {
-        setLanguageCode(deflnf->languageCode, mUseUniversalFont);
+        setLanguageCode(deflnf->languageCode);
     }
 
     //DBG("Myfont name " << myFont.getTypefaceName());
 }
 
-void SonoLookAndFeel::setLanguageCode(const String & lang, bool useUniversalFont)
+void SonoLookAndFeel::setLanguageCode(const String& lang)
 {
     languageCode = lang;
-    mUseUniversalFont = useUniversalFont;
 
     /*
     if (lang.startsWith("zh")) {
@@ -209,57 +208,38 @@ Typeface::Ptr SonoLookAndFeel::getTypefaceForFont (const Font& font)
         
         String slang = lang.initialSectionNotContaining("_").toLowerCase();
 
-        if (!mUseUniversalFont)
-        {
-            if (slang.startsWith("ja")) {
-                DBG("Using japanese");
-                Font jfont(font);
+        if (slang.startsWith("ja")) {
+            DBG("Using japanese");
+            Font jfont(font);
 #if JUCE_MAC
-                jfont.setTypefaceName("Hiragino Sans W3");
+            jfont.setTypefaceName("Hiragino Sans W3");
 #elif JUCE_WINDOWS
-                jfont.setTypefaceName("Arial Unicode MS");
+            jfont.setTypefaceName("Arial Unicode MS");
 #endif
-                return Typeface::createSystemTypefaceFor (jfont);
-            }
-            else if (slang.startsWith("ko")) {
-                DBG("Using korean");
-                Font jfont(font);
+            return Typeface::createSystemTypefaceFor(jfont);
+        } else if (slang.startsWith("ko")) {
+            DBG("Using korean");
+            Font jfont(font);
 #if JUCE_MAC
-                jfont.setTypefaceName("Apple SD Gothic Neo");
+            jfont.setTypefaceName("Apple SD Gothic Neo");
 #elif JUCE_WINDOWS
-                jfont.setTypefaceName("Malgun Gothic");
-                //jfont.setTypefaceName("Arial Unicode MS");
+            jfont.setTypefaceName("Malgun Gothic");
+            // jfont.setTypefaceName("Arial Unicode MS");
 #endif
-                return Typeface::createSystemTypefaceFor (jfont);
-            }
-            else if (slang.startsWith("zh")) {
-                DBG("Using chinese");
-                Font jfont(font);
+            return Typeface::createSystemTypefaceFor(jfont);
+        } else if (slang.startsWith("zh")) {
+            DBG("Using chinese");
+            Font jfont(font);
 #if JUCE_MAC
-                jfont.setTypefaceName("PingFang SC");
+            jfont.setTypefaceName("PingFang SC");
 #elif JUCE_WINDOWS
-                jfont.setTypefaceName("Arial Unicode MS");
+            jfont.setTypefaceName("Arial Unicode MS");
 #endif
-                return Typeface::createSystemTypefaceFor (jfont);
-            }
-            else
-            {
-                DBG("Creating custom typeface!!");
+            return Typeface::createSystemTypefaceFor(jfont);
+        } else {
+            DBG("Creating custom typeface!!");
 
-                return Typeface::createSystemTypefaceFor (BinaryData::DejaVuSans_ttf, BinaryData::DejaVuSans_ttfSize);
-                //return Typeface::createSystemTypefaceFor (BinaryData::InterUnicode_ttf, BinaryData::InterUnicode_ttfSize);
-                //return Typeface::createSystemTypefaceFor (BinaryData::GoNotoKurrentRegular_ttf, BinaryData::GoNotoKurrentRegular_ttfSize);
-            }
-        }
-        else {
-            // universal font stuff
-            {
-                DBG("Creating custom typeface!!");
-
-                //return Typeface::createSystemTypefaceFor (BinaryData::DejaVuSans_ttf, BinaryData::DejaVuSans_ttfSize);
-                //return Typeface::createSystemTypefaceFor (BinaryData::InterUnicode_ttf, BinaryData::InterUnicode_ttfSize);
-                return Typeface::createSystemTypefaceFor (BinaryData::GoNotoKurrentRegular_ttf, BinaryData::GoNotoKurrentRegular_ttfSize);
-            }
+            return Typeface::createSystemTypefaceFor(BinaryData::DejaVuSans_ttf, BinaryData::DejaVuSans_ttfSize);
         }
     }
     return LookAndFeel_V4::getTypefaceForFont(font);
