@@ -221,7 +221,49 @@ fi
 
 CXX="${CXX:-clang++}"
 CXXFLAGS="-O1 -std=c++17 -pthread -Wall -Wextra -Werror"
+if [[ -n "${SONOROOM_EXTRA_CXXFLAGS:-}" ]]; then
+    CXXFLAGS="$CXXFLAGS ${SONOROOM_EXTRA_CXXFLAGS}"
+fi
 NO_CACHE="${SONOROOM_NO_CACHE:-0}"
+
+SELECTED_TESTS=()
+if [[ -n "${SONOROOM_TEST_FILTER:-}" ]]; then
+    raw_filter="${SONOROOM_TEST_FILTER//,/ }"
+    requested_tokens=()
+    # shellcheck disable=SC2206
+    requested_tokens=($raw_filter)
+    if [[ ${#requested_tokens[@]} -eq 0 ]]; then
+        SELECTED_TESTS=("${TESTS[@]}")
+    else
+        normalized_tokens=()
+        for tok in "${requested_tokens[@]}"; do
+            norm="${tok%.cpp}.cpp"
+            found=0
+            for known in "${TESTS[@]}"; do
+                if [[ "$known" == "$norm" ]]; then
+                    found=1
+                    break
+                fi
+            done
+            if [[ "$found" -ne 1 ]]; then
+                echo "[error] unknown test in SONOROOM_TEST_FILTER: $tok" >&2
+                exit 1
+            fi
+            normalized_tokens+=("$norm")
+        done
+
+        for known in "${TESTS[@]}"; do
+            for norm in "${normalized_tokens[@]}"; do
+                if [[ "$known" == "$norm" ]]; then
+                    SELECTED_TESTS+=("$known")
+                    break
+                fi
+            done
+        done
+    fi
+else
+    SELECTED_TESTS=("${TESTS[@]}")
+fi
 
 TMP_BASE="${TMPDIR:-/tmp}"
 TMP_BASE="${TMP_BASE%/}"
@@ -289,13 +331,22 @@ export _SR_CXXFLAGS="$CXXFLAGS"
 export _SR_ENV_KEY="$ENV_KEY"
 export _SR_HASH_BIN="$HASH_BIN"
 
-# Start heaviest tests first (LPT scheduling) while reporting in canonical TESTS order.
-DISPATCH_TESTS=(
+# Start heaviest tests first (LPT scheduling) while reporting in canonical SELECTED_TESTS order.
+HEAVY_TESTS=(
     "test_room_stream_bridge.cpp"
     "test_room_loudness_meter.cpp"
     "test_room_obs_transport.cpp"
 )
-for t in "${TESTS[@]}"; do
+DISPATCH_TESTS=()
+for heavy in "${HEAVY_TESTS[@]}"; do
+    for t in "${SELECTED_TESTS[@]}"; do
+        if [[ "$t" == "$heavy" ]]; then
+            DISPATCH_TESTS+=("$t")
+            break
+        fi
+    done
+done
+for t in "${SELECTED_TESTS[@]}"; do
     case "$t" in
         "test_room_stream_bridge.cpp"|"test_room_loudness_meter.cpp"|"test_room_obs_transport.cpp") ;;
         *) DISPATCH_TESTS+=("$t") ;;
@@ -310,7 +361,7 @@ cached=0
 built=0
 failed_tests=()
 
-for test_file in "${TESTS[@]}"; do
+for test_file in "${SELECTED_TESTS[@]}"; do
     base="${test_file%.cpp}"
     status_file="$WORK_DIR/${base}.status"
     log_file="$WORK_DIR/${base}.log"
@@ -352,7 +403,7 @@ for test_file in "${TESTS[@]}"; do
 done
 
 if [[ $failed -gt 0 ]]; then
-    echo "SonoRoom unit tests failed: $failed/${#TESTS[@]} failed (${passed} passed, ${cached} cached, ${built} built, jobs=$JOBS)."
+    echo "SonoRoom unit tests failed: $failed/${#SELECTED_TESTS[@]} failed (${passed} passed, ${cached} cached, ${built} built, jobs=$JOBS)."
     exit 1
 fi
 
@@ -361,4 +412,4 @@ if [[ $# -gt 0 ]]; then
     CXX="$CXX" python3 "$ROOT_DIR/scripts/test_room_plugin_scan.py" "$1"
 fi
 
-echo "All ${#TESTS[@]} SonoRoom unit tests passed (${cached} cached, ${built} built, jobs=$JOBS)."
+echo "All ${#SELECTED_TESTS[@]} SonoRoom unit tests passed (${cached} cached, ${built} built, jobs=$JOBS)."
