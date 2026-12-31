@@ -32,6 +32,7 @@ jobs:
   asan-ubsan:
     name: ASan + UBSan
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang
@@ -112,6 +113,7 @@ jobs:
   tsan:
     name: TSan
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang
@@ -168,6 +170,7 @@ jobs:
   thread-safety-and-formal:
     name: Thread Safety & Formal Harnesses
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang
