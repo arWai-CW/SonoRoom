@@ -98,6 +98,11 @@ extern "C"
  #define AOO_RESEND_MAXNUMFRAMES 16
 #endif
 
+// max. number of source descriptors per sink
+#ifndef AOO_SINK_MAX_SOURCES
+ #define AOO_SINK_MAX_SOURCES 64
+#endif
+
 // initialize AoO library - call only once!
 AOO_API void aoo_initialize(void);
 
@@ -361,7 +366,11 @@ typedef enum aoo_option
     aoo_opt_userformat,
     aoo_opt_playout_concealment,
     aoo_opt_buffersize_rebuffer,
-    aoo_opt_drain_playout_reserve
+    aoo_opt_drain_playout_reserve,
+    // Max. number of source descriptors per sink (int32_t, >= 1)
+    aoo_opt_max_sources,
+    // Current number of allocated source descriptors in sink (read-only int32_t)
+    aoo_opt_source_count
 } aoo_option;
 
 #define AOO_ARG(x) &x, sizeof(x)

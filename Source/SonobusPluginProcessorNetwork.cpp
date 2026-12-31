@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPLv3-or-later WITH Appstore-exception
 // Copyright (C) 2020 Jesse Chappell
 
+#include "RoomAooSinkDispatch.h"
 #include "SonobusPluginProcessorInternal.h"
 
 #if !JUCE_WINDOWS
@@ -900,15 +901,15 @@ void SonobusAudioProcessor::doReceiveData()
             }
 
             if (type == AOO_TYPE_SINK) {
-                // forward OSC packet to matching sink(s)
+                // forward OSC packet to matching sink(s) from verified peer endpoint only
                 const ScopedReadLock sl(mCoreLock);
 
                 for (auto& remote : mRemotePeers) {
-                    if (!remote->oursink)
+                    if (!remote->oursink || remote->endpoint != endpoint)
                         continue;
 
                     if (id == AOO_ID_NONE) {
-                        // this is a compact data message, try them all
+                        // this is a compact data message, try matching sinks for this verified endpoint
                         if (remote->oursink->handle_message(buf, nbytes, endpoint, endpoint_send)) {
                             remote->dataPacketsReceived += 1;
                             if (remote->recvAllow && !remote->recvActive) {
@@ -923,9 +924,12 @@ void SonobusAudioProcessor::doReceiveData()
                             shouldNotifyEvent = true;
                             break;
                         }
+                        continue;
                     }
 
-                    if (id == AOO_ID_WILDCARD || (remote->oursink->get_id(dummyid) && id == dummyid)) {
+                    if (remote->oursink->get_id(dummyid) &&
+                        roomaoosinkdispatch::shouldDeliverSinkMessage(remote->endpoint, endpoint, dummyid, id,
+                                                                      AOO_ID_NONE, AOO_ID_WILDCARD)) {
                         if (remote->oursink->handle_message(buf, nbytes, endpoint, endpoint_send)) {
                             remote->dataPacketsReceived += 1;
                             if (remote->recvAllow && !remote->recvActive) {
@@ -939,9 +943,7 @@ void SonobusAudioProcessor::doReceiveData()
                             shouldNotifySend = true;
                         }
                         shouldNotifyEvent = true;
-
-                        if (id != AOO_ID_WILDCARD)
-                            break;
+                        break;
                     }
                 }
 
