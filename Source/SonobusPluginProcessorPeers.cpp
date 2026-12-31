@@ -744,6 +744,7 @@ bool SonobusAudioProcessor::removeAllRemotePeers()
     }
 
     mRemotePeers.clearQuick(false);
+    mPeerDispatchIndex.clear();
     mKnownGroupPeerEndpoints.clear();
     publishAudioPeerRoster();
     markSharedReverbDestinationsDirty();
@@ -777,6 +778,7 @@ bool SonobusAudioProcessor::removeRemotePeer(int index, bool sendblock)
                 sendBlockedInfoMessage(remote->endpoint, true);
             }
 
+            mPeerDispatchIndex.remove(remote, remote->ourId, remote->endpoint);
             removed.reset(mRemotePeers.removeAndReturn(index));
             publishAudioPeerRoster();
             markSharedReverbDestinationsDirty();
@@ -836,6 +838,7 @@ bool SonobusAudioProcessor::reconnectRemotePeer(int index)
         aoo::isource::pointer newSource(aoo::isource::create(newId));
         aoo::isink::pointer newSharedWetSink(aoo::isink::create(newId + sharedWetSinkOffset));
 
+        const int32_t oldId = peer->ourId;
         mAudioPeerRoster.withControlSwap([&] {
             oldSink = std::move(peer->oursink);
             oldSource = std::move(peer->oursource);
@@ -846,6 +849,7 @@ bool SonobusAudioProcessor::reconnectRemotePeer(int index)
             peer->oursource = std::move(newSource);
             peer->sharedWetSink = std::move(newSharedWetSink);
         });
+        mPeerDispatchIndex.updateId(peer, oldId, newId);
 
         const double nowMs = Time::getMillisecondCounterHiRes();
 
@@ -1110,6 +1114,7 @@ SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::doAddRemotePeerIfNeces
 
             // now add it, once initialized
             mRemotePeers.add(retpeer);
+            mPeerDispatchIndex.add(retpeer, retpeer->ourId, retpeer->endpoint);
             publishAudioPeerRoster();
             markSharedReverbDestinationsDirty();
 
@@ -1321,7 +1326,10 @@ bool SonobusAudioProcessor::doRemoveRemotePeerIfNecessary(EndpointState* endpoin
 
             {
                 const ScopedWriteLock slw(mCoreLock);
-                removed.add(mRemotePeers.removeAndReturn(i));
+                auto* removedPeer = mRemotePeers.removeAndReturn(i);
+                if (removedPeer)
+                    mPeerDispatchIndex.remove(removedPeer, removedPeer->ourId, removedPeer->endpoint);
+                removed.add(removedPeer);
                 publishAudioPeerRoster();
                 markSharedReverbDestinationsDirty();
             }
