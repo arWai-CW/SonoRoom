@@ -1548,9 +1548,8 @@ private:
     // chat message storage, thread-safe
     SBChatEventList mAllChatEvents;
 
-    int mPluginWindowWidth = 800;
-    int mPluginWindowHeight = 600;
-
+    int mPluginWindowWidth = 840;
+    int mPluginWindowHeight = 720;
 
     Atomic<int> mActiveSendChannels { 0 };
 

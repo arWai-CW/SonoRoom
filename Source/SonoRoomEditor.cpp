@@ -877,6 +877,15 @@ public:
         peers.setScrollBarThickness(8);
         peers.getVerticalScrollBar().setColour(ScrollBar::thumbColourId, Colour(0x33ffffff));
 
+        homeViewport.setViewedComponent(&homeContent, false);
+        homeViewport.setScrollBarsShown(true, false);
+        homeViewport.setScrollBarThickness(8);
+        homeViewport.getVerticalScrollBar().setColour(ScrollBar::thumbColourId, Colour(0x33ffffff));
+        for (auto* item : std::initializer_list<Component*>{&intro, &title, &subtitle, &nameLabel, &name, &codeLabel,
+                                                            &code, &join, &serverLabel, &server, &roomNameLabel,
+                                                            &roomNameInput, &create, &lobby, &micTest})
+            homeContent.addAndMakeVisible(item);
+
         // Unified bottom dock owns the in-room call controls plus the
         // shared-reverb strip tier. The Mixer (bottom-left) and Chat
         // (bottom-right) toggles sit outside the dock so they never overlap.
@@ -922,11 +931,8 @@ public:
         language.setTooltip(TRANS("Language"));
 
         for (auto* item : std::initializer_list<Component*>{
-                 &intro,       &title,     &subtitle, &nameLabel, &serverLabel, &codeLabel,         &roomNameLabel,
-                 &roomLink,    &waiting,   &name,     &server,    &code,        &roomNameInput,     &micTest,
-                 &join,        &create,    &lobby,    &copy,      &copyCode,    &sessionModeToggle, &lockRoomButton,
-                 &rebuildRoom, &pipButton, &peers,    &controls,  &chip,        &language,          &uiScale,
-                 &mixer,       &chatButton})
+                 &homeViewport, &roomLink, &waiting, &copy, &copyCode, &sessionModeToggle, &lockRoomButton,
+                 &rebuildRoom, &pipButton, &peers, &controls, &chip, &language, &uiScale, &mixer, &chatButton})
             addAndMakeVisible(item);
 
         chatButton.setVisible(false);
@@ -1011,6 +1017,7 @@ public:
         meterTimer.stop();
         stopTimer();
         pipOverlay.dismiss();
+        homeViewport.setViewedComponent(nullptr, false);
         setLookAndFeel(nullptr);
     }
 
@@ -1308,30 +1315,7 @@ public:
         repaint();
     }
 
-    void paint(Graphics& g) override
-    {
-        backgroundCache.paint(g, getWidth(), getHeight(), inkBg, inkGlow);
-
-        if (!pipMode && !inRoom && formWidth > 0) {
-            // hairline separators in the home form
-            auto area = getLocalBounds();
-            const float cx = area.getCentreX();
-            for (const auto y : separators) {
-                g.setColour(Colour(0x12ffffff));
-                g.fillRect(cx - formWidth * 0.5f, (float)y, (float)formWidth, 1.0f);
-                g.setColour(textMuted);
-                g.setFont(roomFont(10.5f, Font::bold).withExtraKerningFactor(0.14f));
-                const int labelW = GlyphArrangement::getStringWidthInt(g.getCurrentFont(), separatorLabel) + 20;
-                const float lx = cx - labelW * 0.5f;
-                const float edgeL = cx - formWidth * 0.5f, edgeR = cx + formWidth * 0.5f;
-                g.setColour(Colour(0x14ffffff));
-                g.fillRect(edgeL, (float)y - 0.5f, lx - 8.0f - edgeL, 1.0f);
-                g.fillRect(lx + labelW + 8.0f, (float)y - 0.5f, edgeR - (lx + labelW + 8.0f), 1.0f);
-                g.setColour(textSecondary);
-                g.drawText(separatorLabel, (int)lx, (int)((float)y - 7.0f), labelW, 14, Justification::centred);
-            }
-        }
-    }
+    void paint(Graphics& g) override { backgroundCache.paint(g, getWidth(), getHeight(), inkBg, inkGlow); }
 
     void paintOverChildren(Graphics& g) override
     {
@@ -1481,6 +1465,7 @@ public:
 
     void applyVisibilityForCurrentState()
     {
+        homeViewport.setVisible(!inRoom && !pipMode);
         if (pipMode)
             return;
 
@@ -1489,7 +1474,7 @@ public:
             controls.addAndMakeVisible(&audioSettings);
             audioSettings.setIconOnly(true);
         } else {
-            addAndMakeVisible(&audioSettings);
+            homeContent.addAndMakeVisible(&audioSettings);
             audioSettings.setIconOnly(false);
         }
         title.setVisible(!inRoom);
@@ -1525,6 +1510,8 @@ public:
             pipOverlay.setUnreadCount(0);
             chip.setVisible(false);
             recIndicatorButton.setVisible(false);
+            if (wasInRoom)
+                homeViewport.setViewPosition(0, 0);
         } else if (!wasInRoom) {
             lastSeenChatEventCount = processor.getAllChatEvents().size();
             chatUnreadCount = 0;
@@ -1547,9 +1534,9 @@ public:
         }
         chip.setText(text, dontSendNotification);
         chip.setSize(GlyphArrangement::getStringWidthInt(chip.getFont(), text) + 4, 20);
-        // Anchor near the footer on home, or just above the control bar in-room.
-        const int chipY = inRoom ? controls.getY() - 36 : footerLinksY - 38;
-        chip.setTopLeftPosition(getWidth() / 2 - chip.getWidth() / 2, jmax(48, chipY));
+        // Anchor near the visible bottom on home, or just above the control bar in-room.
+        const int chipY = inRoom ? controls.getY() - 36 : getHeight() - 48;
+        chip.setTopLeftPosition(getWidth() / 2 - chip.getWidth() / 2, jmax(64, chipY));
         chip.setVisible(true);
         chipSinceMs = Time::getMillisecondCounterHiRes();
         juce::AccessibilityHandler::postAnnouncement(text, juce::AccessibilityHandler::AnnouncementPriority::medium);
@@ -1840,11 +1827,12 @@ public:
             waiting.setFont(roomFont(15.5f));
             auto wa = area.reduced(30, 0);
             waiting.setBounds(wa.withY((int)(wa.getCentreY() + 40)).withHeight(22));
+            homeViewport.setBounds({});
             peers.setBounds(area);
             layoutTiles();
             layoutChatBubble();
         } else {
-            // Home: single centred column
+            // Home: single centred column hosted in a vertical Viewport below topBar
             controlBarHeight = 0;
             controls.setBounds({});
             mixerViewport.setVisible(false);
@@ -1860,11 +1848,24 @@ public:
             roomTitleButton.setBounds({});
             roomTitleEditor.setBounds({});
 
-            const int w = jmin(area.getWidth() - 48, 460);
+            homeViewport.setBounds(area);
+
+            constexpr int kHomeTopPad = 12;
+            constexpr int kHomeBottomPad = 20;
+            constexpr int kHomeFormHeight = 604;
+            constexpr int requiredHomeHeight = kHomeTopPad + kHomeFormHeight + kHomeBottomPad;
+
+            const int viewportH = homeViewport.getHeight();
+            const bool needsScroll = requiredHomeHeight > viewportH;
+            const int scrollBarW = needsScroll ? homeViewport.getScrollBarThickness() : 0;
+            const int contentW = jmax(1, homeViewport.getWidth() - scrollBarW);
+            const int contentH = jmax(viewportH, requiredHomeHeight);
+            homeContent.setSize(contentW, contentH);
+
+            const int w = jmax(1, jmin(contentW - 48, 460));
             formWidth = w;
-            auto col = Rectangle<int>(area.getCentreX() - w / 2, 0, w, area.getHeight());
-            // content column is roughly 640pt tall; bias slightly above true centre
-            int y = jmax(18, (area.getHeight() - 640) / 2 + 4);
+            auto col = Rectangle<int>(contentW / 2 - w / 2, 0, w, contentH);
+            int y = jmax(kHomeTopPad, (contentH - kHomeFormHeight) / 2);
 
             intro.setJustificationType(Justification::centred);
             title.setFont(roomFont(34.0f, Font::bold));
@@ -1884,11 +1885,11 @@ public:
 
             codeLabel.setBounds(col.getX(), y, w, 16);
             y += 16 + 5;
-            code.setBounds(col.getX(), y, w - 102, 46);
+            code.setBounds(col.getX(), y, jmax(1, w - 102), 46);
             join.setBounds(col.getX() + w - 92, y, 92, 46);
             y += 46 + 24;
 
-            // hairline separator position recorded for paint()
+            // hairline separator position recorded for homeContent::paint()
             separators.clear();
             separators.add(y);
             separatorLabel = TRANS("SERVER & OTHER OPTIONS").toUpperCase();
@@ -1914,8 +1915,7 @@ public:
             const int fx = col.getCentreX() - fw - 10;
             micTest.setBounds(fx, y, fw, 26);
             audioSettings.setBounds(fx + fw + 20, y, fw + 10, 26);
-            footerLinksY = y + 26;
-            y += 26;
+            homeContent.repaint();
         }
         showChipBoundsOnly();
         repaint();
@@ -1934,7 +1934,36 @@ public:
         chatBubble.toFront(false);
     }
 
-    void showChipBoundsOnly() {}
+    void showChipBoundsOnly()
+    {
+        if (!chip.isVisible())
+            return;
+        const int chipY = inRoom ? controls.getY() - 36 : getHeight() - 48;
+        chip.setTopLeftPosition(getWidth() / 2 - chip.getWidth() / 2, jmax(64, chipY));
+    }
+
+    void scrollHomeFocusedControlIntoView()
+    {
+        if (inRoom || pipMode || !homeViewport.isVisible())
+            return;
+        auto* focused = Component::getCurrentlyFocusedComponent();
+        if (focused == nullptr || !homeContent.isParentOf(focused))
+            return;
+        const auto viewArea = homeViewport.getViewArea();
+        if (viewArea.isEmpty())
+            return;
+        constexpr int kFocusScrollMargin = 16;
+        const auto focusedBounds = homeContent.getLocalArea(focused, focused->getLocalBounds());
+        const int targetTop = jmax(0, focusedBounds.getY() - kFocusScrollMargin);
+        const int targetBottom = jmin(homeContent.getHeight(), focusedBounds.getBottom() + kFocusScrollMargin);
+        int nextY = viewArea.getY();
+        if (targetTop < viewArea.getY())
+            nextY = targetTop;
+        else if (targetBottom > viewArea.getBottom())
+            nextY = jmax(0, targetBottom - viewArea.getHeight());
+        if (nextY != viewArea.getY())
+            homeViewport.setViewPosition(viewArea.getX(), nextY);
+    }
 
     int mixerHeightWithoutScrollBar(int contentWidth, int bar) const
     {
@@ -3682,6 +3711,7 @@ public:
 
         if (recIndicatorButton.isVisible() && getWidth() > 0)
             resized();
+        homeContent.repaint();
         repaint();
     }
 
@@ -3833,6 +3863,45 @@ public:
     ComboBox language;
     ComboBox uiScale;
 
+    struct HomeContent final : public Component {
+        explicit HomeContent(RoomSurface& ownerIn) : owner(ownerIn) {}
+
+        void paint(Graphics& g) override
+        {
+            if (owner.pipMode || owner.inRoom || owner.formWidth <= 0)
+                return;
+
+            const float cx = getWidth() * 0.5f;
+            for (const auto y : owner.separators) {
+                g.setColour(Colour(0x12ffffff));
+                g.fillRect(cx - owner.formWidth * 0.5f, (float)y, (float)owner.formWidth, 1.0f);
+                g.setColour(textMuted);
+                g.setFont(roomFont(10.5f, Font::bold).withExtraKerningFactor(0.14f));
+                const int labelW = GlyphArrangement::getStringWidthInt(g.getCurrentFont(), owner.separatorLabel) + 20;
+                const float lx = cx - labelW * 0.5f;
+                const float edgeL = cx - owner.formWidth * 0.5f;
+                const float edgeR = cx + owner.formWidth * 0.5f;
+                g.setColour(Colour(0x14ffffff));
+                const float leftW = jmax(0.0f, lx - 8.0f - edgeL);
+                const float rightX = lx + labelW + 8.0f;
+                const float rightW = jmax(0.0f, edgeR - rightX);
+                if (leftW > 0.0f)
+                    g.fillRect(edgeL, (float)y - 0.5f, leftW, 1.0f);
+                if (rightW > 0.0f)
+                    g.fillRect(rightX, (float)y - 0.5f, rightW, 1.0f);
+                g.setColour(textSecondary);
+                g.drawText(owner.separatorLabel, (int)lx, (int)((float)y - 7.0f), labelW, 14, Justification::centred);
+            }
+        }
+
+        void focusOfChildComponentChanged(FocusChangeType) override { owner.scrollHomeFocusedControlIntoView(); }
+
+        RoomSurface& owner;
+    };
+
+    HomeContent homeContent{*this};
+    Viewport homeViewport;
+
     SendLevelMeter meter;
     Component participantList;
     OwnedArray<ParticipantTile> participantTiles;
@@ -3856,7 +3925,6 @@ public:
     int customMixerHeight = -1;
     String selfName, selfInitial;
     Rectangle<float> selfAvatarBounds;
-    int footerLinksY = 0;
     bool inRoom = false;
     int formWidth = 0;
     int controlBarHeight = 0;

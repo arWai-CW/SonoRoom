@@ -1092,6 +1092,23 @@ public:
 
         setContentOwned (new MainContentComponent (*this), true);
 
+        auto centreClampedToDisplay = [this](int targetW, int targetH) {
+            int clampedW = targetW;
+            int clampedH = targetH;
+            const auto& displays = Desktop::getInstance().getDisplays();
+            const auto* display = displays.getDisplayForPoint(getScreenBounds().getCentre().toFloat());
+            if (display == nullptr)
+                display = displays.getPrimaryDisplay();
+            if (display != nullptr) {
+                const auto userArea = display->userBounds.toNearestInt();
+                if (!userArea.isEmpty()) {
+                    clampedW = jmin(clampedW, userArea.getWidth());
+                    clampedH = jmin(clampedH, userArea.getHeight());
+                }
+            }
+            centreWithSize(clampedW, clampedH);
+        };
+
         if (auto* props = pluginHolder->settings.get())
         {
             const int x = props->getIntValue ("windowX", -100);
@@ -1109,15 +1126,15 @@ public:
             }
             else {
                 if (w != -100 && h != -100) {
-                    centreWithSize (w, h);
+                    centreClampedToDisplay(w, h);
                 } else {
-                    centreWithSize (getWidth(), getHeight());                    
+                    centreClampedToDisplay(getWidth(), getHeight());
                 }
             }
         }
         else
         {
-            centreWithSize (getWidth(), getHeight());
+            centreClampedToDisplay(getWidth(), getHeight());
         }
     }
 
