@@ -114,28 +114,6 @@ std::unique_ptr<AudioFormat> makeRecordingAudioFormat(SonobusAudioProcessor::Rec
 
 std::unique_ptr<OutputStream> makeRecordingStream(const URL& parent, String& name, URL& returl, const String& mimetype)
 {
-#if JUCE_ANDROID
-    auto parentTree = AndroidDocument::fromDocument(parent);
-    if (!parentTree.hasValue() && parent.isLocalFile())
-        parentTree = AndroidDocument::fromFile(parent.getLocalFile());
-    if (parentTree.hasValue()) {
-        auto fileurl = parent.getChildURL(name);
-        auto bname = File::getCurrentWorkingDirectory().getChildFile(name).getFileNameWithoutExtension();
-        auto doc = parentTree.createChildDocumentWithTypeAndName(mimetype, bname);
-        if (!doc.hasValue()) {
-            if (fileurl.isLocalFile()) {
-                auto file = fileurl.getLocalFile().getNonexistentSibling();
-                name = file.getFileName();
-                returl = URL(file);
-                return std::unique_ptr<OutputStream>(file.createOutputStream());
-            }
-        } else {
-            returl = doc.getUrl();
-            return doc.createOutputStream();
-        }
-    }
-    return nullptr;
-#else
     juce::ignoreUnused(mimetype);
     URL fileurl = parent.getChildURL(name);
     if (fileurl.isLocalFile()) {
@@ -145,47 +123,18 @@ std::unique_ptr<OutputStream> makeRecordingStream(const URL& parent, String& nam
         return std::unique_ptr<OutputStream>(file.createOutputStream());
     }
     return nullptr;
-#endif
 }
 
 bool deleteExistingRecording(const URL& parent, const String& name)
 {
-#if JUCE_ANDROID
-    auto childurl = parent.getChildURL(name);
-    auto doc = AndroidDocument::fromDocument(childurl);
-    if (doc.hasValue())
-        return doc.deleteDocument();
-    if (childurl.isLocalFile())
-        return childurl.getLocalFile().deleteFile();
-    return false;
-#else
     URL fileurl = parent.getChildURL(name);
     if (fileurl.isLocalFile())
         return fileurl.getLocalFile().deleteFile();
     return false;
-#endif
 }
 
 URL makeRecordingChildDirUrl(const URL& parent, const String& name)
 {
-#if JUCE_ANDROID
-    auto parentTree = AndroidDocument::fromDocument(parent);
-    if (!parentTree.hasValue() && parent.isLocalFile())
-        parentTree = AndroidDocument::fromFile(parent.getLocalFile());
-    if (parentTree.hasValue()) {
-        auto childDir = parentTree.createChildDirectory(name);
-        if (childDir.hasValue())
-            return childDir.getUrl();
-    } else {
-        auto recdirurl = parent.getChildURL(name);
-        if (recdirurl.isLocalFile()) {
-            File recdir = recdirurl.getLocalFile().getNonexistentSibling();
-            if (recdir.createDirectory())
-                return URL(recdir);
-        }
-    }
-    return URL();
-#else
     auto recdirurl = parent.getChildURL(name);
     if (recdirurl.isLocalFile()) {
         File recdir = recdirurl.getLocalFile().getNonexistentSibling();
@@ -193,7 +142,6 @@ URL makeRecordingChildDirUrl(const URL& parent, const String& name)
             return URL(recdir);
     }
     return URL();
-#endif
 }
 
 roomrecorder::StemConfig makeStemConfigFromWriter(std::unique_ptr<AudioFormatWriter> writer, int numChannels)
@@ -216,24 +164,12 @@ roomrecorder::StemConfig makeStemConfigFromWriter(std::unique_ptr<AudioFormatWri
 bool SonobusAudioProcessor::startOneClickRecording()
 {
     URL baseDir = mDefaultRecordDir;
-#if !(JUCE_IOS || JUCE_ANDROID)
     if (baseDir.isEmpty()) {
         File fallback =
             File::getSpecialLocation(File::userMusicDirectory).getChildFile("SonoRoom").getChildFile("Recordings");
         baseDir = URL(fallback);
         mDefaultRecordDir = baseDir;
     }
-#elif JUCE_IOS
-    if (baseDir.isEmpty()) {
-        baseDir = URL(File::getSpecialLocation(File::userDocumentsDirectory));
-        mDefaultRecordDir = baseDir;
-    }
-#else
-    if (baseDir.isEmpty()) {
-        mLastError = TRANS("No recording directory configured");
-        return false;
-    }
-#endif
 
     if (baseDir.isLocalFile()) {
         File dir = baseDir.getLocalFile();

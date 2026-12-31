@@ -196,7 +196,7 @@ public:
         // bundled GoNotoKurrent fallback in SonoLookAndFeel.
         if (font.getTypefaceName() == Font::getDefaultSansSerifFontName() && languageCode.startsWith("zh")) {
             Font f(font);
-#if JUCE_MAC || JUCE_IOS
+#if JUCE_MAC
             f.setTypefaceName("PingFang TC");
 #elif JUCE_WINDOWS
             f.setTypefaceName("Microsoft JhengHei");

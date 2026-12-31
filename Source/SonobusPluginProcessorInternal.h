@@ -703,8 +703,4 @@ public:
 
 enum { OutMixBusIndex = 0, OutSelfBusIndex, OutUserBaseBusIndex, OutUserLastBusIndex = 9 };
 
-#if JUCE_IOS
-#define ALTBUS_ACTIVE true
-#else
 #define ALTBUS_ACTIVE false
-#endif

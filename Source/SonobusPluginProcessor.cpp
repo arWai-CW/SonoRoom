@@ -294,30 +294,13 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
     mSupportDir = options.getDefaultFile().getParentDirectory();
 
-   
-    
-#if (JUCE_IOS)
-    mDefaultRecordDir = URL(File::getSpecialLocation (File::userDocumentsDirectory));
-    if (mDefaultRecordDir.isLocalFile()) {
-        mLastBrowseDir = mDefaultRecordDir.getLocalFile().getFullPathName();
-    }
-    DBG("Default record dir: " << mDefaultRecordDir.toString(false));
-#elif (JUCE_ANDROID)
-    //auto parentDir = File::getSpecialLocation (File::userApplicationDataDirectory);
-    //parentDir = parentDir.getChildFile("Recordings");
-    //mDefaultRecordDir = URL(parentDir);
-    //mLastBrowseDir = mDefaultRecordDir.getLocalFile().getFullPathName();
-    // LEAVE EMPTY by default
-#else
     auto parentDir = File::getSpecialLocation (File::userMusicDirectory);
     parentDir = parentDir.getChildFile("SonoRoom").getChildFile("Recordings");
     mDefaultRecordDir = URL(parentDir);
     mLastBrowseDir = mDefaultRecordDir.getLocalFile().getFullPathName();
-#endif
-
 
     initFormats();
-    
+
     mDefaultAutoNetbufModeParam = mState.getParameter(paramDefaultAutoNetbuf);
     mDefaultAudioFormatParam = mState.getParameter(paramDefaultSendQual);
 
@@ -336,9 +319,9 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mState.getParameter(paramSendChannels)->setValue(mState.getParameter(paramSendChannels)->convertTo0to1(mSendChannels.get()));
 
     mTempoParameter = mState.getParameter(paramMetTempo);
-    
+
     mMetronome = std::make_unique<SonoAudio::Metronome>();
-    
+
     mMetronome->loadBarSoundFromBinaryData(BinaryData::bar_click_wav, BinaryData::bar_click_wavSize);
     mMetronome->loadBeatSoundFromBinaryData(BinaryData::beat_click_wav, BinaryData::beat_click_wavSize);
     mMetronome->setTempo(100.0);
@@ -371,9 +354,9 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     if (isplugin) {
         loadDefaultPluginSettings();
     }
-    
+
     loadGlobalState();
-    
+
     moveOldMisplacedFiles();
 
     mFreshInit = true;
@@ -406,7 +389,7 @@ void SonobusAudioProcessor::moveOldMisplacedFiles()
     dummyoptions.folderName          = "";
    #endif
     auto dummyloc = dummyoptions.getDefaultFile().getParentDirectory();
-    
+
     if (dummyloc.getFullPathName().contains("dummy") && dummyloc.exists()) {
         // move any files from here into our real one... (and outside the iterator loop in case it gets mad)
         std::vector<File> tomove;
@@ -420,14 +403,13 @@ void SonobusAudioProcessor::moveOldMisplacedFiles()
             }
         }
     }
-    
 }
 
 
 void SonobusAudioProcessor::setUseSpecificUdpPort(int port)
 {
     mUseSpecificUdpPort = port;
-    
+
     if (port != 0) {
         if (port != mUdpLocalPort) {
             cleanupAoo();

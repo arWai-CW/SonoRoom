@@ -89,26 +89,6 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
 
     // mLocalIPAddress = IPAddress::getLocalAddress();
 
-#if JUCE_IOS
-    auto addresses = IPAddress::getAllInterfaceAddresses(false);
-    for (auto& a : addresses) {
-        // look for local wifi interface address first
-        if (a.first != IPAddress::local(false) && (a.second == "en0" || a.second == "en1")) {
-            mLocalIPAddress = a.first;
-            break;
-        }
-    }
-    if (mLocalIPAddress.isNull()) {
-        // now accept anything
-        for (auto& a : addresses) {
-            // look for local wifi interface address first
-            if (a.first != IPAddress::local(false)) {
-                mLocalIPAddress = a.first;
-                break;
-            }
-        }
-    }
-#else
     auto addresses = IPAddress::getAllAddresses(false);
     for (auto& a : addresses) {
         if (a != IPAddress::local(false)) {
@@ -116,7 +96,6 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
             break;
         }
     }
-#endif
 
     mServerEndpoint = std::make_unique<EndpointState>();
     mServerEndpoint->owner = mUdpSocket.get();
@@ -314,14 +293,12 @@ void SonobusAudioProcessor::stopAooServer()
 void SonobusAudioProcessor::setAooServerEnabled(bool enabled)
 {
     mAooServerEnabled.store(enabled, std::memory_order_release);
-#if !(JUCE_IOS || JUCE_ANDROID)
     if (JUCEApplicationBase::isStandaloneApp()) {
         if (enabled)
             startAooServer();
         else
             stopAooServer();
     }
-#endif
 }
 
 bool SonobusAudioProcessor::isAooServerRunning() const
