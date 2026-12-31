@@ -1154,7 +1154,7 @@ SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::doAddRemotePeerIfNeces
     return retpeer;
 }
 
-void SonobusAudioProcessor::commitCacheForPeer(RemotePeer* retpeer)
+void SonobusAudioProcessor::commitCacheForPeer(RemotePeer* retpeer, bool captureLivePluginState)
 {
     if (retpeer->userName.isEmpty()) {
         DBG("username empty, can't commit");
@@ -1189,8 +1189,10 @@ void SonobusAudioProcessor::commitCacheForPeer(RemotePeer* retpeer)
     newcache.sharedAux2SendGain = retpeer->sharedAux2SendGain.load(std::memory_order_relaxed);
     newcache.vcaGroup = (int)retpeer->vcaGroup.load(std::memory_order_relaxed);
     newcache.lastUsedTimeMs = Time::currentTimeMillis();
-    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && mm->isThisTheMessageThread())
-        captureReceiveInsertSnapshot(retpeer);
+    if (captureLivePluginState) {
+        if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && mm->isThisTheMessageThread())
+            captureReceiveInsertSnapshot(retpeer);
+    }
     newcache.receiveInsertSlots = getPeerReceiveInsertSnapshot(retpeer);
 
     {
@@ -1280,12 +1282,12 @@ bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer* retpeer)
             retpeer->lastMultiChanParams[i] = cache.channelGroupMultiParams[i];
         }
 
-        if (!cache.receiveInsertSlots.empty() && retpeer->receiveInsert &&
+        if (cache.receiveInsertSlots && !cache.receiveInsertSlots->empty() && retpeer->receiveInsert &&
             retpeer->receiveInsert->occupiedCount() == 0) {
-            auto slots = cache.receiveInsertSlots;
+            auto slots = *cache.receiveInsertSlots;
             {
                 std::lock_guard<std::mutex> guard(retpeer->receiveInsertSnapshotMutex);
-                retpeer->receiveInsertSnapshot = slots;
+                retpeer->receiveInsertSnapshot = cache.receiveInsertSlots;
             }
             retpeer->receiveInsertGeneration->fetch_add(1);
             restoreInsertChainAsync(retpeer->receiveInsert, std::move(slots), retpeer->receiveInsertAlive,

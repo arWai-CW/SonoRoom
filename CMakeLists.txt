@@ -683,6 +683,7 @@ if(SONOROOM_BUILD_TESTS)
         room_pbt_parsers
         room_plugin_scan_manifest
         room_peer_roster
+        room_persistent_state
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
@@ -766,6 +767,7 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_multitrack_recorder_test PRIVATE Threads::Threads)
     target_link_libraries(room_pbt_stateful_test PRIVATE Threads::Threads)
     target_link_libraries(room_peer_roster_test PRIVATE Threads::Threads)
+    target_link_libraries(room_persistent_state_test PRIVATE Threads::Threads)
 
     add_library(sonoroom_test_aoo_pcm STATIC
         deps/aoo/lib/src/sink.cpp
@@ -869,4 +871,10 @@ if(SONOROOM_BUILD_TESTS)
     target_include_directories(room_mixer_polling_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
     target_link_libraries(room_mixer_polling_test PRIVATE SonoBus)
     add_test(NAME room_mixer_polling COMMAND room_mixer_polling_test)
+
+    add_executable(room_persistent_state_integration_test scripts/test_room_persistent_state_integration.cpp)
+    target_compile_features(room_persistent_state_integration_test PRIVATE cxx_std_17)
+    target_include_directories(room_persistent_state_integration_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_persistent_state_integration_test PRIVATE SonoBus)
+    add_test(NAME room_persistent_state_integration COMMAND room_persistent_state_integration_test)
 endif()

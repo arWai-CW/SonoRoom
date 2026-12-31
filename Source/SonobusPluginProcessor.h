@@ -40,6 +40,7 @@
 #include "RoomMultitrackRecorder.h"
 #include "RoomLockState.h"
 #include "RoomMixSnapshot.h"
+#include "RoomPersistentState.h"
 
 namespace SonoAudio {
 class Metronome;
@@ -251,8 +252,24 @@ public:
 
     void parameterChanged (const String &parameterID, float newValue) override;
 
+    using PersistentStateDirtyLayer = roompersistentstate::DirtyLayer;
+    using SlotSnapshotListPtr = std::shared_ptr<const std::vector<roomeffectpresets::SlotSnapshot>>;
+    using SlotSnapshotPtr = std::shared_ptr<const roomeffectpresets::SlotSnapshot>;
 
-    void getStateInformationWithOptions(MemoryBlock& destData, bool includecache=true, bool includeInputGroups = true, bool xmlformat=false);
+    struct PersistentStateSnapshot {
+        struct Data;
+        std::shared_ptr<const Data> data;
+
+        bool isValid() const noexcept { return data != nullptr; }
+        ValueTree materializeValueTree() const;
+        String
+        toXmlString(const XmlElement::TextFormat& format = XmlElement::TextFormat().singleLine().withoutHeader()) const;
+    };
+
+    PersistentStateSnapshot capturePersistentStateSnapshot(bool includecache = true, bool includeInputGroups = true,
+                                                           bool forceLivePluginCapture = false);
+    void getStateInformationWithOptions(MemoryBlock& destData, bool includecache = true, bool includeInputGroups = true,
+                                        bool xmlformat = false, bool forceLivePluginCapture = true);
     void setStateInformationWithOptions (const void* data, int sizeInBytes, bool includecache=true, bool includeInputGroups = true, bool xmlformat=false, bool allowAutoReconnect=true);
 
     bool saveCurrentAsDefaultPluginSettings();
@@ -528,8 +545,12 @@ public:
 
     // SonoRoom: persist the self stream-output insert chain & shared reverb across restarts.
     std::function<void()> onPersistentStateChanged;
-    void markPersistentStateDirty();
-    void notifyPersistentStateChanged() { markPersistentStateDirty(); }
+    void markPersistentStateDirty(PersistentStateDirtyLayer layer = PersistentStateDirtyLayer::Params);
+    void notifyPersistentStateChanged() { markPersistentStateDirty(PersistentStateDirtyLayer::Params); }
+    void notifyPluginStateChanged() { markPersistentStateDirty(PersistentStateDirtyLayer::Plugins); }
+    PersistentStateDirtyLayer getPersistentStateDirtyLayers() const noexcept { return persistentDirtyTracker.peek(); }
+    bool hasPendingPluginStateDirty() const noexcept { return persistentDirtyTracker.hasPluginsDirty(); }
+    uint64_t getPersistentStateRevision() const noexcept { return persistentDirtyTracker.revision(); }
     bool pollPersistentStateDirty();
     void resetPersistentStateTracking();
 
@@ -1228,7 +1249,7 @@ private:
         float sharedAux2SendGain = 0.0f;
         int vcaGroup = roomvca::kUnassigned;
         int64 lastUsedTimeMs = 0;
-        std::vector<roomeffectpresets::SlotSnapshot> receiveInsertSlots;
+        SlotSnapshotListPtr receiveInsertSlots;
     };
 
     // key is peer name
@@ -1300,10 +1321,10 @@ private:
     void ensureBuffersAfterLayoutChange();
     void timerCallback() override;
 
-    void commitCacheForPeer(RemotePeer * peer);
+    void commitCacheForPeer(RemotePeer* peer, bool captureLivePluginState = true);
     bool findAndLoadCacheForPeer(RemotePeer * peer);
     void captureReceiveInsertSnapshot(RemotePeer * peer);
-    std::vector<roomeffectpresets::SlotSnapshot> getPeerReceiveInsertSnapshot(RemotePeer * peer) const;
+    SlotSnapshotListPtr getPeerReceiveInsertSnapshot(RemotePeer* peer) const;
     std::shared_ptr<AudioPluginFormatManager> getPluginRestoreFormatsFor(const PluginDescription& description);
     void restoreInsertChainAsync(std::weak_ptr<roompeerreceive::Insert> weakInsert,
                                  std::vector<roomeffectpresets::SlotSnapshot> slots,
@@ -1368,7 +1389,7 @@ private:
     foleys::LevelMeterSource sharedAux2ReturnMeter;
     mutable roomloudness::IntegratedLoudnessMeter sharedAux2LoudnessMeter;
     mutable std::mutex sharedAux2SnapshotMutex;
-    std::vector<roomeffectpresets::SlotSnapshot> savedSharedAux2Slots;
+    SlotSnapshotListPtr savedSharedAux2Slots;
     std::shared_ptr<std::atomic<uint64_t>> sharedAux2Generation = std::make_shared<std::atomic<uint64_t>>(0);
     std::shared_ptr<std::atomic<bool>> sharedAux2Restoring = std::make_shared<std::atomic<bool>>(false);
     // SonoRoom: self stream-output chain state. Buffers are pre-allocated in
@@ -1380,12 +1401,12 @@ private:
     std::atomic<bool> selfStreamAudition { false };
     std::atomic<bool> persistentFingerprintInitialized { false };
     std::atomic<bool> suppressPersistentStateDirty { false };
-    std::atomic<uint64_t> persistentStateRevision { 0 };
+    roompersistentstate::DirtyTracker persistentDirtyTracker;
     uint64_t lastInsertFingerprint = 0;
     uint64_t lastParamFingerprint = 0;
     int persistentPollCounter = 0;
     mutable std::mutex selfStreamSnapshotMutex;
-    std::vector<roomeffectpresets::SlotSnapshot> savedSelfStreamInsertSlots;
+    SlotSnapshotListPtr savedSelfStreamInsertSlots;
     std::shared_ptr<std::atomic<uint64_t>> selfStreamInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
     std::shared_ptr<std::atomic<bool>> selfStreamInsertRestoring = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<bool>> pluginRestoreAlive = std::make_shared<std::atomic<bool>>(true);
@@ -1413,8 +1434,8 @@ private:
     RoomSafetyGuard::SoftLimiter masterStreamSoftLimiter;
     RoomSafetyGuard::SoftLimiter masterLocalSoftLimiter;
     mutable std::mutex masterInsertSnapshotMutex;
-    std::vector<roomeffectpresets::SlotSnapshot> savedMasterPreInsertSlots;
-    std::vector<roomeffectpresets::SlotSnapshot> savedMasterPostInsertSlots;
+    SlotSnapshotListPtr savedMasterPreInsertSlots;
+    SlotSnapshotListPtr savedMasterPostInsertSlots;
     std::shared_ptr<std::atomic<uint64_t>> masterInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
     std::shared_ptr<std::atomic<bool>> masterInsertRestoring = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<uint64_t>> masterPostInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
@@ -1436,7 +1457,7 @@ private:
     Atomic<bool> sharedReverbWetOnly { false };
     Atomic<bool> sharedReverbPreFader { false };
     CriticalSection sharedReverbSavedLock;
-    std::optional<roomeffectpresets::SlotSnapshot> savedSharedReverbPlugin;
+    SlotSnapshotPtr savedSharedReverbPlugin;
     std::shared_ptr<AudioPluginFormatManager> sharedReverbFormats;
     std::shared_ptr<std::atomic<bool>> sharedReverbAlive = std::make_shared<std::atomic<bool>>(true);
     std::atomic<bool> sharedReverbRestoring { false };

@@ -338,11 +338,14 @@ private:
     class ReverbEditorWindow final : public juce::DocumentWindow
     {
     public:
-        explicit ReverbEditorWindow(const juce::String& title);
+        explicit ReverbEditorWindow(const juce::String& title, std::function<void()> onClosedIn = {});
 
         ~ReverbEditorWindow() override;
 
         void closeButtonPressed() override;
+
+    private:
+        std::function<void()> onClosed;
     };
 
     void openSharedReverbPluginEditor();
