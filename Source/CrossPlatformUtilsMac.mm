@@ -19,7 +19,6 @@ void getSafeAreaInsets(void * component, float & top, float & bottom, float & le
     top = bottom = left = right = 0;
 }
 
-
 void disableAppNap()
 {
     [[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiated | NSActivityLatencyCritical
