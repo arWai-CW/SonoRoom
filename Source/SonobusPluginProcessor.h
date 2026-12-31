@@ -555,7 +555,15 @@ public:
     }
     float getSelfStreamIntegratedLufs() const { return selfStreamLoudnessMeter.getIntegratedLufs(); }
     void resetSelfStreamLoudness() { selfStreamLoudnessMeter.requestReset(); }
-    void beginStreamOutputBlock() noexcept { streamMixReady.reset(); }
+    void beginStreamOutputBlock(bool externalConsumerActive = false) noexcept
+    {
+        streamMixReady.reset();
+        externalStreamConsumerActive.store(externalConsumerActive, std::memory_order_release);
+    }
+    bool isExternalStreamConsumerActive() const noexcept
+    {
+        return externalStreamConsumerActive.load(std::memory_order_acquire);
+    }
 
     // SonoRoom: master bus insert chains, configurable soft limiter, and telemetry.
     enum class MasterInsertTarget : int { StreamMix = 0, LocalOutput = 1 };
@@ -1420,6 +1428,8 @@ private:
     std::shared_ptr<std::atomic<uint64_t>> masterPostInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
     std::shared_ptr<std::atomic<bool>> masterPostInsertRestoring = std::make_shared<std::atomic<bool>>(false);
     roomstream::FreshMix streamMixReady;
+    std::atomic<bool> externalStreamConsumerActive{false};
+    roomstream::StreamDemandTracker mStreamDemandTracker;
     roomsharedreverb::PluginHost sharedReverbHostPlugin;
     std::unique_ptr<DocumentWindow> sharedReverbPluginEditor;
     aoo::isource::pointer sharedReverbSource;

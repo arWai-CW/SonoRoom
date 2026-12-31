@@ -663,6 +663,7 @@ if(SONOROOM_BUILD_TESTS)
         room_codec_policy
         room_net_qos
         room_stream_bridge
+        room_stream_demand
         room_obs_transport
         room_obs_installer
         room_peer_transfer_rate
@@ -869,4 +870,10 @@ if(SONOROOM_BUILD_TESTS)
     target_include_directories(room_mixer_polling_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
     target_link_libraries(room_mixer_polling_test PRIVATE SonoBus)
     add_test(NAME room_mixer_polling COMMAND room_mixer_polling_test)
+
+    add_executable(room_stream_idle_gating_test scripts/test_room_stream_idle_gating.cpp)
+    target_compile_features(room_stream_idle_gating_test PRIVATE cxx_std_17)
+    target_include_directories(room_stream_idle_gating_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_stream_idle_gating_test PRIVATE SonoBus)
+    add_test(NAME room_stream_idle_gating COMMAND room_stream_idle_gating_test)
 endif()

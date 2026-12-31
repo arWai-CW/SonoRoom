@@ -64,6 +64,7 @@ jobs:
             test_room_codec_policy
             test_room_net_qos
             test_room_stream_bridge
+            test_room_stream_demand
             test_room_obs_transport
             test_room_obs_installer
             test_room_peer_transfer_rate
