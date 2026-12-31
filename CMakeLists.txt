@@ -338,8 +338,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/AutoUpdater.h
         Source/ChannelGroup.cpp
         Source/ChannelGroup.h
-        Source/ConnectView.cpp
-        Source/ConnectView.h
         Source/DebugLogC.h
         Source/EffectParams.cpp
         Source/EffectParams.h
@@ -348,6 +346,8 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/LevelMeterLookAndFeelMethods.h
         Source/Metronome.cpp
         Source/Metronome.h
+        Source/RoomLobbyView.cpp
+        Source/RoomLobbyView.h
         Source/RunCumulantor.cpp
         Source/RunCumulantor.h
         Source/RunningCumulant.h

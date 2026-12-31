@@ -9,6 +9,7 @@
 #include "SonobusTypes.h"
 #include "AutoUpdater.h"
 #include "SharedReverbView.h"
+#include "RoomLobbyView.h"
 #include "RoomMixerView.h"
 #include "RoomStyle.h"
 
@@ -84,14 +85,6 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor(SonobusAudioProcessor& 
     } else {
         processor.setCurrentUsername(currConnectionInfo.userName);
     }
-
-    mConnectView = std::make_unique<ConnectView>(processor, currConnectionInfo);
-    mConnectView->setWantsKeyboardFocus(true);
-    mConnectView->updateServerFieldsFromConnectionInfo();
-    mConnectView->addComponentListener(this);
-    mConnectView->addListener(this);
-    mConnectView->setVisible(false);
-    addChildComponent(mConnectView.get());
 
     processor.getValueTreeState().addParameterListener(SonobusAudioProcessor::paramMainSendMute, this);
     processor.getValueTreeState().addParameterListener(SonobusAudioProcessor::paramMainRecvMute, this);
@@ -225,11 +218,6 @@ void SonobusAudioProcessorEditor::updateUseKeybindings()
         if (!processor.getDisableKeyboardShortcuts())
             mMixerWindow->addKeyListener(commandManager.getKeyMappings());
     }
-}
-
-void SonobusAudioProcessorEditor::connectionsChanged(ConnectView *comp)
-{
-    updateState(false);
 }
 
 void SonobusAudioProcessorEditor::aooClientConnected(SonobusAudioProcessor *comp, bool success, const String & errmesg, bool reconnecting)
@@ -464,17 +452,94 @@ void SonobusAudioProcessorEditor::timerCallback(int timerid)
 void SonobusAudioProcessorEditor::connectWithInfo(const AooServerConnectionInfo& info, bool allowEmptyGroup,
                                                   bool copyInfoOnly)
 {
+    const bool preserveLobbyState = (&info == &currConnectionInfo);
     currConnectionInfo = info;
 
     if (!copyInfoOnly) {
         cancelPendingRoomRebuild();
         if (currConnectionInfo.serverHost.isEmpty() && !readSimpleRoomServer(currConnectionInfo))
             return;
-        mConnectView->connectWithInfo(currConnectionInfo, allowEmptyGroup);
+        performConnectWithInfo(currConnectionInfo, allowEmptyGroup, preserveLobbyState, lobbyRoomRequest);
     } else if (info.serverHost.isNotEmpty()) {
         const auto address = RoomServerAddress::Address{info.serverHost, info.serverPort}.toString();
         processor.setRoomServerAddress(address);
         updateSimpleRoomServerField();
+        if (auto* lobby = getOpenLobbyView())
+            lobby->updateServerFieldsFromConnectionInfo();
+    }
+}
+
+void SonobusAudioProcessorEditor::performConnectWithInfo(const AooServerConnectionInfo& info, bool allowEmptyGroup,
+                                                         bool preserveLobbyState, bool isLobbyRoom)
+{
+    if (!preserveLobbyState)
+        lobbyRoomRequest = isLobbyRoom;
+
+    if (info.userName.length() > AooServerConnectionInfo::maxNicknameLength) {
+        const auto mesg = TRANS("Use a nickname of at most 64 characters.");
+        updateServerStatusLabel(mesg, false);
+        finishInviteJoin(mesg);
+        return;
+    }
+    if (info.groupName.length() > AooServerConnectionInfo::maxRoomNameLength) {
+        const auto mesg = TRANS("Use a room name of at most 128 characters.");
+        updateServerStatusLabel(mesg, false);
+        finishInviteJoin(mesg);
+        return;
+    }
+    currConnectionInfo = info;
+
+    if (currConnectionInfo.groupName.isEmpty() && !allowEmptyGroup) {
+        const auto mesg = TRANS("Enter a room name first.");
+        if (auto* lobby = getOpenLobbyView()) {
+            lobby->updateServerStatusLabel(mesg, true);
+            lobby->highlightFieldError(info.groupIsPublic ? RoomLobbyView::FieldError::publicRoomName
+                                                          : RoomLobbyView::FieldError::privateRoomName);
+        }
+        finishInviteJoin(mesg);
+        return;
+    }
+
+    if (currConnectionInfo.userName.trim().isEmpty()) {
+        const auto mesg = TRANS("You need to specify a user name!");
+        if (auto* lobby = getOpenLobbyView()) {
+            lobby->updateServerStatusLabel(mesg, true);
+            lobby->highlightFieldError(info.groupIsPublic ? RoomLobbyView::FieldError::publicUsername
+                                                          : RoomLobbyView::FieldError::privateUsername);
+        }
+        finishInviteJoin(mesg);
+        return;
+    }
+
+    if (currConnectionInfo.serverHost.isNotEmpty() && currConnectionInfo.serverPort > 0 &&
+        currConnectionInfo.serverPort <= 65535) {
+        const auto address = RoomServerAddress::Address{info.serverHost, info.serverPort}.toString();
+        processor.setRoomServerAddress(address);
+        updateSimpleRoomServerField();
+        processor.disconnectFromServer();
+        processor.setCurrentUsername(info.userName);
+        updateSimpleRoomUsernameField();
+        if (auto* lobby = getOpenLobbyView()) {
+            lobby->clearFieldErrors();
+            lobby->updatePublicGroups();
+        }
+
+        Component::SafePointer<SonobusAudioProcessorEditor> self(this);
+        const auto requestId = ++connectRequestId;
+        Timer::callAfterDelay(100, [self, requestId, info] {
+            if (self == nullptr || self->connectRequestId != requestId)
+                return;
+            self->processor.connectToServer(info.serverHost, info.serverPort, info.userName, info.userPassword);
+            self->updateState(false);
+        });
+    } else {
+        const auto mesg = TRANS("Enter a server address (host or host:port).");
+        if (auto* lobby = getOpenLobbyView()) {
+            lobby->updateServerStatusLabel(mesg, true);
+            lobby->highlightFieldError(info.groupIsPublic ? RoomLobbyView::FieldError::publicServer
+                                                          : RoomLobbyView::FieldError::privateServer);
+        }
+        finishInviteJoin(mesg);
     }
 }
 
@@ -528,23 +593,6 @@ void SonobusAudioProcessorEditor::showMixer()
     mMixerWindow->toFront(true);
 }
 
-void SonobusAudioProcessorEditor::showConnectPopup(bool flag)
-{
-    if (!mConnectView)
-        return;
-
-    if (flag) {
-        mConnectView->toFront(true);
-        mConnectView->updateState();
-        mConnectView->setVisible(true);
-        mConnectView->grabInitialFocus();
-        setRoomHomeEnabled(false);
-    } else {
-        mConnectView->setVisible(false);
-        setRoomHomeEnabled(true);
-    }
-}
-
 void SonobusAudioProcessorEditor::showAudioSettings()
 {
     if (createStandaloneAudioSettingsComponent) {
@@ -581,8 +629,10 @@ void SonobusAudioProcessorEditor::parameterChanged(const String& parameterID, fl
 
 void SonobusAudioProcessorEditor::updateServerStatusLabel(const String& mesg, bool mainonly)
 {
-    if (!mainonly && mConnectView)
-        mConnectView->updateServerStatusLabel(mesg, mainonly);
+    if (!mainonly) {
+        if (auto* lobby = getOpenLobbyView())
+            lobby->updateServerStatusLabel(mesg, false);
+    }
 }
 
 void SonobusAudioProcessorEditor::addChatSystemMessage(const String& group, const String& user, const String& message)
@@ -641,7 +691,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     }
                     cancelPendingRoomRebuild();
                     statstr = TRANS("Failed to rebuild room: ") + ev.message;
-                    mConnectView->lobbyDisconnected();
+                    if (auto* lobby = getOpenLobbyView())
+                        lobby->lobbyDisconnected();
                     updateState();
                     updateServerStatusLabel(statstr, false);
                     updateSimpleRoom();
@@ -661,10 +712,11 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             }
             if (!ev.success) {
                 retryingNickname = false;
-                mConnectView->lobbyDisconnected();
+                if (auto* lobby = getOpenLobbyView())
+                    lobby->lobbyDisconnected();
                 finishInviteJoin(statstr);
                 if (ev.reconnecting && !isSimpleRoomVisible())
-                    showConnectPopup(true);
+                    openLobbyDrawer(false);
             }
 
             // we might already have autojoined a group, only attempt if we haven't
@@ -672,7 +724,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 // now attempt to join group
                 if (ev.success) {
                     if (!ev.reconnecting && currConnectionInfo.groupName.isNotEmpty()) {
-                        processor.setWatchPublicGroups(mConnectView->isLobbyRoomRequest());
+                        processor.setWatchPublicGroups(lobbyRoomRequest);
                         processor.joinServerGroup(currConnectionInfo.groupName, currConnectionInfo.groupPassword,
                                                   currConnectionInfo.groupIsPublic);
                     } else if (currConnectionInfo.groupName.isEmpty()) {
@@ -682,11 +734,14 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                             statstr = TRANS("Signed in. Select a room or use Quick Match.");
                     }
 
-                    mConnectView->updateServerFieldsFromConnectionInfo();
-                    mConnectView->lobbyConnected();
+                    if (auto* lobby = getOpenLobbyView()) {
+                        lobby->updateServerFieldsFromConnectionInfo();
+                        lobby->lobbyConnected();
+                    }
                 } else {
                     // switch to group page
-                    mConnectView->showActiveGroupTab();
+                    if (auto* lobby = getOpenLobbyView())
+                        lobby->showActiveGroupTab();
                 }
             } else {
                 DBG("Already joined a group, update currConnectionInfo");
@@ -711,7 +766,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             }
 
             pendingPeers.reset();
-            mConnectView->lobbyDisconnected();
+            if (auto* lobby = getOpenLobbyView())
+                lobby->lobbyDisconnected();
             if (!roomJoinPending && !ev.success)
                 setSimpleRoomStatus(statstr);
             updateServerStatusLabel(statstr);
@@ -729,7 +785,10 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     currConnectionInfo.timestamp = Time::getCurrentTime().toMilliseconds();
                     processor.addRecentServerConnectionInfo(currConnectionInfo);
                 }
-                mConnectView->lobbyRoomJoined();
+                if (auto* lobby = getOpenLobbyView()) {
+                    if (lobbyRoomRequest)
+                        lobby->lobbyRoomJoined();
+                }
                 if (retryingNickname) {
                     auto message = TRANS("Nickname in use. Signed in as ") + processor.getCurrentUsername();
                     if (isSimpleRoomVisible())
@@ -737,7 +796,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                 }
                 retryingNickname = false;
 
-                showConnectPopup(false);
+                closeLobbyDrawer();
 
                 addChatSystemMessage(ev.group, {}, statstr);
 
@@ -769,15 +828,18 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                         statstr = TRANS("Failed to join group: ") + ev.message;
 
                     if (!roomJoinPending || !isSimpleRoomVisible())
-                        showConnectPopup(true);
+                        openLobbyDrawer(false);
                     finishInviteJoin(statstr);
-                    if (ev.message == "wrong password")
-                        mConnectView->groupJoinFailed();
+                    if (auto* lobby = getOpenLobbyView()) {
+                        lobby->updateServerStatusLabel(statstr, true);
+                        if (ev.message == "wrong password")
+                            lobby->groupJoinFailed(lobbyRoomRequest);
+                    }
 
                     addChatSystemMessage(ev.group, {}, statstr);
 
                     // disconnect
-                    if (!mConnectView->isLobbyRoomRequest())
+                    if (!lobbyRoomRequest)
                         processor.disconnectFromServer();
                 }
             }
@@ -799,16 +861,21 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
 
             pendingPeers.reset();
             updateServerStatusLabel(statstr);
-            if (ev.success)
-                mConnectView->refreshLobby();
+            if (ev.success) {
+                if (auto* lobby = getOpenLobbyView())
+                    lobby->refreshLobby();
+            }
             updateState();
             resized();
         } else if (ev.type == ClientEvent::PublicGroupModifiedEvent) {
-            mConnectView->updatePublicGroups();
+            if (auto* lobby = getOpenLobbyView())
+                lobby->updatePublicGroups();
         } else if (ev.type == ClientEvent::PublicGroupDeletedEvent) {
-            mConnectView->updatePublicGroups();
+            if (auto* lobby = getOpenLobbyView())
+                lobby->updatePublicGroups();
         } else if (ev.type == ClientEvent::PublicGroupWatchReplyEvent) {
-            mConnectView->publicGroupWatchReply();
+            if (auto* lobby = getOpenLobbyView())
+                lobby->publicGroupWatchReply();
         } else if (ev.type == ClientEvent::PeerJoinEvent) {
             DBG("Peer " << ev.user << "joined doing full update");
 
@@ -854,25 +921,14 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
         notifySimpleRoomChatEvents();
 }
 
-void SonobusAudioProcessorEditor::componentVisibilityChanged(Component& component)
-{
-    if (&component == mConnectView.get()) {
-        setRoomHomeEnabled(!mConnectView->isVisible());
-    }
-}
-
 bool SonobusAudioProcessorEditor::keyPressed(const KeyPress& key)
 {
-    bool gotone = false;
-
-    if (key.isKeyCode(KeyPress::escapeKey)) {
-        if (mConnectView && mConnectView->isVisible()) {
-            mConnectView->escapePressed();
-            gotone = true;
-        }
+    if (key.isKeyCode(KeyPress::escapeKey) && getOpenLobbyView() != nullptr) {
+        closeLobbyDrawer();
+        return true;
     }
 
-    return gotone;
+    return false;
 }
 
 void SonobusAudioProcessorEditor::paint(Graphics& g)
@@ -900,9 +956,6 @@ void SonobusAudioProcessorEditor::resized()
             mMenuBar->setBounds(menuBounds);
         }
     }
-
-    if (mConnectView && mConnectView->isVisible())
-        mConnectView->setBounds(getLocalBounds());
 
     if (!layoutSimpleRoom(mainBounds))
         setRoomHomeBounds(mainBounds);
@@ -1347,11 +1400,7 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
             break;
         }
         case SonobusCommands::Connect: {
-            if (mConnectView) {
-                mConnectView->setUsernameFields(processor.getCurrentUsername());
-                mConnectView->showPublicGroupTab();
-                showConnectPopup(true);
-            }
+            openLobbyDrawer(false);
             break;
         }
         case SonobusCommands::Disconnect: {

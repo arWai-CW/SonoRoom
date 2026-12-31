@@ -116,6 +116,22 @@ int main()
     ok &= check(RoomInvite::isParameterLink(advancedInvite)
                 && advancedInvite.getParameterValues()[advancedInvite.getParameterNames().indexOf("server")]
                        == customAddress.toString(), "advanced link carries server parameter");
+    RoomInvite::ParameterInvite parsedAdvanced;
+    ok &=
+        check(RoomInvite::parseParameterLink(advancedInvite, parsedAdvanced) && parsedAdvanced.groupName == "My Room" &&
+                  parsedAdvanced.groupPassword == "secret" && parsedAdvanced.groupIsPublic &&
+                  parsedAdvanced.server.host == customAddress.host && parsedAdvanced.server.port == customAddress.port,
+              "parseParameterLink extracts group, password, public flag, and server");
+    RoomInvite::ParameterInvite parsedBadServer;
+    ok &= check(
+        !RoomInvite::parseParameterLink(juce::URL("sonoroom://join?g=My%20Room&server=bad:99999"), parsedBadServer),
+        "parseParameterLink rejects invalid server parameter");
+    RoomInvite::ParameterInvite parsedLegacy;
+    ok &= check(RoomInvite::parseParameterLink(
+                    juce::URL("https://go.sonobus.net/sblaunch?s=a.example&g=My%20Room&p=pw"), parsedLegacy) &&
+                    parsedLegacy.groupName == "My Room" && parsedLegacy.groupPassword == "pw" &&
+                    !parsedLegacy.groupIsPublic && !parsedLegacy.server,
+                "parseParameterLink parses legacy parameter links");
     for (const auto* address : { "", " :10998", "your-server.example:", "your-server.example:0",
                                 "your-server.example:65536", "your-server.example:2x", "https://your-server.example",
                                 "your-server.example:9999999999999999" })
