@@ -792,6 +792,10 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(aoo_sink_needs_send_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_sink_needs_send COMMAND aoo_sink_needs_send_test)
 
+    add_executable(aoo_sink_channel_bounds_test scripts/test_aoo_sink_channel_bounds.cpp)
+    target_link_libraries(aoo_sink_channel_bounds_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_sink_channel_bounds COMMAND aoo_sink_channel_bounds_test)
+
     add_executable(aoo_packet_bounds_test scripts/test_aoo_packet_bounds.cpp)
     target_link_libraries(aoo_packet_bounds_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_packet_bounds COMMAND aoo_packet_bounds_test)
