@@ -83,6 +83,7 @@ jobs:
             test_room_pbt_stateful
             test_room_pbt_parsers
             test_room_plugin_scan_manifest
+            test_room_endpoint_table
           )
 
           for t in "${TESTS[@]}"; do
@@ -139,6 +140,7 @@ jobs:
             test_room_lock_state
             test_room_pbt_audio
             test_room_pbt_stateful
+            test_room_endpoint_table
           )
 
           for t in "${TESTS[@]}"; do

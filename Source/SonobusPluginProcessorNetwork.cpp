@@ -230,9 +230,7 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
         publishAudioPeerRoster();
         {
             const ScopedLock epLock(mEndpointsLock);
-            mEndpoints.clear();
-            mEndpointByAddr.clear();
-            mEndpointByRelayId.clear();
+            mEndpointTable.clear();
         }
 
         sharedReverbDestinations.clear();
@@ -706,101 +704,230 @@ template <typename KeyT> bool tryParseIpEndpointKey(const String& host, int port
     }
     return false;
 }
+inline int64_t currentEndpointTimeMs() noexcept
+{
+    return static_cast<int64_t>(Time::getMillisecondCounterHiRes());
+}
+
+inline socklen_t rawSockaddrLength(const struct sockaddr* sa) noexcept
+{
+    if (!sa)
+        return 0;
+    if (sa->sa_family == AF_INET)
+        return static_cast<socklen_t>(sizeof(struct sockaddr_in));
+    if (sa->sa_family == AF_INET6)
+        return static_cast<socklen_t>(sizeof(struct sockaddr_in6));
+    return 0;
+}
 } // namespace
 
-SonobusAudioProcessor::EndpointState* SonobusAudioProcessor::findOrAddRawEndpoint(void* rawaddr, int64_t relayId)
+bool SonobusAudioProcessor::isRawAddressBlocked(const struct sockaddr* sa) const
+{
+    if (!sa || (sa->sa_family != AF_INET && sa->sa_family != AF_INET6))
+        return false;
+
+    char hostip[INET6_ADDRSTRLEN];
+    if (inet_ntop(sa->sa_family, get_in_addr(const_cast<struct sockaddr*>(sa)), hostip, sizeof(hostip)) == nullptr)
+        return false;
+
+    return isAddressBlocked(String(hostip));
+}
+
+bool SonobusAudioProcessor::isEndpointProtectedLocked(const EndpointState* ep) const
+{
+    if (!ep)
+        return true;
+    if (mServerEndpoint && mServerEndpoint.get() == ep)
+        return true;
+    if (ep->activePins.load(std::memory_order_acquire) > 0)
+        return true;
+    for (const auto* peer : mRemotePeers) {
+        if (peer && peer->endpoint == ep)
+            return true;
+    }
+    if (mKnownGroupPeerEndpoints.find(const_cast<EndpointState*>(ep)) != mKnownGroupPeerEndpoints.end())
+        return true;
+    return false;
+}
+
+std::shared_ptr<SonobusAudioProcessor::EndpointState>
+SonobusAudioProcessor::findRawEndpointShared(const struct sockaddr* rawaddr, int64_t relayId)
+{
+    if (!relayId && !rawaddr)
+        return nullptr;
+
+    EndpointKey key;
+    const bool hasKey = !relayId && makeEndpointKey(rawaddr, key);
+    if (!relayId && !hasKey)
+        return nullptr;
+
+    const int64_t nowMs = currentEndpointTimeMs();
+    const ScopedLock sl(mEndpointsLock);
+    if (relayId)
+        return mEndpointTable.findByRelayId(relayId, nowMs);
+    return mEndpointTable.findByAddr(key, nowMs);
+}
+
+SonobusAudioProcessor::EndpointState* SonobusAudioProcessor::findRawEndpoint(const struct sockaddr* rawaddr,
+                                                                             int64_t relayId)
+{
+    return findRawEndpointShared(rawaddr, relayId).get();
+}
+
+std::shared_ptr<SonobusAudioProcessor::EndpointState>
+SonobusAudioProcessor::findEndpointShared(const String& host, int port, int64_t relayId)
+{
+    EndpointKey key;
+    const bool hasKey = !relayId && tryParseIpEndpointKey(host, port, key);
+    const int64_t nowMs = currentEndpointTimeMs();
+
+    const ScopedLock sl(mEndpointsLock);
+    if (relayId)
+        return mEndpointTable.findByRelayId(relayId, nowMs);
+    if (hasKey)
+        return mEndpointTable.findByAddr(key, nowMs);
+
+    for (const auto& ep : mEndpointTable.entries()) {
+        if (ep && !ep->relayId && ep->ipaddr == host && ep->port == port) {
+            ep->lastSeenMs.store(nowMs, std::memory_order_relaxed);
+            return ep;
+        }
+    }
+    return nullptr;
+}
+
+std::shared_ptr<SonobusAudioProcessor::EndpointState>
+SonobusAudioProcessor::findOrAddRawEndpointShared(const void* rawaddr, int64_t relayId, bool isAuthoritative)
 {
     if (!rawaddr)
         return nullptr;
 
-    struct sockaddr* sa = static_cast<struct sockaddr*>(rawaddr);
+    const struct sockaddr* sa = static_cast<const struct sockaddr*>(rawaddr);
     EndpointKey key;
     const bool hasKey = makeEndpointKey(sa, key);
+    const int64_t nowMs = currentEndpointTimeMs();
 
     {
         const ScopedLock sl(mEndpointsLock);
         if (relayId) {
-            auto it = mEndpointByRelayId.find(relayId);
-            if (it != mEndpointByRelayId.end())
-                return it->second;
+            if (auto existing = mEndpointTable.findByRelayId(relayId, nowMs))
+                return existing;
         } else if (hasKey) {
-            auto it = mEndpointByAddr.find(key);
-            if (it != mEndpointByAddr.end())
-                return it->second;
+            if (auto existing = mEndpointTable.findByAddr(key, nowMs))
+                return existing;
         }
     }
 
     char hostip[INET6_ADDRSTRLEN];
-    if (inet_ntop(sa->sa_family, get_in_addr(sa), hostip, sizeof(hostip)) == nullptr) {
+    if (inet_ntop(sa->sa_family, get_in_addr(const_cast<struct sockaddr*>(sa)), hostip, sizeof(hostip)) == nullptr) {
         DBG("Error converting raw addr to IP");
         return nullptr;
     }
 
     const String ipaddr(hostip);
-    const int port = ntohs(get_in_port(sa));
+    const int port = ntohs(get_in_port(const_cast<struct sockaddr*>(sa)));
+    const socklen_t saLen = rawSockaddrLength(sa);
 
+    auto newEndpoint = std::make_shared<EndpointState>(sa, saLen, ipaddr, port);
+    newEndpoint->owner = mUdpSocket.get();
+    newEndpoint->relayId = relayId;
+    if (relayId) {
+        newEndpoint->relayClient = mAooClient.get();
+    } else if (hasKey) {
+        newEndpoint->addrKey = key;
+        newEndpoint->hasAddrKey = true;
+    }
+
+    // Strict lock order: mCoreLock before mEndpointsLock (matches resetAooClientEngine).
+    const ScopedReadLock coreLock(mCoreLock);
     const ScopedLock sl(mEndpointsLock);
     if (relayId) {
-        auto it = mEndpointByRelayId.find(relayId);
-        if (it != mEndpointByRelayId.end())
-            return it->second;
+        if (auto existing = mEndpointTable.findByRelayId(relayId, nowMs))
+            return existing;
     } else if (hasKey) {
-        auto it = mEndpointByAddr.find(key);
-        if (it != mEndpointByAddr.end())
-            return it->second;
+        if (auto existing = mEndpointTable.findByAddr(key, nowMs))
+            return existing;
     }
 
-    auto* endpoint = mEndpoints.add(new EndpointState(ipaddr, port));
-    endpoint->owner = mUdpSocket.get();
-    endpoint->relayId = relayId;
-    if (relayId) {
-        endpoint->relayClient = mAooClient.get();
-        mEndpointByRelayId[relayId] = endpoint;
-    } else if (hasKey) {
-        mEndpointByAddr[key] = endpoint;
+    const bool allowOverflow = isAuthoritative || (relayId != 0);
+    if (!mEndpointTable.canInsert(allowOverflow, nowMs,
+                                  [this](const EndpointState* ep) { return isEndpointProtectedLocked(ep); })) {
+        DBG("Endpoint table full; dropping unassociated endpoint " << ipaddr << ":" << port);
+        return nullptr;
     }
+
+    mEndpointTable.insert(newEndpoint, nowMs);
     DBG("Added new endpoint for " << ipaddr << ":" << port);
-    return endpoint;
+    return newEndpoint;
+}
+
+SonobusAudioProcessor::EndpointState* SonobusAudioProcessor::findOrAddRawEndpoint(void* rawaddr, int64_t relayId)
+{
+    return findOrAddRawEndpointShared(rawaddr, relayId, true).get();
+}
+
+std::shared_ptr<SonobusAudioProcessor::EndpointState>
+SonobusAudioProcessor::findOrAddEndpointShared(const String& host, int port, int64_t relayId, bool isAuthoritative)
+{
+    if (auto existing = findEndpointShared(host, port, relayId))
+        return existing;
+
+    EndpointKey key;
+    const bool hasKey = !relayId && tryParseIpEndpointKey(host, port, key);
+
+    // Resolve host outside mEndpointsLock so DNS lookup never stalls the UDP receive thread.
+    auto newEndpoint = std::make_shared<EndpointState>(host, port);
+    newEndpoint->owner = mUdpSocket.get();
+    newEndpoint->relayId = relayId;
+    if (relayId) {
+        newEndpoint->relayClient = mAooClient.get();
+    } else if (hasKey) {
+        newEndpoint->addrKey = key;
+        newEndpoint->hasAddrKey = true;
+    } else {
+        EndpointKey resolvedKey;
+        if (makeEndpointKey(newEndpoint->getRawAddr(), resolvedKey)) {
+            newEndpoint->addrKey = resolvedKey;
+            newEndpoint->hasAddrKey = true;
+        }
+    }
+
+    const int64_t nowMs = currentEndpointTimeMs();
+    // Strict lock order: mCoreLock before mEndpointsLock (matches resetAooClientEngine).
+    const ScopedReadLock coreLock(mCoreLock);
+    const ScopedLock sl(mEndpointsLock);
+
+    if (relayId) {
+        if (auto existing = mEndpointTable.findByRelayId(relayId, nowMs))
+            return existing;
+    } else if (newEndpoint->hasAddrKey) {
+        if (auto existing = mEndpointTable.findByAddr(newEndpoint->addrKey, nowMs))
+            return existing;
+    } else {
+        for (const auto& ep : mEndpointTable.entries()) {
+            if (ep && !ep->relayId && ep->ipaddr == host && ep->port == port) {
+                ep->lastSeenMs.store(nowMs, std::memory_order_relaxed);
+                return ep;
+            }
+        }
+    }
+
+    const bool allowOverflow = isAuthoritative || (relayId != 0);
+    if (!mEndpointTable.canInsert(allowOverflow, nowMs,
+                                  [this](const EndpointState* ep) { return isEndpointProtectedLocked(ep); })) {
+        DBG("Endpoint table full; dropping unassociated endpoint " << host << ":" << port);
+        return nullptr;
+    }
+
+    mEndpointTable.insert(newEndpoint, nowMs);
+    DBG("Added new endpoint for " << host << ":" << port);
+    return newEndpoint;
 }
 
 SonobusAudioProcessor::EndpointState* SonobusAudioProcessor::findOrAddEndpoint(const String& host, int port,
                                                                                int64_t relayId)
 {
-    EndpointKey key;
-    const bool hasKey = !relayId && tryParseIpEndpointKey(host, port, key);
-
-    const ScopedLock sl(mEndpointsLock);
-
-    if (relayId) {
-        auto it = mEndpointByRelayId.find(relayId);
-        if (it != mEndpointByRelayId.end())
-            return it->second;
-    } else if (hasKey) {
-        auto it = mEndpointByAddr.find(key);
-        if (it != mEndpointByAddr.end())
-            return it->second;
-    } else {
-        for (auto* ep : mEndpoints) {
-            if (!ep->relayId && ep->ipaddr == host && ep->port == port)
-                return ep;
-        }
-    }
-
-    auto* endpoint = mEndpoints.add(new EndpointState(host, port));
-    endpoint->owner = mUdpSocket.get();
-    endpoint->relayId = relayId;
-    if (relayId) {
-        endpoint->relayClient = mAooClient.get();
-        mEndpointByRelayId[relayId] = endpoint;
-    } else if (hasKey) {
-        mEndpointByAddr[key] = endpoint;
-    } else {
-        EndpointKey resolvedKey;
-        if (makeEndpointKey(endpoint->getRawAddr(), resolvedKey))
-            mEndpointByAddr[resolvedKey] = endpoint;
-    }
-    DBG("Added new endpoint for " << host << ":" << port);
-    return endpoint;
+    return findOrAddEndpointShared(host, port, relayId, true).get();
 }
 
 void SonobusAudioProcessor::doReceiveData()
@@ -854,45 +981,46 @@ void SonobusAudioProcessor::doReceiveData()
 #endif
         int nbytes = nbytesRaw;
 
-        // Fast zero-String-alloc endpoint lookup keyed by raw sockaddr.
-        EndpointState* endpoint = findOrAddRawEndpoint(&senderAddr, 0);
-        if (!endpoint)
-            continue;
+        // Fast read-only, zero-alloc endpoint lookup keyed by raw sockaddr.
+        std::shared_ptr<EndpointState> endpoint =
+            findRawEndpointShared(reinterpret_cast<const struct sockaddr*>(&senderAddr), 0);
 
         if (mAooClient && nbytes >= static_cast<int>(sizeof(relayPrefix)) &&
             !memcmp(buf, relayPrefix, sizeof(relayPrefix) - 1)) {
             int32_t payloadSize = nbytes;
-            const auto relayId = mAooClient->unwrap_relay(buf, payloadSize, endpoint->getRawAddr());
+            void* rawSender = endpoint ? static_cast<void*>(endpoint->getRawAddr()) : static_cast<void*>(&senderAddr);
+            const auto relayId = mAooClient->unwrap_relay(buf, payloadSize, rawSender);
             if (!relayId)
                 continue;
-            const ScopedLock lock(mEndpointsLock);
-            auto it = mEndpointByRelayId.find(relayId);
-            if (it == mEndpointByRelayId.end())
+            endpoint = findRawEndpointShared(nullptr, relayId);
+            if (!endpoint)
                 continue;
-            endpoint = it->second;
             nbytes = payloadSize;
         }
 
-        endpoint->recvBytes.fetch_add(nbytes + UDP_OVERHEAD_BYTES, std::memory_order_relaxed);
+        if (endpoint)
+            endpoint->recvBytes.fetch_add(nbytes + UDP_OVERHEAD_BYTES, std::memory_order_relaxed);
 
-        // parse packet for AOO events
+        // Parse packet headers on stack before allocating any EndpointState for unknown sources.
         int32_t type = 0, id = AOO_ID_NONE, dummyid = 0;
         if ((aoo_parse_pattern(buf, nbytes, &type, &id) > 0) || (aoonet_parse_pattern(buf, nbytes, &type) > 0)) {
             if ((type == AOO_TYPE_SINK && id >= sharedWetSinkOffset) ||
                 (type == AOO_TYPE_SOURCE && id == sharedWetSourceId)) {
+                if (!endpoint)
+                    continue;
                 const ScopedReadLock lock(mCoreLock);
                 const bool hostingNow = sharedReverbHosting.load(std::memory_order_acquire);
                 for (auto* peer : mRemotePeers) {
-                    if (peer->endpoint != endpoint || !peer->inSharedReverbRoom.load(std::memory_order_acquire))
+                    if (peer->endpoint != endpoint.get() || !peer->inSharedReverbRoom.load(std::memory_order_acquire))
                         continue;
                     if (type == AOO_TYPE_SINK && peer->ourId + sharedWetSinkOffset == id &&
                         peer->isSharedReverbHost.load(std::memory_order_acquire) && !hostingNow && peer->recvAllow &&
                         peer->sharedWetSink) {
-                        peer->sharedWetSink->handle_message(buf, nbytes, endpoint, endpoint_send);
+                        peer->sharedWetSink->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
                         break;
                     }
                     if (type == AOO_TYPE_SOURCE && sharedReverbSource && canSendSharedReverbTo(*peer)) {
-                        sharedReverbSource->handle_message(buf, nbytes, endpoint, endpoint_send);
+                        sharedReverbSource->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
                         break;
                     }
                 }
@@ -900,6 +1028,8 @@ void SonobusAudioProcessor::doReceiveData()
             }
 
             if (type == AOO_TYPE_SINK) {
+                if (!endpoint)
+                    continue;
                 // forward OSC packet to matching sink(s)
                 const ScopedReadLock sl(mCoreLock);
 
@@ -909,7 +1039,7 @@ void SonobusAudioProcessor::doReceiveData()
 
                     if (id == AOO_ID_NONE) {
                         // this is a compact data message, try them all
-                        if (remote->oursink->handle_message(buf, nbytes, endpoint, endpoint_send)) {
+                        if (remote->oursink->handle_message(buf, nbytes, endpoint.get(), endpoint_send)) {
                             remote->dataPacketsReceived += 1;
                             if (remote->recvAllow && !remote->recvActive) {
                                 remote->recvActive = true;
@@ -926,7 +1056,7 @@ void SonobusAudioProcessor::doReceiveData()
                     }
 
                     if (id == AOO_ID_WILDCARD || (remote->oursink->get_id(dummyid) && id == dummyid)) {
-                        if (remote->oursink->handle_message(buf, nbytes, endpoint, endpoint_send)) {
+                        if (remote->oursink->handle_message(buf, nbytes, endpoint.get(), endpoint_send)) {
                             remote->dataPacketsReceived += 1;
                             if (remote->recvAllow && !remote->recvActive) {
                                 remote->recvActive = true;
@@ -947,32 +1077,60 @@ void SonobusAudioProcessor::doReceiveData()
 
             } else if (type == AOO_TYPE_SOURCE) {
                 // forward OSC packet to matching sources(s)
-                const ScopedReadLock sl(mCoreLock);
+                bool isDummySourceTarget = false;
+                {
+                    const ScopedReadLock sl(mCoreLock);
+                    isDummySourceTarget = (mAooDummySource && mAooDummySource->get_id(dummyid) && id == dummyid);
+                }
 
-                if (mAooDummySource && mAooDummySource->get_id(dummyid) && id == dummyid) {
-                    // this is the special one that can accept blind invites
-                    mAooDummySource->handle_message(buf, nbytes, endpoint, endpoint_send);
-                } else {
+                if (isDummySourceTarget) {
+                    if (!endpoint) {
+                        if (isRawAddressBlocked(reinterpret_cast<const struct sockaddr*>(&senderAddr)))
+                            continue;
+                        endpoint = findOrAddRawEndpointShared(&senderAddr, 0, /*isAuthoritative=*/false);
+                        if (!endpoint)
+                            continue;
+                        endpoint->recvBytes.fetch_add(nbytes + UDP_OVERHEAD_BYTES, std::memory_order_relaxed);
+                    }
+                    const ScopedReadLock sl(mCoreLock);
+                    if (mAooDummySource && mAooDummySource->get_id(dummyid) && id == dummyid) {
+                        // this is the special one that can accept blind invites
+                        mAooDummySource->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
+                        shouldNotifySend = true;
+                        shouldNotifyEvent = true;
+                    }
+                } else if (endpoint) {
+                    const ScopedReadLock sl(mCoreLock);
                     for (auto& remote : mRemotePeers) {
                         if (!remote->oursource)
                             continue;
                         if (id == AOO_ID_WILDCARD || (remote->oursource->get_id(dummyid) && id == dummyid)) {
-                            remote->oursource->handle_message(buf, nbytes, endpoint, endpoint_send);
+                            remote->oursource->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
                             if (id != AOO_ID_WILDCARD)
                                 break;
                         }
                     }
+                    shouldNotifySend = true;
+                    shouldNotifyEvent = true;
                 }
-                shouldNotifySend = true;
-                shouldNotifyEvent = true;
 
             } else if (type == AOO_TYPE_CLIENT || type == AOO_TYPE_PEER) {
-                // forward OSC packet to matching client
-                if (mAooClient && !endpoint->relayId) {
-                    mAooClient->handle_message(buf, nbytes, endpoint->getRawAddr());
+                // forward OSC packet to matching client without allocating an EndpointState for unknown sources
+                if (mAooClient && (!endpoint || !endpoint->relayId)) {
+                    if (!endpoint && type == AOO_TYPE_PEER &&
+                        isRawAddressBlocked(reinterpret_cast<const struct sockaddr*>(&senderAddr)))
+                        continue;
+                    void* rawSender =
+                        endpoint ? static_cast<void*>(endpoint->getRawAddr()) : static_cast<void*>(&senderAddr);
+                    const int32_t handled = mAooClient->handle_message(buf, nbytes, rawSender);
+                    if (endpoint || handled > 0) {
+                        shouldNotifySend = true;
+                        shouldNotifyEvent = true;
+                    }
+                } else if (endpoint) {
+                    shouldNotifySend = true;
+                    shouldNotifyEvent = true;
                 }
-                shouldNotifySend = true;
-                shouldNotifyEvent = true;
 
             } else if (type == AOO_TYPE_SERVER) {
                 // ignore
@@ -980,11 +1138,21 @@ void SonobusAudioProcessor::doReceiveData()
             } else {
                 DBG("SonoBus bug: unknown aoo type: " << type);
             }
-        } else if (handleOtherMessage(endpoint, buf, nbytes)) {
-
         } else {
-            // not a valid AoO OSC message
-            DBG("SonoBus: not a valid AOO message!");
+            if (!endpoint) {
+                if (!canHandleUnknownEndpointOscMessage(buf, nbytes) ||
+                    isRawAddressBlocked(reinterpret_cast<const struct sockaddr*>(&senderAddr))) {
+                    continue;
+                }
+                endpoint = findOrAddRawEndpointShared(&senderAddr, 0, /*isAuthoritative=*/false);
+                if (!endpoint)
+                    continue;
+                endpoint->recvBytes.fetch_add(nbytes + UDP_OVERHEAD_BYTES, std::memory_order_relaxed);
+            }
+            if (!handleOtherMessage(endpoint.get(), buf, nbytes)) {
+                // not a valid AoO OSC message
+                DBG("SonoBus: not a valid AOO message!");
+            }
         }
     }
 
@@ -1478,7 +1646,7 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event** events, int3
             if (e->result > 0) {
                 DBG("Peer joined group " << e->group << " - user " << e->user);
 
-                EndpointState* endpoint = findOrAddRawEndpoint(e->address, e->relay_id);
+                auto endpoint = findOrAddRawEndpointShared(e->address, e->relay_id, /*isAuthoritative=*/true);
                 if (endpoint) {
 
                     // check if blocked
@@ -1489,13 +1657,17 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event** events, int3
                                              endpoint->port);
 
                         // after a short delay
-                        Timer::callAfterDelay(400, [this, endpoint] { sendBlockedInfoMessage(endpoint, true); });
+                        endpoint->activePins.fetch_add(1, std::memory_order_acq_rel);
+                        Timer::callAfterDelay(400, [this, endpoint] {
+                            sendBlockedInfoMessage(endpoint.get(), true);
+                            endpoint->activePins.fetch_sub(1, std::memory_order_acq_rel);
+                        });
                     } else {
                         const String peerGroup = e->group ? String(CharPointer_UTF8(e->group)) : String();
                         const String peerUser = e->user ? String(CharPointer_UTF8(e->user)) : String();
                         if (peerGroup.isNotEmpty() && peerUser.isNotEmpty()) {
                             const ScopedWriteLock peersLock(mCoreLock);
-                            mKnownGroupPeerEndpoints[endpoint] = {peerGroup, peerUser};
+                            mKnownGroupPeerEndpoints[endpoint.get()] = {peerGroup, peerUser};
                         }
 
                         if ([&]() -> bool {
@@ -1524,12 +1696,15 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event** events, int3
                                         CharPointer_UTF8(e->group), userStr, endpoint->ipaddr, endpoint->port);
                                     clientListeners.call(&SonobusAudioProcessor::ClientListener::roomLockBlockedJoin,
                                                          this, userStr, false);
-                                    sendRoomLockToEndpoint(endpoint, true, hostName, revision, encodedAllowed, true);
-                                    sendBlockedInfoMessage(endpoint, true);
+                                    sendRoomLockToEndpoint(endpoint.get(), true, hostName, revision, encodedAllowed,
+                                                           true);
+                                    sendBlockedInfoMessage(endpoint.get(), true);
+                                    endpoint->activePins.fetch_add(1, std::memory_order_acq_rel);
                                     Timer::callAfterDelay(400, [this, endpoint, hostName, revision, encodedAllowed] {
-                                        sendRoomLockToEndpoint(endpoint, true, hostName, revision, encodedAllowed,
+                                        sendRoomLockToEndpoint(endpoint.get(), true, hostName, revision, encodedAllowed,
                                                                true);
-                                        sendBlockedInfoMessage(endpoint, true);
+                                        sendBlockedInfoMessage(endpoint.get(), true);
+                                        endpoint->activePins.fetch_sub(1, std::memory_order_acq_rel);
                                     });
                                     return true;
                                 }
@@ -1757,13 +1932,13 @@ int SonobusAudioProcessor::connectRemotePeer(const String& host, int port, const
 
 bool SonobusAudioProcessor::disconnectRemotePeer(const String& host, int port, int32_t ourId)
 {
-    EndpointState* endpoint = findOrAddEndpoint(host, port);
+    auto endpoint = findEndpointShared(host, port, 0);
     bool ret = false;
 
-    {
+    if (endpoint) {
         const ScopedReadLock sl(mCoreLock);
 
-        RemotePeer* remote = findRemotePeer(endpoint, ourId);
+        RemotePeer* remote = findRemotePeer(endpoint.get(), ourId);
 
         if (remote) {
             if (remote->oursink) {
