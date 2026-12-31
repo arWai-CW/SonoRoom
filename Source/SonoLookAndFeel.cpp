@@ -46,7 +46,7 @@ SonoLookAndFeel::SonoLookAndFeel()
 {
     // setColour (mainBackgroundColourId, Colour::greyLevel (0.8f));
     //DBG("Sonolook and feel");
-    
+
     setUsingNativeAlertWindows(true);
 
     //fontScale = 1.2; // 1.125;
@@ -59,9 +59,9 @@ SonoLookAndFeel::SonoLookAndFeel()
 
     setColour (Label::textColourId, Colour (0xffcccccc));
     setColour (Label::textWhenEditingColourId, Colour (0xffe9e9e9));
-    
+
     setColour(ResizableWindow::backgroundColourId, Colour(0xff111111));
-    
+
     //setColour (TextButton::buttonColourId, Colour (0xff363636));
     setColour (TextButton::buttonColourId, Colour::fromFloatRGBA(0.15, 0.15, 0.15, 0.7)); // old one
     //setColour (TextButton::buttonColourId, Colour::fromFloatRGBA(0.15, 0.15, 0.15, 0.0));
@@ -72,11 +72,10 @@ SonoLookAndFeel::SonoLookAndFeel()
 
     setColour (ToggleButton::textColourId, Colour (0xddcccccc));
 
-    
     setColour (SonoTextButton::outlineColourId, Colour::fromFloatRGBA(0.3, 0.3, 0.3, 0.5));
 
     setColour (ScrollBar::ColourIds::thumbColourId, Colour::fromFloatRGBA(0.4, 0.4, 0.4, 0.6));
-    
+
     //setColour (ComboBox::backgroundColourId, Colour (0xff161616));
     setColour (ComboBox::backgroundColourId, Colour::fromFloatRGBA(0.15, 0.15, 0.15, 0.7));
     setColour (ComboBox::textColourId, Colour (0xffe9e9e9));
@@ -94,16 +93,14 @@ SonoLookAndFeel::SonoLookAndFeel()
     setColour (Slider::textBoxBackgroundColourId, Colour::fromFloatRGBA(0.05, 0.05, 0.05, 1.0));
     setColour (Slider::textBoxHighlightColourId, Colour (0xaa555555));
     setColour (Slider::textBoxOutlineColourId, Colour::fromFloatRGBA(0.3, 0.3, 0.3, 0.5));
-    
+
     setColour (Slider::trackColourId, Colour::fromFloatRGBA(0.1, 0.4, 0.6, 0.8));
     setColour (Slider::thumbColourId, Colour::fromFloatRGBA(0.5, 0.4, 0.6, 0.9));
     //setColour (Slider::thumbColourId, Colour::fromFloatRGBA(0.2, 0.5, 0.7, 1.0));
-    setColour (Slider::rotarySliderFillColourId, Colour::fromFloatRGBA(0.5, 0.4, 0.6, 0.9));
-    
-    setColour (TabbedButtonBar::tabOutlineColourId, Colour::fromFloatRGBA(0.3, 0.3, 0.3, 0.5));
+    setColour(Slider::rotarySliderFillColourId, Colour::fromFloatRGBA(0.5, 0.4, 0.6, 0.9));
 
+    setColour(TabbedButtonBar::tabOutlineColourId, Colour::fromFloatRGBA(0.3, 0.3, 0.3, 0.5));
 
-    
     setColour (ListBox::backgroundColourId, Colour::fromFloatRGBA(0.15, 0.15, 0.15, 0.7));
     setColour (ListBox::outlineColourId, Colour::fromFloatRGBA(0.3, 0.3, 0.3, 0.5));
 
@@ -118,13 +115,11 @@ SonoLookAndFeel::SonoLookAndFeel()
 
     setColour (SidePanel::backgroundColour, Colour::fromFloatRGBA(0.17, 0.17, 0.17, 1.0));
 
-
-    
     //setColour (SonoDrawableButton::overOverlayColourId, Colour::fromFloatRGBA(0.8, 0.8, 0.8, 0.08));
     //setColour (SonoDrawableButton::downOverlayColourId, Colour::fromFloatRGBA(0.8, 0.8, 0.8, 0.3));
     setColour (SonoDrawableButton::overOverlayColourId, Colour::fromFloatRGBA(0.8, 0.8, 0.8, 0.08));
     setColour (SonoDrawableButton::downOverlayColourId, Colour::fromFloatRGBA(0.8, 0.8, 0.8, 0.3));
-    
+
     setColour (DrawableButton::textColourId, Colour (0xffb9b9b9));
     setColour (DrawableButton::textColourOnId, Colour (0xffe9e9e9));
 
@@ -135,7 +130,7 @@ SonoLookAndFeel::SonoLookAndFeel()
     //setColour (ConfigurationRowView::selectedBackgroundColourId, Colour::fromFloatRGBA(0.15, 0.15, 0.15, 1.0));
 
     setColour(ToggleButton::tickColourId, Colour::fromFloatRGBA(0.4, 0.8, 1.0, 1.0));
-    
+
     setColour (DirectoryContentsDisplayComponent::highlightColourId, Colour::fromFloatRGBA(0.1, 0.4, 0.6, 0.9));
     setColour (DirectoryContentsDisplayComponent::textColourId, Colour (0xffe9e9e9));
     // setColour (Label::textColourId, Colour (0xffe9e9e9));
@@ -205,7 +200,7 @@ Typeface::Ptr SonoLookAndFeel::getTypefaceForFont (const Font& font)
         if (languageCode.isNotEmpty()) {
             lang = languageCode;
         }
-        
+
         String slang = lang.initialSectionNotContaining("_").toLowerCase();
 
         if (slang.startsWith("ja")) {
@@ -305,7 +300,7 @@ int SonoLookAndFeel::getTabButtonSpaceAroundImage() {
 
 static Colour getTabBackgroundColour (TabBarButton& button)
 {
-    
+
     const Colour bkg (button.findColour (TabbedComponent::backgroundColourId).contrasting (0.15f));
 
     if (button.isFrontTab())
@@ -317,9 +312,9 @@ static Colour getTabBackgroundColour (TabBarButton& button)
 Rectangle<int> SonoLookAndFeel::getTabButtonExtraComponentBounds (const TabBarButton& button, Rectangle<int>& textArea, Component& comp)
 {
     Rectangle<int> extraComp;
-    
+
     auto orientation = button.getTabbedButtonBar().getOrientation();
-    
+
     if (button.getExtraComponentPlacement() == TabBarButton::beforeText)
     {
         switch (orientation)
@@ -356,22 +351,21 @@ void SonoLookAndFeel::createTabTextLayout (const TabBarButton& button, float len
     s.setWordWrap(AttributedString::byWord);
     s.setJustification (Justification::centred);
     s.append (button.getButtonText().trim(), font, colour);
-    
+
     textLayout.createLayout (s, length);
 }
 
 void SonoLookAndFeel::drawTabButton (TabBarButton& button, Graphics& g, bool isMouseOver, bool isMouseDown)
 {
     const Rectangle<int> activeArea (button.getActiveArea());
-    
+
     const TabbedButtonBar::Orientation o = button.getTabbedButtonBar().getOrientation();
-    
+
     const Colour bkg (button.getTabBackgroundColour());
     const Colour selcol = Colour::fromFloatRGBA(0.0f, 0.2f, 0.4f, 1.0f);
 
     // DBG("Sono draw tab button");
-    
-    
+
     if (button.getToggleState() && bkg != Colours::black)
     {
         //g.setColour (bkg);
@@ -379,9 +373,9 @@ void SonoLookAndFeel::drawTabButton (TabBarButton& button, Graphics& g, bool isM
     }
     else
     {
-        
+
         Point<int> p1, p2;
-        
+
         switch (o)
         {
             case TabbedButtonBar::TabsAtBottom:   p1 = activeArea.getBottomLeft(); p2 = activeArea.getTopLeft();    break;
@@ -402,12 +396,12 @@ void SonoLookAndFeel::drawTabButton (TabBarButton& button, Graphics& g, bool isM
     g.fillRect (p);
 
     //g.fillRect (activeArea);
-   
+
 #if 0
     g.setColour (button.findColour (TabbedButtonBar::tabOutlineColourId));
-    
+
     Rectangle<int> r (activeArea);
-    
+
     if (o != TabbedButtonBar::TabsAtBottom)   g.fillRect (r.removeFromTop (1));
     if (o != TabbedButtonBar::TabsAtTop)      g.fillRect (r.removeFromBottom (1));
     if (o != TabbedButtonBar::TabsAtRight)    g.fillRect (r.removeFromLeft (1));
@@ -416,14 +410,14 @@ void SonoLookAndFeel::drawTabButton (TabBarButton& button, Graphics& g, bool isM
 
 
     const float alpha = button.isEnabled() ? ((isMouseOver || isMouseDown) ? 1.0f : 0.8f) : 0.3f;
-    
+
     Colour col (bkg.contrasting().withMultipliedAlpha (alpha));
-    
+
     if (TabbedButtonBar* bar = button.findParentComponentOfClass<TabbedButtonBar>())
     {
         TabbedButtonBar::ColourIds colID = button.isFrontTab() ? TabbedButtonBar::frontTextColourId
         : TabbedButtonBar::tabTextColourId;
-        
+
         if (button.isColourSpecified (colID))
             col = button.findColour (colID);
         else if (bar->isColourSpecified (colID))
@@ -431,20 +425,20 @@ void SonoLookAndFeel::drawTabButton (TabBarButton& button, Graphics& g, bool isM
         else if (isColourSpecified (colID))
             col = findColour (colID);
     }
-    
+
     const Rectangle<float> area (button.getTextArea().reduced(1).toFloat());
-    
+
     float length = area.getWidth();
     float depth  = area.getHeight();
-    
+
     if (button.getTabbedButtonBar().isVertical())
         std::swap (length, depth);
-    
+
     TextLayout textLayout;
     createTabTextLayout (button, length, depth, col, textLayout);
-    
+
     AffineTransform t;
-    
+
     switch (o)
     {
         case TabbedButtonBar::TabsAtLeft:   t = t.rotated (MathConstants<float>::pi * -0.5f).translated (area.getX(), area.getBottom()); break;
@@ -453,7 +447,7 @@ void SonoLookAndFeel::drawTabButton (TabBarButton& button, Graphics& g, bool isM
         case TabbedButtonBar::TabsAtBottom: t = t.translated (area.getX(), area.getY()); break;
         default:                            jassertfalse; break;
     }
-    
+
     g.addTransform (t);
     textLayout.draw (g, Rectangle<float> (length, depth));
 
@@ -488,11 +482,11 @@ void SonoLookAndFeel::drawTabbedButtonBarBackground (TabbedButtonBar&, Graphics&
 void SonoLookAndFeel::drawTabAreaBehindFrontButton (TabbedButtonBar& bar, Graphics& g, const int w, const int h)
 {
     const float shadowSize = 0.15f;
-    
+
     Rectangle<int> shadowRect, line;
     ColourGradient gradient (Colours::black.withAlpha (bar.isEnabled() ? 0.08f : 0.04f), 0, 0,
                              Colours::transparentBlack, 0, 0, false);
-    
+
     switch (bar.getOrientation())
     {
         case TabbedButtonBar::TabsAtLeft:
@@ -501,32 +495,32 @@ void SonoLookAndFeel::drawTabAreaBehindFrontButton (TabbedButtonBar& bar, Graphi
             shadowRect.setBounds ((int) gradient.point2.x, 0, w - (int) gradient.point2.x, h);
             line.setBounds (w - 1, 0, 1, h);
             break;
-            
+
         case TabbedButtonBar::TabsAtRight:
             gradient.point2.x = w * shadowSize;
             shadowRect.setBounds (0, 0, (int) gradient.point2.x, h);
             line.setBounds (0, 0, 1, h);
             break;
-            
+
         case TabbedButtonBar::TabsAtTop:
             gradient.point1.y = (float) h;
             gradient.point2.y = h * (1.0f - shadowSize);
             shadowRect.setBounds (0, (int) gradient.point2.y, w, h - (int) gradient.point2.y);
             line.setBounds (0, h - 1, w, 1);
             break;
-            
+
         case TabbedButtonBar::TabsAtBottom:
             gradient.point2.y = h * shadowSize;
             shadowRect.setBounds (0, 0, w, (int) gradient.point2.y);
             line.setBounds (0, 0, w, 1);
             break;
-            
+
         default: break;
     }
-    
+
     g.setGradientFill (gradient);
     g.fillRect (shadowRect.expanded (2, 2));
-    
+
     g.setColour (bar.findColour (TabbedButtonBar::tabOutlineColourId));
     g.fillRect (line);
 }
@@ -534,20 +528,20 @@ void SonoLookAndFeel::drawTabAreaBehindFrontButton (TabbedButtonBar& bar, Graphi
 void SonoLookAndFeel::drawTabButtonText (TabBarButton& button, Graphics& g, bool isMouseOver, bool isMouseDown)
 {
     const Rectangle<float> area (button.getTextArea().toFloat());
-    
+
     //DBG("Sono look and feel drawtabbutton text: " << button.getButtonText());
-    
+
     float length = area.getWidth();
     float depth  = area.getHeight();
-    
+
     if (button.getTabbedButtonBar().isVertical())
         std::swap (length, depth);
-    
+
     Font font  = myFont.withHeight(jmin(depth,30.0f) * 0.6f * fontScale);
     font.setUnderline (roomstyle::shouldDrawFocusRing (button));
-    
+
     AffineTransform t;
-    
+
     switch (button.getTabbedButtonBar().getOrientation())
     {
         case TabbedButtonBar::TabsAtLeft:   t = t.rotated (MathConstants<float>::pi * -0.5f).translated (area.getX(), area.getBottom()); break;
@@ -556,9 +550,9 @@ void SonoLookAndFeel::drawTabButtonText (TabBarButton& button, Graphics& g, bool
         case TabbedButtonBar::TabsAtBottom: t = t.translated (area.getX(), area.getY()); break;
         default:                            jassertfalse; break;
     }
-    
+
     Colour col;
-    
+
     if (button.isFrontTab() && (button.isColourSpecified (TabbedButtonBar::frontTextColourId)
                                 || isColourSpecified (TabbedButtonBar::frontTextColourId)))
         col = findColour (TabbedButtonBar::frontTextColourId);
@@ -567,13 +561,13 @@ void SonoLookAndFeel::drawTabButtonText (TabBarButton& button, Graphics& g, bool
         col = findColour (TabbedButtonBar::tabTextColourId);
     else
         col = button.getTabBackgroundColour().contrasting();
-    
+
     const float alpha = button.isEnabled() ? ((isMouseOver || isMouseDown) ? 1.0f : 0.8f) : 0.3f;
-    
+
     g.setColour (col.withMultipliedAlpha (alpha));
     g.setFont (font);
     g.addTransform (t);
-    
+
     g.drawFittedText (button.getButtonText().trim(),
                       0, 0, (int) length, (int) depth,
                       Justification::centred,
@@ -606,7 +600,7 @@ Font SonoLookAndFeel::getLabelFont (Label& label)
         return label.getFont();
     }
     else {
-        return label.getFont().withHeight(label.getFont().getHeight() * fontScale);        
+        return label.getFont().withHeight(label.getFont().getHeight() * fontScale);
     }
 }
 
@@ -622,35 +616,34 @@ void SonoLookAndFeel::drawLabel (Graphics& g, Label& label)
             g.fillAll (olcolor);
         }
     }
-    
-    
+
     if (! label.isBeingEdited())
     {
         auto alpha = label.isEnabled() ? 1.0f : 0.5f;
         const Font font (getLabelFont (label));
-        
+
         g.setColour (label.findColour (Label::textColourId).withMultipliedAlpha (alpha));
         g.setFont (font);
-        
+
         auto textArea = getLabelBorderSize (label).subtractedFrom (label.getLocalBounds());
-        
+
         g.drawFittedText (label.getText(), textArea, label.getJustificationType(),
                           jmax (1, (int) (textArea.getHeight() / font.getHeight())),
                           label.getMinimumHorizontalScale());
-        
+
         olcolor = label.findColour (Label::outlineColourId).withMultipliedAlpha (alpha);
     }
     else if (label.isEnabled())
     {
         olcolor = label.findColour (Label::outlineColourId);
     }
-    
+
     if (!olcolor.isTransparent()) {
         g.setColour (olcolor);
         if (labelCornerRadius > 0.0f) {
             g.drawRoundedRectangle(label.getLocalBounds().reduced(1).toFloat(), labelCornerRadius, 1.0f);
         } else {
-            g.drawRect (label.getLocalBounds());        
+            g.drawRect(label.getLocalBounds());
         }
     }
 }
@@ -662,7 +655,7 @@ Font SonoLookAndFeel::getTextButtonFont (TextButton& button, int buttonHeight)
     if (SonoTextButton* const textbutt = dynamic_cast<SonoTextButton*> (&button)) {
         textRatio = textbutt->getTextHeightRatio();
     }
-    
+
     return myFont.withHeight(jmin (16.0f, buttonHeight * textRatio) * fontScale);
 }
 
@@ -703,19 +696,19 @@ void SonoLookAndFeel::drawButtonTextWithAlignment (Graphics& g, TextButton& butt
     g.setColour (button.findColour (button.getToggleState() ? TextButton::textColourOnId
                                     : TextButton::textColourOffId)
                  .withMultipliedAlpha (button.isEnabled() ? 1.0f : 0.5f));
-    
+
     float textRatio = 0.7f;
     if (SonoTextButton* const textbutt = dynamic_cast<SonoTextButton*> (&button)) {
         textRatio = textbutt->getTextHeightRatio();
     }
-    
+
     const int yIndent = jmin (2, button.proportionOfHeight ((1.0 - textRatio) * 0.5));
     const int cornerSize = jmin (button.getHeight(), button.getWidth()) / 2;
-    
+
     const int fontHeight = roundToInt (font.getHeight() * 0.3);
     const int leftIndent  = jmin (fontHeight, 2 + cornerSize / (button.isConnectedOnLeft() ? 4 : 2));
     const int rightIndent = jmin (fontHeight, 2 + cornerSize / (button.isConnectedOnRight() ? 4 : 2));
-    
+
     g.drawFittedText (button.getButtonText(),
                       leftIndent,
                       yIndent,
@@ -954,7 +947,6 @@ void SonoLookAndFeel::drawTickBox (Graphics& g, Component& component,
         tick.lineTo (3.0f, 6.0f);
         tick.lineTo (6.0f, 0.0f);
 
-        
         g.setColour (isEnabled ? component.findColour(ToggleButton::tickColourId) : Colours::grey);
 
         const AffineTransform trans (AffineTransform::scale (w / 9.0f, h / 9.0f)
@@ -969,15 +961,14 @@ void SonoLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int width, in
 {
     const auto outline = slider.findColour (Slider::rotarySliderOutlineColourId);
     const auto fill    = slider.findColour (Slider::rotarySliderFillColourId);
-    
+
     const auto bounds = Rectangle<int> (x, y, width, height).toFloat().reduced (3);
-    
-    
+
     auto radius = jmin (bounds.getWidth(), bounds.getHeight()) / 2.0f;
     const auto toAngle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
     auto lineW = jmin (8.0f, radius * 0.3f);
     auto arcRadius = radius - lineW * 0.5f;
-    
+
     Path backgroundArc;
     backgroundArc.addCentredArc (bounds.getCentreX(),
                                  bounds.getCentreY(),
@@ -987,18 +978,17 @@ void SonoLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int width, in
                                  rotaryStartAngle,
                                  rotaryEndAngle,
                                  true);
-    
+
     g.setColour (outline);
     g.strokePath (backgroundArc, PathStrokeType (lineW, PathStrokeType::curved, PathStrokeType::rounded));
-    
+
     auto rotStartAngle = rotaryStartAngle;
-    
+
     if (slider.getProperties().contains ("fromCentre"))
     {
         rotStartAngle = (rotStartAngle + rotaryEndAngle) / 2;
     }
 
-    
     if (slider.isEnabled())
     {
         Path valueArc;
@@ -1010,15 +1000,15 @@ void SonoLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int width, in
                                 rotStartAngle,
                                 toAngle,
                                 true);
-        
+
         g.setColour (fill);
         g.strokePath (valueArc, PathStrokeType (lineW, PathStrokeType::curved, PathStrokeType::rounded));
     }
-    
+
     const auto thumbWidth = lineW ; // * 1.5f;
     const Point<float> thumbPoint (bounds.getCentreX() + arcRadius * std::cos (toAngle - MathConstants<float>::pi * 0.5f),
                                    bounds.getCentreY() + arcRadius * std::sin (toAngle - MathConstants<float>::pi * 0.5f));
-    
+
     g.setColour (slider.findColour (Slider::thumbColourId));
     g.fillEllipse (Rectangle<float> (thumbWidth, thumbWidth).withCentre (thumbPoint));
 }
@@ -1027,8 +1017,8 @@ void SonoLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int width, in
 int SonoLookAndFeel::getSliderThumbRadius (Slider& slider)
 {
     if (slider.isTwoValue() || slider.isThreeValue()) {
-        return jmin (14, slider.isHorizontal() ? static_cast<int> (slider.getHeight() * 0.25f)
-                                               : static_cast<int> (slider.getWidth()  * 0.5f));        
+        return jmin(14, slider.isHorizontal() ? static_cast<int>(slider.getHeight() * 0.25f)
+                                              : static_cast<int>(slider.getWidth() * 0.5f));
     }
     return jmin (16, slider.isHorizontal() ? static_cast<int> (slider.getHeight() * 0.5f)
                                            : static_cast<int> (slider.getWidth()  * 0.5f));
@@ -1121,14 +1111,14 @@ void SonoLookAndFeel::drawLinearSlider (Graphics& g, int x, int y, int width, in
         if (slider.getProperties().contains ("fromCentre")) {
             auto centrex = x + width*0.5f;
             auto centrey = y + height*0.5f;
-            
+
             if (!slider.getProperties().contains ("noFill")) {
                 g.setColour (slider.findColour (Slider::trackColourId));
 
                 g.fillRect (slider.isHorizontal() ? Rectangle<float> (sliderPos > centrex ? centrex : sliderPos, y + 0.5f, sliderPos > centrex ? sliderPos - centrex : centrex - sliderPos, height - 1.0f)
                             : Rectangle<float> (x + 0.5f, sliderPos < centrey ? sliderPos : centrey, width - 1.0f, sliderPos < centrey ?  centrey - sliderPos : sliderPos - centrey));
             }
-            
+
             // draw line
             g.setColour (slider.findColour (Slider::thumbColourId));
 
@@ -1136,7 +1126,7 @@ void SonoLookAndFeel::drawLinearSlider (Graphics& g, int x, int y, int width, in
                         : Rectangle<float> (x + 0.5f, sliderPos - 1, width - 1.0f, 2));
         }
         else {
-            
+
             if (!slider.getProperties().contains ("noFill")) {
 
                 g.setColour (slider.findColour (Slider::trackColourId));
@@ -1159,33 +1149,33 @@ void SonoLookAndFeel::drawLinearSlider (Graphics& g, int x, int y, int width, in
     {
         auto isTwoVal   = (style == Slider::SliderStyle::TwoValueVertical   || style == Slider::SliderStyle::TwoValueHorizontal);
         auto isThreeVal = (style == Slider::SliderStyle::ThreeValueVertical || style == Slider::SliderStyle::ThreeValueHorizontal);
-        
+
         auto trackWidth = jmin (10.0f, slider.isHorizontal() ? height * 0.25f : width * 0.25f);
-        
+
         Point<float> startPoint (slider.isHorizontal() ? x : x + width * 0.5f,
                                  slider.isHorizontal() ? y + height * 0.5f : height + y);
-        
+
         Point<float> endPoint (slider.isHorizontal() ? width + x : startPoint.x,
                                slider.isHorizontal() ? startPoint.y : y);
-        
+
         Path backgroundTrack;
         backgroundTrack.startNewSubPath (startPoint);
         backgroundTrack.lineTo (endPoint);
         g.setColour (slider.findColour (Slider::backgroundColourId));
         g.strokePath (backgroundTrack, { trackWidth, PathStrokeType::curved, PathStrokeType::rounded });
-        
+
         Path valueTrack;
         Point<float> minPoint, maxPoint, thumbPoint;
-        
+
         if (isTwoVal || isThreeVal)
         {
             minPoint = { slider.isHorizontal() ? minSliderPos : width * 0.5f,
                 slider.isHorizontal() ? height * 0.5f : minSliderPos };
-            
+
             if (isThreeVal)
                 thumbPoint = { slider.isHorizontal() ? sliderPos : width * 0.5f,
                     slider.isHorizontal() ? height * 0.5f : sliderPos };
-            
+
             maxPoint = { slider.isHorizontal() ? maxSliderPos : width * 0.5f,
                 slider.isHorizontal() ? height * 0.5f : maxSliderPos };
         }
@@ -1193,47 +1183,47 @@ void SonoLookAndFeel::drawLinearSlider (Graphics& g, int x, int y, int width, in
         {
             auto kx = slider.isHorizontal() ? sliderPos : (x + width * 0.5f);
             auto ky = slider.isHorizontal() ? (y + height * 0.5f) : sliderPos;
-            
+
             minPoint = startPoint;
             maxPoint = { kx, ky };
         }
-        
+
         auto thumbWidth = getSliderThumbRadius (slider);
-        
+
         valueTrack.startNewSubPath (minPoint);
         valueTrack.lineTo (isThreeVal ? thumbPoint : maxPoint);
         g.setColour (slider.findColour (Slider::trackColourId));
         g.strokePath (valueTrack, { trackWidth, PathStrokeType::curved, PathStrokeType::rounded });
-        
+
         if (! isTwoVal)
         {
             g.setColour (slider.findColour (Slider::thumbColourId));
             g.fillEllipse (Rectangle<float> (static_cast<float> (thumbWidth), static_cast<float> (thumbWidth)).withCentre (isThreeVal ? thumbPoint : maxPoint));
         }
-        
+
         if (isTwoVal || isThreeVal)
         {
             auto sr = jmin (trackWidth, (slider.isHorizontal() ? height : width) * 0.4f);
             auto pointerColour = slider.findColour (Slider::thumbColourId);
-            
+
             auto wscale = 1.5f;
-            
+
             if (slider.isHorizontal())
             {
                 /*
                 drawPointer (g, minSliderPos - sr,
-                             height * 0.5f - trackWidth*wscale*0.5, //jmax (0.0f, y + height * 0.5f - trackWidth * 0.5f),
-                             trackWidth * wscale, pointerColour, 1); // 2
-                
+                             height * 0.5f - trackWidth*wscale*0.5, //jmax (0.0f, y + height * 0.5f - trackWidth *
+                0.5f), trackWidth * wscale, pointerColour, 1); // 2
+
                 drawPointer (g, maxSliderPos - trackWidth,
-                             height * 0.5f - trackWidth*wscale*0.5, //jmin (y + height - trackWidth * 2.0f, (float)y + height * 0.5f),
-                             trackWidth * wscale, pointerColour, 3); // 4
+                             height * 0.5f - trackWidth*wscale*0.5, //jmin (y + height - trackWidth * 2.0f, (float)y +
+                height * 0.5f), trackWidth * wscale, pointerColour, 3); // 4
                 */
-                
+
                 drawPointer (g, minSliderPos - sr,
                              jmax (0.0f, y + height * 0.5f - trackWidth * wscale),
                              trackWidth * wscale, pointerColour, 2); // 2
-                
+
                 drawPointer (g, maxSliderPos - trackWidth*0.5*wscale,
                              jmin (y + height - trackWidth * wscale, (float)y + height * 0.5f),
                              trackWidth * wscale, pointerColour, 4); // 4
@@ -1243,7 +1233,7 @@ void SonoLookAndFeel::drawLinearSlider (Graphics& g, int x, int y, int width, in
                 drawPointer (g, jmax (0.0f, x + width * 0.5f - trackWidth * 2.0f),
                              minSliderPos - trackWidth,
                              trackWidth * wscale, pointerColour, 1);
-                
+
                 drawPointer (g, jmin (x + width - trackWidth * 2.0f, x + width * 0.5f), maxSliderPos - sr,
                              trackWidth * wscale, pointerColour, 3);
             }
@@ -1257,7 +1247,7 @@ void SonoLookAndFeel::drawDrawableButton (Graphics& g, DrawableButton& button,
 {
     const auto cornerSize = 6.0f;
     bool toggleState = button.getToggleState();
-    
+
     ;
 
     //Rectangle<float> bounds = g.getClipBounds().toFloat();
@@ -1267,7 +1257,7 @@ void SonoLookAndFeel::drawDrawableButton (Graphics& g, DrawableButton& button,
                                    : DrawableButton::backgroundColourId));
     //g.fillAll();
     g.fillRoundedRectangle(bounds, cornerSize);
-    
+
     if (isButtonDown) {
         g.setColour(findColour(SonoDrawableButton::downOverlayColourId));
         //g.fillAll();
@@ -1291,7 +1281,7 @@ void SonoLookAndFeel::drawDrawableButton (Graphics& g, DrawableButton& button,
     if (textH > 0)
     {
         g.setFont (myFont.withHeight((float) textH * fontScale));
-        
+
         g.setColour (button.findColour (toggleState ? DrawableButton::textColourOnId
                                         : DrawableButton::textColourId)
                      .withMultipliedAlpha (button.isEnabled() ? 1.0f : 0.4f));
@@ -1313,10 +1303,10 @@ void SonoLookAndFeel::drawBubble (Graphics& g, BubbleComponent& comp,
     Path p;
     p.addBubble (body.reduced (0.5f), body.getUnion (Rectangle<float> (tip.x, tip.y, 1.0f, 1.0f)),
                  tip, 5.0f, jmin (10.0f, body.getWidth() * 0.2f, body.getHeight() * 0.2f));
-    
+
     g.setColour (comp.findColour (BubbleComponent::backgroundColourId));
     g.fillPath (p);
-    
+
     g.setColour (comp.findColour (BubbleComponent::outlineColourId));
     g.strokePath (p, PathStrokeType (1.0f));
 }
