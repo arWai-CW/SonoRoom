@@ -1329,3 +1329,4 @@ countries: ja
 "Tunes the audio-device buffer while idle and avoids send codecs known to cause bass dropouts. Peer jitter uses its own Auto or Manual setting." = "待機中にオーディオデバイスバッファを調整し、低音切れを起こしやすい送信コーデックを回避します。相手のジッターバッファは個別の自動または手動設定を使用します。"
 "Unmute input" = "入力のミュートを解除"
 "selected" = "選択済み"
+"Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?" = "録音中です。終了する前に録音を停止して保存します。終了してもよろしいですか？"

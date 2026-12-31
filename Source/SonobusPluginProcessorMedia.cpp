@@ -586,6 +586,26 @@ bool SonobusAudioProcessor::stopRecordingToFile()
     return wasActive;
 }
 
+bool SonobusAudioProcessor::stopRecordingForSessionEnd()
+{
+    if (!isRecordingToFile())
+        return false;
+
+    if (mAutoStopRecordingInProgress.exchange(true, std::memory_order_acq_rel))
+        return false;
+
+    const int stemCount = getActiveRecordingStemCount();
+    const bool stopped = stopRecordingToFile();
+    mAutoStopRecordingInProgress.store(false, std::memory_order_release);
+
+    if (!stopped)
+        return false;
+
+    const auto dir = getLastRecordingDirectory();
+    clientListeners.call(&SonobusAudioProcessor::ClientListener::recordingAutoStopped, this, stemCount, dir);
+    return true;
+}
+
 bool SonobusAudioProcessor::isRecordingToFile() const
 {
     return mRecorderEngine.isActive();

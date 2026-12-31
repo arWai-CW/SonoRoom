@@ -798,3 +798,4 @@ countries: nl
 "Room is locked by " = "Ruimte is vergrendeld door "
 "Room locked — blocked " = "Ruimte vergrendeld — geblokkeerd: "
 "Show / Hide VCA group faders (A / B / C / D)" = "VCA-groepfaders tonen / verbergen (A / B / C / D)"
+"Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?" = "Opname is actief. Uw opname wordt gestopt en opgeslagen voordat u afsluit. Weet u zeker dat u wilt afsluiten?"

@@ -1334,3 +1334,4 @@ countries: tw hk mo
 "Undid: " = "已復原："
 "Undo last action" = "復原上一步操作"
 "VCA Group" = "VCA 群組"
+"Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?" = "正在錄音。退出前將自動停止並儲存錄音，確定要退出嗎？"

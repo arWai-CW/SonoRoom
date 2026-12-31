@@ -814,3 +814,4 @@ countries: pt
 "Room is locked by " = "A sala está bloqueada por "
 "Room locked — blocked " = "Sala bloqueada — bloqueado: "
 "Show / Hide VCA group faders (A / B / C / D)" = "Mostrar / ocultar faders de grupo VCA (A / B / C / D)"
+"Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?" = "A gravação está ativa. A sua gravação será parada e guardada antes de sair. Tem certeza de que deseja sair?"

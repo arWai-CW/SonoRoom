@@ -901,17 +901,9 @@ public:
             const int stems = processor.getActiveRecordingStemCount();
             processor.stopRecordingToFile();
             const auto dir = processor.getLastRecordingDirectory();
-            String msg;
-            if (dir.exists()) {
-                if (stems > 0)
-                    msg = TRANS("Saved %1 stems to %2").replace("%1", String(stems)).replace("%2", dir.getFileName());
-                else
-                    msg = TRANS("Saved stems to ") + dir.getFileName();
-                if (processor.getRecordFinishOpens())
-                    dir.revealToUser();
-            } else {
-                msg = TRANS("Recording stopped");
-            }
+            const String msg = SonobusAudioProcessorEditor::formatRecordingSavedMessage(stems, dir);
+            if (dir.exists() && processor.getRecordFinishOpens())
+                dir.revealToUser();
             showChip(msg);
             recIndicatorButton.setVisible(false);
             resized();
@@ -1523,7 +1515,9 @@ public:
             chatButton.setUnreadCount(0);
             chatButton.setActiveState(false);
             pipOverlay.setUnreadCount(0);
-            chip.setVisible(false);
+            if (wasInRoom && !preserveChipOnRoomExit)
+                chip.setVisible(false);
+            preserveChipOnRoomExit = false;
             recIndicatorButton.setVisible(false);
         } else if (!wasInRoom) {
             lastSeenChatEventCount = processor.getAllChatEvents().size();
@@ -1538,23 +1532,25 @@ public:
         repaint();
     }
 
-    void showChip(const String& text)
+    void showChip(const String& text, bool preserveAcrossRoomExit = false)
     {
         if (text.isEmpty()) {
+            preserveChipOnRoomExit = false;
             chip.setVisible(false);
             repaint();
             return;
         }
+        preserveChipOnRoomExit = preserveAcrossRoomExit;
         chip.setText(text, dontSendNotification);
         chip.setSize(GlyphArrangement::getStringWidthInt(chip.getFont(), text) + 4, 20);
-        // Anchor near the footer on home, or just above the control bar in-room.
-        const int chipY = inRoom ? controls.getY() - 36 : footerLinksY - 38;
-        chip.setTopLeftPosition(getWidth() / 2 - chip.getWidth() / 2, jmax(48, chipY));
         chip.setVisible(true);
+        showChipBoundsOnly();
         chipSinceMs = Time::getMillisecondCounterHiRes();
         juce::AccessibilityHandler::postAnnouncement(text, juce::AccessibilityHandler::AnnouncementPriority::medium);
         repaint();
     }
+
+    bool isPreservingChipOnRoomExit() const noexcept { return preserveChipOnRoomExit; }
 
     void timerCallback() override
     {
@@ -1934,7 +1930,14 @@ public:
         chatBubble.toFront(false);
     }
 
-    void showChipBoundsOnly() {}
+    void showChipBoundsOnly()
+    {
+        if (!chip.isVisible())
+            return;
+        // Anchor near the footer on home, or just above the control bar in-room.
+        const int chipY = inRoom ? controls.getY() - 36 : footerLinksY - 38;
+        chip.setTopLeftPosition(getWidth() / 2 - chip.getWidth() / 2, jmax(48, chipY));
+    }
 
     int mixerHeightWithoutScrollBar(int contentWidth, int bar) const
     {
@@ -3862,6 +3865,7 @@ public:
     int controlBarHeight = 0;
     int lastTileCount = -1;
     double chipSinceMs = 0.0;
+    bool preserveChipOnRoomExit = false;
     Array<int> separators;
     String separatorLabel;
     roomrendercache::TileShadowCache tileShadowCache;
@@ -4024,8 +4028,10 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->join.onClick = roomHome->code.onReturnKey;
     roomHome->create.onClick = [this] {
         if (processor.isRetryingServerConnection()) {
+            const bool hadActiveRecording = processor.isRecordingToFile();
             processor.disconnectFromServer();
-            roomHome->showChip({});
+            if (!hadActiveRecording)
+                roomHome->showChip({});
             updateState(true);
         } else {
             pendingCreatedRoomTitle = roomHome->roomNameInput.getText().trim();
@@ -4050,8 +4056,10 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     };
     roomHome->leave.onClick = [this] {
         cancelPendingRoomRebuild();
+        const bool hadActiveRecording = processor.isRecordingToFile();
         processor.disconnectFromServer();
-        roomHome->showChip({});
+        if (!hadActiveRecording)
+            roomHome->showChip({});
         updateState(true);
     };
     roomHome->mixer.onClick = [this] { showMixer(); };
@@ -4419,10 +4427,15 @@ void SonobusAudioProcessorEditor::setRoomHomeBounds(juce::Rectangle<int> bounds)
         roomHome->setBounds(bounds);
 }
 
-void SonobusAudioProcessorEditor::showRoomChip(const String& text)
+void SonobusAudioProcessorEditor::showRoomChip(const String& text, bool preserveAcrossRoomExit)
 {
     if (roomHome)
-        roomHome->showChip(text);
+        roomHome->showChip(text, preserveAcrossRoomExit);
+}
+
+bool SonobusAudioProcessorEditor::isPreservingRoomChipOnExit() const
+{
+    return roomHome && roomHome->isPreservingChipOnRoomExit();
 }
 
 String SonobusAudioProcessorEditor::roomShareText() const

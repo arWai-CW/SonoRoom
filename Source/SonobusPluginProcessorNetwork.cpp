@@ -395,6 +395,7 @@ bool SonobusAudioProcessor::isConnectedToServer() const
 bool SonobusAudioProcessor::disconnectFromServer()
 {
     cancelInPlaceRoomRebuild();
+    stopRecordingForSessionEnd();
 
     if (!mAooClient)
         return false;
@@ -650,6 +651,7 @@ bool SonobusAudioProcessor::leaveServerGroup(const String& group)
 
     int32_t retval = mAooClient->group_leave(group.toRawUTF8());
     if (retval >= 0 && !wasInPlaceRebuild) {
+        stopRecordingForSessionEnd();
         setSessionMode(RoomSessionMode::Mode::LowLatency, false);
         setRoomTitle({}, false);
         resetRoomLock(true);
@@ -1336,6 +1338,9 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event** events, int3
                 mPublicGroupSnapshotReady = false;
             }
 
+            if (!mRecoveringFromServerLoss.get() && !isInPlaceRoomRebuildActive())
+                stopRecordingForSessionEnd();
+
             clientListeners.call(&SonobusAudioProcessor::ClientListener::aooClientDisconnected, this, e->result > 0,
                                  String::fromUTF8(e->errormsg));
             if (e->result > 0)
@@ -1399,6 +1404,9 @@ int32_t SonobusAudioProcessor::handleClientEvents(const aoo_event** events, int3
                 setSharedReverbStatus({}, {});
 
                 DBG("Group leave - " << e->name);
+
+                if (!mRecoveringFromServerLoss.get() && !isInPlaceRoomRebuildActive())
+                    stopRecordingForSessionEnd();
 
                 {
                     const ScopedLock sl(mClientLock);

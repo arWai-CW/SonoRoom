@@ -804,3 +804,4 @@ countries: ko
 "Room is locked by " = "룸이 다음 호스트에 의해 잠겼습니다: "
 "Room locked — blocked " = "룸 잠김 — 차단됨: "
 "Show / Hide VCA group faders (A / B / C / D)" = "VCA 그룹 페이더 표시 / 숨기기 (A / B / C / D)"
+"Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?" = "녹음이 진행 중입니다. 종료하기 전에 녹음을 중지하고 저장합니다. 정말 종료하시겠습니까?"

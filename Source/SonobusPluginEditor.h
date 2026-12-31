@@ -80,6 +80,7 @@ public:
     void peerBlockedInfoChanged(SonobusAudioProcessor *comp, const String & username, bool blocked) override;
     void roomLockStateChanged(SonobusAudioProcessor* comp, bool locked, const String& hostName) override;
     void roomLockBlockedJoin(SonobusAudioProcessor* comp, const String& userName, bool isLocalBlocked) override;
+    void recordingAutoStopped(SonobusAudioProcessor* comp, int stemCount, const juce::File& directory) override;
 
     // standalone app hooks
     std::function<AudioDeviceManager*()> getAudioDeviceManager;
@@ -133,7 +134,10 @@ private:
     void setRoomHomeEnabled(bool enabled);
     void openRoomAudioSettingsDrawer(std::unique_ptr<Component> selector);
     void setRoomHomeBounds(juce::Rectangle<int> bounds);
-    void showRoomChip(const String& text);
+    void showRoomChip(const String& text, bool preserveAcrossRoomExit = false);
+    bool isPreservingRoomChipOnExit() const;
+    void handleRecordingAutoStopped(int stemCount, const juce::File& directory);
+    static String formatRecordingSavedMessage(int stemCount, const juce::File& directory);
     String roomShareText() const;
     void updateServerStatusLabel(const String& mesg, bool mainonly = true);
     void addChatSystemMessage(const String& group, const String& user, const String& message);

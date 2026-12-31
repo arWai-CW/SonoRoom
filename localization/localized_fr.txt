@@ -813,3 +813,4 @@ countries: fr
 "Room is locked by " = "La salle est verrouillée par "
 "Room locked — blocked " = "Salle verrouillée — bloqué : "
 "Show / Hide VCA group faders (A / B / C / D)" = "Afficher / masquer les faders de groupe VCA (A / B / C / D)"
+"Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?" = "Un enregistrement est en cours. Il sera arrêté et sauvegardé avant de quitter. Êtes-vous sûr de vouloir quitter ?"

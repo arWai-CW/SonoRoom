@@ -929,6 +929,12 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_stream_output_test PRIVATE SonoBus)
     add_test(NAME room_stream_output COMMAND room_stream_output_test)
 
+    add_executable(room_recording_lifecycle_test scripts/test_room_recording_lifecycle.cpp)
+    target_compile_features(room_recording_lifecycle_test PRIVATE cxx_std_17)
+    target_include_directories(room_recording_lifecycle_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_recording_lifecycle_test PRIVATE SonoBus)
+    add_test(NAME room_recording_lifecycle COMMAND room_recording_lifecycle_test)
+
     if(SONOROOM_THREAD_SAFETY_FLAGS)
         foreach(_first_party_test_target IN ITEMS
             room_invite_test
@@ -944,6 +950,7 @@ if(SONOROOM_BUILD_TESTS)
             channel_group_bounds_test
             room_mixer_polling_test
             room_stream_output_test
+            room_recording_lifecycle_test
         )
             target_compile_options(${_first_party_test_target} PRIVATE ${SONOROOM_THREAD_SAFETY_FLAGS})
         endforeach()
