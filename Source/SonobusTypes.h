@@ -7,7 +7,6 @@
 class SonobusCommands
 {
 public:
-    
     enum {
         MuteAllInput = 1,
         MuteAllPeers,
@@ -40,7 +39,7 @@ public:
         GroupLatencyMatch,
         VDONinjaVideoLink,
         SuggestNewGroup,
-        ResetAllJitterBuffers
+        ResetAllJitterBuffers,
+        ToggleBuiltInServer
     };
-    
 };
