@@ -376,4 +376,21 @@ private:
 };
 } // namespace
 
-START_JUCE_APPLICATION(HomeProgressiveTestApp)
+// Define an explicit console main() rather than START_JUCE_APPLICATION:
+// CMake builds this CTest executable with /SUBSYSTEM:CONSOLE on Windows, while
+// SonoBus compiles juce_events without _CONSOLE (so START_JUCE_APPLICATION would
+// emit WinMain instead of main, and JUCEApplicationBase::main(argc, argv) is not
+// compiled into SonoBus on Windows).
+int main(int argc, char* argv[])
+{
+    juce::JUCEApplicationBase::createInstance = []() -> juce::JUCEApplicationBase* {
+        return new HomeProgressiveTestApp();
+    };
+#if JUCE_WINDOWS
+    (void)argc;
+    (void)argv;
+    return juce::JUCEApplicationBase::main();
+#else
+    return juce::JUCEApplicationBase::main(argc, const_cast<const char**>(argv));
+#endif
+}
