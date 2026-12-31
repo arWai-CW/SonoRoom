@@ -32,6 +32,7 @@ jobs:
   asan-ubsan:
     name: ASan + UBSan
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang
@@ -101,7 +102,7 @@ jobs:
             AOO_OBJS+=("$obj")
           done
 
-          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits; do
+          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds; do
             echo "[asan+ubsan] building & running $t"
             # shellcheck disable=SC2086
             clang++ "${FLAGS[@]}" -ISource $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
@@ -112,6 +113,7 @@ jobs:
   tsan:
     name: TSan
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang
@@ -157,7 +159,7 @@ jobs:
             AOO_OBJS+=("$obj")
           done
 
-          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits; do
+          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds; do
             echo "[tsan] building & running $t"
             # shellcheck disable=SC2086
             clang++ "${FLAGS[@]}" -ISource $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
@@ -168,6 +170,7 @@ jobs:
   thread-safety-and-formal:
     name: Thread Safety & Formal Harnesses
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang

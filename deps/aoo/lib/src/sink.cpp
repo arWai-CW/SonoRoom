@@ -741,6 +741,10 @@ int32_t sink::handle_data_message(void *endpoint, aoo_replyfn fn,
         LOG_WARNING("bad ID for " << AOO_MSG_DATA << " message");
         return 0;
     }
+    if (d.channel >= 0 && d.channel >= nchannels_){
+        LOG_WARNING("bad channel onset " << d.channel << " for " << AOO_MSG_DATA << " message");
+        return 0;
+    }
     // fast path: active existing source (no allocation lock)
     if (auto *src = find_source(endpoint, id)){
         return src->handle_data(*this, salt, d);
@@ -1508,14 +1512,16 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
         // sum source into sink (interleaved -> non-interleaved),
         // starting at the desired sink channel offset.
         // out of bound source channels are silently ignored.
-        for (int i = 0; i < nchannels; ++i){
-            auto chn = i + channel_;
-            // ignore out-of-bound source channels!
-            if (chn < s.nchannels()){
-                auto n = numsampleframes;
-                auto out = buffer + stride * chn;
-                for (int j = 0; j < n; ++j){
-                    out[j] += buf[j * nchannels + i];
+        const int32_t sink_channels = s.nchannels();
+        const int32_t channel = channel_.load(std::memory_order_relaxed);
+        if (channel >= 0 && channel < sink_channels
+            && stride > 0 && numsampleframes > 0 && numsampleframes <= stride){
+            const int32_t max_channels = std::min(nchannels, sink_channels - channel);
+            for (int32_t i = 0; i < max_channels; ++i){
+                const int32_t chn = channel + i;
+                auto out = buffer + static_cast<size_t>(stride) * static_cast<size_t>(chn);
+                for (int32_t j = 0; j < numsampleframes; ++j){
+                    out[j] += buf[static_cast<size_t>(j) * static_cast<size_t>(nchannels) + static_cast<size_t>(i)];
                 }
             }
         }
@@ -1717,6 +1723,13 @@ bool source_desc::check_packet(const data_packet &d){
 }
 
 block* source_desc::add_packet(const sink& s, const data_packet& d){
+    const int32_t sink_channels = s.nchannels();
+    if (sink_channels <= 0 || d.channel >= sink_channels){
+        LOG_WARNING("ignore data packet with out-of-range channel onset " << d.channel
+                    << " (sink nchannels = " << sink_channels << ")");
+        return nullptr;
+    }
+
     auto block = blockqueue_.find(d.sequence);
     if (!block){
         if (s.playout_concealment() && blockqueue_.full()
@@ -1766,7 +1779,10 @@ block* source_desc::add_packet(const sink& s, const data_packet& d){
         }
         // add new block
         double srate = d.samplerate > 0 ? d.samplerate : samplerate_.load(std::memory_order_relaxed);
-        int chan = d.channel >= 0 ? d.channel : channel_.load(std::memory_order_relaxed);
+        int32_t chan = d.channel >= 0 ? d.channel : channel_.load(std::memory_order_relaxed);
+        if (chan < 0 || chan >= sink_channels){
+            chan = 0;
+        }
         block = blockqueue_.insert(d.sequence, srate,
                                    chan, d.totalsize, d.nframes);
     } else if (block->has_frame(d.framenum)){
