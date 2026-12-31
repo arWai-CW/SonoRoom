@@ -44,7 +44,7 @@ public:
     void textEditorFocusLost (TextEditor&) override;
 
     void visibilityChanged () override;
-    
+
     juce::Rectangle<int> getMinimumContentBounds() const;
 
     void grabInitialFocus();
@@ -287,7 +287,6 @@ protected:
     FlexBox clearRecentsBox;
 
     int minHeight;
-    
 
     // keep this down here, so it gets destroyed early
     std::unique_ptr<BubbleMessageComponent> popTip;

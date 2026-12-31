@@ -215,7 +215,6 @@ ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo& i
     mServerGroupPasswordShowButton->setTooltip(TRANS("Show password"));
     mServerGroupPasswordShowButton->setColour(SonoDrawableButton::backgroundOnColourId, Colours::transparentBlack);
 
-    
     mServerGroupRandomButton = std::make_unique<SonoDrawableButton>("randgroup", DrawableButton::ButtonStyle::ImageFitted);
     std::unique_ptr<Drawable> randimg(Drawable::createFromImageData(BinaryData::dice_icon_128_png, BinaryData::dice_icon_128_pngSize));
     mServerGroupRandomButton->setTitle(TRANS("Randomize Room Name"));
@@ -1481,18 +1480,18 @@ void ConnectView::showPopTip(const String & message, int timeoutMs, Component * 
 {
     popTip.reset(new BubbleMessageComponent());
     popTip->setAllowedPlacement(BubbleComponent::above);
-    
+
     if (target) {
         if (auto * parent = target->findParentComponentOfClass<AudioProcessorEditor>()) {
             parent->addChildComponent (popTip.get());
         } else {
-            addChildComponent(popTip.get());            
+            addChildComponent(popTip.get());
         }
     }
     else {
         addChildComponent(popTip.get());
     }
-    
+
     AttributedString text(message);
     text.setJustification (Justification::centred);
     text.setColour (findColour (TextButton::textColourOffId));
@@ -1516,7 +1515,7 @@ void ConnectView::paint(Graphics & g)
 
     bounds.reduce(1, 1);
     bounds.removeFromLeft(3);
-    
+
     g.setColour(bgColor);
     g.fillRoundedRectangle(bounds.toFloat(), 6.0f);
     g.setColour(outlineColor);
