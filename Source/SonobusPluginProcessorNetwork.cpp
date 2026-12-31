@@ -1107,7 +1107,8 @@ void SonobusAudioProcessor::doReceiveData()
 
                 if (isDummySourceTarget) {
                     if (!endpoint) {
-                        if (isRawAddressBlocked(reinterpret_cast<const struct sockaddr*>(&senderAddr)))
+                        if (!RoomDirectInvitePolicy::shouldDispatchDummySourcePacket(
+                                isRawAddressBlocked(reinterpret_cast<const struct sockaddr*>(&senderAddr))))
                             continue;
                         endpoint = findOrAddRawEndpointShared(&senderAddr, 0, /*isAuthoritative=*/false);
                         if (!endpoint)
@@ -1117,9 +1118,12 @@ void SonobusAudioProcessor::doReceiveData()
                     const ScopedReadLock sl(mCoreLock);
                     if (mAooDummySource && mAooDummySource->get_id(dummyid) && id == dummyid) {
                         // this is the special one that can accept blind invites
-                        mAooDummySource->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
-                        shouldNotifySend = true;
-                        shouldNotifyEvent = true;
+                        if (RoomDirectInvitePolicy::shouldDispatchDummySourcePacket(
+                                isAddressBlocked(endpoint->ipaddr))) {
+                            mAooDummySource->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
+                            shouldNotifySend = true;
+                            shouldNotifyEvent = true;
+                        }
                     }
                 } else if (endpoint) {
                     const ScopedReadLock sl(mCoreLock);
@@ -1876,6 +1880,11 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void* sockaddr, const String& us
     }
     if (remote == nullptr)
         remote = doAddRemotePeerIfNecessary(endpoint, AOO_ID_NONE, username, groupname);
+    if (remote == nullptr) {
+        DBG("Refusing to connect remote peer at " << endpoint->ipaddr << ":" << endpoint->port
+                                                  << " - peer limit reached");
+        return 0;
+    }
     if (relayId && remote->packetsize > aoo::net::relay::max_payload) {
         if (!remote->relayCappedPacketsize) {
             remote->preRelayPacketsize = remote->packetsize;
@@ -1921,8 +1930,16 @@ int SonobusAudioProcessor::connectRemotePeer(const String& host, int port, const
                                              const String& groupname, bool reciprocate)
 {
     EndpointState* endpoint = findOrAddEndpoint(host, port);
+    if (!endpoint) {
+        DBG("Error getting endpoint for " << host << ":" << port);
+        return 0;
+    }
 
     RemotePeer* remote = doAddRemotePeerIfNecessary(endpoint, AOO_ID_NONE, username, groupname); // get new one
+    if (!remote) {
+        DBG("Refusing to connect remote peer at " << host << ":" << port << " - peer limit reached");
+        return 0;
+    }
 
     remote->recvAllow = !mMainRecvMute.get();
 

@@ -147,12 +147,28 @@ xvfb-run -a ctest --test-dir build/rt-sanitize --output-on-failure -R '^sonoroom
 
 ## DSP Hot-Path Micro-Benchmark
 
-Build and run the zero-dependency C++17 RT hot-path benchmark (`128` and `256` sample blocks at 48 kHz; supports `--json`):
+Build and run the zero-dependency C++17 RT hot-path benchmark (`128` and `256` sample blocks at 48 kHz; supports `--json`). `.github/workflows/macos.yml` (`unit-tests`) compiles this benchmark with strict warnings and validates `--json` output on every PR and push to `main`:
 
 ```bash
 clang++ -O2 -std=c++17 -Wall -Wextra -Werror -ISource -Ideps/aoo/lib/src scripts/bench_room_dsp.cpp -o /tmp/bench_room_dsp
 /tmp/bench_room_dsp
-/tmp/bench_room_dsp --json
+/tmp/bench_room_dsp --json | python3 -m json.tool >/dev/null
+```
+
+## Thread Safety & Formal Verification (TLA+ / CBMC / GenMC)
+
+`.github/workflows/sanitizers.yml` (`thread-safety-and-formal`) runs Clang `-Wthread-safety` checks, `formal/cbmc_invariants.cpp` (ASan+UBSan), `formal/genmc_lockfree.cpp` (TSan), and TLA+ TLC checks for `formal/RoomLockProtocol.tla` and `formal/MultitrackRecorderLifecycle.tla` using pinned `tla2tools.jar` `v1.7.4`. See `formal/README.md` for full local verification commands, including `-metadir` usage:
+
+```bash
+META_DIR="$(mktemp -d)"
+java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC \
+  -workers auto -metadir "$META_DIR/RoomLockProtocol" \
+  -simulate num=500 -depth 50 -seed 1 \
+  -config formal/RoomLockProtocol.cfg formal/RoomLockProtocol.tla
+java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC \
+  -workers auto -metadir "$META_DIR/MultitrackRecorderLifecycle" \
+  -config formal/MultitrackRecorderLifecycle.cfg formal/MultitrackRecorderLifecycle.tla
+rm -rf "$META_DIR"
 ```
 
 ## Audio Benchmark Unit Tests

@@ -144,6 +144,11 @@ ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo& i
     mDirectConnectButton->setColour(TextButton::buttonColourId, Colour::fromFloatRGBA(0.1, 0.4, 0.6, 0.6));
     mDirectConnectButton->setWantsKeyboardFocus(true);
 
+    mAllowDirectInvitesButton = std::make_unique<ToggleButton>(TRANS("Allow incoming direct invites"));
+    mAllowDirectInvitesButton->setToggleState(processor.getAllowDirectBlindInvites(), dontSendNotification);
+    mAllowDirectInvitesButton->setTooltip(
+        TRANS("Off by default for security. Enable only when expecting direct P2P invites on your local network."));
+    mAllowDirectInvitesButton->addListener(this);
 
     mServerConnectButton = std::make_unique<TextButton>("serverconnect");
     mServerConnectButton->setButtonText(TRANS("Join Room"));
@@ -210,7 +215,6 @@ ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo& i
     mServerGroupPasswordShowButton->setTooltip(TRANS("Show password"));
     mServerGroupPasswordShowButton->setColour(SonoDrawableButton::backgroundOnColourId, Colours::transparentBlack);
 
-    
     mServerGroupRandomButton = std::make_unique<SonoDrawableButton>("randgroup", DrawableButton::ButtonStyle::ImageFitted);
     std::unique_ptr<Drawable> randimg(Drawable::createFromImageData(BinaryData::dice_icon_128_png, BinaryData::dice_icon_128_pngSize));
     mServerGroupRandomButton->setTitle(TRANS("Randomize Room Name"));
@@ -364,6 +368,7 @@ ConnectView::ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo& i
     mDirectConnectContainer->addAndMakeVisible(mDirectConnectDescriptionLabel.get());
     mDirectConnectContainer->addAndMakeVisible(mLocalAddressLabel.get());
     mDirectConnectContainer->addAndMakeVisible(mLocalAddressStaticLabel.get());
+    mDirectConnectContainer->addAndMakeVisible(mAllowDirectInvitesButton.get());
 
     mServerConnectContainer->addAndMakeVisible(mServerConnectButton.get());
     mServerConnectContainer->addAndMakeVisible(mServerHostEditor.get());
@@ -502,6 +507,8 @@ void ConnectView::updateState()
     String locstr;
     locstr << processor.getLocalIPAddress().toString() << ":" << processor.getUdpLocalPort();
     mLocalAddressLabel->setText(locstr, dontSendNotification);
+    if (mAllowDirectInvitesButton)
+        mAllowDirectInvitesButton->setToggleState(processor.getAllowDirectBlindInvites(), dontSendNotification);
 
     resetPrivateGroupLabels();
     updateServerFieldsFromConnectionInfo();
@@ -554,6 +561,7 @@ void ConnectView::updateLayout()
     remoteBox.items.add(FlexItem(minButtonWidth, minitemheight, *mDirectConnectButton).withMargin(8).withFlex(0).withMinWidth(100));
     remoteBox.items.add(FlexItem(180, 2*minitemheight, *mDirectConnectDescriptionLabel).withMargin(2).withFlex(1).withMaxHeight(150));
     remoteBox.items.add(FlexItem(60, minitemheight, localAddressBox).withMargin(2).withFlex(0));
+    remoteBox.items.add(FlexItem(180, minpassheight, *mAllowDirectInvitesButton).withMargin(2).withFlex(0));
     remoteBox.items.add(FlexItem(10, 0).withFlex(1));
 
     servAddressBox.items.clear();
@@ -1061,8 +1069,9 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
             }
         }
 
-    }
-    else if (buttonThatWasClicked == mServerConnectButton.get()) {
+    } else if (buttonThatWasClicked == mAllowDirectInvitesButton.get()) {
+        processor.setAllowDirectBlindInvites(mAllowDirectInvitesButton->getToggleState());
+    } else if (buttonThatWasClicked == mServerConnectButton.get()) {
         const auto address = RoomServerAddress::parse(mServerHostEditor->getText());
         if (!address) {
             updateServerStatusLabel(TRANS("Enter a server address (host or host:port)."), false);
@@ -1085,14 +1094,11 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
 
         //mConnectionTimeLabel->setText("", dontSendNotification);
 
-    }
-    else if (buttonThatWasClicked == mLobbySignInButton.get()) {
+    } else if (buttonThatWasClicked == mLobbySignInButton.get()) {
         publicGroupLogin();
-    }
-    else if (buttonThatWasClicked == mQuickMatchButton.get()) {
+    } else if (buttonThatWasClicked == mQuickMatchButton.get()) {
         publicGroupLogin(true);
-    }
-    else if (buttonThatWasClicked == mPublicServerAddGroupButton.get()) {
+    } else if (buttonThatWasClicked == mPublicServerAddGroupButton.get()) {
         AooServerConnectionInfo info;
         if (!readLobbyConnectionInfo(info)) return;
         info.groupName = mPublicServerGroupEditor->getText().trim();
@@ -1104,29 +1110,24 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
         mLobbyRoomPasswordEditor->setColour(TextEditor::backgroundColourId, Colour(0xff050505));
         info.groupIsPublic = info.groupPassword.isEmpty();
         joinLobbyRoom(info);
-    }
-    else if (buttonThatWasClicked == mServerGroupPasswordShowButton.get()) {
+    } else if (buttonThatWasClicked == mServerGroupPasswordShowButton.get()) {
         const bool showPassword = !mServerGroupPasswordShowButton->getToggleState();
         mServerGroupPasswordShowButton->setToggleState(showPassword, dontSendNotification);
         mServerGroupPasswordEditor->setPasswordCharacter(showPassword ? 0 : 0x2022);
-    }
-    else if (buttonThatWasClicked == mServerGroupRandomButton.get()) {
+    } else if (buttonThatWasClicked == mServerGroupRandomButton.get()) {
         privateFormUsesPublicInvite = false;
         // randomize group name
         String rgroup = makeRandomRoomName();
         mServerGroupEditor->setText(rgroup, dontSendNotification);
-    }
-    else if (buttonThatWasClicked == mServerPasteButton.get()) {
+    } else if (buttonThatWasClicked == mServerPasteButton.get()) {
         auto invite = currConnectionInfo;
         if (attemptToPasteConnectionFromClipboard(invite, true))
             showPastedConnection(invite);
-    }
-    else if (buttonThatWasClicked == mServerCopyButton.get()) {
+    } else if (buttonThatWasClicked == mServerCopyButton.get()) {
         if (copyInfoToClipboard()) {
             showPopTip(TRANS("Copied connection info to clipboard for you to share with others"), 3000, mServerCopyButton.get());
         }
-    }
-    else if (buttonThatWasClicked == mServerShareButton.get()) {
+    } else if (buttonThatWasClicked == mServerShareButton.get()) {
         String message;
         bool singleurl = true;
         if (copyInfoToClipboard(singleurl, &message)) {
@@ -1147,19 +1148,15 @@ void ConnectView::buttonClicked (Button* buttonThatWasClicked)
 
         //copyInfoToClipboard();
         //showPopTip(TRANS("Copied connection info to clipboard for you to share with others"), 3000, mServerCopyButton.get());
-    }
-    else if (buttonThatWasClicked == mConnectCloseButton.get()) {
+    } else if (buttonThatWasClicked == mConnectCloseButton.get()) {
         setVisible(false);
-    }
-    else if (buttonThatWasClicked == mConnectMenuButton.get()) {
+    } else if (buttonThatWasClicked == mConnectMenuButton.get()) {
 
         showAdvancedMenu();
-    }
-    else if (buttonThatWasClicked == mClearRecentsButton.get()) {
+    } else if (buttonThatWasClicked == mClearRecentsButton.get()) {
         processor.clearRecentServerConnectionInfos();
         updateRecents();
     }
-
 }
 
 void ConnectView::showAdvancedMenu()
@@ -1171,7 +1168,9 @@ void ConnectView::showAdvancedMenu()
     auto wrap = std::make_unique<Viewport>();
 
     const int defWidth = jmin(320, dw->getWidth() - wrap->getScrollBarThickness() - 10);
-    const int defHeight = 250;
+    const int defHeight = 295;
+    if (mAllowDirectInvitesButton)
+        mAllowDirectInvitesButton->setToggleState(processor.getAllowDirectBlindInvites(), dontSendNotification);
     wrap->setSize(defWidth + wrap->getScrollBarThickness(), jmin(defHeight, dw->getHeight() - 24));
     mDirectConnectContainer->setSize(defWidth, defHeight);
     wrap->setViewedComponent(mDirectConnectContainer.get(), false);
@@ -1481,18 +1480,18 @@ void ConnectView::showPopTip(const String & message, int timeoutMs, Component * 
 {
     popTip.reset(new BubbleMessageComponent());
     popTip->setAllowedPlacement(BubbleComponent::above);
-    
+
     if (target) {
         if (auto * parent = target->findParentComponentOfClass<AudioProcessorEditor>()) {
             parent->addChildComponent (popTip.get());
         } else {
-            addChildComponent(popTip.get());            
+            addChildComponent(popTip.get());
         }
     }
     else {
         addChildComponent(popTip.get());
     }
-    
+
     AttributedString text(message);
     text.setJustification (Justification::centred);
     text.setColour (findColour (TextButton::textColourOffId));
@@ -1516,7 +1515,7 @@ void ConnectView::paint(Graphics & g)
 
     bounds.reduce(1, 1);
     bounds.removeFromLeft(3);
-    
+
     g.setColour(bgColor);
     g.fillRoundedRectangle(bounds.toFloat(), 6.0f);
     g.setColour(outlineColor);
