@@ -434,6 +434,12 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
            ${AOOSourceFiles}
        )
 
+    if(SONOROOM_THREAD_SAFETY_FLAGS)
+        set_source_files_properties(${SourceFiles} PROPERTIES
+            COMPILE_OPTIONS "${SONOROOM_THREAD_SAFETY_FLAGS}"
+        )
+    endif()
+
     # No, we don't want our source buried in extra nested folders
     set_target_properties("${target_name}" PROPERTIES FOLDER "")
 
@@ -608,6 +614,20 @@ else()
     target_link_libraries(sonoroom_lto_flags INTERFACE juce::juce_recommended_lto_flags)
 endif()
 
+# Compile-time Clang thread-safety analysis for first-party SonoRoom sources and tests.
+# Enabled on Clang/AppleClang (excluding clang-cl/MSVC frontend) and scoped away from
+# vendored JUCE/AOO sources so third-party libraries remain unaffected.
+set(SONOROOM_THREAD_SAFETY_FLAGS "")
+if((CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+   AND NOT (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"))
+    set(SONOROOM_THREAD_SAFETY_FLAGS
+        -Wthread-safety
+        -Wthread-safety-negative
+        -Werror=thread-safety
+        -Werror=thread-safety-negative
+    )
+endif()
+
 # Primary Standalone target
 sono_add_custom_plugin_target(SonoBus SonoRoom "${FormatsToBuild}" FALSE  "NBus")
 
@@ -686,6 +706,9 @@ if(SONOROOM_BUILD_TESTS)
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
+        if(SONOROOM_THREAD_SAFETY_FLAGS)
+            target_compile_options(${_room_test_name}_test PRIVATE ${SONOROOM_THREAD_SAFETY_FLAGS})
+        endif()
         add_test(NAME ${_room_test_name} COMMAND ${_room_test_name}_test)
     endforeach()
 
@@ -894,4 +917,23 @@ if(SONOROOM_BUILD_TESTS)
     target_include_directories(room_mixer_polling_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
     target_link_libraries(room_mixer_polling_test PRIVATE SonoBus)
     add_test(NAME room_mixer_polling COMMAND room_mixer_polling_test)
+
+    if(SONOROOM_THREAD_SAFETY_FLAGS)
+        foreach(_first_party_test_target IN ITEMS
+            room_invite_test
+            room_pbt_juce_test
+            aoo_sink_detach_test
+            aoo_sink_needs_send_test
+            release_update_test
+            room_localization_test
+            metronome_test
+            room_effect_presets_test
+            room_undo_and_ghost_test
+            room_render_cache_test
+            channel_group_bounds_test
+            room_mixer_polling_test
+        )
+            target_compile_options(${_first_party_test_target} PRIVATE ${SONOROOM_THREAD_SAFETY_FLAGS})
+        endforeach()
+    endif()
 endif()
