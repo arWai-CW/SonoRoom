@@ -44,7 +44,7 @@ public:
     void textEditorFocusLost (TextEditor&) override;
 
     void visibilityChanged () override;
-    
+
     juce::Rectangle<int> getMinimumContentBounds() const;
 
     void grabInitialFocus();
@@ -124,6 +124,7 @@ protected:
     std::unique_ptr<TextEditor> mLocalAddressLabel;
 
     std::unique_ptr<TextButton> mDirectConnectButton;
+    std::unique_ptr<ToggleButton> mAllowDirectInvitesButton;
 
     std::unique_ptr<Label> mRemoteAddressStaticLabel;
     std::unique_ptr<TextEditor> mAddRemoteHostEditor;
@@ -286,7 +287,6 @@ protected:
     FlexBox clearRecentsBox;
 
     int minHeight;
-    
 
     // keep this down here, so it gets destroyed early
     std::unique_ptr<BubbleMessageComponent> popTip;

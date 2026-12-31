@@ -282,10 +282,10 @@ void SonobusAudioProcessor::startAooServer()
 
     {
         const ScopedWriteLock sl(mCoreLock);
-        int32_t err;
+        int32_t err = 0;
         mAooServer.reset(aoo::net::iserver::create(10999, &err));
 
-        if (err != 0) {
+        if (!mAooServer || err != 0) {
             DBG("Error creating Aoo Server: " << err);
         }
     }
@@ -301,11 +301,33 @@ void SonobusAudioProcessor::stopAooServer()
     if (mAooServer) {
         DBG("waiting on recv thread to die");
         mAooServer->quit();
-        mServerThread->stopThread(400);
+        if (mServerThread) {
+            mServerThread->stopThread(1000);
+            mServerThread.reset();
+        }
 
         const ScopedWriteLock sl(mCoreLock);
         mAooServer.reset();
     }
+}
+
+void SonobusAudioProcessor::setAooServerEnabled(bool enabled)
+{
+    mAooServerEnabled.store(enabled, std::memory_order_release);
+#if !(JUCE_IOS || JUCE_ANDROID)
+    if (JUCEApplicationBase::isStandaloneApp()) {
+        if (enabled)
+            startAooServer();
+        else
+            stopAooServer();
+    }
+#endif
+}
+
+bool SonobusAudioProcessor::isAooServerRunning() const
+{
+    const ScopedReadLock sl(mCoreLock);
+    return mAooServer != nullptr;
 }
 
 bool SonobusAudioProcessor::setCurrentUsername(const String& name)
@@ -951,7 +973,11 @@ void SonobusAudioProcessor::doReceiveData()
 
                 if (mAooDummySource && mAooDummySource->get_id(dummyid) && id == dummyid) {
                     // this is the special one that can accept blind invites
-                    mAooDummySource->handle_message(buf, nbytes, endpoint, endpoint_send);
+                    if (RoomDirectInvitePolicy::shouldDispatchDummySourcePacket(isAddressBlocked(endpoint->ipaddr))) {
+                        mAooDummySource->handle_message(buf, nbytes, endpoint, endpoint_send);
+                        shouldNotifySend = true;
+                        shouldNotifyEvent = true;
+                    }
                 } else {
                     for (auto& remote : mRemotePeers) {
                         if (!remote->oursource)
@@ -962,9 +988,9 @@ void SonobusAudioProcessor::doReceiveData()
                                 break;
                         }
                     }
+                    shouldNotifySend = true;
+                    shouldNotifyEvent = true;
                 }
-                shouldNotifySend = true;
-                shouldNotifyEvent = true;
 
             } else if (type == AOO_TYPE_CLIENT || type == AOO_TYPE_PEER) {
                 // forward OSC packet to matching client
@@ -1679,6 +1705,11 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void* sockaddr, const String& us
     }
     if (remote == nullptr)
         remote = doAddRemotePeerIfNecessary(endpoint, AOO_ID_NONE, username, groupname);
+    if (remote == nullptr) {
+        DBG("Refusing to connect remote peer at " << endpoint->ipaddr << ":" << endpoint->port
+                                                  << " - peer limit reached");
+        return 0;
+    }
     if (relayId && remote->packetsize > aoo::net::relay::max_payload) {
         if (!remote->relayCappedPacketsize) {
             remote->preRelayPacketsize = remote->packetsize;
@@ -1724,8 +1755,16 @@ int SonobusAudioProcessor::connectRemotePeer(const String& host, int port, const
                                              const String& groupname, bool reciprocate)
 {
     EndpointState* endpoint = findOrAddEndpoint(host, port);
+    if (!endpoint) {
+        DBG("Error getting endpoint for " << host << ":" << port);
+        return 0;
+    }
 
     RemotePeer* remote = doAddRemotePeerIfNecessary(endpoint, AOO_ID_NONE, username, groupname); // get new one
+    if (!remote) {
+        DBG("Refusing to connect remote peer at " << host << ":" << port << " - peer limit reached");
+        return 0;
+    }
 
     remote->recvAllow = !mMainRecvMute.get();
 

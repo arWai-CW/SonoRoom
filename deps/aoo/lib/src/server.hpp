@@ -14,6 +14,8 @@
 #include "oscpack/osc/OscOutboundPacketStream.h"
 #include "oscpack/osc/OscReceivedElements.h"
 
+#include <atomic>
+#include <chrono>
 #include <memory.h>
 #include <unordered_map>
 #include <vector>
@@ -42,6 +44,10 @@ public:
 
     bool is_active() const { return socket >= 0; }
 
+    bool is_authenticated() const { return user_ != nullptr; }
+
+    std::chrono::steady_clock::time_point created_at() const { return created_at_; }
+
     void send_message(const char *msg, int32_t);
 
     bool receive_data();
@@ -67,9 +73,15 @@ private:
     double relay_budget_time_ = 0;
 
     bool consume_relay_budget(int32_t size);
-    
+
+    void ensure_send_buffer();
+    void ensure_recv_buffer();
+
+    std::chrono::steady_clock::time_point created_at_;
     SLIP sendbuffer_;
     SLIP recvbuffer_;
+    bool sendbuffer_ready_ = false;
+    bool recvbuffer_ready_ = false;
     std::vector<uint8_t> pending_send_data_;
 
     void handle_message(const osc::ReceivedMessage& msg);
@@ -163,6 +175,23 @@ public:
     server(int tcpsocket, int udpsocket);
     ~server();
 
+#ifdef _WIN32
+    static constexpr size_t max_supported_clients = MAXIMUM_WAIT_OBJECTS - 3;
+    static constexpr size_t default_max_clients = max_supported_clients;
+#else
+    static constexpr size_t default_max_clients = 64;
+#endif
+    static constexpr int32_t default_login_timeout_ms = 10000;
+    static constexpr int32_t default_poll_timeout_ms = 1000;
+
+    void set_max_clients(size_t max_clients);
+    size_t get_max_clients() const { return max_clients_.load(std::memory_order_acquire); }
+
+    void set_login_timeout_ms(int32_t timeout_ms);
+    int32_t get_login_timeout_ms() const { return login_timeout_ms_.load(std::memory_order_acquire); }
+
+    int32_t get_client_count() const { return client_count_.load(std::memory_order_acquire); }
+
     int32_t run() override;
 
     int32_t quit() override;
@@ -206,7 +235,13 @@ private:
 #ifdef _WIN32
     HANDLE tcpevent_;
     HANDLE udpevent_;
+    std::vector<HANDLE> wait_events_;
+#else
+    std::vector<struct pollfd> poll_fds_;
 #endif
+    std::atomic<size_t> max_clients_{default_max_clients};
+    std::atomic<int32_t> login_timeout_ms_{default_login_timeout_ms};
+    std::atomic<int32_t> client_count_{0};
     std::vector<std::unique_ptr<client_endpoint>> clients_;
     user_list users_;
     group_list groups_;
@@ -227,6 +262,8 @@ private:
 #endif
 
     void wait_for_event();
+
+    bool expire_unauthenticated_clients();
 
     void update();
 
