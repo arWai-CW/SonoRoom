@@ -121,8 +121,7 @@ int main()
         renderAudioBlocks(*processor, 2, 256);
         processor->disconnectFromServer();
         const auto secondDir = spy.lastDirectory;
-        ok &= check(secondDir.isDirectory() && secondDir != firstDir,
-                    "second recording uses a separate directory");
+        ok &= check(secondDir.isDirectory() && secondDir != firstDir, "second recording uses a separate directory");
         ok &= check(firstDir.findChildFiles(juce::File::findFiles, false).size() == firstFileCount,
                     "first recording directory remains isolated");
 
@@ -149,8 +148,7 @@ int main()
         processor->cancelInPlaceRoomRebuild();
         ok &= check(processor->leaveServerGroup("ROOM1"), "leaveServerGroup succeeds outside rebuild");
         ok &= check(!processor->isRecordingToFile(), "leaveServerGroup stops active recording");
-        ok &= check(spy.autoStopCount == stopsBeforeRebuild + 1,
-                    "leaveServerGroup fires recordingAutoStopped once");
+        ok &= check(spy.autoStopCount == stopsBeforeRebuild + 1, "leaveServerGroup fires recordingAutoStopped once");
 
         // 4. requestedQuit() blocks immediate quit when recording is active (even off-room).
         std::unique_ptr<juce::AudioProcessorEditor> baseEditor(processor->createEditor());
