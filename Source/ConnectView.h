@@ -124,6 +124,7 @@ protected:
     std::unique_ptr<TextEditor> mLocalAddressLabel;
 
     std::unique_ptr<TextButton> mDirectConnectButton;
+    std::unique_ptr<ToggleButton> mAllowDirectInvitesButton;
 
     std::unique_ptr<Label> mRemoteAddressStaticLabel;
     std::unique_ptr<TextEditor> mAddRemoteHostEditor;

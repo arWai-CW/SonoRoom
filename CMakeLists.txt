@@ -683,6 +683,7 @@ if(SONOROOM_BUILD_TESTS)
         room_pbt_parsers
         room_plugin_scan_manifest
         room_peer_roster
+        room_direct_invite_policy
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
@@ -791,6 +792,10 @@ if(SONOROOM_BUILD_TESTS)
     add_executable(aoo_sink_needs_send_test scripts/test_aoo_sink_needs_send.cpp)
     target_link_libraries(aoo_sink_needs_send_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_sink_needs_send COMMAND aoo_sink_needs_send_test)
+
+    add_executable(aoo_direct_invite_guard_test scripts/test_aoo_direct_invite_guard.cpp)
+    target_link_libraries(aoo_direct_invite_guard_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_direct_invite_guard COMMAND aoo_direct_invite_guard_test)
 
     if(NOT WIN32)
         add_executable(aoo_transport_mode_test
