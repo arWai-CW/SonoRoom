@@ -10,6 +10,8 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
+#include <functional>
 #include <mutex>
 #include <thread>
 
@@ -40,6 +42,16 @@ public:
         }
     };
 
+    using ObsInspectFn = std::function<obs::InstallStatus()>;
+
+    struct ObsPluginStatusSnapshot {
+        obs::InstallStatus status{obs::InstallState::notInstalled, {}, {}, {}};
+        bool initialized = false;
+        std::uint64_t generation = 0;
+    };
+
+    explicit Output(ObsInspectFn inspector = {}) : obsStatusInspector(std::move(inspector)) {}
+
     static constexpr const char* kObsDirectType = "OBS";
 
     static Destination obsDirectDestination()
@@ -54,31 +66,68 @@ public:
 
     bool isObsDirectSelected() const { return isObsDirectDestination (selected); }
 
-    obs::InstallStatus obsPluginStatus() const { return obs::inspectDefault(); }
+    ObsPluginStatusSnapshot obsPluginStatusSnapshot() const
+    {
+        std::lock_guard<std::mutex> lock(obsStatusMutex);
+        return obsStatusCache;
+    }
+
+    obs::InstallStatus obsPluginStatus() const { return obsPluginStatusSnapshot().status; }
+
+    void requestObsPluginStatusRefresh()
+    {
+        std::lock_guard<std::mutex> lock(obsStatusMutex);
+        if (obsStatusStopRequested)
+            return;
+        obsStatusRefreshPending = true;
+        if (!obsStatusWorker.joinable())
+            obsStatusWorker = std::thread([this] { runObsStatusWorker(); });
+        obsStatusCv.notify_one();
+    }
+
+    bool waitForObsPluginStatusIdle(std::chrono::milliseconds timeout = std::chrono::milliseconds(2000)) const
+    {
+        std::unique_lock<std::mutex> lock(obsStatusMutex);
+        return obsStatusDoneCv.wait_for(lock, timeout, [this] {
+            return obsStatusStopRequested || (!obsStatusRefreshPending && !obsStatusInFlight);
+        });
+    }
 
     obs::ActionResult installObsPlugin()
     {
-        const auto status = obs::inspectDefault();
-        return obs::installPlugin (status.payloadPath, status.targetPath, true);
+        const auto status = inspectObsPluginNow();
+        const auto result = obs::installPlugin(status.payloadPath, status.targetPath, true);
+        requestObsPluginStatusRefresh();
+        return result;
     }
 
     obs::ActionResult installObsPluginTo (const std::filesystem::path& targetPath)
     {
-        const auto status = obs::inspectDefault();
-        return obs::installPlugin (status.payloadPath, targetPath, true);
+        const auto status = inspectObsPluginNow();
+        const auto result = obs::installPlugin(status.payloadPath, targetPath, true);
+        requestObsPluginStatusRefresh();
+        return result;
     }
 
     obs::ActionResult uninstallObsPlugin()
     {
-        return obs::uninstallPlugin (obs::defaultObsPluginTarget(), true);
+        const auto result = obs::uninstallPlugin(obs::defaultObsPluginTarget(), true);
+        requestObsPluginStatusRefresh();
+        return result;
     }
 
-    ~Output() override { close(); }
+    ~Output() override
+    {
+        close();
+        stopObsStatusWorker();
+    }
 
     void restore (const juce::PropertySet& settings)
     {
         selected = {settings.getValue ("streamOutputType"), settings.getValue ("streamOutputDevice"),
                     settings.getValue ("streamOutputDeviceId")};
+        if (isObsDirectSelected())
+            requestObsPluginStatusRefresh();
     }
 
     void select (Destination destination, juce::PropertySet* settings)
@@ -92,6 +141,8 @@ public:
             settings->setValue ("streamOutputDevice", selected.name);
             settings->setValue ("streamOutputDeviceId", selected.id);
         }
+        if (isObsDirectSelected())
+            requestObsPluginStatusRefresh();
     }
 
     const Destination& selection() const { return selected; }
@@ -102,6 +153,8 @@ public:
     {
         if (canRetry())
             attempted = false;
+        if (isObsDirectSelected())
+            requestObsPluginStatusRefresh();
     }
 
     std::vector<Destination> destinations()
@@ -488,12 +541,67 @@ private:
         }
     }
 
+    obs::InstallStatus inspectObsPluginNow() const
+    {
+        return obsStatusInspector ? obsStatusInspector() : obs::inspectDefault();
+    }
+
+    void stopObsStatusWorker()
+    {
+        std::thread workerToJoin;
+        {
+            std::lock_guard<std::mutex> lock(obsStatusMutex);
+            obsStatusStopRequested = true;
+            workerToJoin = std::move(obsStatusWorker);
+        }
+        obsStatusCv.notify_all();
+        obsStatusDoneCv.notify_all();
+        if (workerToJoin.joinable())
+            workerToJoin.join();
+    }
+
+    void runObsStatusWorker()
+    {
+        for (;;) {
+            {
+                std::unique_lock<std::mutex> lock(obsStatusMutex);
+                obsStatusCv.wait(lock, [this] { return obsStatusStopRequested || obsStatusRefreshPending; });
+                if (obsStatusStopRequested)
+                    return;
+                obsStatusRefreshPending = false;
+                obsStatusInFlight = true;
+            }
+
+            const auto inspected = inspectObsPluginNow();
+
+            bool notifyIdle = false;
+            {
+                std::lock_guard<std::mutex> lock(obsStatusMutex);
+                obsStatusInFlight = false;
+                if (obsStatusStopRequested) {
+                    obsStatusDoneCv.notify_all();
+                    return;
+                }
+                obsStatusCache.status = inspected;
+                obsStatusCache.initialized = true;
+                ++obsStatusCache.generation;
+                notifyIdle = !obsStatusRefreshPending;
+            }
+            if (notifyIdle)
+                obsStatusDoneCv.notify_all();
+        }
+    }
+
     juce::String obsDirectStatusMessage() const
     {
         if (obsRing != nullptr && obsRing->isConsumerActive())
             return TRANS ("Connected to OBS Direct (48 kHz)");
 
-        const auto status = obs::inspectDefault();
+        const auto snapshot = obsPluginStatusSnapshot();
+        if (!snapshot.initialized)
+            return TRANS("Ready: add SonoRoom Audio in OBS.");
+
+        const auto& status = snapshot.status;
         if (status.state == obs::InstallState::payloadMissing)
             return TRANS ("OBS plugin not bundled.");
         if (status.state == obs::InstallState::notInstalled)
@@ -549,6 +657,16 @@ private:
     std::condition_variable obsCv;
     std::atomic<bool> obsStopRequested {false};
     bool obsActive = false;
+
+    const ObsInspectFn obsStatusInspector;
+    mutable std::mutex obsStatusMutex;
+    std::condition_variable obsStatusCv;
+    mutable std::condition_variable obsStatusDoneCv;
+    std::thread obsStatusWorker;
+    ObsPluginStatusSnapshot obsStatusCache;
+    bool obsStatusRefreshPending = false;
+    bool obsStatusInFlight = false;
+    bool obsStatusStopRequested = false;
 };
 
 #pragma push_macro("Component")
@@ -640,6 +758,7 @@ public:
         detail.setMinimumHorizontalScale (1.0f);
         detail.setColour (Label::textColourId, roomstyle::textMuted);
         detail.setTooltip (TRANS ("In OBS, add SonoRoom Audio (OBS Direct) or the matching Audio Input Capture device."));
+        stream.requestObsPluginStatusRefresh();
         refreshObsUiState();
         timerCallback();
         startTimer (500);
@@ -688,8 +807,14 @@ public:
 private:
     void refreshObsUiState()
     {
+        const auto snapshot = stream.obsPluginStatusSnapshot();
+        lastObsGeneration = snapshot.generation;
+        refreshObsUiState(snapshot.status);
+    }
+
+    void refreshObsUiState(const obs::InstallStatus& st)
+    {
         const bool obsMode = stream.isObsDirectSelected();
-        const auto st = stream.obsPluginStatus();
         lastObsState = st.state;
 
         const bool hasPayload = (st.state != obs::InstallState::payloadMissing);
@@ -788,9 +913,11 @@ private:
 
         if (stream.isObsDirectSelected())
         {
-            const auto st = stream.obsPluginStatus();
-            if (st.state != lastObsState)
-                refreshObsUiState();
+            const auto snapshot = stream.obsPluginStatusSnapshot();
+            if (snapshot.generation != lastObsGeneration || snapshot.status.state != lastObsState) {
+                lastObsGeneration = snapshot.generation;
+                refreshObsUiState(snapshot.status);
+            }
         }
 
         const auto statusText = actionFeedback.isNotEmpty()
@@ -810,7 +937,8 @@ private:
     std::unique_ptr<roomstyle::RoomButton> obsPortableBtn;
     std::unique_ptr<juce::FileChooser> portableChooser;
     juce::String actionFeedback;
-    obs::InstallState lastObsState = obs::InstallState::payloadMissing;
+    obs::InstallState lastObsState = obs::InstallState::notInstalled;
+    std::uint64_t lastObsGeneration = 0;
 };
 #pragma pop_macro("Component")
 }
