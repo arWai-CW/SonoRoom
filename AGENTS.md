@@ -1,6 +1,6 @@
 # SonoRoom Contributor & Agent Guide
 
-This guide documents the local build, lint, formatting, and test commands matching CI (`.github/workflows/lint.yml`, `.github/workflows/macos.yml`, `.github/workflows/realtime-sanitizer.yml`, and `.github/workflows/bench-tests.yml`).
+This guide documents the local build, lint, formatting, and test commands matching CI (`.github/workflows/lint.yml`, `.github/workflows/macos.yml`, `.github/workflows/realtime-sanitizer.yml`, `.github/workflows/sanitizers.yml`, and `.github/workflows/bench-tests.yml`).
 
 ## Pre-commit & C++ Formatting
 
@@ -95,6 +95,46 @@ ctest --test-dir build --output-on-failure
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DASIO_SDK_DIR=$sdk" -DSONOROOM_BUILD_TESTS=ON
 cmake --build build --config Release --parallel 3
 ctest --test-dir build -C Release --output-on-failure
+```
+
+## Clang Thread-Safety Static Analysis (`-Wthread-safety`)
+
+CMake automatically enables `-Wthread-safety -Wthread-safety-negative -Werror=thread-safety -Werror=thread-safety-negative` on all first-party `SonoBus` sources and first-party CMake test targets when building with Clang or AppleClang (excluding clang-cl/MSVC frontend).
+
+To run the exact standalone and JUCE-header static checks enforced by `.github/workflows/sanitizers.yml` (`thread-safety-and-formal`) without a full JUCE build:
+
+```bash
+FLAGS=(-O1 -std=c++17 -pthread -Wall -Wextra -Werror -Wthread-safety -Wthread-safety-negative -ISource)
+
+for t in \
+  scripts/test_room_shared_reverb_host.cpp \
+  scripts/test_room_multitrack_recorder.cpp \
+  scripts/test_room_obs_transport.cpp \
+  formal/cbmc_invariants.cpp \
+  formal/genmc_lockfree.cpp; do
+  clang++ "${FLAGS[@]}" "$t" -o "/tmp/$(basename "${t%.cpp}")"
+done
+
+clang++ -fsyntax-only "${FLAGS[@]}" \
+  -Ideps/juce/modules \
+  -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 \
+  -DJUCE_STANDALONE_APPLICATION=1 \
+  -DJUCE_USE_CURL=0 \
+  -DJUCE_WEB_BROWSER=0 \
+  -DJUCE_MODULE_AVAILABLE_juce_core=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_events=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_data_structures=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_graphics=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_gui_basics=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_gui_extra=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_audio_basics=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_audio_formats=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_audio_processors=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_dsp=1 \
+  -DLINUX=1 \
+  -DNDEBUG=1 \
+  scripts/test_room_effect_presets.cpp
 ```
 
 ## Realtime Sanitizer Audio Callback Test (Linux)

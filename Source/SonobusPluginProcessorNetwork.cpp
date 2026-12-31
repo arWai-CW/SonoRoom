@@ -282,10 +282,10 @@ void SonobusAudioProcessor::startAooServer()
 
     {
         const ScopedWriteLock sl(mCoreLock);
-        int32_t err;
+        int32_t err = 0;
         mAooServer.reset(aoo::net::iserver::create(10999, &err));
 
-        if (err != 0) {
+        if (!mAooServer || err != 0) {
             DBG("Error creating Aoo Server: " << err);
         }
     }
@@ -301,11 +301,33 @@ void SonobusAudioProcessor::stopAooServer()
     if (mAooServer) {
         DBG("waiting on recv thread to die");
         mAooServer->quit();
-        mServerThread->stopThread(400);
+        if (mServerThread) {
+            mServerThread->stopThread(1000);
+            mServerThread.reset();
+        }
 
         const ScopedWriteLock sl(mCoreLock);
         mAooServer.reset();
     }
+}
+
+void SonobusAudioProcessor::setAooServerEnabled(bool enabled)
+{
+    mAooServerEnabled.store(enabled, std::memory_order_release);
+#if !(JUCE_IOS || JUCE_ANDROID)
+    if (JUCEApplicationBase::isStandaloneApp()) {
+        if (enabled)
+            startAooServer();
+        else
+            stopAooServer();
+    }
+#endif
+}
+
+bool SonobusAudioProcessor::isAooServerRunning() const
+{
+    const ScopedReadLock sl(mCoreLock);
+    return mAooServer != nullptr;
 }
 
 bool SonobusAudioProcessor::setCurrentUsername(const String& name)
