@@ -38,6 +38,7 @@ TESTS=(
     "test_room_plugin_scan_manifest.cpp"
     "test_room_peer_roster.cpp"
     "test_room_direct_invite_policy.cpp"
+    "test_room_mic_test_latency.cpp"
 )
 
 run_hash_stdin() {
