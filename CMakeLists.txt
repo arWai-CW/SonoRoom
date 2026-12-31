@@ -791,6 +791,7 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_multitrack_recorder_test PRIVATE Threads::Threads)
     target_link_libraries(room_pbt_stateful_test PRIVATE Threads::Threads)
     target_link_libraries(room_peer_roster_test PRIVATE Threads::Threads)
+    target_link_libraries(room_backing_track_test PRIVATE Threads::Threads)
 
     add_library(sonoroom_test_aoo_pcm STATIC
         deps/aoo/lib/src/sink.cpp
