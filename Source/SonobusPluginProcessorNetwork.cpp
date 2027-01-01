@@ -1012,6 +1012,27 @@ void SonobusAudioProcessor::doReceiveData()
                 const ScopedReadLock lock(mCoreLock);
                 const bool hostingNow = sharedReverbHosting.load(std::memory_order_acquire);
                 if (type == AOO_TYPE_SINK) {
+                    auto* peer = mPeerDispatchIndex.findById(id - sharedWetSinkOffset);
+                    if (peer && peer->endpoint == endpoint.get() &&
+                        peer->inSharedReverbRoom.load(std::memory_order_acquire) &&
+                        peer->isSharedReverbHost.load(std::memory_order_acquire) && !hostingNow && peer->recvAllow &&
+                        peer->sharedWetSink) {
+                        peer->sharedWetSink->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
+                    }
+                } else if (sharedReverbSource) {
+                    const auto& endpointPeers = mPeerDispatchIndex.findByEndpoint(endpoint.get());
+                    for (auto* peer : endpointPeers) {
+                        if (peer && peer->inSharedReverbRoom.load(std::memory_order_acquire) &&
+                            canSendSharedReverbTo(*peer)) {
+                            sharedReverbSource->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+
+            if (type == AOO_TYPE_SINK) {
                 if (!endpoint)
                     continue;
                 // forward OSC packet to matching sink(s) from verified peer endpoint only
@@ -1031,9 +1052,9 @@ void SonobusAudioProcessor::doReceiveData()
                 if (id == AOO_ID_NONE) {
                     // compact data message: probe endpoint-indexed peer(s) in O(1), with controlled fallback
                     mPeerDispatchIndex.dispatchCompact(endpoint.get(), mRemotePeers, [&](RemotePeer* remote) {
-                        if (!remote->oursink ||
+                        if (!remote->oursink || remote->endpoint != endpoint.get() ||
                             !roomaoosinkdispatch::shouldDeliverSinkMessage(remote->endpoint, endpoint.get(), 0, id,
-                                                                          AOO_ID_NONE, AOO_ID_WILDCARD))
+                                                                           AOO_ID_NONE, AOO_ID_WILDCARD))
                             return false;
                         if (!remote->oursink->handle_message(buf, nbytes, endpoint.get(), endpoint_send))
                             return false;
