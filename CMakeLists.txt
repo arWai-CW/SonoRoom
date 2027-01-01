@@ -705,6 +705,7 @@ if(SONOROOM_BUILD_TESTS)
         room_peer_dispatch_index
         room_direct_invite_policy
         room_drawer_layout
+        room_tap_tempo
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
