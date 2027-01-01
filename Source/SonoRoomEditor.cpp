@@ -3,6 +3,7 @@
 #include "SonobusPluginProcessor.h"
 #include "SonobusPluginEditor.h"
 #include "CrossPlatformUtils.h"
+#include "RoomLobbyView.h"
 #include "RoomMicTest.h"
 #include "RoomMixerView.h"
 #include "SharedReverbView.h"
@@ -171,7 +172,7 @@ private:
 class ParticipantTile : public Component, public SettableTooltipClient
 {
 public:
-    static constexpr int minimumHeight = 260;
+    static constexpr int minimumHeight = 282;
 
     ParticipantTile(SonobusAudioProcessor& processor, int index,
                     roomrendercache::TileShadowCache* shadowCacheIn = nullptr)
@@ -236,6 +237,22 @@ public:
                     processor.setRemotePeerTransportMode(index, mode);
                 });
         };
+        networkStats.onJitterModeChanged = [this, &processor, index](SonobusAudioProcessor::AutoNetBufferMode mode) {
+            if (!representsPeer(processor, index))
+                return;
+            processor.setRemotePeerAutoresizeBufferMode(index, mode);
+            SonobusAudioProcessor::LatencyInfo latency;
+            processor.getRemotePeerLatencyInfo(index, latency);
+            networkStats.update(processor, index, latency, processor.getRemotePeerBufferTime(index));
+        };
+        networkStats.onJitterBufferMsChanged = [this, &processor, index](float bufferMs) {
+            if (!representsPeer(processor, index))
+                return;
+            processor.setRemotePeerBufferTime(index, bufferMs);
+            SonobusAudioProcessor::LatencyInfo latency;
+            processor.getRemotePeerLatencyInfo(index, latency);
+            networkStats.update(processor, index, latency, processor.getRemotePeerBufferTime(index));
+        };
         meter.setInterceptsMouseClicks(false, false);
         for (auto* child : std::initializer_list<Component*> { &name, &connectionBadge, &networkStats, &meter, &volume, &peerReconnect, &peerMute })
             addAndMakeVisible(child);
@@ -265,6 +282,7 @@ public:
         peerMute.setTooltip(action);
         peerReconnect.setTitle(TRANS("Reconnect peer"));
         peerReconnect.setTooltip(TRANS("Reconnect peer"));
+        networkStats.refreshLocalizedText();
     }
 
     void update(SonobusAudioProcessor& processor, int index)
@@ -867,6 +885,16 @@ public:
             const auto host = processor.getRoomLockHost();
             showChip(host.isNotEmpty() ? TRANS("Room locked by ") + host : TRANS("Room locked"));
         };
+        metTopBarButton.setVisible(false);
+        metTopBarButton.onClick = [this] {
+            processor.getUndoManager().beginNewTransaction(TRANS("Metronome Enabled"));
+            const bool nextOn = !processor.isMetronomeEnabled();
+            if (auto* p = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramMetEnabled))
+                p->setValueNotifyingHost(nextOn ? 1.0f : 0.0f);
+            syncMetTopBarButton(true);
+            lastMetStripActive = processor.isMetronomeActiveForUser();
+            resized();
+        };
         copy.setIcon(RoomButton::Icon::link);
         copy.setIconOnly(true);
         copyCode.setIcon(RoomButton::Icon::copy);
@@ -941,11 +969,13 @@ public:
         language.setTooltip(TRANS("Language"));
 
         for (auto* item : std::initializer_list<Component*>{
-                 &intro,       &title,     &subtitle, &nameLabel, &serverLabel, &codeLabel,         &roomNameLabel,
-                 &roomLink,    &waiting,   &name,     &server,    &code,        &roomNameInput,     &micTest,
-                 &join,        &create,    &lobby,    &copy,      &copyCode,    &sessionModeToggle, &lockRoomButton,
-                 &rebuildRoom, &pipButton, &peers,    &controls,  &chip,        &language,          &uiScale,
-                 &mixer,       &chatButton})
+                 &intro,           &title,          &subtitle,      &nameLabel, &serverLabel,
+                 &codeLabel,       &roomNameLabel,  &roomLink,      &waiting,   &name,
+                 &server,          &code,           &roomNameInput, &micTest,   &join,
+                 &create,          &lobby,          &copy,          &copyCode,  &sessionModeToggle,
+                 &metTopBarButton, &lockRoomButton, &rebuildRoom,   &pipButton, &peers,
+                 &controls,        &chip,           &language,      &uiScale,   &mixer,
+                 &chatButton})
             addAndMakeVisible(item);
 
         chatButton.setVisible(false);
@@ -1025,7 +1055,26 @@ public:
             meter.tick(nowMs);
             for (auto* tile : participantTiles)
                 tile->tick(nowMs);
+            const auto metBeat = processor.getMetronomeBeatVisualState();
+            metTopBarButton.updateBeatState(metBeat, processor.hasRemoteMetronome());
+            controls.updateMetBeatState(metBeat);
         });
+    }
+
+    bool keyPressed(const KeyPress& key) override
+    {
+        if (inRoom && !editingRoomTitle && !processor.getDisableKeyboardShortcuts() &&
+            !key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() &&
+            !key.getModifiers().isAltDown() && (key.getTextCharacter() == 't' || key.getTextCharacter() == 'T') &&
+            dynamic_cast<TextEditor*>(Component::getCurrentlyFocusedComponent()) == nullptr) {
+            if (!processor.isMetronomeEnabled() && processor.hasRemoteMetronome())
+                return false;
+            if (processor.tapMetronomeTempo().has_value()) {
+                controls.syncFromProcessor();
+            }
+            return true;
+        }
+        return false;
     }
 
     ~RoomSurface() override
@@ -1043,7 +1092,7 @@ public:
     // floating windows. Closing (or replacing the content) destroys the
     // hosted component, which e.g. stops the mic-test loopback.
     // ------------------------------------------------------------------
-    enum class DrawerKind { none, audioSettings, sharedReverb, micTest, peerInserts };
+    enum class DrawerKind { none, audioSettings, sharedReverb, micTest, peerInserts, lobby };
 
     class DrawerScrim final : public Component
     {
@@ -1100,6 +1149,12 @@ public:
         void setDrawerTitle(const String& text)
         {
             titleLabel.setText(text, dontSendNotification);
+        }
+
+        void refreshLocalizedChrome()
+        {
+            closeButton.setTitle(TRANS("Close"));
+            closeButton.setTooltip(TRANS("Close"));
         }
 
         void setPreferredHeight(int newHeight)
@@ -1184,7 +1239,18 @@ public:
             return;
         }
         rememberDrawerTrigger();
-        drawer.setContent(std::make_unique<RoomMicTest>(processor), 150);
+        auto* adm = getAudioDeviceManagerFn ? getAudioDeviceManagerFn() : nullptr;
+        std::function<void()> openSettings;
+        if (adm != nullptr && audioSettings.onClick) {
+            Component::SafePointer<RoomSurface> safeSurface(this);
+            openSettings = [safeSurface] {
+                if (safeSurface && safeSurface->audioSettings.onClick)
+                    safeSurface->audioSettings.onClick();
+            };
+        }
+        auto micTestView = std::make_unique<RoomMicTest>(processor, adm, std::move(openSettings));
+        const int prefHeight = micTestView->getPreferredHeight();
+        drawer.setContent(std::move(micTestView), prefHeight);
         drawerKind = DrawerKind::micTest;
         drawer.setDrawerTitle(TRANS("Mic Test"));
         finishDrawerOpen();
@@ -1231,6 +1297,38 @@ public:
         drawerKind = DrawerKind::sharedReverb;
         drawer.setDrawerTitle(TRANS("Shared reverb"));
         finishDrawerOpen();
+    }
+
+    void openLobbyDrawer(std::unique_ptr<RoomLobbyView> view, bool toggleIfOpen)
+    {
+        if (drawerKind == DrawerKind::lobby) {
+            if (toggleIfOpen)
+                closeDrawer();
+            else
+                drawer.grabInitialFocus();
+            return;
+        }
+        if (!view)
+            return;
+        rememberDrawerTrigger();
+        view->onPreferredHeightChanged = [this](int newHeight) {
+            if (drawerKind == DrawerKind::lobby)
+                drawer.setPreferredHeight(newHeight);
+        };
+        const int prefHeight = view->getPreferredHeight();
+        drawer.setContent(std::move(view), prefHeight);
+        drawerKind = DrawerKind::lobby;
+        drawer.setDrawerTitle(TRANS("Lobby"));
+        finishDrawerOpen();
+        if (auto* lobbyView = dynamic_cast<RoomLobbyView*>(drawer.contentComponent()))
+            lobbyView->grabInitialFocus();
+    }
+
+    RoomLobbyView* getOpenLobbyView() const
+    {
+        if (drawerKind != DrawerKind::lobby)
+            return nullptr;
+        return dynamic_cast<RoomLobbyView*>(drawer.contentComponent());
     }
 
     void refreshAudioSettingsDrawer(std::unique_ptr<Component> selector)
@@ -1552,10 +1650,11 @@ public:
         for (auto* item : std::initializer_list<Component*> { &intro, &subtitle, &nameLabel, &serverLabel, &codeLabel,
                             &roomNameLabel, &name, &server, &code, &roomNameInput, &join, &create, &lobby, &micTest })
             item->setVisible(!inRoom);
-        for (auto* item :
-             std::initializer_list<Component*>{&roomLink, &controls, &sessionModeToggle, &lockRoomButton, &rebuildRoom})
+        for (auto* item : std::initializer_list<Component*>{&roomLink, &controls, &sessionModeToggle, &metTopBarButton,
+                                                            &lockRoomButton, &rebuildRoom})
             item->setVisible(inRoom);
         syncRoomLockButton(true);
+        syncMetTopBarButton(true);
         recIndicatorButton.setVisible(inRoom && !pipMode && processor.isRecordingToFile());
         mixer.setVisible(inRoom);
         chatButton.setVisible(inRoom);
@@ -1663,6 +1762,7 @@ public:
             if (chatMode != sessionModeToggle.isChatMode())
                 sessionModeToggle.setChatMode(chatMode);
             syncRoomLockButton(false);
+            syncMetTopBarButton(false);
             const bool recActive = !pipMode && processor.isRecordingToFile();
             const int prevRecW = recIndicatorButton.preferredWidth();
             if (recActive != recIndicatorButton.isVisible()) {
@@ -1812,11 +1912,12 @@ public:
 
         rebuildRoom.setVisible(inRoom);
         lockRoomButton.setVisible(inRoom && !pipMode);
+        metTopBarButton.setVisible(inRoom && !pipMode);
         sessionModeToggle.setVisible(inRoom);
         if (inRoom) {
             // Header row in-room: left group [editable title] [copy link icon]
-            // [copy code icon]; right group [Session mode] [Lock] [Rebuild icon]
-            // beside [PiP] [uiScale] [language].
+            // [copy code icon]; right group [Session mode] [Metronome] [Lock]
+            // [Rebuild icon] beside [PiP] [uiScale] [language].
             const bool compactHeader = topBar.getWidth() < 760;
             sessionModeToggle.setCompact(compactHeader);
             sessionModeToggle.setChatMode(processor.getSessionMode() == RoomSessionMode::Mode::Chat);
@@ -1827,6 +1928,8 @@ public:
             rebuildRoom.setBounds(topBar.removeFromRight(34).reduced(0, 6));
             topBar.removeFromRight(6);
             lockRoomButton.setBounds(topBar.removeFromRight(34).reduced(0, 6));
+            topBar.removeFromRight(6);
+            metTopBarButton.setBounds(topBar.removeFromRight(34).reduced(0, 6));
             topBar.removeFromRight(6);
             sessionModeToggle.setBounds(topBar.removeFromRight(toggleW).reduced(0, 6));
             if (recIndicatorButton.isVisible()) {
@@ -3308,6 +3411,28 @@ public:
             metStatusButton.onClick = [this] { owner.toggleMixerExpanded(); };
             addChildComponent(metStatusButton);
 
+            metBeatDot.setInterceptsMouseClicks(false, false);
+            addChildComponent(metBeatDot);
+
+            metBpmLabel.setFont(roomFont(11.5f, Font::bold));
+            metBpmLabel.setColour(Label::textColourId, textPrimary);
+            metBpmLabel.setJustificationType(Justification::centred);
+            metBpmLabel.setInterceptsMouseClicks(false, false);
+            addChildComponent(metBpmLabel);
+
+            metTapButton.isOn = [] { return false; };
+            metTapButton.activeColour = Colour(0xffe08b3e);
+            metTapButton.setWantsKeyboardFocus(true);
+            metTapButton.setMouseClickGrabsKeyboardFocus(false);
+            metTapButton.setButtonText(TRANS("Tap"));
+            metTapButton.setTitle(TRANS("Tap Tempo"));
+            metTapButton.setTooltip(TRANS("Tap Tempo (T)"));
+            metTapButton.onClick = [this] {
+                if (processor.tapMetronomeTempo().has_value())
+                    syncFromProcessor();
+            };
+            addChildComponent(metTapButton);
+
             metLevel.setRange(0.0, 1.0, 0.01);
             metLevel.setScrollWheelEnabled(false);
             metLevel.setWantsKeyboardFocus(true);
@@ -3367,10 +3492,17 @@ public:
             metStripVisible = shouldShowMet;
             for (auto* c : std::initializer_list<Component*> { &statusButton, &level, &readout, &hearButton })
                 c->setVisible(shouldBeVisible);
-            for (auto* c : std::initializer_list<Component*> { &metStatusButton, &metLevel, &metReadout, &metMuteButton, &metStreamButton })
+            for (auto* c : std::initializer_list<Component*>{&metStatusButton, &metBeatDot, &metBpmLabel, &metTapButton,
+                                                             &metLevel, &metReadout, &metMuteButton, &metStreamButton})
                 c->setVisible(shouldShowMet);
             resized();
             repaint();
+        }
+
+        void updateMetBeatState(const SonoAudio::MetronomeBeatState& state)
+        {
+            if (metStripVisible)
+                metBeatDot.updateState(state);
         }
 
         // Bidirectional sync with processor state so edits from SharedReverbView
@@ -3409,9 +3541,26 @@ public:
                 level.setValue(v, dontSendNotification);
             updateReadout();
 
+            const bool isMetLocalOn = processor.isMetronomeEnabled();
+            const bool isMetRemoteOnly = !isMetLocalOn && processor.hasRemoteMetronome();
             const bool isMetMuted = processor.getMetronomeMuted();
             const bool isMetStream = processor.getMetronomeSendToStream();
             const float mv = processor.getMetronomeGain();
+            const int bpmInt = roundToInt(processor.getMetronomeTempo());
+            if (isMetRemoteOnly != metRemoteOnly) {
+                metRemoteOnly = isMetRemoteOnly;
+                metStatusButton.text = metRemoteOnly ? TRANS("Remote") : TRANS("Metronome");
+                metStatusButton.customDot = metRemoteOnly ? Colour(0xff6ee7ff) : Colour(0xffe08b3e);
+                metStatusButton.setTooltip(metRemoteOnly ? TRANS("Remote Metronome") : TRANS("Metronome"));
+                metStatusButton.repaint();
+                metTapButton.setEnabled(!metRemoteOnly);
+                metTapButton.setAlpha(metRemoteOnly ? 0.4f : 1.0f);
+                metBpmLabel.setAlpha(metRemoteOnly ? 0.45f : 1.0f);
+                layoutChanged = true;
+            }
+            const auto bpmText = metRemoteOnly ? String("--") : (String(bpmInt) + " BPM");
+            if (metBpmLabel.getText() != bpmText)
+                metBpmLabel.setText(bpmText, dontSendNotification);
             if (isMetMuted != metMuted) {
                 metMuted = isMetMuted;
                 metMuteButton.setToggleState(metMuted, dontSendNotification);
@@ -3458,10 +3607,13 @@ public:
             hearButton.setButtonText(TRANS("Hear"));
             hearButton.setTitle(TRANS("Hear"));
             hearButton.setTooltip(TRANS("Hear shared reverb"));
-            metStatusButton.text = TRANS("Metronome");
+            metStatusButton.text = metRemoteOnly ? TRANS("Remote") : TRANS("Metronome");
             metStatusButton.setTitle(TRANS("Metronome"));
-            metStatusButton.setButtonText(TRANS("Metronome"));
-            metStatusButton.setTooltip(TRANS("Metronome"));
+            metStatusButton.setButtonText(metStatusButton.text);
+            metStatusButton.setTooltip(metRemoteOnly ? TRANS("Remote Metronome") : TRANS("Metronome"));
+            metTapButton.setButtonText(TRANS("Tap"));
+            metTapButton.setTitle(TRANS("Tap Tempo"));
+            metTapButton.setTooltip(TRANS("Tap Tempo (T)"));
             metLevel.setTitle(TRANS("Metronome Gain"));
             metLevel.setTooltip(TRANS("Metronome Gain"));
             metMuteButton.setButtonText(TRANS("Mute"));
@@ -3522,25 +3674,43 @@ public:
                 auto area = Rectangle<int>(0, 0, getWidth(), upperY).reduced(10, 0);
                 const int textW =
                     GlyphArrangement::getStringWidthInt(roomFont(12.0f, Font::bold), metStatusButton.text);
-                const int statusW = jlimit(84, jmin(126, area.getWidth() / 3), 26 + textW + 10);
+                const int statusW = jlimit(64, jmin(104, area.getWidth() / 4), 24 + textW + 8);
                 metStatusButton.setBounds(area.removeFromLeft(statusW).reduced(0, 4));
                 area.removeFromLeft(4);
                 metDividerX = area.getX();
-                area.removeFromLeft(10);
+                area.removeFromLeft(8);
 
-                constexpr int streamW = 58;
+                const bool compactRow = getWidth() < 430;
+                metBeatDot.setBounds(area.removeFromLeft(12).withSizeKeepingCentre(12, 12));
+                area.removeFromLeft(4);
+
+                const int bpmW = compactRow ? 42 : 54;
+                metBpmLabel.setBounds(area.removeFromLeft(bpmW));
+                area.removeFromLeft(4);
+
+                constexpr int tapW = 38;
+                metTapButton.setBounds(area.removeFromLeft(tapW).withSizeKeepingCentre(tapW, 22));
+                area.removeFromLeft(8);
+
+                constexpr int streamW = 54;
                 metStreamButton.setBounds(area.removeFromRight(streamW).withSizeKeepingCentre(streamW, 24));
-                area.removeFromRight(6);
+                area.removeFromRight(5);
 
-                constexpr int muteW = 30;
+                constexpr int muteW = 28;
                 metMuteButton.setBounds(area.removeFromRight(muteW).withSizeKeepingCentre(muteW, 24));
-                area.removeFromRight(8);
-
-                metReadout.setBounds(area.removeFromRight(34));
                 area.removeFromRight(6);
 
-                metLevel.setBounds(area.withSizeKeepingCentre(jmax(36, area.getWidth()), jmin(26, upperY - 8))
-                                      .withY((upperY - jmin(26, upperY - 8)) / 2));
+                if (area.getWidth() >= 76) {
+                    metReadout.setVisible(true);
+                    metReadout.setBounds(area.removeFromRight(32));
+                    area.removeFromRight(4);
+                } else {
+                    metReadout.setVisible(false);
+                    metReadout.setBounds({});
+                }
+
+                metLevel.setBounds(area.withSizeKeepingCentre(jmax(28, area.getWidth()), jmin(26, upperY - 8))
+                                       .withY((upperY - jmin(26, upperY - 8)) / 2));
             } else {
                 metDividerX = 0;
             }
@@ -3688,6 +3858,49 @@ public:
             }
         };
 
+        class MetBeatDot final : public Component
+        {
+        public:
+            void updateState(const SonoAudio::MetronomeBeatState& next)
+            {
+                const float nextIntensity =
+                    next.active ? std::pow(jlimit(0.0f, 1.0f, next.beatRemainRatio), 2.4f) : 0.0f;
+                const bool changed = (state.active != next.active) || (state.beatIndex != next.beatIndex) ||
+                                     (state.beatsPerBar != next.beatsPerBar) ||
+                                     (std::abs(intensity - nextIntensity) > 0.03f);
+                state = next;
+                intensity = nextIntensity;
+                if (changed)
+                    repaint();
+            }
+
+            void paint(Graphics& g) override
+            {
+                auto b = getLocalBounds().toFloat();
+                const float cx = b.getCentreX();
+                const float cy = b.getCentreY();
+                const float r = 3.6f;
+                if (!state.active) {
+                    g.setColour(Colour(0x28ffffff));
+                    g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
+                    return;
+                }
+                const bool isAccent = (state.beatIndex == 0 && state.beatsPerBar > 1);
+                const Colour lit = isAccent ? Colour(0xffffb347) : Colour(0xff4fc3ff);
+                if (intensity > 0.12f) {
+                    const float glowR = r + 2.4f * intensity;
+                    g.setColour(lit.withAlpha(0.32f * intensity));
+                    g.fillEllipse(cx - glowR, cy - glowR, glowR * 2.0f, glowR * 2.0f);
+                }
+                g.setColour(Colour(0xff2c2638).interpolatedWith(lit, 0.30f + 0.70f * intensity));
+                g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
+            }
+
+        private:
+            SonoAudio::MetronomeBeatState state{};
+            float intensity = 0.0f;
+        };
+
         RoomSurface& owner;
         SonobusAudioProcessor& processor;
         StatusButton statusButton;
@@ -3695,6 +3908,9 @@ public:
         Label readout;
         HearPill hearButton;
         StatusButton metStatusButton;
+        MetBeatDot metBeatDot;
+        Label metBpmLabel;
+        HearPill metTapButton;
         Slider metLevel;
         Label metReadout;
         HearPill metMuteButton;
@@ -3703,7 +3919,7 @@ public:
         Label* inputLabelHost = nullptr;
         String lastHost { "\1" };
         bool hosting = false, active = false, hearOn = true;
-        bool metMuted = false, metStreamOn = false;
+        bool metMuted = false, metStreamOn = false, metRemoteOnly = false;
         bool stripVisible = true;
         bool metStripVisible = false;
         int metDividerX = 0;
@@ -3759,6 +3975,7 @@ public:
         rebuildRoom.setTitle(TRANS("Rebuild room"));
         rebuildRoom.setTooltip(TRANS("Rebuild room connection in place"));
         syncRoomLockButton(true);
+        syncMetTopBarButton(true);
         pipButton.setTitle(TRANS("Picture-in-Picture"));
         pipButton.setTooltip(TRANS("Picture-in-Picture"));
         recIndicatorButton.setTitle(TRANS("Recording active — click to stop"));
@@ -3790,10 +4007,14 @@ public:
         separatorLabel = TRANS("SERVER & OTHER OPTIONS").toUpperCase();
 
         // refresh the open drawer title and any localizable hosted content
+        drawer.refreshLocalizedChrome();
         switch (drawerKind) {
             case DrawerKind::micTest:       drawer.setDrawerTitle(TRANS("Mic Test")); break;
             case DrawerKind::audioSettings: drawer.setDrawerTitle(TRANS("Audio Settings")); break;
             case DrawerKind::sharedReverb:  drawer.setDrawerTitle(TRANS("Shared reverb")); break;
+            case DrawerKind::lobby:
+                drawer.setDrawerTitle(TRANS("Lobby"));
+                break;
             case DrawerKind::peerInserts: {
                 if (auto* insertsView = dynamic_cast<roompeerreceive::View*>(drawer.contentComponent())) {
                     if (insertsView->matches(processor.getMasterInsert()))
@@ -3812,6 +4033,8 @@ public:
             micTestView->refreshLocalizedText();
         else if (auto* insertsView = dynamic_cast<roompeerreceive::View*>(drawer.contentComponent()))
             insertsView->refreshLocalizedText();
+        else if (auto* lobbyView = dynamic_cast<RoomLobbyView*>(drawer.contentComponent()))
+            lobbyView->refreshLocalizedText();
 
         if (recIndicatorButton.isVisible() && getWidth() > 0)
             resized();
@@ -4478,8 +4701,132 @@ public:
             lockPopover->refresh();
     }
 
+    struct MetronomeTopBarButton final : public juce::Button {
+        MetronomeTopBarButton() : juce::Button("metronomeToggle")
+        {
+            setWantsKeyboardFocus(true);
+            setMouseClickGrabsKeyboardFocus(false);
+            setMouseCursor(MouseCursor::PointingHandCursor);
+        }
+
+        void setStates(bool localOnIn, bool remoteOnIn)
+        {
+            if (localOn == localOnIn && remoteOn == remoteOnIn)
+                return;
+            localOn = localOnIn;
+            remoteOn = remoteOnIn;
+            setToggleState(localOn, dontSendNotification);
+            if (!localOn) {
+                beatState.active = false;
+                beatIntensity = 0.0f;
+            }
+            repaint();
+        }
+
+        void updateBeatState(const SonoAudio::MetronomeBeatState& next, bool remoteOnIn)
+        {
+            const float nextIntensity =
+                (localOn && next.active) ? std::pow(jlimit(0.0f, 1.0f, next.beatRemainRatio), 2.4f) : 0.0f;
+            const bool changed = (remoteOn != remoteOnIn) || (beatState.active != next.active) ||
+                                 (beatState.beatIndex != next.beatIndex) ||
+                                 (beatState.beatsPerBar != next.beatsPerBar) ||
+                                 (std::abs(beatIntensity - nextIntensity) > 0.03f);
+            remoteOn = remoteOnIn;
+            beatState = next;
+            beatIntensity = nextIntensity;
+            if (changed)
+                repaint();
+        }
+
+        void paintButton(Graphics& g, bool hovered, bool pressed) override
+        {
+            auto b = getLocalBounds().toFloat().reduced(0.5f);
+            const float radius = b.getHeight() * 0.5f;
+            if (shouldDrawFocusRing(*this)) {
+                g.setColour(focusRing);
+                g.drawRoundedRectangle(b.reduced(1.0f), jmax(2.0f, radius - 1.0f), 2.0f);
+            }
+            const Colour amber(0xffe08b3e);
+            const Colour accentPulse =
+                (beatState.beatIndex == 0 && beatState.beatsPerBar > 1) ? Colour(0xffffc46b) : Colour(0xff4fc3ff);
+            if (localOn) {
+                const float fillAlpha = pressed ? 0.38f : (hovered ? 0.32f : 0.22f) + 0.14f * beatIntensity;
+                g.setColour(amber.withAlpha(fillAlpha));
+                g.fillRoundedRectangle(b, radius);
+                g.setColour(amber.interpolatedWith(accentPulse, 0.55f * beatIntensity).withAlpha(0.92f));
+                g.drawRoundedRectangle(b, radius, 1.15f);
+            } else {
+                g.setColour(surfaceHigh.withAlpha(pressed ? 1.0f : hovered ? 0.96f : 0.80f));
+                g.fillRoundedRectangle(b, radius);
+                g.setColour(hovered ? edgeControl : edge);
+                g.drawRoundedRectangle(b, radius, 1.0f);
+            }
+
+            // Crisp vector metronome pyramid + pendulum icon
+            const float cx = b.getCentreX();
+            const float cy = b.getCentreY();
+            const Colour iconCol = localOn ? textPrimary : (hovered ? textPrimary : textSecondary);
+            g.setColour(iconCol);
+            Path pyramid;
+            pyramid.startNewSubPath(cx - 5.2f, cy + 5.8f);
+            pyramid.lineTo(cx - 2.0f, cy - 5.6f);
+            pyramid.lineTo(cx + 2.0f, cy - 5.6f);
+            pyramid.lineTo(cx + 5.2f, cy + 5.8f);
+            pyramid.closeSubPath();
+            g.strokePath(pyramid, PathStrokeType(1.4f, PathStrokeType::curved, PathStrokeType::rounded));
+
+            const float tilt = localOn && beatState.active ? ((beatState.beatIndex % 2 == 0) ? -3.4f : 3.4f) : 2.6f;
+            Path arm;
+            arm.startNewSubPath(cx, cy + 4.4f);
+            arm.lineTo(cx + tilt, cy - 4.0f);
+            g.strokePath(arm, PathStrokeType(1.4f, PathStrokeType::curved, PathStrokeType::rounded));
+
+            // Compact beat pulse dot (amber on beat 1, cyan on other beats) or dim remote dot
+            if (localOn) {
+                const float dotR = 2.1f + 0.7f * beatIntensity;
+                const float dx = b.getRight() - 6.5f;
+                const float dy = b.getY() + 6.5f;
+                if (beatIntensity > 0.12f) {
+                    g.setColour(accentPulse.withAlpha(0.35f * beatIntensity));
+                    g.fillEllipse(dx - dotR - 1.5f, dy - dotR - 1.5f, (dotR + 1.5f) * 2.0f, (dotR + 1.5f) * 2.0f);
+                }
+                g.setColour(amber.interpolatedWith(accentPulse, 0.35f + 0.65f * beatIntensity));
+                g.fillEllipse(dx - dotR, dy - dotR, dotR * 2.0f, dotR * 2.0f);
+            } else if (remoteOn) {
+                const float dx = b.getRight() - 6.5f;
+                const float dy = b.getY() + 6.5f;
+                g.setColour(Colour(0xff6ee7ff).withAlpha(0.75f));
+                g.fillEllipse(dx - 2.0f, dy - 2.0f, 4.0f, 4.0f);
+            }
+        }
+
+    private:
+        bool localOn = false;
+        bool remoteOn = false;
+        SonoAudio::MetronomeBeatState beatState{};
+        float beatIntensity = 0.0f;
+    };
+
+    void syncMetTopBarButton(bool force)
+    {
+        const bool localOn = processor.isMetronomeEnabled();
+        const bool remoteOn = processor.hasRemoteMetronome();
+        if (!force && localOn == lastMetLocalOn && remoteOn == lastMetRemoteOn)
+            return;
+        lastMetLocalOn = localOn;
+        lastMetRemoteOn = remoteOn;
+        metTopBarButton.setStates(localOn, remoteOn);
+        const String tip =
+            localOn ? TRANS("Metronome Enabled") : (remoteOn ? TRANS("Remote Metronome") : TRANS("Metronome"));
+        metTopBarButton.setTitle(tip);
+        metTopBarButton.setTooltip(tip);
+    }
+
     RoomButton rebuildRoom { RoomButton::Style::pill };
     RoomButton lockRoomButton{RoomButton::Style::pill};
+    MetronomeTopBarButton metTopBarButton;
+    bool lastMetLocalOn = false;
+    bool lastMetRemoteOn = false;
     KnockBanner knockBanner;
     double knockBannerSinceMs = 0.0;
     roomlock::PendingAdmissionQueue pendingAdmissions;
@@ -4774,14 +5121,7 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
             joinFromInvite(RoomInvite::createCode(), {}, true);
         }
     };
-    roomHome->lobby.onClick = [this] {
-        AooServerConnectionInfo info;
-        if (readSimpleRoomServer(info) && mConnectView) {
-            mConnectView->setUsernameFields(processor.getCurrentUsername());
-            mConnectView->showPublicGroupTab();
-            showConnectPopup(true);
-        }
-    };
+    roomHome->lobby.onClick = [this] { openLobbyDrawer(true); };
     roomHome->copy.onClick = [this] {
         if (!roomHome || roomHome->shareableRoomLink.isEmpty())
             return;
@@ -4856,12 +5196,12 @@ void SonobusAudioProcessorEditor::setSimpleRoomError(const String& error, std::f
 
 std::function<void()> SonobusAudioProcessorEditor::makeConnectRetryAction()
 {
-    if (!mConnectView || currConnectionInfo.serverHost.isEmpty() || currConnectionInfo.serverPort <= 0 ||
+    if (currConnectionInfo.serverHost.isEmpty() || currConnectionInfo.serverPort <= 0 ||
         currConnectionInfo.userName.trim().isEmpty()) {
         return {};
     }
     return [this] {
-        if (!mConnectView || roomJoinPending || roomRebuildState.active || processor.isRetryingServerConnection())
+        if (roomJoinPending || roomRebuildState.active || processor.isRetryingServerConnection())
             return;
         if (roomHome) {
             if (currConnectionInfo.groupName.isNotEmpty()) {
@@ -4872,7 +5212,7 @@ std::function<void()> SonobusAudioProcessorEditor::makeConnectRetryAction()
             }
             roomHome->showChip(TRANS("Joining room..."));
         }
-        mConnectView->connectWithInfo(currConnectionInfo);
+        connectWithInfo(currConnectionInfo, currConnectionInfo.groupName.isEmpty());
     };
 }
 
@@ -4937,12 +5277,19 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
     info.serverHost = shortInvite.server.host;
     info.serverPort = shortInvite.server.port;
     const URL url(invite);
-    if (info.groupName.isEmpty()
-        && (!mConnectView->handleSonobusURL(url, info)
-            || info.groupName.length() > AooServerConnectionInfo::maxRoomNameLength)) {
-        if (roomHome)
-            setSimpleRoomError(TRANS("Enter a valid room code or invitation link."));
-        return;
+    if (info.groupName.isEmpty()) {
+        RoomInvite::ParameterInvite paramInvite;
+        if (!RoomInvite::parseParameterLink(url, paramInvite) ||
+            paramInvite.groupName.length() > AooServerConnectionInfo::maxRoomNameLength) {
+            if (roomHome)
+                setSimpleRoomError(TRANS("Enter a valid room code or invitation link."));
+            return;
+        }
+        info.groupName = paramInvite.groupName;
+        info.groupPassword = paramInvite.groupPassword;
+        info.groupIsPublic = paramInvite.groupIsPublic;
+        info.serverHost = paramInvite.server.host;
+        info.serverPort = paramInvite.server.port;
     }
 
     if (roomHome)
@@ -4968,7 +5315,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
         roomHome->create.setEnabled(false);
         roomHome->lobby.setEnabled(false);
     }
-    mConnectView->connectWithInfo(info);
+    performConnectWithInfo(info, false, false, false);
 }
 
 bool SonobusAudioProcessorEditor::readSimpleRoomServer(AooServerConnectionInfo& info)
@@ -4997,6 +5344,12 @@ void SonobusAudioProcessorEditor::updateSimpleRoomServerField()
 {
     if (roomHome)
         roomHome->server.setText(processor.getRoomServerAddress(), false);
+}
+
+void SonobusAudioProcessorEditor::updateSimpleRoomUsernameField()
+{
+    if (roomHome)
+        roomHome->name.setText(processor.getCurrentUsername(), false);
 }
 
 void SonobusAudioProcessorEditor::finishInviteJoin(const String& status, bool isError,
@@ -5092,11 +5445,10 @@ void SonobusAudioProcessorEditor::showSimpleRoom(bool show)
         if (show) {
             roomHome->name.setText(name, false);
             updateSimpleRoomServerField();
-        } else
-            mConnectView->setUsernameFields(name);
+        }
     }
     if (show)
-        showConnectPopup(false);
+        closeLobbyDrawer();
     roomHome->setVisible(show);
     updateSimpleRoom();
     if (menuBarModel)
@@ -5230,10 +5582,57 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
         resized();
 }
 
-void SonobusAudioProcessorEditor::setRoomHomeEnabled(bool enabled)
+void SonobusAudioProcessorEditor::openLobbyDrawer(bool toggleIfOpen)
 {
-    if (roomHome)
-        roomHome->setEnabled(enabled);
+    if (!roomHome)
+        return;
+
+    if (roomHome->drawerKind == RoomSurface::DrawerKind::lobby) {
+        if (toggleIfOpen) {
+            roomHome->closeDrawer();
+            return;
+        }
+        if (auto* existing = roomHome->getOpenLobbyView()) {
+            existing->updateState();
+            existing->grabInitialFocus();
+        }
+        return;
+    }
+
+    if (isSimpleRoomVisible()) {
+        const auto homeServer = roomHome->server.getText().trim();
+        if (homeServer.isNotEmpty())
+            processor.setRoomServerAddress(homeServer);
+        const auto homeName = roomHome->name.getText().trim();
+        if (homeName.isNotEmpty())
+            processor.setCurrentUsername(homeName);
+    }
+    currConnectionInfo.userName = processor.getCurrentUsername();
+
+    auto view = std::make_unique<RoomLobbyView>(processor, currConnectionInfo);
+    view->onConnectWithInfo = [this](const AooServerConnectionInfo& info, bool allowEmptyGroup,
+                                     bool isLobbyRoomRequest) {
+        cancelPendingRoomRebuild();
+        performConnectWithInfo(info, allowEmptyGroup, false, isLobbyRoomRequest);
+    };
+    view->onLobbyRoomRequestChanged = [this](bool isLobby) { lobbyRoomRequest = isLobby; };
+    view->onServerAddressChanged = [this](const String&) { updateSimpleRoomServerField(); };
+    view->onUsernameChanged = [this](const String&) { updateSimpleRoomUsernameField(); };
+    view->onRequestClose = [this] { closeLobbyDrawer(); };
+    view->setUsernameFields(processor.getCurrentUsername());
+    view->showTab(RoomLobbyView::Tab::publicLobby);
+    roomHome->openLobbyDrawer(std::move(view), false);
+}
+
+void SonobusAudioProcessorEditor::closeLobbyDrawer()
+{
+    if (roomHome && roomHome->drawerKind == RoomSurface::DrawerKind::lobby)
+        roomHome->closeDrawer();
+}
+
+RoomLobbyView* SonobusAudioProcessorEditor::getOpenLobbyView() const
+{
+    return roomHome ? roomHome->getOpenLobbyView() : nullptr;
 }
 
 void SonobusAudioProcessorEditor::openRoomAudioSettingsDrawer(std::unique_ptr<Component> selector)
