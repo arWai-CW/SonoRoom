@@ -1951,7 +1951,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                     continue;
                 const auto usechan = channel;
 
-                if (!anysoloed || mMainMonitorSolo.get()) {
+                if (!anysoloed || mMainMonitorSolo.get() || mDry.get() > 0.0f) {
                     workBuffer.addFrom(channel, 0, inputBuffer.getReadPointer(usechan), numSamples);
                 }
             }

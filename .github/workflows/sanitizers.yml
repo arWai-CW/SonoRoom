@@ -73,6 +73,7 @@ jobs:
             test_room_peer_receive_audio
             test_room_mixer_pan
             test_room_input_mute
+            test_room_input_gain
             test_room_loudness_meter
             test_room_reconnect_state
             test_room_fx_chain_preset
