@@ -40,6 +40,7 @@
 #include "RoomMultitrackRecorder.h"
 #include "RoomLockState.h"
 #include "RoomMixSnapshot.h"
+#include "RoomEndpointTable.h"
 
 namespace SonoAudio {
 class Metronome;
@@ -457,8 +458,9 @@ public:
 
     // peer stuff
 
-    EndpointState * findOrAddEndpoint(const String & host, int port, int64_t relayId = 0);
-    EndpointState * findOrAddRawEndpoint(void * rawaddr, int64_t relayId = 0);
+    EndpointState* findRawEndpoint(const struct sockaddr* rawaddr, int64_t relayId = 0);
+    EndpointState* findOrAddEndpoint(const String& host, int port, int64_t relayId = 0);
+    EndpointState* findOrAddRawEndpoint(void* rawaddr, int64_t relayId = 0);
 
     int getUdpLocalPort() const { return mUdpLocalPort; }
     IPAddress getLocalIPAddress() const { return mLocalIPAddress; }
@@ -1047,7 +1049,8 @@ public:
     bool isAnythingSoloed() const { return mAnythingSoloed.get(); }
 
     // IP block list
-    bool isAddressBlocked(const String & ipaddr) const;
+    bool isAddressBlocked(const String& ipaddr) const;
+    bool isRawAddressBlocked(const struct sockaddr* sa) const;
     void addBlockedAddress(const String & ipaddr);
     void removeBlockedAddress(const String & ipaddr);
     StringArray getAllBlockedAddresses() const;
@@ -1250,7 +1253,8 @@ private:
     void doSendData();
     void handleEvents();
 
-    bool handleOtherMessage(EndpointState * endpoint, const char *msg, int32_t n);
+    bool handleOtherMessage(EndpointState* endpoint, const char* msg, int32_t n);
+    static bool canHandleUnknownEndpointOscMessage(const char* msg, int32_t n);
 
     int32_t sendPeerMessage(RemotePeer * peer, const char *msg, int32_t n);
 
@@ -1615,32 +1619,18 @@ private:
     mutable CriticalSection  mClientLock;
     CriticalSection  mSourceFormatLock;
 
-    struct EndpointKey {
-        uint8_t addr[16]{};
-        uint16_t port = 0;
-        uint8_t family = 0; // 1 = IPv4, 2 = IPv6
-        uint8_t reserved = 0;
-        bool operator==(const EndpointKey& o) const noexcept
-        {
-            return family == o.family && port == o.port && std::memcmp(addr, o.addr, sizeof(addr)) == 0;
-        }
-    };
-    struct EndpointKeyHash {
-        size_t operator()(const EndpointKey& k) const noexcept
-        {
-            uint64_t h1 = 0, h2 = 0;
-            std::memcpy(&h1, k.addr, 8);
-            std::memcpy(&h2, k.addr + 8, 8);
-            size_t h = std::hash<uint64_t>{}(h1) ^ (std::hash<uint64_t>{}(h2) * 0x9e3779b97f4a7c15ULL);
-            h ^= std::hash<uint32_t>{}((static_cast<uint32_t>(k.port) << 8) | k.family) + 0x9e3779b9U + (h << 6) +
-                 (h >> 2);
-            return h;
-        }
-    };
+    using EndpointKey = roomnet::EndpointKey;
+    using EndpointKeyHash = roomnet::EndpointKeyHash;
 
-    OwnedArray<EndpointState> mEndpoints;
-    std::unordered_map<EndpointKey, EndpointState*, EndpointKeyHash> mEndpointByAddr;
-    std::unordered_map<int64_t, EndpointState*> mEndpointByRelayId;
+    std::shared_ptr<EndpointState> findRawEndpointShared(const struct sockaddr* rawaddr, int64_t relayId = 0);
+    std::shared_ptr<EndpointState> findEndpointShared(const String& host, int port, int64_t relayId = 0);
+    std::shared_ptr<EndpointState> findOrAddRawEndpointShared(const void* rawaddr, int64_t relayId = 0,
+                                                              bool isAuthoritative = true);
+    std::shared_ptr<EndpointState> findOrAddEndpointShared(const String& host, int port, int64_t relayId = 0,
+                                                           bool isAuthoritative = true);
+    bool isEndpointProtectedLocked(const EndpointState* ep) const;
+
+    roomnet::BoundedEndpointTable<EndpointState> mEndpointTable;
 
     struct KnownGroupPeerInfo {
         String groupName;
