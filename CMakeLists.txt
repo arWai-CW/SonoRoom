@@ -835,6 +835,10 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(aoo_codec_change_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_codec_change COMMAND aoo_codec_change_test)
 
+    add_executable(aoo_packet_bounds_test scripts/test_aoo_packet_bounds.cpp)
+    target_link_libraries(aoo_packet_bounds_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_packet_bounds COMMAND aoo_packet_bounds_test)
+
     if(NOT WIN32)
         add_executable(aoo_transport_mode_test
             scripts/test_aoo_transport_mode.cpp

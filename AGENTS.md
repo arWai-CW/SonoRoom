@@ -160,7 +160,7 @@ SONOROOM_EXTRA_CXXFLAGS="-g -fsanitize=address,undefined -fno-omit-frame-pointer
   bash scripts/run_room_tests.sh
 ```
 
-AOO tests (`test_aoo_sink_detach`, `test_aoo_sink_needs_send`, `test_aoo_sink_limits`, `test_aoo_sink_channel_bounds`, and `test_aoo_codec_change`) under ASan + UBSan:
+AOO tests (`test_aoo_sink_detach`, `test_aoo_sink_needs_send`, `test_aoo_sink_limits`, `test_aoo_sink_channel_bounds`, `test_aoo_codec_change`, and `test_aoo_packet_bounds`) under ASan + UBSan:
 
 ```bash
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:strict_string_checks=1 \
@@ -184,7 +184,7 @@ bash -euo pipefail -c '
   for src in "${AOO_SOURCES[@]}"; do
     clang++ "${BASE_FLAGS[@]}" -w "${AOO_FLAGS[@]}" -c "$src" -o "$AOO_OBJ_DIR/${src//\//_}.o"
   done
-  for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change; do
+  for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change test_aoo_packet_bounds; do
     clang++ "${FLAGS[@]}" -ISource "${AOO_FLAGS[@]}" -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
     clang++ "${BASE_FLAGS[@]}" "$BIN_DIR/${t}.o" "$AOO_OBJ_DIR"/*.o -o "$BIN_DIR/$t"
     "$BIN_DIR/$t"
