@@ -904,6 +904,10 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_effect_presets_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_effect_presets COMMAND room_effect_presets_test)
 
+    add_executable(room_plugin_scan_test scripts/test_room_plugin_scan.cpp)
+    target_link_libraries(room_plugin_scan_test PRIVATE sonoroom_test_juce)
+    add_test(NAME room_plugin_scan COMMAND room_plugin_scan_test)
+
     add_executable(room_undo_and_ghost_test scripts/test_room_undo_and_ghost.cpp)
     target_link_libraries(room_undo_and_ghost_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_undo_and_ghost COMMAND room_undo_and_ghost_test)
