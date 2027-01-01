@@ -43,6 +43,7 @@
 #include "RoomMultitrackRecorder.h"
 #include "RoomLockState.h"
 #include "RoomMixSnapshot.h"
+#include "RoomBackingTrackPlayer.h"
 #include "RoomPersistentState.h"
 #include "RoomEndpointTable.h"
 #include "RoomTapTempo.h"
@@ -302,6 +303,11 @@ public:
     static String paramMetMuted;
     static String paramMetSendToStream;
     static String paramMetIsRecorded;
+    static String paramBackingTrackGain;
+    static String paramBackingTrackSendGain;
+    static String paramBackingTrackMuted;
+    static String paramBackingTrackSendToRoom;
+    static String paramBackingTrackSendToStream;
     static String paramDynamicResampling;
     static String paramMainInMute;
     static String paramMainMonitorSolo;
@@ -914,6 +920,29 @@ public:
 
     bool getSyncMetToHost() const { return mSyncMetToHost.get(); }
 
+    // SonoRoom: Lock-free single-track backing track player controls
+    bool loadBackingTrackFile(const File& file);
+    void clearBackingTrack();
+    void playBackingTrack() noexcept;
+    void pauseBackingTrack() noexcept;
+    void stopBackingTrack() noexcept;
+    void toggleBackingTrackPlayPause() noexcept;
+    void seekBackingTrackSeconds(double seconds) noexcept;
+    void seekBackingTrackNormalized(double norm) noexcept;
+    void setBackingTrackLooping(bool loop) noexcept;
+    bool isBackingTrackLooping() const noexcept;
+    bool isBackingTrackPlaying() const noexcept;
+    bool hasBackingTrack() const noexcept;
+    double getBackingTrackCurrentSeconds() const noexcept;
+    double getBackingTrackDurationSeconds() const noexcept;
+    double getBackingTrackProgressNormalized() const noexcept;
+    String getBackingTrackName() const;
+    String getBackingTrackErrorMessage() const;
+    String getBackingTrackWildcardFilters() const;
+    void getBackingTrackPeaks(float& outLeft, float& outRight) const noexcept;
+    float getBackingTrackSendGain() const noexcept { return mBackingTrackSendGain.get(); }
+    void setBackingTrackSendGain(float gain);
+
     // misc settings
     bool getSlidersSnapToMousePosition() const { return mSliderSnapToMouse; }
     void setSlidersSnapToMousePosition(bool flag) {  mSliderSnapToMouse = flag; }
@@ -1429,6 +1458,11 @@ private:
     AudioSampleBuffer metBuffer;
     AudioSampleBuffer metMixBuffer;
     AudioSampleBuffer metOutBuffer;
+    AudioSampleBuffer backingTrackBuffer;
+    AudioSampleBuffer backingSendWorkBuffer;
+    roombacking::RoomBackingTrackPlayer mBackingTrackPlayer;
+    mutable std::atomic<float> mBackingTrackPeakL{0.0f};
+    mutable std::atomic<float> mBackingTrackPeakR{0.0f};
     AudioSampleBuffer sharedReverbBuffer;
     AudioSampleBuffer sharedAux2BusBuffer;
     std::shared_ptr<roompeerreceive::Insert> mSharedAux2Rack = std::make_shared<roompeerreceive::Insert>();
@@ -1562,6 +1596,11 @@ private:
     Atomic<int> mMetSound{0};   // Classic Click (SonoAudio::Metronome::defaultSoundPresetIndex)
     Atomic<int> mMetSubdivision{0}; // 1x / Off (SonoAudio::Metronome::defaultSubdivisionIndex)
     Atomic<bool> mMetIsRecorded{true};
+    Atomic<float> mBackingTrackGain{0.8f};
+    Atomic<float> mBackingTrackSendGain{0.8f};
+    Atomic<bool> mBackingTrackMuted{false};
+    Atomic<bool> mBackingTrackSendToRoom{false};
+    Atomic<bool> mBackingTrackSendToStream{false};
     Atomic<bool>   mDynamicResampling  { true }; // SonoRoom: default ON to prevent clock-drift glitches
     Atomic<bool>   mAutoReconnectLast  { false };
     Atomic<float>   mDefUserLevel    { 1.0f };
@@ -1577,6 +1616,10 @@ private:
     float mLastSelfStreamPanR = 1.0f;
     float mLastSharedReverbLevel = 0.0f;
     float mLastMetGain = 0.0f;
+    float mLastBackingTrackMonitorGain = 0.0f;
+    float mLastBackingTrackStreamGain = 0.0f;
+    float mLastBackingTrackSendGain = 0.0f;
+    float mLastBackingTrackRecGain = 0.0f;
     float mLastInMonMonoPan = 0.0f;
     float mLastInMonPan1 = -1.0f;
     float mLastInMonPan2 = 1.0f;

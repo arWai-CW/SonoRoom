@@ -153,9 +153,47 @@ int main()
         recRoot.deleteRecursively();
     }
 
+    const juce::File backingWavFile =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("sonoroom_rt_backing_test.wav");
+    {
+        backingWavFile.deleteFile();
+        juce::WavAudioFormat wavFormat;
+        if (auto stream = std::unique_ptr<juce::FileOutputStream>(backingWavFile.createOutputStream())) {
+            std::unique_ptr<juce::OutputStream> outStream(std::move(stream));
+            const auto opts =
+                juce::AudioFormatWriterOptions{}.withSampleRate(44100.0).withNumChannels(2).withBitsPerSample(16);
+            if (auto writer = wavFormat.createWriterFor(outStream, opts)) {
+                juce::AudioBuffer<float> tone(2, 44100);
+                for (int i = 0; i < 44100; ++i) {
+                    const float s = 0.25f * std::sin(2.0f * juce::MathConstants<float>::pi * 440.0f * i / 44100.0f);
+                    tone.setSample(0, i, s);
+                    tone.setSample(1, i, -s);
+                }
+                writer->writeFromAudioSampleBuffer(tone, 0, 44100);
+            }
+        }
+        if (!processor.loadBackingTrackFile(backingWavFile) || !processor.hasBackingTrack()) {
+            std::cerr << "Failed to load backing track WAV in RT test\n";
+            backingWavFile.deleteFile();
+            return 1;
+        }
+        // Exercise the peer broadcast path (backingSendWorkBuffer -> AOO source) in a single
+        // peer-connected block under [[clang::nonblocking]] without adding extra AOO symbolizations.
+        auto& vts = processor.getValueTreeState();
+        vts.getParameter(SonobusAudioProcessor::paramBackingTrackSendToRoom)->setValueNotifyingHost(1.0f);
+        vts.getParameter(SonobusAudioProcessor::paramBackingTrackSendToStream)->setValueNotifyingHost(0.0f);
+        vts.getParameter(SonobusAudioProcessor::paramBackingTrackMuted)->setValueNotifyingHost(0.0f);
+        processor.setBackingTrackLooping(true);
+        processor.playBackingTrack();
+        juce::Thread::sleep(25);
+        run(128, 0.0f);
+        processor.stopBackingTrack();
+    }
+
     run(8192, 0.25f);
     if (audio.getMagnitude(4096, 4096) != 0.0f) {
         std::cerr << "Oversized callback did not clear the unprocessed output tail\n";
+        backingWavFile.deleteFile();
         return 1;
     }
 
@@ -168,14 +206,96 @@ int main()
     if (audio.getMagnitude(4096, 4096) == 0.0f) {
         std::cerr << "Deferred preparation did not recover the oversized block"
                   << " (mag=" << audio.getMagnitude(4096, 4096) << ")\n";
+        backingWavFile.deleteFile();
         return 1;
     }
 
     // AOO's known lock suppressions require symbolizing each receive chunk.
     // The peer paths are covered above; keep the larger stress loop bounded.
     processor.removeRemotePeer(0);
-    if (processor.getNumberRemotePeers() != 0)
+    if (processor.getNumberRemotePeers() != 0) {
+        backingWavFile.deleteFile();
         return 1;
+    }
+
+    {
+        // Verify lock-free backing track routing, stream isolation, metering, and anti-click ramps
+        // with no loopback peer connected (so AOO loopback cannot feed peer audio into streamMix).
+        auto& vts = processor.getValueTreeState();
+        auto* sendToRoomParam = vts.getParameter(SonobusAudioProcessor::paramBackingTrackSendToRoom);
+        auto* sendToStreamParam = vts.getParameter(SonobusAudioProcessor::paramBackingTrackSendToStream);
+        auto* mutedParam = vts.getParameter(SonobusAudioProcessor::paramBackingTrackMuted);
+        processor.beginStreamOutputBlock(true);
+        processor.setSelfStreamMuted(false);
+        sendToRoomParam->setValueNotifyingHost(1.0f);
+        sendToStreamParam->setValueNotifyingHost(0.0f);
+        mutedParam->setValueNotifyingHost(0.0f);
+        processor.setBackingTrackLooping(true);
+        processor.playBackingTrack();
+        juce::Thread::sleep(25);
+        // With Send to Room ON and Send to Stream OFF, streamMix must NOT receive backing track audio.
+        run(256, 0.0f);
+        run(256, 0.0f);
+        float streamPeakOff = 0.0f;
+        processor.consumeStreamMix(256, [&](const float* const* chans) {
+            for (int i = 0; i < 256; ++i)
+                streamPeakOff = juce::jmax(streamPeakOff, std::abs(chans[0][i]), std::abs(chans[1][i]));
+        });
+        if (streamPeakOff > 1e-4f) {
+            std::cerr << "Backing track leaked into streamMix with Send to Stream OFF (peak=" << streamPeakOff << ")\n";
+            backingWavFile.deleteFile();
+            return 1;
+        }
+        // Output stereo meter must reflect the backing track on the monitor bus.
+        if (processor.getOutputMeterSource().getMaxLevel(0) <= 1e-4f) {
+            std::cerr << "Output stereo meter did not reflect active backing track\n";
+            backingWavFile.deleteFile();
+            return 1;
+        }
+        // Toggle Send to Stream ON mid-play: streamMix peak should match local monitor (not doubled / +6 dB).
+        sendToStreamParam->setValueNotifyingHost(1.0f);
+        run(256, 0.0f);
+        run(256, 0.0f);
+        const float monitorPeak = audio.getMagnitude(0, 0, 256);
+        float streamPeakOn = 0.0f;
+        processor.consumeStreamMix(256, [&](const float* const* chans) {
+            for (int i = 0; i < 256; ++i)
+                streamPeakOn = juce::jmax(streamPeakOn, std::abs(chans[0][i]), std::abs(chans[1][i]));
+        });
+        if (streamPeakOn <= 1e-4f || streamPeakOn > monitorPeak * 1.25f) {
+            std::cerr << "Backing track streamMix level unexpected with Send to Stream ON (stream=" << streamPeakOn
+                      << ", monitor=" << monitorPeak << ")\n";
+            backingWavFile.deleteFile();
+            return 1;
+        }
+        // Toggle micTestLoopback ON and OFF mid-play, and toggle mute ON and OFF.
+        processor.setMicTestLoopback(true);
+        run(128, 0.0f);
+        processor.setMicTestLoopback(false);
+        run(128, 0.0f);
+        mutedParam->setValueNotifyingHost(1.0f);
+        run(256, 0.0f);
+        run(256, 0.0f);
+        float streamPeakMuted = 0.0f;
+        processor.consumeStreamMix(256, [&](const float* const* chans) {
+            for (int i = 0; i < 256; ++i)
+                streamPeakMuted = juce::jmax(streamPeakMuted, std::abs(chans[0][i]), std::abs(chans[1][i]));
+        });
+        if (streamPeakMuted > 1e-4f || audio.getMagnitude(0, 0, 256) > 1e-4f) {
+            std::cerr << "Backing track mute did not silence monitor/stream outputs\n";
+            backingWavFile.deleteFile();
+            return 1;
+        }
+        mutedParam->setValueNotifyingHost(0.0f);
+        processor.seekBackingTrackNormalized(0.5);
+        juce::Thread::sleep(15);
+        run(128, 0.0f);
+        processor.stopBackingTrack();
+        run(128, 0.0f);
+        processor.clearBackingTrack();
+        processor.beginStreamOutputBlock(false);
+        backingWavFile.deleteFile();
+    }
 
     std::mt19937 random(714);
     std::uniform_int_distribution<int> blockSize(64, 8192);

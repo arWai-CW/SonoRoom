@@ -1531,6 +1531,345 @@ void MetronomeStrip::refresh()
     lufsPlate.setIntegratedLufs(processor.getMetronomeIntegratedLufs());
 }
 
+// ===========================================================================
+// BackingTrackStrip
+// ===========================================================================
+BackingTrackStrip::BackingTrackStrip(SonobusAudioProcessor& p)
+    : StripBase(juce::Colour(0xff34b3c8), width), processor(p)
+{
+    insertHeaderLabel.setText(TRANS("Backing"), juce::dontSendNotification);
+    sendsHeaderLabel.setText(TRANS("Broadcast"), juce::dontSendNotification);
+    routingLabel.setText(TRANS("Track"), juce::dontSendNotification);
+    footerTag = "TRK";
+    footerName = TRANS("Backing");
+
+    loadIcon.setTooltip(TRANS("Load Backing Track"));
+    loadIcon.onClick = [this] { openFileChooser(); };
+    addAndMakeVisible(loadIcon);
+
+    loadButton.setClickingTogglesState(false);
+    loadButton.setButtonText(TRANS("Load Track"));
+    loadButton.setTooltip(TRANS("Load audio file (WAV, FLAC, OGG, AIFF, MP3, M4A) or drop here"));
+    loadButton.onClick = [this] { openFileChooser(); };
+    addAndMakeVisible(loadButton);
+
+    trackNameLabel.setJustificationType(juce::Justification::centredLeft);
+    trackNameLabel.setFont(console::stripFont(10.5f));
+    trackNameLabel.setColour(juce::Label::textColourId, console::textDim);
+    trackNameLabel.setColour(juce::Label::backgroundColourId, console::well.brighter(0.03f));
+    trackNameLabel.setColour(juce::Label::outlineColourId, console::border);
+    trackNameLabel.setMinimumHorizontalScale(0.75f);
+    trackNameLabel.setText(TRANS("No Track"), juce::dontSendNotification);
+    addAndMakeVisible(trackNameLabel);
+
+    playPauseButton.setClickingTogglesState(false);
+    playPauseButton.setButtonText(juce::String::fromUTF8("\xe2\x96\xb6"));
+    playPauseButton.setTooltip(TRANS("Play / Pause Backing Track"));
+    playPauseButton.onClick = [this] {
+        processor.toggleBackingTrackPlayPause();
+        refresh();
+    };
+    addAndMakeVisible(playPauseButton);
+
+    stopButton.setClickingTogglesState(false);
+    stopButton.setButtonText(juce::String::fromUTF8("\xe2\x96\xa0"));
+    stopButton.setTooltip(TRANS("Stop Backing Track"));
+    stopButton.onClick = [this] {
+        processor.stopBackingTrack();
+        refresh();
+    };
+    addAndMakeVisible(stopButton);
+
+    loopButton.setClickingTogglesState(true);
+    loopButton.setButtonText(juce::String::fromUTF8("\xe2\x86\xbb"));
+    loopButton.setTooltip(TRANS("Loop Backing Track"));
+    loopButton.onClick = [this] {
+        processor.setBackingTrackLooping(loopButton.getToggleState());
+        refresh();
+    };
+    addAndMakeVisible(loopButton);
+
+    seekSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    seekSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    seekSlider.setRange(0.0, 1.0, 0.0005);
+    seekSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xff34b3c8));
+    seekSlider.setColour(juce::Slider::backgroundColourId, console::well.brighter(0.06f));
+    seekSlider.setColour(juce::Slider::thumbColourId, console::textBright);
+    seekSlider.setTooltip(TRANS("Seek Backing Track Position"));
+    seekSlider.onDragStart = [this] { userSeeking = true; };
+    seekSlider.onDragEnd = [this] {
+        userSeeking = false;
+        processor.seekBackingTrackNormalized(seekSlider.getValue());
+        refresh();
+    };
+    seekSlider.onValueChange = [this] {
+        if (userSeeking) {
+            const double dur = processor.getBackingTrackDurationSeconds();
+            timeLabel.setText(formatTime(seekSlider.getValue() * dur) + " / " + formatTime(dur),
+                              juce::dontSendNotification);
+        }
+    };
+    addAndMakeVisible(seekSlider);
+
+    timeLabel.setJustificationType(juce::Justification::centred);
+    timeLabel.setFont(console::stripFont(9.5f));
+    timeLabel.setColour(juce::Label::textColourId, console::textDim);
+    timeLabel.setText("00:00 / 00:00", juce::dontSendNotification);
+    addAndMakeVisible(timeLabel);
+
+    sendsPower.setTooltip(TRANS("Send Backing Track to Room"));
+    sendsPowerAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        p.getValueTreeState(), SonobusAudioProcessor::paramBackingTrackSendToRoom, sendsPower);
+    addAndMakeVisible(sendsPower);
+
+    sendRoomRow.setButtonText(TRANS("Send to Room"));
+    sendRoomRow.setTooltip(TRANS("Broadcast backing track to all room members"));
+    sendRoomAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        p.getValueTreeState(), SonobusAudioProcessor::paramBackingTrackSendToRoom, sendRoomRow);
+    addAndMakeVisible(sendRoomRow);
+
+    sendGainSlider.setSliderStyle(juce::Slider::LinearBar);
+    sendGainSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    sendGainSlider.setRange(0.0, 1.0, 0.001);
+    sendGainSlider.setSkewFactor(0.5);
+    sendGainSlider.setDoubleClickReturnValue(true, 0.8);
+    sendGainSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xff34b3c8).withAlpha(0.75f));
+    sendGainSlider.setColour(juce::Slider::backgroundColourId, juce::Colour(0xff14171c));
+    sendGainSlider.setColour(juce::Slider::textBoxOutlineColourId, console::border);
+    sendGainSlider.setTooltip(TRANS("Backing Track Room Send Gain"));
+    sendGainAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        p.getValueTreeState(), SonobusAudioProcessor::paramBackingTrackSendGain, sendGainSlider);
+    addAndMakeVisible(sendGainSlider);
+
+    muteButton.setButtonText("M");
+    muteButton.setIcon(StudioButton::Icon::mute);
+    muteButton.setTooltip(TRANS("Mute Backing Track"));
+    muteAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        p.getValueTreeState(), SonobusAudioProcessor::paramBackingTrackMuted, muteButton);
+    streamButton.setButtonText("STR");
+    streamButton.setTooltip(TRANS("Send Backing Track to Stream"));
+    streamBtnAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        p.getValueTreeState(), SonobusAudioProcessor::paramBackingTrackSendToStream, streamButton);
+    for (auto* b : {&muteButton, &streamButton})
+        addAndMakeVisible(b);
+
+    auto beginTx = [proc = &processor](const juce::String& name) { proc->getUndoManager().beginNewTransaction(name); };
+    sendsPower.onClick = [beginTx] { beginTx(TRANS("Send Backing Track to Room")); };
+    sendRoomRow.onClick = [beginTx] { beginTx(TRANS("Send Backing Track to Room")); };
+    sendGainSlider.onDragStart = [beginTx] { beginTx(TRANS("Backing Track Send Gain")); };
+    muteButton.onClick = [beginTx] { beginTx(TRANS("Mute Backing Track")); };
+    streamButton.onClick = [beginTx] { beginTx(TRANS("Send Backing Track to Stream")); };
+    fader.onDragStart = [beginTx] { beginTx(TRANS("Backing Track Gain")); };
+
+    fader.setRange(0.0, 1.0);
+    fader.setSkewFactor(0.5);
+    fader.setDoubleClickReturnValue(true, 0.8);
+    fader.setTitle(TRANS("Backing Track Gain"));
+    gainAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        p.getValueTreeState(), SonobusAudioProcessor::paramBackingTrackGain, fader);
+
+    panBar.setEnabled(false);
+    panBar.setVisible(false);
+    panPlate.setText(TRANS("ST"));
+    lufsPlate.setVisible(false);
+
+    setChannelMode(2);
+    refresh();
+}
+
+void BackingTrackStrip::layoutContent()
+{
+    loadIcon.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 1, 24, 24);
+    insertHeaderLabel.setBounds(insertHeaderRect.getX() + 29, insertHeaderRect.getY(),
+                                juce::jmax(0, insertHeaderRect.getWidth() - 32), bands::insertHeader);
+
+    auto well = insertWellRect.reduced(6, 5);
+    const bool compact = well.getHeight() < 112;
+    const int gap = compact ? 2 : 4;
+
+    loadButton.setBounds(well.removeFromTop(compact ? 19 : 22));
+    well.removeFromTop(gap);
+
+    trackNameLabel.setBounds(well.removeFromTop(compact ? 18 : 20));
+    well.removeFromTop(gap);
+
+    auto transportRow = well.removeFromTop(compact ? 21 : 24);
+    const int btnW = transportRow.getWidth() / 3;
+    playPauseButton.setBounds(transportRow.removeFromLeft(btnW).reduced(1, 0));
+    stopButton.setBounds(transportRow.removeFromLeft(btnW).reduced(1, 0));
+    loopButton.setBounds(transportRow.reduced(1, 0));
+    well.removeFromTop(gap);
+
+    if (well.getHeight() >= 24) {
+        seekSlider.setBounds(well.removeFromTop(compact ? 14 : 16));
+        well.removeFromTop(1);
+        timeLabel.setBounds(well.removeFromTop(juce::jmin(14, well.getHeight())));
+    } else {
+        seekSlider.setBounds(well.removeFromTop(juce::jmax(0, well.getHeight())));
+        timeLabel.setBounds(0, 0, 0, 0);
+    }
+
+    sendsPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getCentreY() - 12, 24, 24);
+    sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 29, sendsHeaderRect.getY(),
+                               juce::jmax(0, sendsHeaderRect.getWidth() - 32), bands::sendsHeader);
+
+    auto sendsWell = sendsWellRect.reduced(6, 0).withTrimmedTop(4);
+    sendRoomRow.setBounds(sendsWell.removeFromTop(22));
+    sendsWell.removeFromTop(4);
+    sendGainSlider.setBounds(sendsWell.removeFromTop(juce::jmin(20, sendsWell.getHeight())));
+
+    auto buttonsArea = buttonsRect.reduced(6, 3);
+    auto row1 = buttonsArea.removeFromTop(24);
+    muteButton.setBounds(row1.removeFromLeft(row1.getWidth() / 2).reduced(1, 0));
+    streamButton.setBounds(row1.reduced(1, 0));
+}
+
+void BackingTrackStrip::paintOverChildren(juce::Graphics& g)
+{
+    if (fileDragHover) {
+        g.setColour(juce::Colour(0xff34b3c8).withAlpha(0.18f));
+        g.fillRoundedRectangle(insertWellRect.toFloat().reduced(2.0f), 4.0f);
+        g.setColour(juce::Colour(0xff34b3c8));
+        g.drawRoundedRectangle(insertWellRect.toFloat().reduced(2.0f), 4.0f, 1.5f);
+    }
+}
+
+void BackingTrackStrip::refreshLocalizedText()
+{
+    StripBase::refreshLocalizedText();
+    insertHeaderLabel.setText(TRANS("Backing"), juce::dontSendNotification);
+    sendsHeaderLabel.setText(TRANS("Broadcast"), juce::dontSendNotification);
+    routingLabel.setText(TRANS("Track"), juce::dontSendNotification);
+    footerName = TRANS("Backing");
+    loadIcon.setTooltip(TRANS("Load Backing Track"));
+    loadButton.setButtonText(TRANS("Load Track"));
+    loadButton.setTooltip(TRANS("Load audio file (WAV, FLAC, OGG, AIFF, MP3, M4A) or drop here"));
+    playPauseButton.setTooltip(TRANS("Play / Pause Backing Track"));
+    stopButton.setTooltip(TRANS("Stop Backing Track"));
+    loopButton.setTooltip(TRANS("Loop Backing Track"));
+    seekSlider.setTooltip(TRANS("Seek Backing Track Position"));
+    sendsPower.setTooltip(TRANS("Send Backing Track to Room"));
+    sendRoomRow.setButtonText(TRANS("Send to Room"));
+    sendRoomRow.setTooltip(TRANS("Broadcast backing track to all room members"));
+    sendGainSlider.setTooltip(TRANS("Backing Track Room Send Gain"));
+    muteButton.setTooltip(TRANS("Mute Backing Track"));
+    streamButton.setTooltip(TRANS("Send Backing Track to Stream"));
+    fader.setTitle(TRANS("Backing Track Gain"));
+    panPlate.setText(TRANS("ST"));
+    refresh();
+    repaint();
+}
+
+void BackingTrackStrip::pollPeak()
+{
+    float left = 0.0f, right = 0.0f;
+    processor.getBackingTrackPeaks(left, right);
+    meter.pushRawPeak(left, right);
+}
+
+void BackingTrackStrip::refresh()
+{
+    const bool hasTrack = processor.hasBackingTrack();
+    const bool trackPlaying = processor.isBackingTrackPlaying();
+    const bool looping = processor.isBackingTrackLooping();
+    const auto err = processor.getBackingTrackErrorMessage();
+    const auto name = processor.getBackingTrackName();
+
+    if (err.isNotEmpty()) {
+        trackNameLabel.setText(err, juce::dontSendNotification);
+        trackNameLabel.setColour(juce::Label::textColourId, console::redMute.brighter(0.25f));
+        trackNameLabel.setTooltip(err);
+    } else if (hasTrack && name.isNotEmpty()) {
+        trackNameLabel.setText(name, juce::dontSendNotification);
+        trackNameLabel.setColour(juce::Label::textColourId, console::textBright);
+        trackNameLabel.setTooltip(name);
+    } else {
+        trackNameLabel.setText(TRANS("No Track"), juce::dontSendNotification);
+        trackNameLabel.setColour(juce::Label::textColourId, console::textDim);
+        trackNameLabel.setTooltip(TRANS("Drop an audio file here or click Load Track"));
+    }
+
+    playPauseButton.setEnabled(hasTrack);
+    stopButton.setEnabled(hasTrack);
+    loopButton.setEnabled(hasTrack);
+    seekSlider.setEnabled(hasTrack);
+    playPauseButton.setToggleState(trackPlaying, juce::dontSendNotification);
+    playPauseButton.setButtonText(trackPlaying ? juce::String::fromUTF8("\xe2\x9d\x9a\xe2\x9d\x9a")
+                                               : juce::String::fromUTF8("\xe2\x96\xb6"));
+    loopButton.setToggleState(looping, juce::dontSendNotification);
+
+    const double curSec = hasTrack ? processor.getBackingTrackCurrentSeconds() : 0.0;
+    const double durSec = hasTrack ? processor.getBackingTrackDurationSeconds() : 0.0;
+    if (!userSeeking) {
+        const double prog = hasTrack ? processor.getBackingTrackProgressNormalized() : 0.0;
+        if (std::abs(seekSlider.getValue() - prog) > 0.001)
+            seekSlider.setValue(prog, juce::dontSendNotification);
+        timeLabel.setText(formatTime(curSec) + " / " + formatTime(durSec), juce::dontSendNotification);
+    }
+
+    dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels((float)fader.getValue()), 1));
+}
+
+bool BackingTrackStrip::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    for (const auto& f : files) {
+        if (roombacking::RoomBackingTrackPlayer::isSupportedAudioFileExtension(f))
+            return true;
+    }
+    return false;
+}
+
+void BackingTrackStrip::fileDragEnter(const juce::StringArray&, int, int)
+{
+    fileDragHover = true;
+    repaint();
+}
+
+void BackingTrackStrip::fileDragExit(const juce::StringArray&)
+{
+    fileDragHover = false;
+    repaint();
+}
+
+void BackingTrackStrip::filesDropped(const juce::StringArray& files, int, int)
+{
+    fileDragHover = false;
+    repaint();
+    if (!files.isEmpty())
+        loadDroppedOrChosenFile(juce::File(files[0]));
+}
+
+void BackingTrackStrip::openFileChooser()
+{
+    auto wildcards = processor.getBackingTrackWildcardFilters();
+    if (wildcards.isEmpty())
+        wildcards = "*.wav;*.flac;*.ogg;*.aiff;*.aif;*.mp3;*.m4a;*.aac";
+    fileChooser = std::make_unique<juce::FileChooser>(TRANS("Select Backing Track"), juce::File{}, wildcards);
+    juce::Component::SafePointer<BackingTrackStrip> safe(this);
+    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                             [safe](const juce::FileChooser& chooser) {
+                                 if (!safe)
+                                     return;
+                                 const auto result = chooser.getResult();
+                                 if (result.existsAsFile())
+                                     safe->loadDroppedOrChosenFile(result);
+                             });
+}
+
+void BackingTrackStrip::loadDroppedOrChosenFile(const juce::File& file)
+{
+    processor.loadBackingTrackFile(file);
+    refresh();
+}
+
+juce::String BackingTrackStrip::formatTime(double seconds)
+{
+    const int totalSec = juce::jmax(0, static_cast<int>(std::floor(seconds)));
+    const int mins = totalSec / 60;
+    const int secs = totalSec % 60;
+    return juce::String::formatted("%02d:%02d", mins, secs);
+}
+
 void MetronomeStrip::BeatLedRow::updateState(const SonoAudio::MetronomeBeatState& nextState)
 {
     const float nextIntensity =
@@ -3670,6 +4009,7 @@ View::View(SonobusAudioProcessor& p, std::function<void()> openSharedReverbFn,
     selfStrip = std::make_unique<SelfStreamStrip>(processor, openInsertsFn);
     desk.addAndMakeVisible(*selfStrip);
     metStrip = std::make_unique<MetronomeStrip>(processor);
+    backingTrackStrip = std::make_unique<BackingTrackStrip>(processor);
     reverbStrip = std::make_unique<SharedReverbStrip>(processor, std::move(openSharedReverbFn));
     aux2Strip = std::make_unique<SharedAux2Strip>(processor, openInsertsFn);
     masterStrip = std::make_unique<MasterStrip>(processor, openInsertsFn);
@@ -3677,8 +4017,8 @@ View::View(SonobusAudioProcessor& p, std::function<void()> openSharedReverbFn,
         resized();
         repaint();
     };
-    for (auto* strip : {(StripBase*)metStrip.get(), (StripBase*)reverbStrip.get(), (StripBase*)aux2Strip.get(),
-                        (StripBase*)masterStrip.get()})
+    for (auto* strip : {(StripBase*)metStrip.get(), (StripBase*)backingTrackStrip.get(), (StripBase*)reverbStrip.get(),
+                        (StripBase*)aux2Strip.get(), (StripBase*)masterStrip.get()})
         busBay.addAndMakeVisible(*strip);
     addAndMakeVisible(busBay);
 
@@ -3831,8 +4171,8 @@ void View::refreshLocalizedText()
     selfStrip->refreshLocalizedText();
     for (const auto& strip : strips)
         strip->refreshLocalizedText();
-    for (auto* strip : {(StripBase*)metStrip.get(), (StripBase*)reverbStrip.get(), (StripBase*)aux2Strip.get(),
-                        (StripBase*)masterStrip.get()})
+    for (auto* strip : {(StripBase*)metStrip.get(), (StripBase*)backingTrackStrip.get(), (StripBase*)reverbStrip.get(),
+                        (StripBase*)aux2Strip.get(), (StripBase*)masterStrip.get()})
         strip->refreshLocalizedText();
     liveSmoothButton.setButtonText(TRANS("Live Smooth"));
     liveSmoothButton.setTooltip(TRANS("Live Smooth glides fader changes to prevent accidental jumps"));
@@ -3958,6 +4298,8 @@ uint64_t View::getTotalPeakMeterTickCount() const noexcept
             total += strip->meter.getTickCount();
     if (metStrip)
         total += metStrip->meter.getTickCount();
+    if (backingTrackStrip)
+        total += backingTrackStrip->meter.getTickCount();
     if (reverbStrip)
         total += reverbStrip->meter.getTickCount();
     if (aux2Strip)
@@ -3970,7 +4312,8 @@ uint64_t View::getTotalPeakMeterTickCount() const noexcept
 int View::getBusBayWidth() const noexcept
 {
     const int masterW = masterStrip ? masterStrip->getEffectiveWidth() : MasterStrip::width;
-    return 12 + MetronomeStrip::width + 5 + SharedReverbStrip::width + 5 + SharedAux2Strip::width + 5 + masterW;
+    return 12 + MetronomeStrip::width + 5 + BackingTrackStrip::width + 5 + SharedReverbStrip::width + 5 +
+           SharedAux2Strip::width + 5 + masterW;
 }
 
 int View::maxInputBayWidth() const
@@ -3989,8 +4332,8 @@ bool View::isAnyGhostGliding() const
     for (const auto& strip : strips)
         if (gliding(strip.get()))
             return true;
-    return gliding(metStrip.get()) || gliding(reverbStrip.get()) || gliding(aux2Strip.get()) ||
-           gliding(masterStrip.get());
+    return gliding(metStrip.get()) || gliding(backingTrackStrip.get()) || gliding(reverbStrip.get()) ||
+           gliding(aux2Strip.get()) || gliding(masterStrip.get());
 }
 
 void View::detachAncestorListeners()
@@ -4128,6 +4471,11 @@ void View::tickMeters()
         metStrip->tickBeatIndicator();
         ++pollingStats.peakMeterTicks;
     }
+    if (backingTrackStrip) {
+        backingTrackStrip->pollPeak();
+        backingTrackStrip->meter.tick(nowSec);
+        ++pollingStats.peakMeterTicks;
+    }
     if (reverbStrip) {
         reverbStrip->meter.tick(nowSec);
         ++pollingStats.peakMeterTicks;
@@ -4159,6 +4507,8 @@ void View::syncAllStrips()
         metStrip->refresh();
         ++pollingStats.metStripRefreshes;
     }
+    if (backingTrackStrip)
+        backingTrackStrip->refresh();
     if (reverbStrip) {
         reverbStrip->refresh();
         ++pollingStats.reverbStripRefreshes;
@@ -4430,6 +4780,7 @@ void View::applyLiveSmoothSettings()
     for (const auto& strip : strips)
         apply(strip.get());
     apply(metStrip.get());
+    apply(backingTrackStrip.get());
     apply(reverbStrip.get());
     apply(aux2Strip.get());
     apply(masterStrip.get());
@@ -4556,6 +4907,7 @@ void View::applyInsertWellHeight(int h)
     for (const auto& strip : strips)
         apply(strip.get());
     apply(metStrip.get());
+    apply(backingTrackStrip.get());
     apply(reverbStrip.get());
     apply(aux2Strip.get());
     apply(masterStrip.get());
@@ -4587,6 +4939,7 @@ void View::cancelAllGhostGlides()
     for (const auto& strip : strips)
         cancel(strip.get());
     cancel(metStrip.get());
+    cancel(backingTrackStrip.get());
     cancel(reverbStrip.get());
     cancel(aux2Strip.get());
     cancel(masterStrip.get());
@@ -4636,6 +4989,8 @@ void View::layoutBusBay()
     int x = padding;
     metStrip->setBounds(x, 0, MetronomeStrip::width, stripHeight);
     x += MetronomeStrip::width + gap;
+    backingTrackStrip->setBounds(x, 0, BackingTrackStrip::width, stripHeight);
+    x += BackingTrackStrip::width + gap;
     reverbStrip->setBounds(x, 0, SharedReverbStrip::width, stripHeight);
     x += SharedReverbStrip::width + gap;
     aux2Strip->setBounds(x, 0, SharedAux2Strip::width, stripHeight);

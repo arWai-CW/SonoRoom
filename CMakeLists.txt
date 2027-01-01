@@ -707,6 +707,7 @@ if(SONOROOM_BUILD_TESTS)
         room_mic_test_latency
         room_persistent_state
         room_drawer_layout
+        room_backing_track
         room_tap_tempo
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
@@ -794,6 +795,7 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_multitrack_recorder_test PRIVATE Threads::Threads)
     target_link_libraries(room_pbt_stateful_test PRIVATE Threads::Threads)
     target_link_libraries(room_peer_roster_test PRIVATE Threads::Threads)
+    target_link_libraries(room_backing_track_test PRIVATE Threads::Threads)
     target_link_libraries(room_persistent_state_test PRIVATE Threads::Threads)
 
     add_library(sonoroom_test_aoo_pcm STATIC
