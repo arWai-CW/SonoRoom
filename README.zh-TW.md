@@ -103,7 +103,7 @@ SonoRoom 是基於 Jesse Chappell 與貢獻者所開發之 [SonoBus](https://git
 - 下載 **`SonoRoom-windows-x64-setup.exe`**（安裝至目前使用者的 Local AppData，建立開始功能表捷徑並註冊深層連結，無需系統管理員權限）或 **`SonoRoom-windows-x64.zip`**（免安裝攜帶版，直接執行 `SonoRoom.exe`）。
 - 目前發行檔尚未進行 Authenticode 簽章，Windows 可能顯示未知發行者警告；詳細簽章狀態與驗證方式請見 [CODE_SIGNING.md](CODE_SIGNING.md)。
 - **音訊裝置與外掛**：首次啟動優先嘗試已安裝的 **ASIO** 驅動，無可用裝置時自動退回 **WASAPI**。VST3 外掛會自動掃描 `%CommonProgramFiles%\VST3` 與 `%LOCALAPPDATA%\Programs\Common\VST3`（`x64`）。共用效果僅需由主辦人安裝該外掛即可。
-- **軟體更新**：安裝版與可寫入的攜帶版皆支援經使用者同意並通過校驗碼驗證的原地自動更新（可在設定中關閉，無常駐背景服務）。
+- **軟體更新**：安裝版與可寫入的攜帶版皆支援經使用者同意並通過校驗碼驗證的原地自動更新（可在 **音訊設定** 中關閉「自動檢查更新」，無常駐背景服務）。
 
 ### macOS（Universal `arm64` + `x86_64`，macOS 10.15 以上）
 

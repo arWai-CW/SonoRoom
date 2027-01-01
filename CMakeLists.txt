@@ -985,6 +985,11 @@ if(SONOROOM_BUILD_TESTS)
     target_include_directories(room_home_progressive_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
     target_link_libraries(room_home_progressive_test PRIVATE SonoBus)
     add_test(NAME room_home_progressive COMMAND room_home_progressive_test)
+    add_executable(editor_shortcuts_test scripts/test_editor_shortcuts.cpp)
+    target_compile_features(editor_shortcuts_test PRIVATE cxx_std_17)
+    target_include_directories(editor_shortcuts_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(editor_shortcuts_test PRIVATE SonoBus)
+    add_test(NAME editor_shortcuts COMMAND editor_shortcuts_test)
     add_executable(room_status_banner_test scripts/test_room_status_banner.cpp)
     target_compile_features(room_status_banner_test PRIVATE cxx_std_17)
     target_include_directories(room_status_banner_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
@@ -1022,6 +1027,7 @@ if(SONOROOM_BUILD_TESTS)
             room_local_input_chain_test
             room_stream_idle_gating_test
             room_home_progressive_test
+            editor_shortcuts_test
             room_status_banner_test
             room_mic_test_and_peer_jitter_test
             room_osc_auth_test

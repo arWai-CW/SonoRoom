@@ -24,8 +24,8 @@ enum : juce::CommandID { Undo = 0x2001, Redo = 0x2002, TogglePiP = 0x2104 };
 //==============================================================================
 /**
     The SonoRoom editor: hosts the Simple Room surface (including native side
-    drawers such as RoomLobbyView), the mixer and shared-reverb windows and the
-    standalone app hooks.
+    drawers such as RoomLobbyView), the shared-reverb window and the standalone
+    app hooks.
 */
 class SonobusAudioProcessorEditor : public AudioProcessorEditor,
                                     public MultiTimer,
@@ -123,7 +123,6 @@ private:
     SonoLookAndFeel sonoLookAndFeel;
 
     void updateState(bool rebuildInputChannels = true);
-    void showMixer();
     void showSharedReverb();
     void openLobbyDrawer(bool toggleIfOpen = false);
     void closeLobbyDrawer();
@@ -236,7 +235,6 @@ private:
     std::unique_ptr<MenuBarComponent> mMenuBar;
 
     std::unique_ptr<SharedReverbWindow> mSharedReverbWindow;
-    std::unique_ptr<DocumentWindow> mMixerWindow;
 
     class CustomTooltipWindow : public TooltipWindow
     {
