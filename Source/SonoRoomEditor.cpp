@@ -1325,10 +1325,9 @@ public:
                 onUseLocalServerAddress();
         };
 
-        for (auto* item : std::initializer_list<Component*>{&roomLink, &waiting, &copy, &copyCode, &sessionModeToggle,
-                                                            &metTopBarButton, &lockRoomButton, &rebuildRoom, &pipButton,
-                                                            &peers, &controls, &chip, &language, &uiScale, &mixer,
-                                                            &chatButton})
+        for (auto* item : std::initializer_list<Component*>{
+                 &roomLink, &waiting, &copy, &copyCode, &sessionModeToggle, &metTopBarButton, &lockRoomButton,
+                 &rebuildRoom, &pipButton, &peers, &controls, &chip, &language, &uiScale, &mixer, &chatButton})
             addAndMakeVisible(item);
 
         chatButton.setVisible(false);
