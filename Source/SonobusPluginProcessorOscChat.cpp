@@ -364,6 +364,15 @@ bool SonobusAudioProcessor::allowUserIntoLockedRoom(const String& userName)
     return added;
 }
 
+StringArray SonobusAudioProcessor::getRoomLockAllowedUsers() const
+{
+    StringArray users;
+    const ScopedLock sl(mRoomLockMutex);
+    for (const auto& user : mRoomLock.allowedUsers())
+        users.add(String::fromUTF8(user.c_str()));
+    return users;
+}
+
 void SonobusAudioProcessor::resetRoomLock(bool notifyListeners)
 {
     bool wasLocked = false;

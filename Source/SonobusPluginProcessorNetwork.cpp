@@ -90,26 +90,6 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
 
     // mLocalIPAddress = IPAddress::getLocalAddress();
 
-#if JUCE_IOS
-    auto addresses = IPAddress::getAllInterfaceAddresses(false);
-    for (auto& a : addresses) {
-        // look for local wifi interface address first
-        if (a.first != IPAddress::local(false) && (a.second == "en0" || a.second == "en1")) {
-            mLocalIPAddress = a.first;
-            break;
-        }
-    }
-    if (mLocalIPAddress.isNull()) {
-        // now accept anything
-        for (auto& a : addresses) {
-            // look for local wifi interface address first
-            if (a.first != IPAddress::local(false)) {
-                mLocalIPAddress = a.first;
-                break;
-            }
-        }
-    }
-#else
     auto addresses = IPAddress::getAllAddresses(false);
     for (auto& a : addresses) {
         if (a != IPAddress::local(false)) {
@@ -117,7 +97,6 @@ void SonobusAudioProcessor::initializeAoo(int udpPort)
             break;
         }
     }
-#endif
 
     mServerEndpoint = std::make_unique<EndpointState>();
     mServerEndpoint->owner = mUdpSocket.get();
@@ -227,6 +206,7 @@ void SonobusAudioProcessor::resetAooClientEngine(bool preserveMetronome)
             }
         }
         mRemotePeers.clearQuick(false);
+        mPeerDispatchIndex.clear();
         mKnownGroupPeerEndpoints.clear();
         publishAudioPeerRoster();
         {
@@ -313,14 +293,12 @@ void SonobusAudioProcessor::stopAooServer()
 void SonobusAudioProcessor::setAooServerEnabled(bool enabled)
 {
     mAooServerEnabled.store(enabled, std::memory_order_release);
-#if !(JUCE_IOS || JUCE_ANDROID)
     if (JUCEApplicationBase::isStandaloneApp()) {
         if (enabled)
             startAooServer();
         else
             stopAooServer();
     }
-#endif
 }
 
 bool SonobusAudioProcessor::isAooServerRunning() const
@@ -1033,69 +1011,53 @@ void SonobusAudioProcessor::doReceiveData()
                     continue;
                 const ScopedReadLock lock(mCoreLock);
                 const bool hostingNow = sharedReverbHosting.load(std::memory_order_acquire);
-                for (auto* peer : mRemotePeers) {
-                    if (peer->endpoint != endpoint.get() || !peer->inSharedReverbRoom.load(std::memory_order_acquire))
-                        continue;
-                    if (type == AOO_TYPE_SINK && peer->ourId + sharedWetSinkOffset == id &&
-                        peer->isSharedReverbHost.load(std::memory_order_acquire) && !hostingNow && peer->recvAllow &&
-                        peer->sharedWetSink) {
-                        peer->sharedWetSink->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
-                        break;
-                    }
-                    if (type == AOO_TYPE_SOURCE && sharedReverbSource && canSendSharedReverbTo(*peer)) {
-                        sharedReverbSource->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
-                        break;
-                    }
-                }
-                continue;
-            }
-
-            if (type == AOO_TYPE_SINK) {
+                if (type == AOO_TYPE_SINK) {
                 if (!endpoint)
                     continue;
                 // forward OSC packet to matching sink(s) from verified peer endpoint only
                 const ScopedReadLock sl(mCoreLock);
 
-                for (auto& remote : mRemotePeers) {
-                    if (!remote->oursink || remote->endpoint != endpoint.get())
-                        continue;
-
-                    if (id == AOO_ID_NONE) {
-                        // this is a compact data message, try matching sinks for this verified endpoint
-                        if (remote->oursink->handle_message(buf, nbytes, endpoint.get(), endpoint_send)) {
-                            remote->dataPacketsReceived += 1;
-                            if (remote->recvAllow && !remote->recvActive) {
-                                remote->recvActive = true;
-                            }
-                            if (remote->resetSafetyMuted) {
-                                updateSafetyMuting(remote);
-                            }
-                            if (remote->oursink->needs_send()) {
-                                shouldNotifySend = true;
-                            }
-                            shouldNotifyEvent = true;
-                            break;
-                        }
-                        continue;
+                auto applySinkAcceptState = [this](RemotePeer* remote) {
+                    remote->dataPacketsReceived += 1;
+                    if (remote->recvAllow && !remote->recvActive) {
+                        remote->recvActive = true;
                     }
+                    if (remote->resetSafetyMuted) {
+                        updateSafetyMuting(remote);
+                    }
+                };
 
-                    if (remote->oursink->get_id(dummyid) &&
-                        roomaoosinkdispatch::shouldDeliverSinkMessage(remote->endpoint, endpoint.get(), dummyid, id,
+                int32_t sinkId = 0;
+                if (id == AOO_ID_NONE) {
+                    // compact data message: probe endpoint-indexed peer(s) in O(1), with controlled fallback
+                    mPeerDispatchIndex.dispatchCompact(endpoint.get(), mRemotePeers, [&](RemotePeer* remote) {
+                        if (!remote->oursink ||
+                            !roomaoosinkdispatch::shouldDeliverSinkMessage(remote->endpoint, endpoint.get(), 0, id,
+                                                                          AOO_ID_NONE, AOO_ID_WILDCARD))
+                            return false;
+                        if (!remote->oursink->handle_message(buf, nbytes, endpoint.get(), endpoint_send))
+                            return false;
+                        applySinkAcceptState(remote);
+                        if (remote->oursink->needs_send()) {
+                            shouldNotifySend = true;
+                        }
+                        shouldNotifyEvent = true;
+                        return true;
+                    });
+                } else if (id != AOO_ID_WILDCARD) {
+                    // AOO_ID_WILDCARD sink packets are rejected (shouldDeliverSinkMessage); concrete
+                    // sink ids are dispatched only to the peer that owns the id from this endpoint.
+                    if (auto* remote = mPeerDispatchIndex.findById(id);
+                        remote && remote->oursink && remote->oursink->get_id(sinkId) &&
+                        roomaoosinkdispatch::shouldDeliverSinkMessage(remote->endpoint, endpoint.get(), sinkId, id,
                                                                       AOO_ID_NONE, AOO_ID_WILDCARD)) {
                         if (remote->oursink->handle_message(buf, nbytes, endpoint.get(), endpoint_send)) {
-                            remote->dataPacketsReceived += 1;
-                            if (remote->recvAllow && !remote->recvActive) {
-                                remote->recvActive = true;
-                            }
-                            if (remote->resetSafetyMuted) {
-                                updateSafetyMuting(remote);
-                            }
+                            applySinkAcceptState(remote);
                         }
                         if (remote->oursink->needs_send()) {
                             shouldNotifySend = true;
                         }
                         shouldNotifyEvent = true;
-                        break;
                     }
                 }
 
@@ -1129,14 +1091,14 @@ void SonobusAudioProcessor::doReceiveData()
                     }
                 } else if (endpoint) {
                     const ScopedReadLock sl(mCoreLock);
-                    for (auto& remote : mRemotePeers) {
-                        if (!remote->oursource)
-                            continue;
-                        if (id == AOO_ID_WILDCARD || (remote->oursource->get_id(dummyid) && id == dummyid)) {
-                            remote->oursource->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
-                            if (id != AOO_ID_WILDCARD)
-                                break;
+                    if (id == AOO_ID_WILDCARD) {
+                        for (auto& remote : mRemotePeers) {
+                            if (remote->oursource) {
+                                remote->oursource->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
+                            }
                         }
+                    } else if (auto* remote = mPeerDispatchIndex.findById(id); remote && remote->oursource) {
+                        remote->oursource->handle_message(buf, nbytes, endpoint.get(), endpoint_send);
                     }
                     shouldNotifySend = true;
                     shouldNotifyEvent = true;
@@ -1863,8 +1825,10 @@ int SonobusAudioProcessor::connectRemotePeerRaw(void* sockaddr, const String& us
         if (peer->groupName == groupname && peer->userName == username) {
             remote = peer;
             if (remote->endpoint != endpoint) {
+                auto* oldEndpoint = remote->endpoint;
                 disconnectRemotePeer(index);
                 remote->endpoint = endpoint;
+                mPeerDispatchIndex.updateEndpoint(remote, oldEndpoint, endpoint);
                 remote->remoteSinkId = AOO_ID_NONE;
                 remote->remoteSourceId = AOO_ID_NONE;
                 markSharedReverbDestinationsDirty();
