@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPLv3-or-later WITH Appstore-exception
 // Copyright (C) 2020 Jesse Chappell
 
+#include "RoomAooSinkDispatch.h"
 #include "SonobusPluginProcessorInternal.h"
 
 using namespace SonoAudio;
@@ -987,6 +988,8 @@ void SonobusAudioProcessor::configurePeerAooStreams(RemotePeer& peer)
     int32_t playoutConcealment = 1;
     peer.oursink->set_option(aoo_opt_playout_concealment, AOO_ARG(playoutConcealment));
     peer.updatePlayoutDrain();
+    peer.oursink->set_max_sources(roomaoosinkdispatch::kPeerSinkMaxSources);
+    peer.sharedWetSink->set_max_sources(roomaoosinkdispatch::kSharedWetSinkMaxSources);
     peer.sharedWetSinkBlockSize = currSamplesPerBlock;
     peer.oursink->setup(getSampleRate(), peer.sharedWetSinkBlockSize, getMainBusNumOutputChannels());
     peer.sharedWetSink->setup(getSampleRate(), peer.sharedWetSinkBlockSize, 2);
@@ -1184,7 +1187,7 @@ SonobusAudioProcessor::RemotePeer* SonobusAudioProcessor::doAddRemotePeerIfNeces
     return retpeer;
 }
 
-void SonobusAudioProcessor::commitCacheForPeer(RemotePeer* retpeer)
+void SonobusAudioProcessor::commitCacheForPeer(RemotePeer* retpeer, bool captureLivePluginState)
 {
     if (retpeer->userName.isEmpty()) {
         DBG("username empty, can't commit");
@@ -1219,8 +1222,10 @@ void SonobusAudioProcessor::commitCacheForPeer(RemotePeer* retpeer)
     newcache.sharedAux2SendGain = retpeer->sharedAux2SendGain.load(std::memory_order_relaxed);
     newcache.vcaGroup = (int)retpeer->vcaGroup.load(std::memory_order_relaxed);
     newcache.lastUsedTimeMs = Time::currentTimeMillis();
-    if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && mm->isThisTheMessageThread())
-        captureReceiveInsertSnapshot(retpeer);
+    if (captureLivePluginState) {
+        if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && mm->isThisTheMessageThread())
+            captureReceiveInsertSnapshot(retpeer);
+    }
     newcache.receiveInsertSlots = getPeerReceiveInsertSnapshot(retpeer);
 
     {
@@ -1310,12 +1315,12 @@ bool SonobusAudioProcessor::findAndLoadCacheForPeer(RemotePeer* retpeer)
             retpeer->lastMultiChanParams[i] = cache.channelGroupMultiParams[i];
         }
 
-        if (!cache.receiveInsertSlots.empty() && retpeer->receiveInsert &&
+        if (cache.receiveInsertSlots && !cache.receiveInsertSlots->empty() && retpeer->receiveInsert &&
             retpeer->receiveInsert->occupiedCount() == 0) {
-            auto slots = cache.receiveInsertSlots;
+            auto slots = *cache.receiveInsertSlots;
             {
                 std::lock_guard<std::mutex> guard(retpeer->receiveInsertSnapshotMutex);
-                retpeer->receiveInsertSnapshot = slots;
+                retpeer->receiveInsertSnapshot = cache.receiveInsertSlots;
             }
             retpeer->receiveInsertGeneration->fetch_add(1);
             restoreInsertChainAsync(retpeer->receiveInsert, std::move(slots), retpeer->receiveInsertAlive,

@@ -43,12 +43,10 @@
 #include "RoomMultitrackRecorder.h"
 #include "RoomLockState.h"
 #include "RoomMixSnapshot.h"
+#include "RoomPersistentState.h"
 #include "RoomEndpointTable.h"
-
-namespace SonoAudio {
-class Metronome;
-}
-
+#include "RoomTapTempo.h"
+#include "Metronome.h"
 
 #define MAX_PEERS 32
 #define MAX_CHANGROUPS 64
@@ -255,8 +253,24 @@ public:
 
     void parameterChanged (const String &parameterID, float newValue) override;
 
+    using PersistentStateDirtyLayer = roompersistentstate::DirtyLayer;
+    using SlotSnapshotListPtr = std::shared_ptr<const std::vector<roomeffectpresets::SlotSnapshot>>;
+    using SlotSnapshotPtr = std::shared_ptr<const roomeffectpresets::SlotSnapshot>;
 
-    void getStateInformationWithOptions(MemoryBlock& destData, bool includecache=true, bool includeInputGroups = true, bool xmlformat=false);
+    struct PersistentStateSnapshot {
+        struct Data;
+        std::shared_ptr<const Data> data;
+
+        bool isValid() const noexcept { return data != nullptr; }
+        ValueTree materializeValueTree() const;
+        String
+        toXmlString(const XmlElement::TextFormat& format = XmlElement::TextFormat().singleLine().withoutHeader()) const;
+    };
+
+    PersistentStateSnapshot capturePersistentStateSnapshot(bool includecache = true, bool includeInputGroups = true,
+                                                           bool forceLivePluginCapture = false);
+    void getStateInformationWithOptions(MemoryBlock& destData, bool includecache = true, bool includeInputGroups = true,
+                                        bool xmlformat = false, bool forceLivePluginCapture = true);
     void setStateInformationWithOptions (const void* data, int sizeInBytes, bool includecache=true, bool includeInputGroups = true, bool xmlformat=false, bool allowAutoReconnect=true);
 
     bool saveCurrentAsDefaultPluginSettings();
@@ -282,6 +296,8 @@ public:
     static String paramMetGain;
     static String paramMetTempo;
     static String paramMetTimeSig;
+    static String paramMetSound;
+    static String paramMetSubdivision;
     static String paramSendMetAudio;
     static String paramMetMuted;
     static String paramMetSendToStream;
@@ -535,8 +551,12 @@ public:
 
     // SonoRoom: persist the self stream-output insert chain & shared reverb across restarts.
     std::function<void()> onPersistentStateChanged;
-    void markPersistentStateDirty();
-    void notifyPersistentStateChanged() { markPersistentStateDirty(); }
+    void markPersistentStateDirty(PersistentStateDirtyLayer layer = PersistentStateDirtyLayer::Params);
+    void notifyPersistentStateChanged() { markPersistentStateDirty(PersistentStateDirtyLayer::Params); }
+    void notifyPluginStateChanged() { markPersistentStateDirty(PersistentStateDirtyLayer::Plugins); }
+    PersistentStateDirtyLayer getPersistentStateDirtyLayers() const noexcept { return persistentDirtyTracker.peek(); }
+    bool hasPendingPluginStateDirty() const noexcept { return persistentDirtyTracker.hasPluginsDirty(); }
+    uint64_t getPersistentStateRevision() const noexcept { return persistentDirtyTracker.revision(); }
     bool pollPersistentStateDirty();
     void resetPersistentStateTracking();
 
@@ -1131,9 +1151,16 @@ public:
     void setMetronomeMonitor(float mgain);
     float getMetronomeMonitor() const;
 
+    bool isMetronomeEnabled() const { return mMetEnabled.get(); }
+    double getMetronomeTempo() const { return mMetTempo.get(); }
     bool getMetronomeMuted() const { return mMetMuted.get(); }
     bool getMetronomeSendToStream() const { return mMetSendToStream.get(); }
     int getMetronomeTimeSignatureIndex() const { return mMetTimeSig.get(); }
+    int getMetronomeSoundIndex() const { return mMetSound.get(); }
+    int getMetronomeSubdivisionIndex() const { return mMetSubdivision.get(); }
+    SonoAudio::MetronomeBeatState getMetronomeBeatVisualState() const noexcept;
+    std::optional<double> tapMetronomeTempo(double nowMs = Time::getMillisecondCounterHiRes());
+    void resetMetronomeTapTempo();
     bool hasRemoteMetronome() const { return mHasRemoteMetronome.load(std::memory_order_relaxed); }
     bool isMetronomeActiveForUser() const { return mMetEnabled.get() || hasRemoteMetronome(); }
 
@@ -1264,7 +1291,7 @@ private:
         float sharedAux2SendGain = 0.0f;
         int vcaGroup = roomvca::kUnassigned;
         int64 lastUsedTimeMs = 0;
-        std::vector<roomeffectpresets::SlotSnapshot> receiveInsertSlots;
+        SlotSnapshotListPtr receiveInsertSlots;
     };
 
     // key is peer name
@@ -1341,10 +1368,10 @@ private:
     void ensureBuffersAfterLayoutChange();
     void timerCallback() override;
 
-    void commitCacheForPeer(RemotePeer * peer);
+    void commitCacheForPeer(RemotePeer* peer, bool captureLivePluginState = true);
     bool findAndLoadCacheForPeer(RemotePeer * peer);
     void captureReceiveInsertSnapshot(RemotePeer * peer);
-    std::vector<roomeffectpresets::SlotSnapshot> getPeerReceiveInsertSnapshot(RemotePeer * peer) const;
+    SlotSnapshotListPtr getPeerReceiveInsertSnapshot(RemotePeer* peer) const;
     std::shared_ptr<AudioPluginFormatManager> getPluginRestoreFormatsFor(const PluginDescription& description);
     void restoreInsertChainAsync(std::weak_ptr<roompeerreceive::Insert> weakInsert,
                                  std::vector<roomeffectpresets::SlotSnapshot> slots,
@@ -1412,7 +1439,7 @@ private:
     foleys::LevelMeterSource sharedAux2ReturnMeter;
     mutable roomloudness::IntegratedLoudnessMeter sharedAux2LoudnessMeter;
     mutable std::mutex sharedAux2SnapshotMutex;
-    std::vector<roomeffectpresets::SlotSnapshot> savedSharedAux2Slots;
+    SlotSnapshotListPtr savedSharedAux2Slots;
     std::shared_ptr<std::atomic<uint64_t>> sharedAux2Generation = std::make_shared<std::atomic<uint64_t>>(0);
     std::shared_ptr<std::atomic<bool>> sharedAux2Restoring = std::make_shared<std::atomic<bool>>(false);
     // SonoRoom: self stream-output chain state. Buffers are pre-allocated in
@@ -1424,12 +1451,12 @@ private:
     std::atomic<bool> selfStreamAudition { false };
     std::atomic<bool> persistentFingerprintInitialized { false };
     std::atomic<bool> suppressPersistentStateDirty { false };
-    std::atomic<uint64_t> persistentStateRevision { 0 };
+    roompersistentstate::DirtyTracker persistentDirtyTracker;
     uint64_t lastInsertFingerprint = 0;
     uint64_t lastParamFingerprint = 0;
     int persistentPollCounter = 0;
     mutable std::mutex selfStreamSnapshotMutex;
-    std::vector<roomeffectpresets::SlotSnapshot> savedSelfStreamInsertSlots;
+    SlotSnapshotListPtr savedSelfStreamInsertSlots;
     std::shared_ptr<std::atomic<uint64_t>> selfStreamInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
     std::shared_ptr<std::atomic<bool>> selfStreamInsertRestoring = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<bool>> pluginRestoreAlive = std::make_shared<std::atomic<bool>>(true);
@@ -1457,8 +1484,8 @@ private:
     RoomSafetyGuard::SoftLimiter masterStreamSoftLimiter;
     RoomSafetyGuard::SoftLimiter masterLocalSoftLimiter;
     mutable std::mutex masterInsertSnapshotMutex;
-    std::vector<roomeffectpresets::SlotSnapshot> savedMasterPreInsertSlots;
-    std::vector<roomeffectpresets::SlotSnapshot> savedMasterPostInsertSlots;
+    SlotSnapshotListPtr savedMasterPreInsertSlots;
+    SlotSnapshotListPtr savedMasterPostInsertSlots;
     std::shared_ptr<std::atomic<uint64_t>> masterInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
     std::shared_ptr<std::atomic<bool>> masterInsertRestoring = std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<std::atomic<uint64_t>> masterPostInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
@@ -1482,7 +1509,7 @@ private:
     Atomic<bool> sharedReverbWetOnly { false };
     Atomic<bool> sharedReverbPreFader { false };
     CriticalSection sharedReverbSavedLock;
-    std::optional<roomeffectpresets::SlotSnapshot> savedSharedReverbPlugin;
+    SlotSnapshotPtr savedSharedReverbPlugin;
     std::shared_ptr<AudioPluginFormatManager> sharedReverbFormats;
     std::shared_ptr<std::atomic<bool>> sharedReverbAlive = std::make_shared<std::atomic<bool>>(true);
     std::atomic<bool> sharedReverbRestoring { false };
@@ -1524,6 +1551,8 @@ private:
     Atomic<float>   mMetGain    { 0.5f };
     Atomic<double>   mMetTempo    { 100.0f };
     Atomic<int> mMetTimeSig{3}; // 4/4 (SonoAudio::Metronome::defaultTimeSignatureIndex)
+    Atomic<int> mMetSound{0};   // Classic Click (SonoAudio::Metronome::defaultSoundPresetIndex)
+    Atomic<int> mMetSubdivision{0}; // 1x / Off (SonoAudio::Metronome::defaultSubdivisionIndex)
     Atomic<bool> mMetIsRecorded{true};
     Atomic<bool>   mDynamicResampling  { true }; // SonoRoom: default ON to prevent clock-drift glitches
     Atomic<bool>   mAutoReconnectLast  { false };
@@ -1806,6 +1835,15 @@ private:
 
     // metronome
     std::unique_ptr<SonoAudio::Metronome> mMetronome;
+    roomtaptempo::TapTempoCalculator mTapTempo;
+    struct MetronomeSoundUpdater : public AsyncUpdater {
+        explicit MetronomeSoundUpdater(SonobusAudioProcessor& p) : owner(p) {}
+        void handleAsyncUpdate() override { owner.applyMetronomeSoundPresetNow(); }
+        SonobusAudioProcessor& owner;
+    };
+    MetronomeSoundUpdater mMetSoundUpdater{*this};
+    void applyMetronomeSoundPresetNow();
+    void applyMetronomeSoundPresetOnMessageThread();
 
     // misc
     bool mSliderSnapToMouse = true;

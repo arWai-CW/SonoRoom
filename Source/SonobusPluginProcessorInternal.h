@@ -436,7 +436,7 @@ struct SonobusAudioProcessor::RemotePeer {
     aoo::isink::pointer oursink;
     aoo::isource::pointer oursource;
     std::shared_ptr<roompeerreceive::Insert> receiveInsert = std::make_shared<roompeerreceive::Insert>();
-    std::vector<roomeffectpresets::SlotSnapshot> receiveInsertSnapshot;
+    SonobusAudioProcessor::SlotSnapshotListPtr receiveInsertSnapshot;
     mutable std::mutex receiveInsertSnapshotMutex;
     std::shared_ptr<std::atomic<bool>> receiveInsertAlive = std::make_shared<std::atomic<bool>>(true);
     std::shared_ptr<std::atomic<uint64_t>> receiveInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);

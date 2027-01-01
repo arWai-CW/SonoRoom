@@ -7,11 +7,11 @@
 
 using namespace SonoAudio;
 
-void SonobusAudioProcessor::markPersistentStateDirty()
+void SonobusAudioProcessor::markPersistentStateDirty(PersistentStateDirtyLayer layer)
 {
     if (suppressPersistentStateDirty.load(std::memory_order_acquire))
         return;
-    persistentStateRevision.fetch_add(1, std::memory_order_relaxed);
+    persistentDirtyTracker.mark(layer);
     if (onPersistentStateChanged)
         onPersistentStateChanged();
 }
@@ -48,6 +48,7 @@ uint64_t SonobusAudioProcessor::computeInsertFingerprint() const
         mixInsert(*masterInsert);
     if (masterPostInsert)
         mixInsert(*masterPostInsert);
+    hash = mixFingerprint(hash, static_cast<uint64_t>(sharedReverbHostPlugin.getIdentifier().hashCode64()));
     return hash;
 }
 
@@ -60,7 +61,6 @@ uint64_t SonobusAudioProcessor::computeParamFingerprint() const
     hash = mixFingerprint(hash, sharedReverbWetOnly.get() ? 1u : 0u);
     hash = mixFingerprint(hash, sharedReverbPreFader.get() ? 1u : 0u);
     hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(sharedReverbLevel.get())));
-    hash = mixFingerprint(hash, static_cast<uint64_t>(sharedReverbHostPlugin.getIdentifier().hashCode64()));
     hash = mixFingerprint(hash, sharedReverbAvailable.load() ? 1u : 0u);
     hash = mixFingerprint(hash, sharedReverbHosting.load() ? 1u : 0u);
     hash =
@@ -102,13 +102,14 @@ void SonobusAudioProcessor::captureReceiveInsertSnapshot(RemotePeer* peer)
     if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && !mm->isThisTheMessageThread())
         return;
     auto captured = roomeffectpresets::captureInsert(*peer->receiveInsert, {});
+    auto sharedSlots = std::make_shared<const std::vector<roomeffectpresets::SlotSnapshot>>(std::move(captured.slots));
     {
         std::lock_guard<std::mutex> guard(peer->receiveInsertSnapshotMutex);
-        peer->receiveInsertSnapshot = std::move(captured.slots);
+        peer->receiveInsertSnapshot = std::move(sharedSlots);
     }
 }
 
-std::vector<roomeffectpresets::SlotSnapshot> SonobusAudioProcessor::getPeerReceiveInsertSnapshot(RemotePeer* peer) const
+SonobusAudioProcessor::SlotSnapshotListPtr SonobusAudioProcessor::getPeerReceiveInsertSnapshot(RemotePeer* peer) const
 {
     if (!peer)
         return {};
@@ -125,10 +126,26 @@ void SonobusAudioProcessor::capturePersistentInsertSnapshots()
         for (auto* peer : mRemotePeers)
             captureReceiveInsertSnapshot(peer);
     }
+    if (mSharedAux2Rack) {
+        auto captured = roomeffectpresets::captureInsert(*mSharedAux2Rack, {});
+        auto sharedSlots =
+            std::make_shared<const std::vector<roomeffectpresets::SlotSnapshot>>(std::move(captured.slots));
+        std::lock_guard<std::mutex> guard(sharedAux2SnapshotMutex);
+        savedSharedAux2Slots = std::move(sharedSlots);
+    }
+    if (auto* instance = sharedReverbHostPlugin.getForEditorOnMessageThread()) {
+        auto live = std::make_shared<roomeffectpresets::SlotSnapshot>();
+        live->description = instance->getPluginDescription();
+        instance->getStateInformation(live->state);
+        const ScopedLock savedLock(sharedReverbSavedLock);
+        savedSharedReverbPlugin = std::move(live);
+    }
     if (selfStreamInsert) {
         auto captured = roomeffectpresets::captureInsert(*selfStreamInsert, {});
+        auto sharedSlots =
+            std::make_shared<const std::vector<roomeffectpresets::SlotSnapshot>>(std::move(captured.slots));
         std::lock_guard<std::mutex> guard(selfStreamSnapshotMutex);
-        savedSelfStreamInsertSlots = std::move(captured.slots);
+        savedSelfStreamInsertSlots = std::move(sharedSlots);
     }
     captureMasterInsertSnapshots();
 }
@@ -145,19 +162,19 @@ bool SonobusAudioProcessor::pollPersistentStateDirty()
         persistentFingerprintInitialized.store(true, std::memory_order_release);
         return false;
     }
-    bool changed = false;
+    auto dirtyLayers = PersistentStateDirtyLayer::None;
     if (insertFp != lastInsertFingerprint) {
         lastInsertFingerprint = insertFp;
         capturePersistentInsertSnapshots();
-        changed = true;
+        dirtyLayers = dirtyLayers | PersistentStateDirtyLayer::Plugins;
     }
     if (paramFp != lastParamFingerprint) {
         lastParamFingerprint = paramFp;
-        changed = true;
+        dirtyLayers = dirtyLayers | PersistentStateDirtyLayer::Params;
     }
-    if (changed)
-        markPersistentStateDirty();
-    return changed;
+    if (dirtyLayers != PersistentStateDirtyLayer::None)
+        markPersistentStateDirty(dirtyLayers);
+    return dirtyLayers != PersistentStateDirtyLayer::None;
 }
 
 void SonobusAudioProcessor::resetPersistentStateTracking()
@@ -363,7 +380,8 @@ void SonobusAudioProcessor::restoreSharedAux2InsertIfReady(bool forceReplace)
     std::vector<roomeffectpresets::SlotSnapshot> slots;
     {
         std::lock_guard<std::mutex> guard(sharedAux2SnapshotMutex);
-        slots = savedSharedAux2Slots;
+        if (savedSharedAux2Slots)
+            slots = *savedSharedAux2Slots;
     }
     if (slots.empty() || !mSharedAux2Rack || (!forceReplace && mSharedAux2Rack->occupiedCount() > 0))
         return;
@@ -393,7 +411,8 @@ void SonobusAudioProcessor::restoreSelfStreamInsertIfReady(bool forceReplace)
     std::vector<roomeffectpresets::SlotSnapshot> slots;
     {
         std::lock_guard<std::mutex> guard(selfStreamSnapshotMutex);
-        slots = savedSelfStreamInsertSlots;
+        if (savedSelfStreamInsertSlots)
+            slots = *savedSelfStreamInsertSlots;
     }
     if (slots.empty() || !selfStreamInsert || (!forceReplace && selfStreamInsert->occupiedCount() > 0))
         return;
@@ -412,15 +431,17 @@ void SonobusAudioProcessor::captureMasterInsertSnapshots()
         preSlots = roomeffectpresets::captureInsert(*masterInsert, {}).slots;
     if (masterPostInsert)
         postSlots = roomeffectpresets::captureInsert(*masterPostInsert, {}).slots;
+    auto sharedPre = std::make_shared<const std::vector<roomeffectpresets::SlotSnapshot>>(std::move(preSlots));
+    auto sharedPost = std::make_shared<const std::vector<roomeffectpresets::SlotSnapshot>>(std::move(postSlots));
     std::lock_guard<std::mutex> guard(masterInsertSnapshotMutex);
-    savedMasterPreInsertSlots = std::move(preSlots);
-    savedMasterPostInsertSlots = std::move(postSlots);
+    savedMasterPreInsertSlots = std::move(sharedPre);
+    savedMasterPostInsertSlots = std::move(sharedPost);
 }
 
 void SonobusAudioProcessor::notifyMasterInsertStateChanged()
 {
     captureMasterInsertSnapshots();
-    notifyPersistentStateChanged();
+    notifyPluginStateChanged();
 }
 
 void SonobusAudioProcessor::restoreSavedMasterInsertsIfReady(bool forceReplace)
@@ -450,14 +471,14 @@ void SonobusAudioProcessor::restoreSavedMasterInsertsIfReady(bool forceReplace)
 
     const auto restoreOne = [&](const std::shared_ptr<roompeerreceive::Insert>& insert,
                                 std::shared_ptr<std::atomic<uint64_t>> generation,
-                                std::shared_ptr<std::atomic<bool>> restoring,
-                                const std::vector<roomeffectpresets::SlotSnapshot>& savedSlots) {
+                                std::shared_ptr<std::atomic<bool>> restoring, const SlotSnapshotListPtr& savedSlots) {
         if (!insert || restoring->load())
             return;
         std::vector<roomeffectpresets::SlotSnapshot> slots;
         {
             std::lock_guard<std::mutex> guard(masterInsertSnapshotMutex);
-            slots = savedSlots;
+            if (savedSlots)
+                slots = *savedSlots;
         }
         if (slots.empty() || (!forceReplace && insert->occupiedCount() > 0))
             return;
@@ -538,14 +559,102 @@ void SonobusAudioProcessor::VideoLinkInfo::setFromValueTree(const ValueTree& ite
     pushViewMode = item.getProperty(videoLinkPushViewModeKey, pushViewMode);
 }
 
-void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData, bool includecache,
-                                                           bool includeInputGroups, bool xmlformat)
+struct SonobusAudioProcessor::PersistentStateSnapshot::Data {
+    ValueTree baseState;
+    bool includeCache = true;
+    SlotSnapshotListPtr sharedAux2Slots;
+    SlotSnapshotPtr sharedReverbPlugin;
+    SlotSnapshotListPtr selfStreamInsertSlots;
+    SlotSnapshotListPtr masterPreInsertSlots;
+    SlotSnapshotListPtr masterPostInsertSlots;
+    std::vector<PeerStateCache> peerCaches;
+};
+
+ValueTree SonobusAudioProcessor::PersistentStateSnapshot::materializeValueTree() const
 {
-    // You should use this method to store your parameters in the memory block.
-    // You could do that either as raw data, or use the XML or ValueTree classes
-    // as intermediaries to make it easy to save and load complex data.
-    suppressPersistentStateDirty.store(true, std::memory_order_release);
-    MemoryOutputStream stream(destData, false);
+    if (!data || !data->baseState.isValid())
+        return {};
+
+    auto tempstate = data->baseState.createCopy();
+    ValueTree extraTree = tempstate.getOrCreateChildWithName(extraStateCollectionKey, nullptr);
+
+    const auto writeSlots = [&](const String& key, const String& rootTag, const SlotSnapshotListPtr& slots) {
+        if (slots && !slots->empty()) {
+            const auto xml = roomeffectpresets::slotsToXmlString(*slots, rootTag);
+            if (xml.isNotEmpty())
+                extraTree.setProperty(key, xml, nullptr);
+            else
+                extraTree.removeProperty(key, nullptr);
+        } else {
+            extraTree.removeProperty(key, nullptr);
+        }
+    };
+
+    writeSlots(sharedAux2RackKey, "SharedAux2Rack", data->sharedAux2Slots);
+
+    bool wroteSharedReverb = false;
+    if (data->sharedReverbPlugin) {
+        if (auto xml = roomeffectpresets::slotToXml(*data->sharedReverbPlugin, 0)) {
+            extraTree.setProperty(sharedReverbPluginKey, xml->toString(), nullptr);
+            wroteSharedReverb = true;
+        }
+    }
+    if (!wroteSharedReverb)
+        extraTree.removeProperty(sharedReverbPluginKey, nullptr);
+
+    writeSlots(selfStreamInsertKey, "SelfStreamInsert", data->selfStreamInsertSlots);
+    writeSlots(masterPreInsertKey, "MasterPreInsert", data->masterPreInsertSlots);
+    writeSlots(masterPostInsertKey, "MasterPostInsert", data->masterPostInsertSlots);
+
+    ValueTree peerCacheTree = tempstate.getOrCreateChildWithName(peerStateCacheMapKey, nullptr);
+    if (data->includeCache) {
+        peerCacheTree.removeAllChildren(nullptr);
+        for (const auto& info : data->peerCaches)
+            peerCacheTree.appendChild(info.getValueTree(), nullptr);
+    } else {
+        tempstate.removeChild(peerCacheTree, nullptr);
+    }
+
+    return tempstate;
+}
+
+String SonobusAudioProcessor::PersistentStateSnapshot::toXmlString(const XmlElement::TextFormat& format) const
+{
+    auto tree = materializeValueTree();
+    if (!tree.isValid())
+        return {};
+    return tree.toXmlString(format);
+}
+
+SonobusAudioProcessor::PersistentStateSnapshot
+SonobusAudioProcessor::capturePersistentStateSnapshot(bool includecache, bool includeInputGroups,
+                                                      bool forceLivePluginCapture)
+{
+    struct ScopedDirtySuppress {
+        std::atomic<bool>& flag;
+        explicit ScopedDirtySuppress(std::atomic<bool>& f) : flag(f) { flag.store(true, std::memory_order_release); }
+        ~ScopedDirtySuppress() { flag.store(false, std::memory_order_release); }
+    } suppressGuard(suppressPersistentStateDirty);
+
+    auto* mm = MessageManager::getInstanceWithoutCreating();
+    const bool onMessageThread = (!mm || mm->isThisTheMessageThread());
+
+    bool shouldCaptureLivePlugins = false;
+    if (onMessageThread) {
+        shouldCaptureLivePlugins = forceLivePluginCapture || persistentDirtyTracker.hasPluginsDirty();
+        if (!shouldCaptureLivePlugins && persistentFingerprintInitialized.load(std::memory_order_acquire) &&
+            computeInsertFingerprint() != lastInsertFingerprint) {
+            shouldCaptureLivePlugins = true;
+        }
+    }
+
+    if (includecache && includeInputGroups) {
+        persistentDirtyTracker.consume(shouldCaptureLivePlugins ? PersistentStateDirtyLayer::All
+                                                                : PersistentStateDirtyLayer::Params);
+    }
+
+    auto snap = std::make_shared<PersistentStateSnapshot::Data>();
+    snap->includeCache = includecache;
 
     auto tempstate = mState.copyState();
 
@@ -636,105 +745,76 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
         extraTree.setProperty(inputDynCompReleaseMsKey, (double)dyn.compReleaseMs, nullptr);
         extraTree.setProperty(inputDynCompMakeupDbKey, (double)dyn.compMakeupDb, nullptr);
     }
-    {
-        std::vector<roomeffectpresets::SlotSnapshot> aux2Slots;
-        auto* mm = MessageManager::getInstanceWithoutCreating();
-        if (mm && mm->isThisTheMessageThread()) {
+
+    if (shouldCaptureLivePlugins) {
+        {
+            SlotSnapshotListPtr aux2Slots;
             if (mSharedAux2Rack) {
                 auto captured = roomeffectpresets::captureInsert(*mSharedAux2Rack, {});
-                aux2Slots = captured.slots;
+                aux2Slots =
+                    std::make_shared<const std::vector<roomeffectpresets::SlotSnapshot>>(std::move(captured.slots));
             }
-            std::lock_guard<std::mutex> guard(sharedAux2SnapshotMutex);
-            savedSharedAux2Slots = aux2Slots;
-        } else {
-            std::lock_guard<std::mutex> guard(sharedAux2SnapshotMutex);
-            aux2Slots = savedSharedAux2Slots;
+            {
+                std::lock_guard<std::mutex> guard(sharedAux2SnapshotMutex);
+                savedSharedAux2Slots = aux2Slots;
+            }
+            snap->sharedAux2Slots = std::move(aux2Slots);
         }
-        if (!aux2Slots.empty()) {
-            const auto xml = roomeffectpresets::slotsToXmlString(aux2Slots, "SharedAux2Rack");
-            if (xml.isNotEmpty())
-                extraTree.setProperty(sharedAux2RackKey, xml, nullptr);
-            else
-                extraTree.removeProperty(sharedAux2RackKey, nullptr);
-        } else {
-            extraTree.removeProperty(sharedAux2RackKey, nullptr);
-        }
-    }
-    {
-        std::optional<roomeffectpresets::SlotSnapshot> snapshot;
-        auto* mm = MessageManager::getInstanceWithoutCreating();
-        AudioPluginInstance* instance = nullptr;
-        if (!mm || mm->isThisTheMessageThread())
-            instance = sharedReverbHostPlugin.getForEditorOnMessageThread();
-        if (instance) {
-            roomeffectpresets::SlotSnapshot live;
-            live.description = instance->getPluginDescription();
-            instance->getStateInformation(live.state);
-            snapshot = live;
-            const ScopedLock savedLock(sharedReverbSavedLock);
-            savedSharedReverbPlugin = std::move(live);
-        } else {
-            const ScopedLock savedLock(sharedReverbSavedLock);
-            snapshot = savedSharedReverbPlugin;
-        }
-        bool wroteSharedReverb = false;
-        if (snapshot) {
-            if (auto xml = roomeffectpresets::slotToXml(*snapshot, 0)) {
-                extraTree.setProperty(sharedReverbPluginKey, xml->toString(), nullptr);
-                wroteSharedReverb = true;
+        {
+            AudioPluginInstance* instance = sharedReverbHostPlugin.getForEditorOnMessageThread();
+            if (instance) {
+                auto live = std::make_shared<roomeffectpresets::SlotSnapshot>();
+                live->description = instance->getPluginDescription();
+                instance->getStateInformation(live->state);
+                {
+                    const ScopedLock savedLock(sharedReverbSavedLock);
+                    savedSharedReverbPlugin = live;
+                }
+                snap->sharedReverbPlugin = std::move(live);
+            } else {
+                const ScopedLock savedLock(sharedReverbSavedLock);
+                snap->sharedReverbPlugin = savedSharedReverbPlugin;
             }
         }
-        if (!wroteSharedReverb)
-            extraTree.removeProperty(sharedReverbPluginKey, nullptr);
-    }
-    {
-        std::vector<roomeffectpresets::SlotSnapshot> selfSlots;
-        auto* mm = MessageManager::getInstanceWithoutCreating();
-        if (mm && mm->isThisTheMessageThread()) {
+        {
+            SlotSnapshotListPtr selfSlots;
             if (selfStreamInsert) {
                 auto captured = roomeffectpresets::captureInsert(*selfStreamInsert, {});
-                selfSlots = captured.slots;
+                selfSlots =
+                    std::make_shared<const std::vector<roomeffectpresets::SlotSnapshot>>(std::move(captured.slots));
             }
-            std::lock_guard<std::mutex> guard(selfStreamSnapshotMutex);
-            savedSelfStreamInsertSlots = selfSlots;
-        } else {
-            std::lock_guard<std::mutex> guard(selfStreamSnapshotMutex);
-            selfSlots = savedSelfStreamInsertSlots;
+            {
+                std::lock_guard<std::mutex> guard(selfStreamSnapshotMutex);
+                savedSelfStreamInsertSlots = selfSlots;
+            }
+            snap->selfStreamInsertSlots = std::move(selfSlots);
         }
-        if (!selfSlots.empty()) {
-            const auto xml = roomeffectpresets::slotsToXmlString(selfSlots, "SelfStreamInsert");
-            if (xml.isNotEmpty())
-                extraTree.setProperty(selfStreamInsertKey, xml, nullptr);
-            else
-                extraTree.removeProperty(selfStreamInsertKey, nullptr);
-        } else {
-            extraTree.removeProperty(selfStreamInsertKey, nullptr);
+        {
+            captureMasterInsertSnapshots();
+            std::lock_guard<std::mutex> guard(masterInsertSnapshotMutex);
+            snap->masterPreInsertSlots = savedMasterPreInsertSlots;
+            snap->masterPostInsertSlots = savedMasterPostInsertSlots;
         }
-    }
-    {
-        captureMasterInsertSnapshots();
-        std::vector<roomeffectpresets::SlotSnapshot> preSlots;
-        std::vector<roomeffectpresets::SlotSnapshot> postSlots;
+    } else {
+        {
+            std::lock_guard<std::mutex> guard(sharedAux2SnapshotMutex);
+            snap->sharedAux2Slots = savedSharedAux2Slots;
+        }
+        {
+            const ScopedLock savedLock(sharedReverbSavedLock);
+            snap->sharedReverbPlugin = savedSharedReverbPlugin;
+        }
+        {
+            std::lock_guard<std::mutex> guard(selfStreamSnapshotMutex);
+            snap->selfStreamInsertSlots = savedSelfStreamInsertSlots;
+        }
         {
             std::lock_guard<std::mutex> guard(masterInsertSnapshotMutex);
-            preSlots = savedMasterPreInsertSlots;
-            postSlots = savedMasterPostInsertSlots;
+            snap->masterPreInsertSlots = savedMasterPreInsertSlots;
+            snap->masterPostInsertSlots = savedMasterPostInsertSlots;
         }
-        const auto writeSlots = [&](const String& key, const String& rootTag,
-                                    const std::vector<roomeffectpresets::SlotSnapshot>& slots) {
-            if (!slots.empty()) {
-                const auto xml = roomeffectpresets::slotsToXmlString(slots, rootTag);
-                if (xml.isNotEmpty())
-                    extraTree.setProperty(key, xml, nullptr);
-                else
-                    extraTree.removeProperty(key, nullptr);
-            } else {
-                extraTree.removeProperty(key, nullptr);
-            }
-        };
-        writeSlots(masterPreInsertKey, "MasterPreInsert", preSlots);
-        writeSlots(masterPostInsertKey, "MasterPostInsert", postSlots);
     }
+
     extraTree.setProperty(langOverrideCodeKey, mLangOverrideCode, nullptr);
     extraTree.setProperty(uiScaleFactorKey, (double)mUiScaleFactor, nullptr);
     extraTree.setProperty(lastWindowWidthKey, var((int)mPluginWindowWidth), nullptr);
@@ -763,39 +843,51 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     metcg.setProperty("chgID", "met", nullptr);
     extraChannelGroupsTree.appendChild(metcg, nullptr);
 
-    ValueTree peerCacheTree = tempstate.getOrCreateChildWithName(peerStateCacheMapKey, nullptr);
     if (includecache) {
-        if (auto* mm = MessageManager::getInstanceWithoutCreating(); mm && mm->isThisTheMessageThread()) {
+        if (onMessageThread) {
             const ScopedReadLock peersLock(mCoreLock);
             for (auto* peer : mRemotePeers) {
                 if (peer && peer->userName.isNotEmpty())
-                    commitCacheForPeer(peer);
+                    commitCacheForPeer(peer, shouldCaptureLivePlugins);
             }
         }
-        // update state with our recents info
-        peerCacheTree.removeAllChildren(nullptr);
-        std::vector<ValueTree> cacheTrees;
-        {
-            const ScopedLock cacheLock(mPeerStateCacheLock);
-            for (auto& info : mPeerStateCacheMap)
-                cacheTrees.push_back(info.second.getValueTree());
-        }
-        for (auto& tree : cacheTrees)
-            peerCacheTree.appendChild(tree, nullptr);
-    } else {
-        tempstate.removeChild(peerCacheTree, nullptr);
+        const ScopedLock cacheLock(mPeerStateCacheLock);
+        snap->peerCaches.reserve(mPeerStateCacheMap.size());
+        for (const auto& info : mPeerStateCacheMap)
+            snap->peerCaches.push_back(info.second);
     }
+
+    snap->baseState = std::move(tempstate);
+
+    if (onMessageThread) {
+        if (shouldCaptureLivePlugins) {
+            resetPersistentStateTracking();
+        } else {
+            lastParamFingerprint = computeParamFingerprint();
+            if (!persistentFingerprintInitialized.load(std::memory_order_acquire)) {
+                lastInsertFingerprint = computeInsertFingerprint();
+                persistentFingerprintInitialized.store(true, std::memory_order_release);
+            }
+        }
+    }
+
+    return PersistentStateSnapshot{std::move(snap)};
+}
+
+void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData, bool includecache,
+                                                           bool includeInputGroups, bool xmlformat,
+                                                           bool forceLivePluginCapture)
+{
+    MemoryOutputStream stream(destData, false);
+    const auto snapshot = capturePersistentStateSnapshot(includecache, includeInputGroups, forceLivePluginCapture);
 
     if (xmlformat) {
-        stream.writeString(tempstate.toXmlString());
+        stream.writeString(snapshot.toXmlString(XmlElement::TextFormat()));
     } else {
-        tempstate.writeToStream(stream);
+        auto tree = snapshot.materializeValueTree();
+        if (tree.isValid())
+            tree.writeToStream(stream);
     }
-
-    suppressPersistentStateDirty.store(false, std::memory_order_release);
-    if (auto* mm = MessageManager::getInstanceWithoutCreating(); !mm || mm->isThisTheMessageThread())
-        resetPersistentStateTracking();
-    DBG("GETSTATE: " << tempstate.toXmlString());
 }
 
 //==============================================================================
@@ -858,7 +950,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
             if (restored) {
                 {
                     const ScopedLock savedLock(sharedReverbSavedLock);
-                    savedSharedReverbPlugin = restored;
+                    savedSharedReverbPlugin = std::make_shared<const roomeffectpresets::SlotSnapshot>(*restored);
                 }
                 ++sharedReverbGeneration;
                 if (sharedReverbHostPlugin.hasPlugin() &&
@@ -893,8 +985,9 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
             if (selfXml.isNotEmpty())
                 selfSlots = roomeffectpresets::slotsFromXmlString(selfXml);
             {
+                auto sharedSelfSlots = std::make_shared<const std::vector<roomeffectpresets::SlotSnapshot>>(selfSlots);
                 std::lock_guard<std::mutex> guard(selfStreamSnapshotMutex);
-                savedSelfStreamInsertSlots = selfSlots;
+                savedSelfStreamInsertSlots = std::move(sharedSelfSlots);
             }
             selfStreamInsertGeneration->fetch_add(1);
             selfStreamInsertRestoring->store(false);
@@ -915,14 +1008,15 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
                                                 const std::shared_ptr<roompeerreceive::Insert>& insert,
                                                 const std::shared_ptr<std::atomic<uint64_t>>& generation,
                                                 const std::shared_ptr<std::atomic<bool>>& restoring,
-                                                std::vector<roomeffectpresets::SlotSnapshot>& savedSlots) {
+                                                SlotSnapshotListPtr& savedSlots) {
                 std::vector<roomeffectpresets::SlotSnapshot> slots;
                 const String xml = extraTree.getProperty(key, String()).toString();
                 if (xml.isNotEmpty())
                     slots = roomeffectpresets::slotsFromXmlString(xml);
                 {
+                    auto sharedSlots = std::make_shared<const std::vector<roomeffectpresets::SlotSnapshot>>(slots);
                     std::lock_guard<std::mutex> guard(masterInsertSnapshotMutex);
-                    savedSlots = slots;
+                    savedSlots = std::move(sharedSlots);
                 }
                 generation->fetch_add(1);
                 restoring->store(false);
@@ -1074,8 +1168,10 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
                 if (aux2Xml.isNotEmpty()) {
                     auto loadedSlots = roomeffectpresets::slotsFromXmlString(aux2Xml);
                     {
+                        auto sharedAux2 = std::make_shared<const std::vector<roomeffectpresets::SlotSnapshot>>(
+                            std::move(loadedSlots));
                         std::lock_guard<std::mutex> guard(sharedAux2SnapshotMutex);
-                        savedSharedAux2Slots = std::move(loadedSlots);
+                        savedSharedAux2Slots = std::move(sharedAux2);
                     }
                     restoreSharedAux2InsertIfReady(true);
                 }
@@ -1178,6 +1274,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
         }
     }
     suppressPersistentStateDirty.store(false, std::memory_order_release);
+    persistentDirtyTracker.clear();
     if (auto* mm = MessageManager::getInstanceWithoutCreating(); !mm || mm->isThisTheMessageThread())
         resetPersistentStateTracking();
 }
@@ -1259,8 +1356,8 @@ ValueTree SonobusAudioProcessor::PeerStateCache::getValueTree() const
     item.setProperty(peerSharedAux2SendGainKey, (double)sharedAux2SendGain, nullptr);
     item.setProperty(peerVcaGroupKey, vcaGroup, nullptr);
     item.setProperty(peerLastUsedTimeKey, lastUsedTimeMs, nullptr);
-    if (!receiveInsertSlots.empty()) {
-        const auto xml = roomeffectpresets::slotsToXmlString(receiveInsertSlots, "ReceiveInsert");
+    if (receiveInsertSlots && !receiveInsertSlots->empty()) {
+        const auto xml = roomeffectpresets::slotsToXmlString(*receiveInsertSlots, "ReceiveInsert");
         if (xml.isNotEmpty())
             item.setProperty(peerReceiveInsertKey, xml, nullptr);
     }
@@ -1331,10 +1428,14 @@ void SonobusAudioProcessor::PeerStateCache::setFromValueTree(const ValueTree& it
         (float)(double)item.getProperty(peerSharedAux2SendGainKey, (double)sharedAux2SendGain));
     vcaGroup = roomvca::clampGroupIndex((int)item.getProperty(peerVcaGroupKey, vcaGroup));
     lastUsedTimeMs = (int64)item.getProperty(peerLastUsedTimeKey, lastUsedTimeMs);
-    receiveInsertSlots.clear();
+    receiveInsertSlots.reset();
     const String insertXml = item.getProperty(peerReceiveInsertKey, String()).toString();
-    if (insertXml.isNotEmpty())
-        receiveInsertSlots = roomeffectpresets::slotsFromXmlString(insertXml);
+    if (insertXml.isNotEmpty()) {
+        auto parsed = roomeffectpresets::slotsFromXmlString(insertXml);
+        if (!parsed.empty())
+            receiveInsertSlots =
+                std::make_shared<const std::vector<roomeffectpresets::SlotSnapshot>>(std::move(parsed));
+    }
 }
 
 void SonobusAudioProcessor::loadPeerCacheFromState()

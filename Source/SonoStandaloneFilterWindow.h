@@ -44,10 +44,12 @@
 #include <limits>
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 
 #include "RoomAudioFormat.h"
 #include "RoomAudioWatchdog.h"
 #include "RoomDeviceBuffer.h"
+#include "RoomPersistentState.h"
 #include "RoomDrawerLayout.h"
 #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
 #include "RoomStreamOutput.h"
@@ -99,6 +101,12 @@ public:
           autoOpenMidiDevices(shouldAutoOpenMidiDevices), allowAutoReconnectOnLoad(allowAutoReconnect),
           shouldOverrideSampleRate(var(true)), allowBluetoothInput(var(false)), shouldCheckForNewVersion(var(true))
     {
+        persistentSaveWriter = std::make_unique<
+            roompersistentstate::CoalescingAsyncWriter<SonobusAudioProcessor::PersistentStateSnapshot>>(
+            [this](SonobusAudioProcessor::PersistentStateSnapshot&& snapshot, std::uint64_t) {
+                writePersistentSnapshotToSettings(snapshot);
+            });
+
         createPlugin();
 
         auto props = settings->getAllProperties();
@@ -141,6 +149,9 @@ public:
     virtual ~StandalonePluginHolder()
     {
         stopTimer();
+        if (persistentSaveWriter != nullptr)
+            persistentSaveWriter->shutdown();
+        settingsAlive.store(false, std::memory_order_release);
 
         deletePlugin();
         shutDownAudioDevices();
@@ -370,6 +381,7 @@ public:
 
     void saveAudioDeviceState()
     {
+        std::lock_guard<std::mutex> ioLock(settingsIoMutex);
         if (settings != nullptr)
         {
             std::unique_ptr<XmlElement> xml (deviceManager.createStateXml());
@@ -504,37 +516,71 @@ public:
     }
 
     //==============================================================================
+    void savePluginStateAsync()
+    {
+        if (settings == nullptr || processor == nullptr)
+            return;
+
+        if (auto* sonobusprocessor = dynamic_cast<SonobusAudioProcessor*>(processor.get())) {
+            auto snapshot = sonobusprocessor->capturePersistentStateSnapshot(true, true, false);
+            if (snapshot.isValid() && persistentSaveWriter != nullptr) {
+                persistentSaveWriter->submit(std::move(snapshot));
+                return;
+            }
+        }
+
+        savePluginState();
+    }
+
+    void flushPendingPluginStateSaves()
+    {
+        if (persistentSaveWriter != nullptr)
+            persistentSaveWriter->waitUntilIdle();
+    }
+
+    void discardPendingPluginStateSaves()
+    {
+        if (persistentSaveWriter != nullptr)
+            persistentSaveWriter->discardPendingAndWait();
+    }
+
     void savePluginState()
     {
-        if (settings != nullptr && processor != nullptr)
-        {
-            auto * sonobusprocessor = dynamic_cast<SonobusAudioProcessor*>(processor.get());
+        if (settings == nullptr || processor == nullptr)
+            return;
 
-            bool usexmlstate = sonobusprocessor != nullptr;
+        if (persistentSaveWriter != nullptr)
+            persistentSaveWriter->discardPendingAndWait();
 
-            MemoryBlock data;
+        auto* sonobusprocessor = dynamic_cast<SonobusAudioProcessor*>(processor.get());
+        if (sonobusprocessor != nullptr) {
+            auto snapshot = sonobusprocessor->capturePersistentStateSnapshot(true, true, true);
+            const String xmlString = snapshot.toXmlString(XmlElement::TextFormat().singleLine().withoutHeader());
 
-            if (usexmlstate && sonobusprocessor) {
-                sonobusprocessor->getStateInformationWithOptions (data, true, true, usexmlstate);
-                std::unique_ptr<XmlElement> filtxml = juce::parseXML(String::createStringFromData(data.getData(), (int)data.getSize()));
-                if (filtxml) {
-                    settings->setValue ("filterStateXML", filtxml.get());
-                    // remove old binary one
-                    settings->removeValue("filterState");
-                } else {
-                    // failed for some reason try it binary-style
-                    data.reset();
-                    processor->getStateInformation (data);
-                    settings->setValue ("filterState", data.toBase64Encoding());
-                }
+            std::lock_guard<std::mutex> ioLock(settingsIoMutex);
+            if (xmlString.isNotEmpty()) {
+                settings->setValue("filterStateXML", xmlString);
+                // remove old binary one
+                settings->removeValue("filterState");
             } else {
+                // failed for some reason try it binary-style
+                MemoryBlock data;
                 processor->getStateInformation (data);
                 settings->setValue ("filterState", data.toBase64Encoding());
             }
 
             if (auto* propertiesFile = dynamic_cast<PropertiesFile*> (settings.get()))
                 propertiesFile->saveIfNeeded();
+            return;
         }
+
+        MemoryBlock data;
+        processor->getStateInformation(data);
+        std::lock_guard<std::mutex> ioLock(settingsIoMutex);
+        settings->setValue("filterState", data.toBase64Encoding());
+
+        if (auto* propertiesFile = dynamic_cast<PropertiesFile*>(settings.get()))
+            propertiesFile->saveIfNeeded();
     }
 
     void reloadPluginState()
@@ -608,6 +654,30 @@ private:
     uint32 lastXRunTime = 0;
     bool bufferNeedsIncrease = false;
     RoomAudioWatchdog::State audioWatchdogState;
+    std::mutex settingsIoMutex;
+    std::atomic<bool> settingsAlive{true};
+    std::unique_ptr<roompersistentstate::CoalescingAsyncWriter<SonobusAudioProcessor::PersistentStateSnapshot>>
+        persistentSaveWriter;
+
+    void writePersistentSnapshotToSettings(const SonobusAudioProcessor::PersistentStateSnapshot& snapshot)
+    {
+        if (!snapshot.isValid() || !settingsAlive.load(std::memory_order_acquire))
+            return;
+
+        const String xmlString = snapshot.toXmlString(XmlElement::TextFormat().singleLine().withoutHeader());
+        if (xmlString.isEmpty())
+            return;
+
+        std::lock_guard<std::mutex> ioLock(settingsIoMutex);
+        if (!settingsAlive.load(std::memory_order_acquire) || settings == nullptr)
+            return;
+
+        settings->setValue("filterStateXML", xmlString);
+        settings->removeValue("filterState");
+
+        if (auto* propertiesFile = dynamic_cast<PropertiesFile*>(settings.get()))
+            propertiesFile->saveIfNeeded();
+    }
 
     void checkAudioWatchdog()
     {
@@ -1121,7 +1191,7 @@ private:
             && Time::currentTimeMillis() - persistentSaveDirtyAtMs.load (std::memory_order_acquire) >= 1200)
         {
             persistentSaveDirty.store (false, std::memory_order_release);
-            savePluginState();
+            savePluginStateAsync();
         }
 
         if (!autoOpenMidiDevices)
@@ -1249,6 +1319,7 @@ public:
     /** Deletes and re-creates the plugin, resetting it to its default state. */
     void resetToDefaultState()
     {
+        pluginHolder->discardPendingPluginStateSaves();
         pluginHolder->stopPlaying();
         clearContentComponent();
         pluginHolder->deletePlugin();
