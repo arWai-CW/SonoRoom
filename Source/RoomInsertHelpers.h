@@ -86,14 +86,15 @@ public:
     }
 
     void openOrFocus(std::shared_ptr<juce::AudioPluginInstance> plugin,
-                     std::weak_ptr<roompeerreceive::Insert> ownerInsert,
-                     const juce::String& channelName,
-                     juce::Component* parentWindow = nullptr)
+                     std::weak_ptr<roompeerreceive::Insert> ownerInsert, const juce::String& channelName,
+                     juce::Component* parentWindow = nullptr, std::function<void()> onEditorClosed = {})
     {
         if (!plugin)
             return;
 
         if (auto* existing = findWindow(plugin.get())) {
+            if (onEditorClosed)
+                existing->onUserClosed = std::move(onEditorClosed);
             detail::applyTransientHintIfLinux(*existing, parentWindow);
             existing->setVisible(true);
             existing->toFront(true);
@@ -117,17 +118,17 @@ public:
 
         juce::WeakReference<EditorManager> self(this);
         auto window = std::make_unique<ManagedEditorWindow>(
-            std::move(plugin),
-            std::move(ownerInsert),
-            channelName,
-            content,
+            std::move(plugin), std::move(ownerInsert), channelName, content,
             [self](ManagedEditorWindow* closedWindow) {
+                if (closedWindow && closedWindow->onUserClosed)
+                    closedWindow->onUserClosed();
                 juce::MessageManager::callAsync([self, closedWindow] {
                     if (!self)
                         return;
                     self->removeWindow(closedWindow);
                 });
-            });
+            },
+            std::move(onEditorClosed));
 
         positionNewWindow(*window);
         detail::applyTransientHintIfLinux(*window, parentWindow);
@@ -177,20 +178,14 @@ private:
     struct ManagedEditorWindow final : public juce::DocumentWindow
     {
         ManagedEditorWindow(std::shared_ptr<juce::AudioPluginInstance> instance,
-                            std::weak_ptr<roompeerreceive::Insert> owner,
-                            const juce::String& channelName,
-                            juce::AudioProcessorEditor* content,
-                            std::function<void(ManagedEditorWindow*)> onClosedIn)
-            : juce::DocumentWindow(
-                  channelName.isNotEmpty()
-                      ? (instance->getName() + " - " + channelName)
-                      : instance->getName(),
-                  roomstyle::inkBg,
-                  closeButton),
-              plugin(std::move(instance)),
-              ownerInsert(std::move(owner)),
-              ownedByInsert(!ownerInsert.expired()),
-              onClosed(std::move(onClosedIn))
+                            std::weak_ptr<roompeerreceive::Insert> owner, const juce::String& channelName,
+                            juce::AudioProcessorEditor* content, std::function<void(ManagedEditorWindow*)> onClosedIn,
+                            std::function<void()> onUserClosedIn = {})
+            : juce::DocumentWindow(channelName.isNotEmpty() ? (instance->getName() + " - " + channelName)
+                                                            : instance->getName(),
+                                   roomstyle::inkBg, closeButton),
+              plugin(std::move(instance)), ownerInsert(std::move(owner)), ownedByInsert(!ownerInsert.expired()),
+              onClosed(std::move(onClosedIn)), onUserClosed(std::move(onUserClosedIn))
         {
             setUsingNativeTitleBar(true);
             setAlwaysOnTop(true);
@@ -215,6 +210,7 @@ private:
         std::weak_ptr<roompeerreceive::Insert> ownerInsert;
         bool ownedByInsert = false;
         std::function<void(ManagedEditorWindow*)> onClosed;
+        std::function<void()> onUserClosed;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ManagedEditorWindow)
     };
