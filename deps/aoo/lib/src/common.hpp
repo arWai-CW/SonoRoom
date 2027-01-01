@@ -149,16 +149,17 @@ struct data_packet {
 
 class block {
 public:
+    static constexpr int32_t MAX_FRAMES = 64;
     // methods
-    void set(int32_t seq, double sr, int32_t chn,
-          int32_t nbytes, int32_t nframes);
+    bool set(int32_t seq, double sr, int32_t chn,
+             int32_t nbytes, int32_t nframes);
     void set(int32_t seq, double sr, int32_t chn,
              const char *data, int32_t nbytes,
              int32_t nframes, int32_t framesize);
     const char* data() const { return buffer_.data(); }
     int32_t size() const { return buffer_.size(); }
     bool complete() const;
-    void add_frame(int32_t which, const char *data, int32_t n);
+    bool add_frame(int32_t which, const char *data, int32_t n);
     int32_t get_frame(int32_t which, char * data, int32_t n);
     bool has_frame(int32_t which) const;
     int32_t frame_size(int32_t which) const;
@@ -172,6 +173,7 @@ protected:
     uint64_t frames_ = 0; // bitfield (later expand)
     int32_t numframes_ = 0;
     int32_t framesize_ = 0;
+    int32_t last_frame_size_ = 0;
 };
 
 class block_queue {

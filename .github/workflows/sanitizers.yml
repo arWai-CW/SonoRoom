@@ -107,7 +107,7 @@ jobs:
             AOO_OBJS+=("$obj")
           done
 
-          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change; do
+          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change test_aoo_packet_bounds; do
             echo "[asan+ubsan] building & running $t"
             # shellcheck disable=SC2086
             clang++ "${FLAGS[@]}" -ISource $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
@@ -166,7 +166,7 @@ jobs:
             AOO_OBJS+=("$obj")
           done
 
-          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change; do
+          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change test_aoo_packet_bounds; do
             echo "[tsan] building & running $t"
             # shellcheck disable=SC2086
             clang++ "${FLAGS[@]}" -ISource $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
