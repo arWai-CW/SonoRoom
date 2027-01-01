@@ -941,11 +941,12 @@ public:
         language.setTooltip(TRANS("Language"));
 
         for (auto* item : std::initializer_list<Component*>{
-                 &intro,       &title,     &subtitle, &nameLabel, &serverLabel, &codeLabel,         &roomNameLabel,
-                 &roomLink,    &waiting,   &name,     &server,    &code,        &roomNameInput,     &micTest,
-                 &join,        &create,    &lobby,    &copy,      &copyCode,    &sessionModeToggle, &metTopBarButton,
-                 &lockRoomButton, &rebuildRoom, &pipButton, &peers, &controls, &language, &uiScale, &mixer,
-                 &chatButton})
+                 &intro,           &title,          &subtitle,      &nameLabel, &serverLabel,
+                 &codeLabel,       &roomNameLabel,  &roomLink,      &waiting,   &name,
+                 &server,          &code,           &roomNameInput, &micTest,   &join,
+                 &create,          &lobby,          &copy,          &copyCode,  &sessionModeToggle,
+                 &metTopBarButton, &lockRoomButton, &rebuildRoom,   &pipButton, &peers,
+                 &controls,        &language,       &uiScale,       &mixer,     &chatButton})
             addAndMakeVisible(item);
 
         chatButton.setVisible(false);
@@ -1034,6 +1035,8 @@ public:
 
     bool keyPressed(const KeyPress& key) override
     {
+        if (key.isKeyCode(KeyPress::escapeKey) && dismissStatusOnEscape())
+            return true;
         if (inRoom && !editingRoomTitle && !processor.getDisableKeyboardShortcuts() &&
             !key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() &&
             !key.getModifiers().isAltDown() && (key.getTextCharacter() == 't' || key.getTextCharacter() == 'T') &&
@@ -1622,13 +1625,6 @@ public:
             repaint();
             return true;
         }
-        return false;
-    }
-
-    bool keyPressed(const KeyPress& key) override
-    {
-        if (key.isKeyCode(KeyPress::escapeKey) && dismissStatusOnEscape())
-            return true;
         return false;
     }
 
