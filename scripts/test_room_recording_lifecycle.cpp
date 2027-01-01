@@ -40,8 +40,8 @@ bool verifyValidAudioFilesInDirectory(const juce::File& dir, double expectedSamp
     for (const auto& file : files) {
         std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
         if (!reader) {
-            std::cerr << "DIAG: unreadable " << file.getFullPathName().toStdString()
-                      << " size=" << file.getSize() << '\n';
+            std::cerr << "DIAG: unreadable " << file.getFullPathName().toStdString() << " size=" << file.getSize()
+                      << '\n';
             return false;
         }
         if (reader->sampleRate != expectedSampleRate) {
@@ -50,8 +50,8 @@ bool verifyValidAudioFilesInDirectory(const juce::File& dir, double expectedSamp
             return false;
         }
         if (reader->lengthInSamples <= 0) {
-            std::cerr << "DIAG: empty length " << reader->lengthInSamples
-                      << " for " << file.getFullPathName().toStdString() << '\n';
+            std::cerr << "DIAG: empty length " << reader->lengthInSamples << " for "
+                      << file.getFullPathName().toStdString() << '\n';
             return false;
         }
     }
