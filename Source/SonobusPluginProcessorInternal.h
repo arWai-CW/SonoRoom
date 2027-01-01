@@ -261,11 +261,20 @@ struct SonobusAudioProcessor::EndpointState {
         resolveAddressLocked();
     }
 
+    EndpointState(const struct sockaddr* sa, socklen_t saLen, String ipaddr_, int port_)
+        : ipaddr(std::move(ipaddr_)), port(port_)
+    {
+        const ScopedLock sl(addressLock);
+        setRawAddressLocked(sa, saLen);
+    }
+
     DatagramSocket* owner = nullptr;
     String ipaddr;
     int port = 0;
     int64_t relayId = 0;
     aoo::net::iclient* relayClient = nullptr;
+    roomnet::EndpointKey addrKey{};
+    bool hasAddrKey = false;
 
     // Updates the destination host/port and re-resolves the cached sockaddr.
     bool setAddress(const String& newHost, int newPort)
@@ -321,8 +330,38 @@ struct SonobusAudioProcessor::EndpointState {
     // runtime state
     std::atomic<int64_t> sentBytes{0};
     std::atomic<int64_t> recvBytes{0};
+    std::atomic<int64_t> lastSeenMs{0};
+    std::atomic<int32_t> activePins{0};
 
 private:
+    bool setRawAddressLocked(const struct sockaddr* sa, socklen_t saLen)
+    {
+        addressValid = false;
+        rawaddrlen = 0;
+        memset(&rawaddr, 0, sizeof(rawaddr));
+        rawaddr.ss_family = AF_UNSPEC;
+        if (sa == nullptr)
+            return false;
+
+        socklen_t expectedLen = 0;
+        if (sa->sa_family == AF_INET)
+            expectedLen = static_cast<socklen_t>(sizeof(struct sockaddr_in));
+        else if (sa->sa_family == AF_INET6)
+            expectedLen = static_cast<socklen_t>(sizeof(struct sockaddr_in6));
+        else
+            return false;
+
+        if (saLen > 0 && saLen < expectedLen)
+            return false;
+        if (static_cast<size_t>(expectedLen) > sizeof(rawaddr))
+            return false;
+
+        memcpy(&rawaddr, sa, expectedLen);
+        rawaddrlen = expectedLen;
+        addressValid = true;
+        return true;
+    }
+
     // Held while the endpoint address changes, but never across sendto().
     bool resolveAddressLocked()
     {
