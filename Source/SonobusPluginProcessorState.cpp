@@ -1051,7 +1051,6 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
 
             setRecordFinishOpens(extraTree.getProperty(recordFinishOpenKey, mRecordFinishOpens));
 
-#if !(JUCE_IOS)
             String urlstr = extraTree.getProperty(defRecordDirURLKey, "");
             if (urlstr.isNotEmpty()) {
                 // doublecheck it's a valid URL due to bad update
@@ -1063,20 +1062,15 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
                 }
                 setDefaultRecordingDirectory(url);
             } else {
-#if !JUCE_ANDROID
                 // backward compat (but not on android)
                 String filestr = extraTree.getProperty(defRecordDirKey, "");
                 if (filestr.isNotEmpty()) {
                     File recdir = File(filestr);
                     setDefaultRecordingDirectory(URL(recdir));
                 }
-#endif
             }
-#endif
 
-#if !(JUCE_IOS || JUCE_ANDROID)
             setLastBrowseDirectory(extraTree.getProperty(lastBrowseDirKey, mLastBrowseDir));
-#endif
             setSlidersSnapToMousePosition(extraTree.getProperty(sliderSnapKey, mSliderSnapToMouse));
             setMixerInsertWellHeight((int)extraTree.getProperty(mixerInsertWellHeightKey, mixerInsertWellHeight));
             setMixerInputBayCollapsed((bool)extraTree.getProperty(mixerInputBayCollapsedKey, mixerInputBayCollapsed));
