@@ -17,6 +17,8 @@
 #include "oscpack/osc/OscOutboundPacketStream.h"
 #include "oscpack/osc/OscReceivedElements.h"
 
+#include <mutex>
+
 namespace aoo {
 
 struct stream_state {
@@ -181,9 +183,9 @@ public:
     source_desc& operator=(const source_desc& other) = delete;
 
     // getters
-    int32_t id() const { return id_; }
+    int32_t id() const { return id_.load(std::memory_order_acquire); }
 
-    void *endpoint() const { return endpoint_; }
+    void *endpoint() const { return endpoint_.load(std::memory_order_acquire); }
 
     bool has_events() const { return !is_detached() && eventqueue_.read_available() > 0; }
 
@@ -193,6 +195,9 @@ public:
 
     void reattach(bool push_add_event = false);
 
+    bool try_rebind(void *endpoint, aoo_replyfn fn, int32_t id, int32_t salt,
+                    bool push_add_event, int32_t protocol_flags);
+
     int32_t get_format(aoo_format_storage& format);
     
     int32_t get_buffer_fill_ratio(float &ratio);
@@ -201,7 +206,7 @@ public:
 
     int32_t get_current_salt() const { return salt_.load(std::memory_order_acquire); }
     
-    void set_protocol_flags(int32_t flags) { protocol_flags_ = flags; }
+    void set_protocol_flags(int32_t flags) { protocol_flags_.store(flags, std::memory_order_release); }
     
     // methods
     void update(const sink& s);
@@ -270,15 +275,17 @@ private:
     int32_t send_data_request(const sink& s);
 
     bool send_notifications(const sink& s);
-    bool send_uninvite(const sink& s);
+    bool send_uninvite(const sink& s, void *endpoint, aoo_replyfn fn, int32_t id);
 
-    void dosend(const char *data, int32_t n){
-        fn_(endpoint_, data, n);
+    static void dosend_to(void *endpoint, aoo_replyfn fn, const char *data, int32_t n){
+        if (fn){
+            fn(endpoint, data, n);
+        }
     }
     // data
-    void * const endpoint_;
-    const aoo_replyfn fn_;
-    const int32_t id_;
+    std::atomic<void *> endpoint_{nullptr};
+    std::atomic<aoo_replyfn> fn_{nullptr};
+    std::atomic<int32_t> id_{-1};
     std::atomic<int32_t> salt_;
     std::atomic<bool> detached_{false};
     int32_t detached_salt_ = 0;
@@ -295,9 +302,9 @@ private:
     int32_t newest_ = 0; // sequence number of most recent incoming block
     int32_t next_ = 0; // next outgoing block
     int32_t nextneedsfadein_ = -1; // sequence number that needs fadein
-    int32_t channel_ = 0; // recent channel onset
-    double samplerate_ = 0; // recent samplerate
-    int32_t protocol_flags_ = 0; // protocol flags sent from the remote source
+    std::atomic<int32_t> channel_{0}; // recent channel onset
+    std::atomic<double> samplerate_{0}; // recent samplerate
+    std::atomic<int32_t> protocol_flags_{0}; // protocol flags sent from the remote source
     stream_state streamstate_;
     std::vector<char> userformat_;
     // queues and buffers
@@ -418,8 +425,12 @@ private:
     std::atomic<int32_t> protocol_flags_{ 0 };
     std::atomic<bool> playout_concealment_{false};
     std::atomic<bool> drain_playout_reserve_{false};
+    std::atomic<int32_t> max_sources_{ AOO_SINK_MAX_SOURCES };
     // the sources
     lockfree::list<source_desc> sources_;
+    std::atomic<int32_t> source_count_{ 0 };
+    std::atomic<uint64_t> dropped_source_count_{ 0 };
+    std::mutex source_alloc_mutex_;
     // timing
     std::atomic<int32_t> dynamic_resampling_{ 1 };
     std::atomic<float> bandwidth_{ AOO_TIMEFILTER_BANDWIDTH };
@@ -430,6 +441,8 @@ private:
     source_desc *find_source(void *endpoint, int32_t id);
     source_desc *find_source_any(void *endpoint, int32_t id);
     source_desc *find_source_by_salt(void *endpoint, int32_t salt);
+    source_desc *acquire_source_slot_locked(void *endpoint, aoo_replyfn fn, int32_t id,
+                                            int32_t salt, bool push_add_event, const char *reason);
 
     void update_sources();
 

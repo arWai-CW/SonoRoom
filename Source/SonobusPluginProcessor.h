@@ -44,11 +44,8 @@
 #include "RoomLockState.h"
 #include "RoomMixSnapshot.h"
 #include "RoomEndpointTable.h"
-
-namespace SonoAudio {
-class Metronome;
-}
-
+#include "RoomTapTempo.h"
+#include "Metronome.h"
 
 #define MAX_PEERS 32
 #define MAX_CHANGROUPS 64
@@ -282,6 +279,8 @@ public:
     static String paramMetGain;
     static String paramMetTempo;
     static String paramMetTimeSig;
+    static String paramMetSound;
+    static String paramMetSubdivision;
     static String paramSendMetAudio;
     static String paramMetMuted;
     static String paramMetSendToStream;
@@ -1139,9 +1138,16 @@ public:
     void setMetronomeMonitor(float mgain);
     float getMetronomeMonitor() const;
 
+    bool isMetronomeEnabled() const { return mMetEnabled.get(); }
+    double getMetronomeTempo() const { return mMetTempo.get(); }
     bool getMetronomeMuted() const { return mMetMuted.get(); }
     bool getMetronomeSendToStream() const { return mMetSendToStream.get(); }
     int getMetronomeTimeSignatureIndex() const { return mMetTimeSig.get(); }
+    int getMetronomeSoundIndex() const { return mMetSound.get(); }
+    int getMetronomeSubdivisionIndex() const { return mMetSubdivision.get(); }
+    SonoAudio::MetronomeBeatState getMetronomeBeatVisualState() const noexcept;
+    std::optional<double> tapMetronomeTempo(double nowMs = Time::getMillisecondCounterHiRes());
+    void resetMetronomeTapTempo();
     bool hasRemoteMetronome() const { return mHasRemoteMetronome.load(std::memory_order_relaxed); }
     bool isMetronomeActiveForUser() const { return mMetEnabled.get() || hasRemoteMetronome(); }
 
@@ -1536,6 +1542,8 @@ private:
     Atomic<float>   mMetGain    { 0.5f };
     Atomic<double>   mMetTempo    { 100.0f };
     Atomic<int> mMetTimeSig{3}; // 4/4 (SonoAudio::Metronome::defaultTimeSignatureIndex)
+    Atomic<int> mMetSound{0};   // Classic Click (SonoAudio::Metronome::defaultSoundPresetIndex)
+    Atomic<int> mMetSubdivision{0}; // 1x / Off (SonoAudio::Metronome::defaultSubdivisionIndex)
     Atomic<bool> mMetIsRecorded{true};
     Atomic<bool>   mDynamicResampling  { true }; // SonoRoom: default ON to prevent clock-drift glitches
     Atomic<bool>   mAutoReconnectLast  { false };
@@ -1819,6 +1827,15 @@ private:
 
     // metronome
     std::unique_ptr<SonoAudio::Metronome> mMetronome;
+    roomtaptempo::TapTempoCalculator mTapTempo;
+    struct MetronomeSoundUpdater : public AsyncUpdater {
+        explicit MetronomeSoundUpdater(SonobusAudioProcessor& p) : owner(p) {}
+        void handleAsyncUpdate() override { owner.applyMetronomeSoundPresetNow(); }
+        SonobusAudioProcessor& owner;
+    };
+    MetronomeSoundUpdater mMetSoundUpdater{*this};
+    void applyMetronomeSoundPresetNow();
+    void applyMetronomeSoundPresetOnMessageThread();
 
     // misc
     bool mSliderSnapToMouse = true;
