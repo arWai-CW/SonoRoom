@@ -27,6 +27,7 @@ TESTS=(
     "test_room_input_mute.cpp"
     "test_room_loudness_meter.cpp"
     "test_room_reconnect_state.cpp"
+    "test_room_xml_helpers.cpp"
     "test_room_fx_chain_preset.cpp"
     "test_room_vca_group.cpp"
     "test_room_shared_aux_bus.cpp"
