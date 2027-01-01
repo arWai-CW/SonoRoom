@@ -834,6 +834,10 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(aoo_direct_invite_guard_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_direct_invite_guard COMMAND aoo_direct_invite_guard_test)
 
+    add_executable(aoo_pcm_validation_test scripts/test_aoo_pcm_validation.cpp)
+    target_link_libraries(aoo_pcm_validation_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_pcm_validation COMMAND aoo_pcm_validation_test)
+
     add_executable(aoo_codec_change_test scripts/test_aoo_codec_change.cpp)
     target_link_libraries(aoo_codec_change_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_codec_change COMMAND aoo_codec_change_test)
