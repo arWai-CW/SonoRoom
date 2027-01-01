@@ -769,9 +769,12 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     outputLoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 4));
     sharedAux2LoudnessMeter.prepare(sampleRate,
                                     roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 5));
-    mLastSelfStreamGain = 1.0f;
+    mLastSelfStreamGain = 0.0f;
     mLastSelfStreamPanL = 1.0f;
     mLastSelfStreamPanR = 1.0f;
+    mStreamDemandTracker.reset();
+    masterStreamSoftLimiter.reset();
+    streamMixReady.reset();
     mLastSharedReverbLevel = 0.0f;
     mLastSharedAux2ReturnGain = 0.0f;
     mLastMetGain = 0.0f;
@@ -1120,7 +1123,7 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
         masterWorkBuffer.clear();
     }
     if (!roomaudio::fits(streamMixBuffer, 2, numSamples)) {
-        beginStreamOutputBlock();
+        streamMixReady.reset();
         streamMixBuffer.setSize(2, numSamples, false, false, true);
         streamMixBuffer.clear();
     }
