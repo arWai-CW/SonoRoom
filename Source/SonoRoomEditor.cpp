@@ -856,9 +856,11 @@ public:
                 } else {
                     syncRoomLockButton(true);
                     const auto host = processor.getRoomLockHost();
-                    showChip(host.isNotEmpty() ? TRANS("Room locked by ") + host : TRANS("Unable to change room lock"));
+                    showChip(host.isNotEmpty() ? TRANS("Room locked by ") + host : TRANS("Unable to change room lock"),
+                             roomstatus::Severity::Warning);
                 }
                 return;
+            }
             if (processor.canToggleRoomLock()) {
                 openRoomLockPopover();
                 return;

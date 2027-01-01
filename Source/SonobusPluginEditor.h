@@ -10,6 +10,7 @@
 #include "ConnectView.h"
 #include "RoomPendingPeers.h"
 #include "RoomReconnectState.h"
+#include "RoomStatusAction.h"
 #include "RoomStatusPolicy.h"
 
 class SharedReverbWindow;

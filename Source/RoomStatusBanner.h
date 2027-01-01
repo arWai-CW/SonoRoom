@@ -4,22 +4,15 @@
 
 #include <JuceHeader.h>
 
+#include "RoomStatusAction.h"
 #include "RoomStatusPolicy.h"
 #include "RoomStyle.h"
 
 #include <cmath>
-#include <functional>
 #include <utility>
 
 namespace roomstatus
 {
-
-struct Action {
-    juce::String label;
-    std::function<void()> callback;
-
-    bool isValid() const noexcept { return label.isNotEmpty() && static_cast<bool>(callback); }
-};
 
 struct StatusMessage {
     juce::String text;
