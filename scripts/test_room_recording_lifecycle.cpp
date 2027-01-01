@@ -30,17 +30,30 @@ bool verifyValidAudioFilesInDirectory(const juce::File& dir, double expectedSamp
     formats.registerBasicFormats();
 
     const auto files = dir.findChildFiles(juce::File::findFiles, false, "*.wav;*.flac");
-    if (files.isEmpty())
+    if (files.isEmpty()) {
+        std::cerr << "DIAG: no audio files in " << dir.getFullPathName().toStdString()
+                  << " allChildren=" << dir.findChildFiles(juce::File::findFiles, false).size()
+                  << " expectedRate=" << expectedSampleRate << '\n';
         return false;
+    }
 
     for (const auto& file : files) {
         std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
-        if (!reader)
+        if (!reader) {
+            std::cerr << "DIAG: unreadable " << file.getFullPathName().toStdString()
+                      << " size=" << file.getSize() << '\n';
             return false;
-        if (reader->sampleRate != expectedSampleRate)
+        }
+        if (reader->sampleRate != expectedSampleRate) {
+            std::cerr << "DIAG: rate mismatch " << reader->sampleRate << " vs expected " << expectedSampleRate
+                      << " for " << file.getFullPathName().toStdString() << '\n';
             return false;
-        if (reader->lengthInSamples <= 0)
+        }
+        if (reader->lengthInSamples <= 0) {
+            std::cerr << "DIAG: empty length " << reader->lengthInSamples
+                      << " for " << file.getFullPathName().toStdString() << '\n';
             return false;
+        }
     }
     return true;
 }

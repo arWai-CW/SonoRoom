@@ -15,6 +15,7 @@
 #include "RoomPeerNetworkStats.h"
 #include "RoomRenderCache.h"
 #include "RoomStyle.h"
+#include "RoomStatusBanner.h"
 #include "RoomTitle.h"
 
 #include <cmath>
@@ -873,7 +874,8 @@ public:
                 } else {
                     syncRoomLockButton(true);
                     const auto host = processor.getRoomLockHost();
-                    showChip(host.isNotEmpty() ? TRANS("Room locked by ") + host : TRANS("Unable to change room lock"));
+                    showChip(host.isNotEmpty() ? TRANS("Room locked by ") + host : TRANS("Unable to change room lock"),
+                             roomstatus::Severity::Warning);
                 }
                 return;
             }
@@ -905,11 +907,7 @@ public:
         muteAttachment = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment>(
             processor.getValueTreeState(), SonobusAudioProcessor::paramMainSendMute, mute);
 
-        chip.setFont(roomFont(13.5f));
-        chip.setColour(Label::textColourId, textPrimary);
-        chip.setJustificationType(Justification::centred);
-        chip.setInterceptsMouseClicks(false, false);
-        chip.setVisible(false);
+        statusBanner.onDismissed = [this] { repaint(); };
 
         peers.setViewedComponent(&participantList, false);
         peers.setScrollBarsShown(true, false);
@@ -958,8 +956,7 @@ public:
                  &server,          &code,           &roomNameInput, &micTest,   &join,
                  &create,          &lobby,          &copy,          &copyCode,  &sessionModeToggle,
                  &metTopBarButton, &lockRoomButton, &rebuildRoom,   &pipButton, &peers,
-                 &controls,        &chip,           &language,      &uiScale,   &mixer,
-                 &chatButton})
+                 &controls,        &language,       &uiScale,       &mixer,     &chatButton})
             addAndMakeVisible(item);
 
         chatButton.setVisible(false);
@@ -986,6 +983,7 @@ public:
             }
         };
 
+        addChildComponent(statusBanner);
         drawer.onClose = [this] { closeDrawer(); };
         knockBanner.onAllow = [this](const String& user) { admitPendingUser(user); };
         knockBanner.onDismiss = [this](const String& user) { dismissPendingUser(user); };
@@ -1047,6 +1045,8 @@ public:
 
     bool keyPressed(const KeyPress& key) override
     {
+        if (key.isKeyCode(KeyPress::escapeKey) && dismissStatusOnEscape())
+            return true;
         if (inRoom && !editingRoomTitle && !processor.getDisableKeyboardShortcuts() &&
             !key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() &&
             !key.getModifiers().isAltDown() && (key.getTextCharacter() == 't' || key.getTextCharacter() == 'T') &&
@@ -1467,19 +1467,6 @@ public:
             return;
         if (inRoom && waiting.isVisible())
             paintWaitingFigure(g);
-        if (!chip.isVisible())
-            return;
-        auto b = chip.getBounds().toFloat().expanded(10.0f, 5.0f);
-        roomstyle::drawSoftShadow(g, b, b.getHeight() * 0.5f, 5.0f, {0.0f, 3.0f}, Colour(0x66000000));
-        g.setColour(Colour(0xf22c2740));
-        g.fillRoundedRectangle(b, b.getHeight() * 0.5f);
-        g.setColour(edge);
-        g.drawRoundedRectangle(b, b.getHeight() * 0.5f, 1.0f);
-        // The chip label itself is a child and is painted before this pass,
-        // so the near-opaque pill above would erase it. Redraw the text on top.
-        g.setColour(chip.findColour(Label::textColourId));
-        g.setFont(chip.getFont());
-        g.drawFittedText(chip.getText(), b.toNearestInt(), Justification::centred, 1);
     }
 
     void beginRenameRoom()
@@ -1552,6 +1539,7 @@ public:
         } else {
             pipOverlay.dismiss();
         }
+        statusBanner.setHiddenForPiP(pipMode);
         applyVisibilityForCurrentState();
         resized();
         repaint();
@@ -1640,6 +1628,7 @@ public:
         mixer.setVisible(inRoom);
         chatButton.setVisible(inRoom);
         chatBubble.setVisible(inRoom && chatBubbleOpen);
+        statusBanner.setHiddenForPiP(pipMode);
     }
 
     void setRoom(bool joined)
@@ -1654,8 +1643,7 @@ public:
             chatButton.setUnreadCount(0);
             chatButton.setActiveState(false);
             pipOverlay.setUnreadCount(0);
-            if (wasInRoom && !preserveChipOnRoomExit)
-                chip.setVisible(false);
+            statusBanner.clearIfInfo();
             preserveChipOnRoomExit = false;
             recIndicatorButton.setVisible(false);
             clearPendingAdmissions();
@@ -1672,33 +1660,43 @@ public:
         repaint();
     }
 
-    void showChip(const String& text, bool preserveAcrossRoomExit = false)
+    void showChip(const String& text, roomstatus::Severity severity = roomstatus::Severity::Info,
+                  roomstatus::Action action = {}, bool preserveAcrossRoomExit = false)
     {
+        preserveChipOnRoomExit = preserveAcrossRoomExit && text.isNotEmpty();
         if (text.isEmpty()) {
-            preserveChipOnRoomExit = false;
-            chip.setVisible(false);
+            statusBanner.clear();
             repaint();
             return;
         }
-        preserveChipOnRoomExit = preserveAcrossRoomExit;
-        chip.setText(text, dontSendNotification);
-        chip.setSize(GlyphArrangement::getStringWidthInt(chip.getFont(), text) + 4, 20);
-        chip.setVisible(true);
-        showChipBoundsOnly();
-        chipSinceMs = Time::getMillisecondCounterHiRes();
-        juce::AccessibilityHandler::postAnnouncement(text, juce::AccessibilityHandler::AnnouncementPriority::medium);
+        statusBanner.show({text, severity, std::move(action)}, Time::getMillisecondCounterHiRes(), pipMode,
+                          preserveAcrossRoomExit);
+        layoutStatusBanner();
         repaint();
     }
 
     bool isPreservingChipOnRoomExit() const noexcept { return preserveChipOnRoomExit; }
 
+    void clearProgressStatus()
+    {
+        statusBanner.clearIfCleanDisconnect();
+        repaint();
+    }
+
+    bool dismissStatusOnEscape()
+    {
+        if (statusBanner.dismissIfAllowed()) {
+            repaint();
+            return true;
+        }
+        return false;
+    }
+
     void timerCallback() override
     {
         const double nowMs = Time::getMillisecondCounterHiRes();
-        if (chip.isVisible() && nowMs - chipSinceMs > 2600.0) {
-            chip.setVisible(false);
+        if (statusBanner.tick(nowMs))
             repaint();
-        }
         if (knockBanner.isVisible() && nowMs - knockBannerSinceMs > 10000.0) {
             knockBanner.setVisible(false);
             repaint();
@@ -1834,6 +1832,8 @@ public:
             ? jmin(getWidth(), jmin(400, jmax(200, getWidth() - (drawerOverlay ? 0 : 300))))
             : 0;
         const int carve = (drawerOpen && !drawerOverlay) ? drawerWidth : 0;
+        currentDrawerCarve = carve;
+        currentDrawerOverlay = drawerOpen && drawerOverlay;
 
         auto area = getLocalBounds().withTrimmedRight(carve);
 
@@ -2062,7 +2062,7 @@ public:
             footerLinksY = y + 26;
             y += 26;
         }
-        showChipBoundsOnly();
+        layoutStatusBanner();
         repaint();
     }
 
@@ -2079,13 +2079,27 @@ public:
         chatBubble.toFront(false);
     }
 
-    void showChipBoundsOnly()
+    void layoutStatusBanner()
     {
-        if (!chip.isVisible())
+        if (!statusBanner.hasActiveStatus() || pipMode || getWidth() <= 0 || getHeight() <= 0)
             return;
-        // Anchor near the footer on home, or just above the control bar in-room.
-        const int chipY = inRoom ? controls.getY() - 36 : footerLinksY - 38;
-        chip.setTopLeftPosition(getWidth() / 2 - chip.getWidth() / 2, jmax(48, chipY));
+
+        const int contentWidth = jmax(0, getWidth() - currentDrawerCarve);
+        const int maxAllowedW = jmax(160, contentWidth - 32);
+        const int maxW =
+            statusBanner.severity() == roomstatus::Severity::Info ? jmin(maxAllowedW, 460) : jmin(maxAllowedW, 560);
+        const auto pref = statusBanner.computePreferredSize(maxW);
+        const int bannerW = jmin(jmax(1, contentWidth - 24), pref.x);
+        const int bannerH = pref.y;
+        const int desiredY = inRoom ? (controls.getY() - bannerH - 10) : (getHeight() - bannerH - 16);
+        const int bannerY = jlimit(64, jmax(64, getHeight() - bannerH - 12), desiredY);
+        const int bannerX = jmax(12, (contentWidth - bannerW) / 2);
+        statusBanner.setBounds(bannerX, bannerY, bannerW, bannerH);
+        statusBanner.toFront(false);
+        if (currentDrawerOverlay && drawerKind != DrawerKind::none) {
+            drawerScrim.toFront(false);
+            drawer.toFront(false);
+        }
     }
 
     void layoutKnockBanner()
@@ -3966,6 +3980,9 @@ public:
         else if (auto* lobbyView = dynamic_cast<RoomLobbyView*>(drawer.contentComponent()))
             lobbyView->refreshLocalizedText();
 
+        statusBanner.refreshLocalizedText();
+        if (statusBanner.hasActiveStatus() && getWidth() > 0)
+            layoutStatusBanner();
         if (recIndicatorButton.isVisible() && getWidth() > 0)
             resized();
         repaint();
@@ -3991,7 +4008,7 @@ public:
     String defaultRoomTitleText;
     Label inputLabel { {}, TRANS("Your input") };
     Label waiting { {}, TRANS("Waiting for someone to join. Send them your link.") };
-    Label chip;
+    roomstatus::RoomStatusBanner statusBanner;
     TextEditor name, server, code, roomNameInput, roomTitleEditor;
     RoomTitleButton roomTitleButton;
 
@@ -4702,7 +4719,8 @@ public:
     int formWidth = 0;
     int controlBarHeight = 0;
     int lastTileCount = -1;
-    double chipSinceMs = 0.0;
+    int currentDrawerCarve = 0;
+    bool currentDrawerOverlay = false;
     bool preserveChipOnRoomExit = false;
     Array<int> separators;
     String separatorLabel;
@@ -4937,10 +4955,22 @@ bool SonobusAudioProcessorEditor::layoutSimpleRoom(juce::Rectangle<int> bounds)
     return true;
 }
 
-void SonobusAudioProcessorEditor::setSimpleRoomStatus(const String& status)
+void SonobusAudioProcessorEditor::setSimpleRoomStatus(const String& status, roomstatus::Severity severity,
+                                                      roomstatus::Action action)
 {
     if (roomHome)
-        roomHome->showChip(status);
+        roomHome->showChip(status, severity, std::move(action));
+}
+
+void SonobusAudioProcessorEditor::clearSimpleRoomProgressStatus()
+{
+    if (roomHome)
+        roomHome->clearProgressStatus();
+}
+
+bool SonobusAudioProcessorEditor::dismissSimpleRoomStatusOnEscape()
+{
+    return roomHome && roomHome->isVisible() && roomHome->dismissStatusOnEscape();
 }
 
 void SonobusAudioProcessorEditor::refreshSimpleRoomParticipants()
@@ -4965,7 +4995,8 @@ void SonobusAudioProcessorEditor::handleURL(const String & urlstr, const String 
     if (text.startsWithIgnoreCase("sonoroom://") || RoomInvite::isParameterLink(URL(text))) {
         if (currConnected && currGroup.isNotEmpty()) {
             if (roomHome && roomHome->isVisible())
-                roomHome->showChip(TRANS("Leave your current room before opening another invitation."));
+                roomHome->showChip(TRANS("Leave your current room before opening another invitation."),
+                                   roomstatus::Severity::Warning);
             return;
         }
         joinFromInvite(text, usernameOverride);
@@ -4988,7 +5019,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
     if (name.isEmpty()) {
         if (roomHome) {
             roomHome->code.setText(text, false);
-            roomHome->showChip(TRANS("Enter your name first."));
+            roomHome->showChip(TRANS("Enter your name first."), roomstatus::Severity::Warning);
             if (roomHome->name.isShowing())
                 roomHome->name.grabKeyboardFocus();
         }
@@ -5009,7 +5040,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
         if (!RoomInvite::parseParameterLink(url, paramInvite) ||
             paramInvite.groupName.length() > AooServerConnectionInfo::maxRoomNameLength) {
             if (roomHome)
-                roomHome->showChip(TRANS("Enter a valid room code or invitation link."));
+                roomHome->showChip(TRANS("Enter a valid room code or invitation link."), roomstatus::Severity::Warning);
             return;
         }
         info.groupName = paramInvite.groupName;
@@ -5030,6 +5061,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
 
     if (roomHome) {
         roomJoinPending = true;
+        lastJoinRequest = {invite, name, creating, true};
         if (creating) {
             roomCodeToCopy = RoomInvite::shareableCode(info.groupName, { info.serverHost, info.serverPort });
             processor.setRoomTitle(pendingCreatedRoomTitle, false);
@@ -5037,12 +5069,50 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
             pendingCreatedRoomTitle.clear();
             processor.setRoomTitle({}, false);
         }
-        roomHome->showChip(TRANS("Joining room..."));
+        roomHome->showChip(TRANS("Joining room..."), roomstatus::Severity::Progress,
+                           {TRANS("Cancel"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                                if (safe)
+                                    safe->cancelPendingInviteJoin();
+                            }});
         roomHome->join.setEnabled(false);
         roomHome->create.setEnabled(false);
         roomHome->lobby.setEnabled(false);
     }
     performConnectWithInfo(info, false, false, false);
+}
+
+void SonobusAudioProcessorEditor::retryLastJoin()
+{
+    if (roomJoinPending || processor.isRetryingServerConnection())
+        return;
+    if (lastJoinRequest.valid && lastJoinRequest.inviteText.isNotEmpty()) {
+        joinFromInvite(lastJoinRequest.inviteText, lastJoinRequest.usernameOverride, lastJoinRequest.creating);
+        return;
+    }
+    if (currConnectionInfo.serverHost.isNotEmpty() && currConnectionInfo.groupName.isNotEmpty()) {
+        setSimpleRoomStatus(TRANS("Joining room..."), roomstatus::Severity::Progress,
+                            {TRANS("Cancel"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                                 if (safe)
+                                     safe->cancelPendingInviteJoin();
+                             }});
+        connectWithInfo(currConnectionInfo, true);
+    }
+}
+
+void SonobusAudioProcessorEditor::cancelPendingInviteJoin()
+{
+    roomJoinPending = false;
+    roomCodeToCopy.clear();
+    pendingCreatedRoomTitle.clear();
+    lastJoinRequest = {};
+    processor.disconnectFromServer();
+    if (roomHome) {
+        roomHome->join.setEnabled(true);
+        roomHome->create.setEnabled(true);
+        roomHome->lobby.setEnabled(true);
+        roomHome->showChip({});
+    }
+    updateState(true);
 }
 
 bool SonobusAudioProcessorEditor::readSimpleRoomServer(AooServerConnectionInfo& info)
@@ -5053,7 +5123,7 @@ bool SonobusAudioProcessorEditor::readSimpleRoomServer(AooServerConnectionInfo& 
         const auto message = TRANS("Enter a server address (host[:port]).");
         if (roomHome) {
             showSimpleRoom(true);
-            roomHome->showChip(message);
+            roomHome->showChip(message, roomstatus::Severity::Warning);
             if (roomHome->server.isShowing())
                 roomHome->server.grabKeyboardFocus();
         } else {
@@ -5079,22 +5149,28 @@ void SonobusAudioProcessorEditor::updateSimpleRoomUsernameField()
         roomHome->name.setText(processor.getCurrentUsername(), false);
 }
 
-void SonobusAudioProcessorEditor::finishInviteJoin(const String& status)
+void SonobusAudioProcessorEditor::finishInviteJoin(const String& status, roomstatus::Severity severity,
+                                                   roomstatus::Action action)
 {
     if (!roomJoinPending)
         return;
     roomJoinPending = false;
     auto copyStatus = status;
+    auto effectiveSeverity = severity;
+    auto effectiveAction = std::move(action);
     if (copyStatus.isEmpty() && roomCodeToCopy.isNotEmpty()) {
         SystemClipboard::copyTextToClipboard(roomCodeToCopy);
         copyStatus = TRANS("Room created. Code copied.");
+        effectiveSeverity = roomstatus::Severity::Info;
+        effectiveAction = {};
     }
     roomCodeToCopy.clear();
     pendingCreatedRoomTitle.clear();
+    lastJoinRequest = {};
     roomHome->join.setEnabled(true);
     roomHome->create.setEnabled(true);
     roomHome->lobby.setEnabled(true);
-    roomHome->showChip(copyStatus);
+    roomHome->showChip(copyStatus, effectiveSeverity, std::move(effectiveAction));
 }
 
 void SonobusAudioProcessorEditor::setPiPMode(bool enabled)
@@ -5149,7 +5225,7 @@ void SonobusAudioProcessorEditor::notifyRoomLockBlockedJoin(const String& userNa
 {
     const String display = userName.isNotEmpty() ? userName : TRANS("Unknown");
     if (isLocalBlocked) {
-        showRoomChip(TRANS("Room is locked by ") + display);
+        showRoomChip(TRANS("Room is locked by ") + display, roomstatus::Severity::Warning);
         return;
     }
     if (roomHome && processor.isRoomLocked() && processor.canToggleRoomLock()) {
@@ -5204,7 +5280,8 @@ void SonobusAudioProcessorEditor::rebuildCurrentRoomInPlace()
     if (info.serverHost.isEmpty() || info.serverPort <= 0
         || info.userName.trim().isEmpty() || info.groupName.isEmpty()) {
         updateSimpleRoom();
-        setSimpleRoomStatus(TRANS("Failed to rebuild room: ") + TRANS("Not connected to a room"));
+        setSimpleRoomStatus(TRANS("Failed to rebuild room: ") + TRANS("Not connected to a room"),
+                            roomstatus::Severity::Error);
         return;
     }
 
@@ -5212,12 +5289,25 @@ void SonobusAudioProcessorEditor::rebuildCurrentRoomInPlace()
     rebuildingConnectionInfo = info;
     currConnectionInfo = info;
     updateSimpleRoom();
-    setSimpleRoomStatus(TRANS("Rebuilding room connection..."));
+    setSimpleRoomStatus(TRANS("Rebuilding room connection..."), roomstatus::Severity::Progress,
+                        {TRANS("Cancel"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                             if (!safe)
+                                 return;
+                             safe->cancelPendingRoomRebuild();
+                             safe->processor.disconnectFromServer();
+                             safe->setSimpleRoomStatus({});
+                             safe->updateState(true);
+                         }});
 
     if (!processor.beginInPlaceRoomRebuild(info)) {
         cancelPendingRoomRebuild();
         updateSimpleRoom();
-        setSimpleRoomStatus(TRANS("Failed to rebuild room: ") + TRANS("Could not reset the local connection"));
+        setSimpleRoomStatus(TRANS("Failed to rebuild room: ") + TRANS("Could not reset the local connection"),
+                            roomstatus::Severity::Error,
+                            {TRANS("Retry"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
+                                 if (safe)
+                                     safe->rebuildCurrentRoomInPlace();
+                             }});
         return;
     }
 
@@ -5368,10 +5458,11 @@ void SonobusAudioProcessorEditor::setRoomHomeBounds(juce::Rectangle<int> bounds)
         roomHome->setBounds(bounds);
 }
 
-void SonobusAudioProcessorEditor::showRoomChip(const String& text, bool preserveAcrossRoomExit)
+void SonobusAudioProcessorEditor::showRoomChip(const String& text, roomstatus::Severity severity,
+                                               roomstatus::Action action, bool preserveAcrossRoomExit)
 {
     if (roomHome)
-        roomHome->showChip(text, preserveAcrossRoomExit);
+        roomHome->showChip(text, severity, std::move(action), preserveAcrossRoomExit);
 }
 
 bool SonobusAudioProcessorEditor::isPreservingRoomChipOnExit() const
