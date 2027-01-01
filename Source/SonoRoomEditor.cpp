@@ -13,6 +13,7 @@
 #include "RoomPeerNetworkStats.h"
 #include "RoomRenderCache.h"
 #include "RoomStyle.h"
+#include "RoomStatusBanner.h"
 #include "RoomTitle.h"
 
 #include <cmath>
@@ -4248,6 +4249,7 @@ void SonobusAudioProcessorEditor::cancelPendingInviteJoin()
     roomJoinPending = false;
     roomCodeToCopy.clear();
     pendingCreatedRoomTitle.clear();
+    lastJoinRequest = {};
     processor.disconnectFromServer();
     if (roomHome) {
         roomHome->join.setEnabled(true);
@@ -4303,6 +4305,7 @@ void SonobusAudioProcessorEditor::finishInviteJoin(const String& status, roomsta
     }
     roomCodeToCopy.clear();
     pendingCreatedRoomTitle.clear();
+    lastJoinRequest = {};
     roomHome->join.setEnabled(true);
     roomHome->create.setEnabled(true);
     roomHome->lobby.setEnabled(true);

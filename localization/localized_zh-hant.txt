@@ -1334,3 +1334,6 @@ countries: tw hk mo
 "Undid: " = "已復原："
 "Undo last action" = "復原上一步操作"
 "VCA Group" = "VCA 群組"
+"Dismiss" = "略過"
+"Retry" = "重試"
+"Rebuild" = "重建房間"

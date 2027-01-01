@@ -1326,3 +1326,6 @@ countries: zh
 "host[:port]" = "host[:port]"
 "kbps/ch" = "kbps／声道"
 "room:CODE@host[:port]" = "room:CODE@host[:port]"
+"Dismiss" = "忽略"
+"Retry" = "重试"
+"Rebuild" = "重建房间"
