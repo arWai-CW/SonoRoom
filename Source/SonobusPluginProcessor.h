@@ -1074,6 +1074,7 @@ public:
 
     foleys::LevelMeterSource & getInputMeterSource() { return inputMeterSource; }
     void setMicTestLoopback(bool enabled) { mMicTestLoopback = enabled; }
+    bool getMicTestLoopback() const noexcept { return mMicTestLoopback.get(); }
     foleys::LevelMeterSource & getPostInputMeterSource() { return postinputMeterSource; }
     foleys::LevelMeterSource & getSendMeterSource() { return sendMeterSource; }
     foleys::LevelMeterSource & getOutputMeterSource() { return outputMeterSource; }
