@@ -701,6 +701,7 @@ if(SONOROOM_BUILD_TESTS)
         room_pbt_parsers
         room_plugin_scan_manifest
         room_peer_roster
+        room_peer_dispatch_index
         room_direct_invite_policy
         room_drawer_layout
     )

@@ -23,6 +23,7 @@
 #include "ChannelGroup.h"
 
 #include "RoomServerAddress.h"
+#include "RoomPeerDispatchIndex.h"
 #include "RoomPeerReceiveInsert.h"
 #include "RoomPeerRoster.h"
 #include "RoomSharedReverbHost.h"
@@ -1649,6 +1650,7 @@ private:
     };
 
     OwnedArray<RemotePeer> mRemotePeers;
+    roomnet::PeerDispatchIndex<RemotePeer, EndpointState> mPeerDispatchIndex;
     std::unordered_map<EndpointState*, KnownGroupPeerInfo> mKnownGroupPeerEndpoints;
     roomaudio::PeerRoster<RemotePeer> mAudioPeerRoster;
 
