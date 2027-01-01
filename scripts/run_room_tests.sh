@@ -41,6 +41,7 @@ TESTS=(
     "test_room_peer_roster.cpp"
     "test_room_direct_invite_policy.cpp"
     "test_room_endpoint_table.cpp"
+    "test_room_drawer_layout.cpp"
 )
 
 run_hash_stdin() {
