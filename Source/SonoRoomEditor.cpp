@@ -5992,7 +5992,6 @@ void SonobusAudioProcessorEditor::fillBuiltInServerAddressFromHome()
         roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::none, false);
 }
 #endif
-void SonobusAudioProcessorEditor::finishInviteJoin(const String& status)
 void SonobusAudioProcessorEditor::finishInviteJoin(const String& status, roomstatus::Severity severity,
                                                    roomstatus::Action action)
 {
