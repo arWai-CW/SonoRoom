@@ -141,6 +141,15 @@ namespace RoomSafetyGuard
             return p;
         }
 
+        void reset() noexcept
+        {
+            cachedThresholdDb = 0.0f;
+            cachedCeilingDb = 0.0f;
+            cachedThresholdLin = 0.0f;
+            cachedHeadroom = 1.0e-5f;
+            cacheValid = false;
+        }
+
         SoftLimiterResult processBlock(float* const* channels, int numChannels, int numSamples,
                                        SoftLimiterParams params) noexcept
         {

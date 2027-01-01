@@ -683,6 +683,7 @@ if(SONOROOM_BUILD_TESTS)
         room_codec_policy
         room_net_qos
         room_stream_bridge
+        room_stream_demand
         room_obs_transport
         room_obs_installer
         room_peer_transfer_rate
@@ -825,6 +826,10 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(aoo_direct_invite_guard_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_direct_invite_guard COMMAND aoo_direct_invite_guard_test)
 
+    add_executable(aoo_codec_change_test scripts/test_aoo_codec_change.cpp)
+    target_link_libraries(aoo_codec_change_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_codec_change COMMAND aoo_codec_change_test)
+
     if(NOT WIN32)
         add_executable(aoo_transport_mode_test
             scripts/test_aoo_transport_mode.cpp
@@ -930,6 +935,12 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_stream_output_test PRIVATE SonoBus)
     add_test(NAME room_stream_output COMMAND room_stream_output_test)
 
+    add_executable(room_stream_idle_gating_test scripts/test_room_stream_idle_gating.cpp)
+    target_compile_features(room_stream_idle_gating_test PRIVATE cxx_std_17)
+    target_include_directories(room_stream_idle_gating_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_stream_idle_gating_test PRIVATE SonoBus)
+    add_test(NAME room_stream_idle_gating COMMAND room_stream_idle_gating_test)
+
     add_executable(room_mic_test_and_peer_jitter_test scripts/test_room_mic_test_and_peer_jitter.cpp)
     target_compile_features(room_mic_test_and_peer_jitter_test PRIVATE cxx_std_17)
     target_include_directories(room_mic_test_and_peer_jitter_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
@@ -951,6 +962,7 @@ if(SONOROOM_BUILD_TESTS)
             channel_group_bounds_test
             room_mixer_polling_test
             room_stream_output_test
+            room_stream_idle_gating_test
             room_mic_test_and_peer_jitter_test
         )
             target_compile_options(${_first_party_test_target} PRIVATE ${SONOROOM_THREAD_SAFETY_FLAGS})
