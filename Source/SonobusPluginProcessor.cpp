@@ -294,8 +294,6 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
     mSupportDir = options.getDefaultFile().getParentDirectory();
 
-   
-    
 #if (JUCE_IOS)
     mDefaultRecordDir = URL(File::getSpecialLocation (File::userDocumentsDirectory));
     if (mDefaultRecordDir.isLocalFile()) {
@@ -317,7 +315,7 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
 
     initFormats();
-    
+
     mDefaultAutoNetbufModeParam = mState.getParameter(paramDefaultAutoNetbuf);
     mDefaultAudioFormatParam = mState.getParameter(paramDefaultSendQual);
 
@@ -336,9 +334,9 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     mState.getParameter(paramSendChannels)->setValue(mState.getParameter(paramSendChannels)->convertTo0to1(mSendChannels.get()));
 
     mTempoParameter = mState.getParameter(paramMetTempo);
-    
+
     mMetronome = std::make_unique<SonoAudio::Metronome>();
-    
+
     mMetronome->loadBarSoundFromBinaryData(BinaryData::bar_click_wav, BinaryData::bar_click_wavSize);
     mMetronome->loadBeatSoundFromBinaryData(BinaryData::beat_click_wav, BinaryData::beat_click_wavSize);
     mMetronome->setTempo(100.0);
@@ -371,9 +369,9 @@ SonobusAudioProcessor::SonobusAudioProcessor()
     if (isplugin) {
         loadDefaultPluginSettings();
     }
-    
+
     loadGlobalState();
-    
+
     moveOldMisplacedFiles();
 
     mFreshInit = true;
@@ -406,7 +404,7 @@ void SonobusAudioProcessor::moveOldMisplacedFiles()
     dummyoptions.folderName          = "";
    #endif
     auto dummyloc = dummyoptions.getDefaultFile().getParentDirectory();
-    
+
     if (dummyloc.getFullPathName().contains("dummy") && dummyloc.exists()) {
         // move any files from here into our real one... (and outside the iterator loop in case it gets mad)
         std::vector<File> tomove;
@@ -420,14 +418,13 @@ void SonobusAudioProcessor::moveOldMisplacedFiles()
             }
         }
     }
-    
 }
 
 
 void SonobusAudioProcessor::setUseSpecificUdpPort(int port)
 {
     mUseSpecificUdpPort = port;
-    
+
     if (port != 0) {
         if (port != mUdpLocalPort) {
             cleanupAoo();
@@ -787,9 +784,12 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     outputLoudnessMeter.prepare(sampleRate, roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 4));
     sharedAux2LoudnessMeter.prepare(sampleRate,
                                     roomloudness::IntegratedLoudnessMeter::staggeredHopOffset(sampleRate, 5));
-    mLastSelfStreamGain = 1.0f;
+    mLastSelfStreamGain = 0.0f;
     mLastSelfStreamPanL = 1.0f;
     mLastSelfStreamPanR = 1.0f;
+    mStreamDemandTracker.reset();
+    masterStreamSoftLimiter.reset();
+    streamMixReady.reset();
     mLastSharedReverbLevel = 0.0f;
     mLastSharedAux2ReturnGain = 0.0f;
     mLastMetGain = 0.0f;
@@ -1138,7 +1138,7 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
         masterWorkBuffer.clear();
     }
     if (!roomaudio::fits(streamMixBuffer, 2, numSamples)) {
-        beginStreamOutputBlock();
+        streamMixReady.reset();
         streamMixBuffer.setSize(2, numSamples, false, false, true);
         streamMixBuffer.clear();
     }

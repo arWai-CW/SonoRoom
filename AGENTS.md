@@ -1,6 +1,6 @@
 # SonoRoom Contributor & Agent Guide
 
-This guide documents the local build, lint, formatting, and test commands matching CI (`.github/workflows/lint.yml`, `.github/workflows/macos.yml`, `.github/workflows/realtime-sanitizer.yml`, and `.github/workflows/bench-tests.yml`).
+This guide documents the local build, lint, formatting, and test commands matching CI (`.github/workflows/lint.yml`, `.github/workflows/macos.yml`, `.github/workflows/realtime-sanitizer.yml`, `.github/workflows/sanitizers.yml`, and `.github/workflows/bench-tests.yml`).
 
 ## Pre-commit & C++ Formatting
 
@@ -97,6 +97,46 @@ cmake --build build --config Release --parallel 3
 ctest --test-dir build -C Release --output-on-failure
 ```
 
+## Clang Thread-Safety Static Analysis (`-Wthread-safety`)
+
+CMake automatically enables `-Wthread-safety -Wthread-safety-negative -Werror=thread-safety -Werror=thread-safety-negative` on all first-party `SonoBus` sources and first-party CMake test targets when building with Clang or AppleClang (excluding clang-cl/MSVC frontend).
+
+To run the exact standalone and JUCE-header static checks enforced by `.github/workflows/sanitizers.yml` (`thread-safety-and-formal`) without a full JUCE build:
+
+```bash
+FLAGS=(-O1 -std=c++17 -pthread -Wall -Wextra -Werror -Wthread-safety -Wthread-safety-negative -ISource)
+
+for t in \
+  scripts/test_room_shared_reverb_host.cpp \
+  scripts/test_room_multitrack_recorder.cpp \
+  scripts/test_room_obs_transport.cpp \
+  formal/cbmc_invariants.cpp \
+  formal/genmc_lockfree.cpp; do
+  clang++ "${FLAGS[@]}" "$t" -o "/tmp/$(basename "${t%.cpp}")"
+done
+
+clang++ -fsyntax-only "${FLAGS[@]}" \
+  -Ideps/juce/modules \
+  -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 \
+  -DJUCE_STANDALONE_APPLICATION=1 \
+  -DJUCE_USE_CURL=0 \
+  -DJUCE_WEB_BROWSER=0 \
+  -DJUCE_MODULE_AVAILABLE_juce_core=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_events=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_data_structures=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_graphics=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_gui_basics=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_gui_extra=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_audio_basics=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_audio_formats=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_audio_processors=1 \
+  -DJUCE_MODULE_AVAILABLE_juce_dsp=1 \
+  -DLINUX=1 \
+  -DNDEBUG=1 \
+  scripts/test_room_effect_presets.cpp
+```
+
 ## Realtime Sanitizer Audio Callback Test (Linux)
 
 ```bash
@@ -107,12 +147,28 @@ xvfb-run -a ctest --test-dir build/rt-sanitize --output-on-failure -R '^sonoroom
 
 ## DSP Hot-Path Micro-Benchmark
 
-Build and run the zero-dependency C++17 RT hot-path benchmark (`128` and `256` sample blocks at 48 kHz; supports `--json`):
+Build and run the zero-dependency C++17 RT hot-path benchmark (`128` and `256` sample blocks at 48 kHz; supports `--json`). `.github/workflows/macos.yml` (`unit-tests`) compiles this benchmark with strict warnings and validates `--json` output on every PR and push to `main`:
 
 ```bash
 clang++ -O2 -std=c++17 -Wall -Wextra -Werror -ISource -Ideps/aoo/lib/src scripts/bench_room_dsp.cpp -o /tmp/bench_room_dsp
 /tmp/bench_room_dsp
-/tmp/bench_room_dsp --json
+/tmp/bench_room_dsp --json | python3 -m json.tool >/dev/null
+```
+
+## Thread Safety & Formal Verification (TLA+ / CBMC / GenMC)
+
+`.github/workflows/sanitizers.yml` (`thread-safety-and-formal`) runs Clang `-Wthread-safety` checks, `formal/cbmc_invariants.cpp` (ASan+UBSan), `formal/genmc_lockfree.cpp` (TSan), and TLA+ TLC checks for `formal/RoomLockProtocol.tla` and `formal/MultitrackRecorderLifecycle.tla` using pinned `tla2tools.jar` `v1.7.4`. See `formal/README.md` for full local verification commands, including `-metadir` usage:
+
+```bash
+META_DIR="$(mktemp -d)"
+java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC \
+  -workers auto -metadir "$META_DIR/RoomLockProtocol" \
+  -simulate num=500 -depth 50 -seed 1 \
+  -config formal/RoomLockProtocol.cfg formal/RoomLockProtocol.tla
+java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC \
+  -workers auto -metadir "$META_DIR/MultitrackRecorderLifecycle" \
+  -config formal/MultitrackRecorderLifecycle.cfg formal/MultitrackRecorderLifecycle.tla
+rm -rf "$META_DIR"
 ```
 
 ## Audio Benchmark Unit Tests

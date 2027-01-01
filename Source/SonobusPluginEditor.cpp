@@ -105,7 +105,8 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor(SonobusAudioProcessor& 
 
     if (JUCEApplicationBase::isStandaloneApp()) {
 #if !(JUCE_IOS || JUCE_ANDROID)
-        processor.startAooServer();
+        if (processor.isAooServerEnabled())
+            processor.startAooServer();
 #endif
         setResizable(true, false);
 
@@ -1252,6 +1253,14 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
                 info.addDefaultKeypress ('c', ModifierKeys::commandModifier | ModifierKeys::altModifier);
             }
             break;
+#if !(JUCE_IOS || JUCE_ANDROID)
+        case SonobusCommands::ToggleBuiltInServer:
+            info.setInfo(TRANS("Enable Built-In Server (Port 10999)"),
+                         TRANS("Start or stop the local built-in AOO connection server"), TRANS("Room"), 0);
+            info.setActive(JUCEApplicationBase::isStandaloneApp());
+            info.setTicked(processor.isAooServerRunning());
+            break;
+#endif
         default:
             break;
         }
@@ -1269,6 +1278,10 @@ void SonobusAudioProcessorEditor::getAllCommands (Array<CommandID>& cmds) {
     cmds.add(SonobusCommands::ShowOptions);
     cmds.add(SonobusCommands::CheckForNewVersion);
     cmds.add(SonobusCommands::CopyGroupLink);
+#if !(JUCE_IOS || JUCE_ANDROID)
+    if (JUCEApplicationBase::isStandaloneApp())
+        cmds.add(SonobusCommands::ToggleBuiltInServer);
+#endif
 }
 
 bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
@@ -1364,6 +1377,26 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
             }
             break;
         }
+#if !(JUCE_IOS || JUCE_ANDROID)
+        case SonobusCommands::ToggleBuiltInServer: {
+            if (JUCEApplicationBase::isStandaloneApp()) {
+                const bool enable = !processor.isAooServerRunning();
+                processor.setAooServerEnabled(enable);
+                if (enable) {
+                    if (processor.isAooServerRunning())
+                        showRoomChip(TRANS("Built-in server started (port 10999)."));
+                    else
+                        showRoomChip(TRANS("Failed to start built-in server (port 10999)."));
+                } else {
+                    showRoomChip(TRANS("Built-in server stopped."));
+                }
+                if (menuBarModel)
+                    menuBarModel->menuItemsChanged();
+                commandManager.commandStatusChanged();
+            }
+            break;
+        }
+#endif
         case StandardApplicationCommandIDs::quit: {
             if (JUCEApplicationBase::isStandaloneApp()) {
                 if (requestedQuit())
@@ -1413,6 +1446,12 @@ PopupMenu SonobusAudioProcessorEditor::SonobusMenuBarModel::getMenuForIndex (int
             retval.addSeparator();
             retval.addCommandItem (&parent.commandManager, SonobusCommands::CopyGroupLink);
             retval.addCommandItem(&parent.commandManager, SonobusCommands::ShowOptions);
+#if !(JUCE_IOS || JUCE_ANDROID)
+            if (JUCEApplicationBase::isStandaloneApp()) {
+                retval.addSeparator();
+                retval.addCommandItem(&parent.commandManager, SonobusCommands::ToggleBuiltInServer);
+            }
+#endif
             break;
         case MenuViewIndex:
             retval.addCommandItem(&parent.commandManager, SonobusCommands::ChatToggle);

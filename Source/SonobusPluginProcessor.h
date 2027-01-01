@@ -40,6 +40,7 @@
 #include "RoomMultitrackRecorder.h"
 #include "RoomLockState.h"
 #include "RoomMixSnapshot.h"
+#include "RoomEndpointTable.h"
 
 namespace SonoAudio {
 class Metronome;
@@ -57,10 +58,10 @@ struct AooServerConnectionInfo
 
     static constexpr int maxNicknameLength = 64;
     static constexpr int maxRoomNameLength = 128;
-    
+
     ValueTree getValueTree() const;
     void setFromValueTree(const ValueTree & val);
-    
+
     String userName;
     String userPassword;
     String groupName;
@@ -68,7 +69,7 @@ struct AooServerConnectionInfo
     bool   groupIsPublic = false;
     String serverHost;
     int    serverPort = DEFAULT_SERVER_PORT;
-    
+
     int64 timestamp; // milliseconds since 1970
 };
 
@@ -125,7 +126,7 @@ inline bool operator!=(const AooServerConnectionInfo& lhs, const AooServerConnec
 inline bool operator<(const AooServerConnectionInfo& lhs, const AooServerConnectionInfo& rhs)
 {
     // default sorting most recent first
-    return (lhs.timestamp > rhs.timestamp); 
+    return (lhs.timestamp > rhs.timestamp);
 }
 
 
@@ -144,7 +145,7 @@ public:
     enum AutoNetBufferMode {
         AutoNetBufferModeOff = 0,
         AutoNetBufferModeAutoIncreaseOnly,
-        AutoNetBufferModeAutoFull,        
+        AutoNetBufferModeAutoFull,
         AutoNetBufferModeInitAuto
     };
 
@@ -183,7 +184,7 @@ public:
         {
             return codec == CodecOpus ? bitrate < 96000 : bitdepth == 4;
         }
-        
+
         String name;
         AudioCodecFormatCodec codec;
         // PCM options
@@ -200,7 +201,7 @@ public:
         String destName;
         float latencyMs = 0.0f; // one way latency from source->dest in ms
     };
-    
+
     int32 getCurrSamplesPerBlock() const { return currSamplesPerBlock; }
     // SonoRoom: audio thread heartbeat and safety telemetry
     std::int64_t getLastProcessBlockMs() const noexcept { return mLastProcessBlockMs.load(std::memory_order_relaxed); }
@@ -243,7 +244,7 @@ public:
 
     //bool canAddBus    (bool isInput) const override   { return (! isInput && getBusCount (false) < 10); }
     //bool canRemoveBus (bool isInput) const override   { return (! isInput && getBusCount (false) > 1); }
-    
+
     //==============================================================================
     void getStateInformation (MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
@@ -258,7 +259,7 @@ public:
     bool saveCurrentAsDefaultPluginSettings();
     void resetDefaultPluginSettings();
     bool loadDefaultPluginSettings();
-    
+
     AudioProcessorValueTreeState& getValueTreeState();
 
     static String paramInGain;
@@ -302,13 +303,16 @@ public:
     // server stuff
     void startAooServer();
     void stopAooServer();
-    
+    void setAooServerEnabled(bool enabled);
+    bool isAooServerEnabled() const noexcept { return mAooServerEnabled.load(std::memory_order_acquire); }
+    bool isAooServerRunning() const;
+
     // client stuff
-    
+
     // if value is 0, the system will choose any available UDP port (default)
     void setUseSpecificUdpPort(int port);
     int getUseSpecificUdpPort() const { return mUseSpecificUdpPort; }
-    
+
     bool connectToServer(const String & host, int port, const String & username, const String & passwd="");
     bool connectAndJoinRoom(const AooServerConnectionInfo & info);
     bool isConnectedToServer() const;
@@ -453,13 +457,13 @@ public:
     }
 
     // peer stuff
-    
-    EndpointState * findOrAddEndpoint(const String & host, int port, int64_t relayId = 0);
-    EndpointState * findOrAddRawEndpoint(void * rawaddr, int64_t relayId = 0);
+
+    EndpointState* findRawEndpoint(const struct sockaddr* rawaddr, int64_t relayId = 0);
+    EndpointState* findOrAddEndpoint(const String& host, int port, int64_t relayId = 0);
+    EndpointState* findOrAddRawEndpoint(void* rawaddr, int64_t relayId = 0);
 
     int getUdpLocalPort() const { return mUdpLocalPort; }
     IPAddress getLocalIPAddress() const { return mLocalIPAddress; }
-    
 
     int getSendChannels() const { return mSendChannels.get(); }
 
@@ -474,9 +478,9 @@ public:
     bool setRemotePeerTransportMode(int index, int32_t mode);
     bool isRemotePeerRelayAvailable(int index) const;
     bool isRemotePeerTransportModeFailed(int index) const;
-    
+
     bool removeAllRemotePeers();
-    
+
     int getNumberRemotePeers() const;
 
     void setRemotePeerLevelGain(int index, float levelgain);
@@ -499,7 +503,7 @@ public:
 
 
     bool isRemotePeerUserInGroup(const String & name) const;
-    
+
     void setRemotePeerUserName(int index, const String & name);
     String getRemotePeerUserName(int index) const;
     bool getRemotePeerRelayed(int index) const;
@@ -555,7 +559,15 @@ public:
     }
     float getSelfStreamIntegratedLufs() const { return selfStreamLoudnessMeter.getIntegratedLufs(); }
     void resetSelfStreamLoudness() { selfStreamLoudnessMeter.requestReset(); }
-    void beginStreamOutputBlock() noexcept { streamMixReady.reset(); }
+    void beginStreamOutputBlock(bool externalConsumerActive = false) noexcept
+    {
+        streamMixReady.reset();
+        externalStreamConsumerActive.store(externalConsumerActive, std::memory_order_release);
+    }
+    bool isExternalStreamConsumerActive() const noexcept
+    {
+        return externalStreamConsumerActive.load(std::memory_order_acquire);
+    }
 
     // SonoRoom: master bus insert chains, configurable soft limiter, and telemetry.
     enum class MasterInsertTarget : int { StreamMix = 0, LocalOutput = 1 };
@@ -722,7 +734,6 @@ public:
 
     bool getRemotePeerReceiveBufferFillRatio(int index, float & retratio, float & retstddev) const;
 
-    
     void setRemotePeerSendActive(int index, bool active);
     bool getRemotePeerSendActive(int index) const;
 
@@ -738,7 +749,6 @@ public:
     void setRemotePeerSoloed(int index, bool soloed);
     bool getRemotePeerSoloed(int index) const;
 
-    
     int64_t getRemotePeerPacketsReceived(int index) const;
     int64_t getRemotePeerPacketsSent(int index) const;
 
@@ -751,7 +761,7 @@ public:
 
     bool getRemotePeerSafetyMuted(int index) const;
     bool getRemotePeerBlockedUs(int index) const;
-    
+
     struct LatencyInfo
     {
         float pingMs = 0.0f;
@@ -832,7 +842,6 @@ public:
     void setChangingDefaultRecvAudioCodecSetsExisting(bool flag) { mChangingDefaultRecvAudioCodecChangesAll = flag; }
     bool getChangingDefaultRecvAudioCodecSetsExisting() const { return mChangingDefaultRecvAudioCodecChangesAll;}
 
-    
     String getAudioCodeFormatName(int formatIndex) const;
     bool getAudioCodeFormatInfo(int formatIndex, AudioCodecFormatInfo & retinfo) const;
 
@@ -963,7 +972,7 @@ public:
     bool getRemotePeerReceiveAudioCodecFormat(int index, AudioCodecFormatInfo & retinfo) const;
     bool setRequestRemotePeerSendAudioCodecFormat(int index, int formatIndex);
     int getRequestRemotePeerSendAudioCodecFormat(int index) const; // -1 is no preferences
-    
+
     int getRemotePeerSendPacketsize(int index) const;
     void setRemotePeerSendPacketsize(int index, int psize);
 
@@ -990,10 +999,10 @@ public:
     foleys::LevelMeterSource * getRemotePeerRecvMeterSource(int index);
     foleys::LevelMeterSource * getRemotePeerSendMeterSource(int index);
     float consumeRemotePeerRecvPeak(int index);
-    
+
     void setRemotePeerConnected(int index, bool active);
     bool getRemotePeerConnected(int index) const;
-    
+
     bool getRemotePeerAddressInfo(int index, String & rethost, int & retport) const;
 
     int getActiveSendChannelCount() const { return mActiveSendChannels.get(); }
@@ -1044,15 +1053,16 @@ public:
     }
 
     bool isAnythingRoutedToPeer(int index) const;
-    
+
     bool isAnythingSoloed() const { return mAnythingSoloed.get(); }
-    
+
     // IP block list
-    bool isAddressBlocked(const String & ipaddr) const;
+    bool isAddressBlocked(const String& ipaddr) const;
+    bool isRawAddressBlocked(const struct sockaddr* sa) const;
     void addBlockedAddress(const String & ipaddr);
     void removeBlockedAddress(const String & ipaddr);
     StringArray getAllBlockedAddresses() const;
-    
+
     class ClientListener {
     public:
         virtual ~ClientListener() {}
@@ -1083,7 +1093,7 @@ public:
         {
         }
     };
-    
+
     void addClientListener(ClientListener * l) {
         clientListeners.add(l);
     }
@@ -1157,6 +1167,14 @@ public:
     bool getReconnectAfterServerLoss() const { return mReconnectAfterServerLoss.get(); }
     void setReconnectAfterServerLoss(bool flag) { mReconnectAfterServerLoss = flag; }
 
+    bool getAllowDirectBlindInvites() const noexcept
+    {
+        return mAllowDirectBlindInvites.load(std::memory_order_relaxed);
+    }
+    void setAllowDirectBlindInvites(bool flag) noexcept
+    {
+        mAllowDirectBlindInvites.store(flag, std::memory_order_relaxed);
+    }
 
     PeerDisplayMode getPeerDisplayMode() const { return mPeerDisplayMode; }
     void setPeerDisplayMode(PeerDisplayMode mode) { mPeerDisplayMode = mode; }
@@ -1190,7 +1208,7 @@ public:
 
     // support dir path
     File getSupportDir() const { return mSupportDir; }
-    
+
     // language
     void setLanguageOverrideCode(const String & code) { mLangOverrideCode = code; }
     String getLanguageOverrideCode() const { return mLangOverrideCode; }
@@ -1205,7 +1223,7 @@ public:
 private:
     //==============================================================================
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SonobusAudioProcessor)
-    
+
     struct PeerStateCache
     {
         PeerStateCache();
@@ -1234,19 +1252,17 @@ private:
     // key is peer name
     typedef std::map<String, PeerStateCache>  PeerStateCacheMap;
 
-
-
-    
     void initializeAoo(int udpPort=0);
     void cleanupAoo();
     void resetAooClientEngine(bool preserveMetronome);
     void configurePeerAooStreams(RemotePeer& peer);
-    
+
     void doReceiveData();
     void doSendData();
     void handleEvents();
 
-    bool handleOtherMessage(EndpointState * endpoint, const char *msg, int32_t n);
+    bool handleOtherMessage(EndpointState* endpoint, const char* msg, int32_t n);
+    static bool canHandleUnknownEndpointOscMessage(const char* msg, int32_t n);
 
     int32_t sendPeerMessage(RemotePeer * peer, const char *msg, int32_t n);
 
@@ -1317,7 +1333,7 @@ private:
     uint64_t computeInsertFingerprint() const;
     uint64_t computeParamFingerprint() const;
     void capturePersistentInsertSnapshots();
-    
+
     void loadPeerCacheFromState();
     void storePeerCacheToState();
 
@@ -1330,15 +1346,13 @@ private:
     void sendReqLatInfoToAll();
 
     void moveOldMisplacedFiles();
-    
+
     bool reconnectToMostRecent();
     bool sendServerConnect(const String & host, int port, const String & username, const String & passwd);
     bool sendServerGroupJoin(const String & group, const String & password, bool isPublic);
 
-    
     ListenerList<ClientListener> clientListeners;
 
-    
     AudioSampleBuffer tempBuffer;
     AudioSampleBuffer mixBuffer;
     AudioSampleBuffer workBuffer;
@@ -1420,6 +1434,8 @@ private:
     std::shared_ptr<std::atomic<uint64_t>> masterPostInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
     std::shared_ptr<std::atomic<bool>> masterPostInsertRestoring = std::make_shared<std::atomic<bool>>(false);
     roomstream::FreshMix streamMixReady;
+    std::atomic<bool> externalStreamConsumerActive{false};
+    roomstream::StreamDemandTracker mStreamDemandTracker;
     roomsharedreverb::PluginHost sharedReverbHostPlugin;
     std::unique_ptr<DocumentWindow> sharedReverbPluginEditor;
     aoo::isource::pointer sharedReverbSource;
@@ -1484,6 +1500,7 @@ private:
     Atomic<float>   mDefUserLevel    { 1.0f };
     Atomic<bool> mSyncMetToHost{false};
     Atomic<bool>   mReconnectAfterServerLoss  { true };
+    std::atomic<bool> mAllowDirectBlindInvites{false};
 
     float mLastInputGain    = 0.0f;
     float mLastDry    = 0.0f;
@@ -1498,12 +1515,12 @@ private:
     float mLastInMonPan2 = 1.0f;
     bool mLastMetEnabled = false;
     bool mFreshInit = true;
-    
+
     Atomic<bool>   mAnythingSoloed  { false };
 
 
     int defaultAutoNetbufMode = AutoNetBufferModeAutoFull;
-    
+
     bool mChangingDefaultAudioCodecChangesAll = false;
     bool mChangingDefaultRecvAudioCodecChangesAll = false;
 
@@ -1521,12 +1538,12 @@ private:
     float mAutoresizeDropRateThresh = 0.5f;
 
     bool hasInitializedInMonPanners = false;
-    
+
     int maxBlockSize = 4096;
 
     int mSinkBlocksize = 1024;
     int mSourceBlocksize = 1024;
-    
+
     std::atomic<int> currSamplesPerBlock { 256 };
     int lastSamplesPerBlock = 256;
 
@@ -1534,7 +1551,7 @@ private:
     Atomic<bool> mNeedsSampleSetup  { false };
 
     float meterRmsWindow = 0.0f;
-    
+
     int lastInputChannels = 0;
     int lastOutputChannels = 0;
 
@@ -1552,7 +1569,7 @@ private:
     Atomic<int> mActiveSendChannels { 0 };
 
     PeerDisplayMode mPeerDisplayMode = PeerDisplayModeFull;
-    
+
     PeerStateCacheMap mPeerStateCacheMap;
     mutable CriticalSection mPeerStateCacheLock;
     using RoomPeerKey = std::tuple<String, int, String, String>;
@@ -1561,7 +1578,7 @@ private:
     int32_t mNextPeerId = 1;
     RoomReconnectState::RoomRebuildPreserver<std::shared_ptr<roompeerreceive::Insert>> mPreservedPeerRebuildStates;
     String mRebuildSharedReverbRoom;
-    
+
     // top level meter sources
     foleys::LevelMeterSource inputMeterSource;
     foleys::LevelMeterSource postinputMeterSource;
@@ -1578,10 +1595,11 @@ private:
     aoo::isource::pointer mAooDummySource;
 
     aoo::net::iserver::pointer mAooServer;
+    std::atomic<bool> mAooServerEnabled{false};
     aoo::net::iclient::pointer mAooClient;
 
     std::unique_ptr<EndpointState> mServerEndpoint;
-    
+
     bool mAutoconnectGroupPeers = true;
     bool mIsConnectedToServer = false;
     String mCurrentJoinedGroup;
@@ -1595,49 +1613,34 @@ private:
     double mPrevSampleRate = 0.0;
 
     // we will add sinks for any peer we invite, as part of a RemoteSource
-    
-    
+
     std::unique_ptr<DatagramSocket> mUdpSocket;
     int mUdpLocalPort;
     IPAddress mLocalIPAddress;
-    
+
     class SendThread;
     class RecvThread;
     class EventThread;
     class ServerThread;
     class ClientThread;
-    
+
     CriticalSection  mEndpointsLock;
     ReadWriteLock    mCoreLock;
     mutable CriticalSection  mClientLock;
     CriticalSection  mSourceFormatLock;
 
-    struct EndpointKey {
-        uint8_t addr[16]{};
-        uint16_t port = 0;
-        uint8_t family = 0; // 1 = IPv4, 2 = IPv6
-        uint8_t reserved = 0;
-        bool operator==(const EndpointKey& o) const noexcept
-        {
-            return family == o.family && port == o.port && std::memcmp(addr, o.addr, sizeof(addr)) == 0;
-        }
-    };
-    struct EndpointKeyHash {
-        size_t operator()(const EndpointKey& k) const noexcept
-        {
-            uint64_t h1 = 0, h2 = 0;
-            std::memcpy(&h1, k.addr, 8);
-            std::memcpy(&h2, k.addr + 8, 8);
-            size_t h = std::hash<uint64_t>{}(h1) ^ (std::hash<uint64_t>{}(h2) * 0x9e3779b97f4a7c15ULL);
-            h ^= std::hash<uint32_t>{}((static_cast<uint32_t>(k.port) << 8) | k.family) + 0x9e3779b9U + (h << 6) +
-                 (h >> 2);
-            return h;
-        }
-    };
+    using EndpointKey = roomnet::EndpointKey;
+    using EndpointKeyHash = roomnet::EndpointKeyHash;
 
-    OwnedArray<EndpointState> mEndpoints;
-    std::unordered_map<EndpointKey, EndpointState*, EndpointKeyHash> mEndpointByAddr;
-    std::unordered_map<int64_t, EndpointState*> mEndpointByRelayId;
+    std::shared_ptr<EndpointState> findRawEndpointShared(const struct sockaddr* rawaddr, int64_t relayId = 0);
+    std::shared_ptr<EndpointState> findEndpointShared(const String& host, int port, int64_t relayId = 0);
+    std::shared_ptr<EndpointState> findOrAddRawEndpointShared(const void* rawaddr, int64_t relayId = 0,
+                                                              bool isAuthoritative = true);
+    std::shared_ptr<EndpointState> findOrAddEndpointShared(const String& host, int port, int64_t relayId = 0,
+                                                           bool isAuthoritative = true);
+    bool isEndpointProtectedLocked(const EndpointState* ep) const;
+
+    roomnet::BoundedEndpointTable<EndpointState> mEndpointTable;
 
     struct KnownGroupPeerInfo {
         String groupName;
@@ -1650,7 +1653,7 @@ private:
 
     Array<AooServerConnectionInfo> mRecentConnectionInfos;
     CriticalSection  mRecentsLock;
-    
+
     AooServerConnectionInfo mPendingReconnectInfo;
     std::atomic<bool> mPendingReconnect { false };
     std::atomic<bool> mCancellingReconnect { false };
@@ -1660,28 +1663,26 @@ private:
     Atomic<bool> mMicTestLoopback { false };
     Atomic<float> deviceInputLatencyMs { 0.0f };
     Atomic<float> deviceOutputLatencyMs { 0.0f };
-    
+
     class ServerReconnectTimer : public Timer
     {
     public:
         ServerReconnectTimer(SonobusAudioProcessor & proc) : processor(proc) {
         }
-        
+
         void timerCallback() override;
         int nextDelayMs = 1000;
-        
+
         SonobusAudioProcessor & processor;
     };
 
     ServerReconnectTimer mReconnectTimer;
-    
+
     CriticalSection  mRemotesLock;
 
     std::map<String,AooPublicGroupInfo> mPublicGroupInfos;
     CriticalSection  mPublicGroupsLock;
 
-    
-    
     Array<AudioCodecFormatInfo> mAudioFormats;
     int mDefaultAudioFormatIndex = 5; // Opus 128 kbps/ch
     Atomic<bool> automaticSafeCodec { false };
@@ -1699,7 +1700,7 @@ private:
     std::atomic<std::int64_t> mLastProcessBlockMs { 0 };
     std::atomic<std::uint64_t> mSafetyNonFiniteCount { 0 };
     std::atomic<std::uint64_t> mSafetySoftClipCount { 0 };
-    
+
     RangedAudioParameter * mDefaultAudioFormatParam;
 
 
@@ -1772,7 +1773,7 @@ private:
 
     // metronome
     std::unique_ptr<SonoAudio::Metronome> mMetronome;
-   
+
     // misc
     bool mSliderSnapToMouse = true;
     int mixerInsertWellHeight = 164;
@@ -1782,12 +1783,12 @@ private:
     int mixerLiveSmoothDurationMs = 1500;
     bool mDisableKeyboardShortcuts = false;
     VideoLinkInfo mVideoLinkInfo;
-    
+
     File mSupportDir;
-    
+
     // global config
     ValueTree   mGlobalState;
-    
+
     String mLangOverrideCode;
     float mUiScaleFactor = 1.0f;
     bool mUseUniversalFont = false;
