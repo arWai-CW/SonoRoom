@@ -23,6 +23,7 @@
 #include "ChannelGroup.h"
 
 #include "RoomServerAddress.h"
+#include "RoomPeerDispatchIndex.h"
 #include "RoomPeerReceiveInsert.h"
 #include "RoomPeerRoster.h"
 #include "RoomSharedReverbHost.h"
@@ -30,6 +31,8 @@
 #include "RoomSharedAuxBus.h"
 #include "RoomEffectPresets.h"
 #include "RoomInputMute.h"
+#include "RoomInputGain.h"
+#include "RoomInputDynamics.h"
 #include "RoomStreamMix.h"
 #include "RoomSessionMode.h"
 #include "RoomTitle.h"
@@ -822,7 +825,12 @@ public:
     void setInputPolarityInvert(int changroup, bool invert);
     bool getInputPolarityInvert(int changroup);
 
-    bool getInputEffectsActive(int changroup) const { return mInputChannelGroups[changroup].params.invertPolarity; }
+    bool getInputEffectsActive(int changroup) const
+    {
+        if (changroup < 0 || changroup >= MAX_CHANGROUPS)
+            return inputDynamics.isAnyEnabled();
+        return mInputChannelGroups[changroup].params.invertPolarity || inputDynamics.isAnyEnabled();
+    }
 
     bool getInputMonitorEffectsActive(int changroup) const
     {
@@ -872,6 +880,7 @@ public:
     String getRoomLockHost() const;
     bool canToggleRoomLock() const;
     bool allowUserIntoLockedRoom(const String& userName);
+    StringArray getRoomLockAllowedUsers() const;
 
     // SonoRoom P3-1: Member Mix Ratio Snapshots.
     roommixsnapshot::MixSnapshotData captureMixSnapshot(const String& name) const;
@@ -1013,6 +1022,22 @@ public:
     void unmuteAllInputChannels() { inputChannelMute.unmuteAll(); }
     bool hasAnyInputChannelMuted() const { return inputChannelMute.anyMuted(getMixerInputChannelCount()); }
     int getActiveUnmutedInputChannelCount() const { return inputChannelMute.countActive(getMixerInputChannelCount()); }
+
+    // Per-input channel gain (single-group binds to group gain; multi-input supports per-channel trim).
+    float getInputChannelGain(int ch) const;
+    void setInputChannelGain(int ch, float gain);
+    void resetAllInputChannelGains();
+
+    // Built-in zero-latency JUCE DSP input dynamics (Noise Gate + Compressor).
+    roominput::InputDynamicsParams getInputDynamicsParams() const noexcept { return inputDynamics.getParams(); }
+    void setInputDynamicsParams(const roominput::InputDynamicsParams& params);
+    void applyInputDynamicsPreset(roominput::InputDynamicsPreset preset);
+    bool isInputDynamicsActive() const noexcept { return inputDynamics.isAnyEnabled(); }
+    float getInputDynamicsGainReductionDb() const noexcept { return inputDynamics.getGainReductionDb(); }
+    static constexpr int getInputDynamicsLatencySamples() noexcept
+    {
+        return roominput::InputDynamicsProcessor::getLatencySamples();
+    }
     juce::String getInputChannelCustomName(int ch) const
     {
         for (int i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
@@ -1581,8 +1606,10 @@ private:
     roomloudness::IntegratedLoudnessMeter metLoudnessMeter;
     roomloudness::IntegratedLoudnessMeter outputLoudnessMeter;
 
-    // Per-input channel output mute state (control + audio thread).
+    // Per-input channel output mute, gain, and built-in input dynamics (control + audio thread).
     roominput::ChannelMuteController inputChannelMute;
+    roominput::ChannelGainController inputChannelGain;
+    roominput::InputDynamicsProcessor inputDynamics;
 
     // AOO stuff
     aoo::isource::pointer mAooDummySource;
@@ -1641,6 +1668,7 @@ private:
     };
 
     OwnedArray<RemotePeer> mRemotePeers;
+    roomnet::PeerDispatchIndex<RemotePeer, EndpointState> mPeerDispatchIndex;
     std::unordered_map<EndpointState*, KnownGroupPeerInfo> mKnownGroupPeerEndpoints;
     roomaudio::PeerRoster<RemotePeer> mAudioPeerRoster;
 

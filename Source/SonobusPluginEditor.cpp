@@ -11,12 +11,6 @@
 #include "SharedReverbView.h"
 #include "RoomStyle.h"
 
-#if JUCE_ANDROID
-#include "juce_core/native/juce_BasicNativeHeaders.h"
-#include "juce_core/juce_core.h"
-#include "juce_core/native/juce_JNIHelpers_android.h"
-#endif
-
 enum {
     PeriodicUpdateTimerId = 0,
     CheckForNewVersionTimerId
@@ -51,11 +45,7 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor(SonobusAudioProcessor& 
         String username = processor.getCurrentUsername();
 
         if (username.isEmpty()) {
-#if JUCE_IOS
-            username = SystemStats::getComputerName();
-#else
             username = SystemStats::getFullUserName();
-#endif
         }
         if (username.isEmpty()) { // fallback
             username = SystemStats::getComputerName();
@@ -92,10 +82,8 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor(SonobusAudioProcessor& 
     commandManager.registerAllCommandsForTarget (this);
 
     if (JUCEApplicationBase::isStandaloneApp()) {
-#if !(JUCE_IOS || JUCE_ANDROID)
         if (processor.isAooServerEnabled())
             processor.startAooServer();
-#endif
         setResizable(true, false);
 
         commandManager.registerAllCommandsForTarget (JUCEApplication::getInstance());
@@ -400,11 +388,7 @@ void SonobusAudioProcessorEditor::roomLockBlockedJoin(SonobusAudioProcessor* com
     juce::MessageManager::callAsync([safe, userName, isLocalBlocked] {
         if (!safe)
             return;
-        const String display = userName.isNotEmpty() ? userName : TRANS("Unknown");
-        if (isLocalBlocked)
-            safe->showRoomChip(TRANS("Room is locked by ") + display);
-        else
-            safe->showRoomChip(TRANS("Room locked — blocked ") + display);
+        safe->notifyRoomLockBlockedJoin(userName, isLocalBlocked);
     });
 }
 
@@ -1176,14 +1160,12 @@ void SonobusAudioProcessorEditor::getCommandInfo(CommandID cmdID, ApplicationCom
             info.setActive(currConnected && !currGroup.isEmpty());
             info.addDefaultKeypress('c', ModifierKeys::commandModifier | ModifierKeys::altModifier);
             break;
-#if !(JUCE_IOS || JUCE_ANDROID)
         case SonobusCommands::ToggleBuiltInServer:
             info.setInfo(TRANS("Enable Built-In Server (Port 10999)"),
                          TRANS("Start or stop the local built-in AOO connection server"), TRANS("Room"), 0);
             info.setActive(JUCEApplicationBase::isStandaloneApp());
             info.setTicked(processor.isAooServerRunning());
             break;
-#endif
         default:
             break;
         }
@@ -1201,10 +1183,8 @@ void SonobusAudioProcessorEditor::getAllCommands (Array<CommandID>& cmds) {
     cmds.add(SonobusCommands::ShowOptions);
     cmds.add(SonobusCommands::CheckForNewVersion);
     cmds.add(SonobusCommands::CopyGroupLink);
-#if !(JUCE_IOS || JUCE_ANDROID)
     if (JUCEApplicationBase::isStandaloneApp())
         cmds.add(SonobusCommands::ToggleBuiltInServer);
-#endif
 }
 
 bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
@@ -1300,7 +1280,6 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
             }
             break;
         }
-#if !(JUCE_IOS || JUCE_ANDROID)
         case SonobusCommands::ToggleBuiltInServer: {
             if (JUCEApplicationBase::isStandaloneApp()) {
                 const bool enable = !processor.isAooServerRunning();
@@ -1319,7 +1298,6 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
             }
             break;
         }
-#endif
         case StandardApplicationCommandIDs::quit: {
             if (JUCEApplicationBase::isStandaloneApp()) {
                 if (requestedQuit())
@@ -1369,12 +1347,10 @@ PopupMenu SonobusAudioProcessorEditor::SonobusMenuBarModel::getMenuForIndex (int
             retval.addSeparator();
             retval.addCommandItem (&parent.commandManager, SonobusCommands::CopyGroupLink);
             retval.addCommandItem(&parent.commandManager, SonobusCommands::ShowOptions);
-#if !(JUCE_IOS || JUCE_ANDROID)
             if (JUCEApplicationBase::isStandaloneApp()) {
                 retval.addSeparator();
                 retval.addCommandItem(&parent.commandManager, SonobusCommands::ToggleBuiltInServer);
             }
-#endif
             break;
         case MenuViewIndex:
             retval.addCommandItem(&parent.commandManager, SonobusCommands::ChatToggle);

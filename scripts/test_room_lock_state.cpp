@@ -282,6 +282,58 @@ int main()
         assert(!joiner.shouldAcceptRejection("Eve", "Alice", "Alice", false, true, false));
     }
 
+    // 14. PendingAdmissionQueue deduplication, recency ordering, pruning, removal, sanitization, and capacity bound.
+    {
+        PendingAdmissionQueue queue;
+        assert(queue.empty() && queue.size() == 0);
+
+        // Empty / whitespace / separator-only usernames are ignored.
+        assert(!queue.recordBlockedJoin("", 100.0));
+        assert(!queue.recordBlockedJoin("   \t\n ", 100.0));
+        assert(!queue.recordBlockedJoin(std::string(1, kAllowListSeparator), 100.0));
+        assert(queue.empty());
+
+        // Recording two blocked members stores both, most recent first.
+        assert(queue.recordBlockedJoin("  Dave ", 1000.0));
+        assert(queue.recordBlockedJoin("Eve", 2000.0));
+        assert(queue.size() == 2);
+        assert(queue.items()[0].userName == "Eve" && queue.items()[0].lastAttemptMs == 2000.0);
+        assert(queue.items()[1].userName == "Dave" && queue.items()[1].lastAttemptMs == 1000.0);
+
+        // Duplicate attempt deduplicates by username, updates timestamp, and moves to front.
+        assert(queue.recordBlockedJoin("Dave", 3500.0));
+        assert(queue.size() == 2);
+        assert(queue.items()[0].userName == "Dave" && queue.items()[0].lastAttemptMs == 3500.0);
+        assert(queue.items()[1].userName == "Eve" && queue.items()[1].lastAttemptMs == 2000.0);
+
+        // Sanitization strips control separator.
+        assert(queue.recordBlockedJoin(std::string("Frank") + kAllowListSeparator + "X", 4000.0));
+        assert(queue.size() == 3 && queue.items()[0].userName == "FrankX");
+
+        // pruneAdmitted removes any pending user already in the allowlist.
+        queue.pruneAdmitted({"Alice", "Dave"});
+        assert(queue.size() == 2);
+        assert(queue.items()[0].userName == "FrankX");
+        assert(queue.items()[1].userName == "Eve");
+
+        // Explicit remove removes matching user only.
+        assert(!queue.remove("NotPresent"));
+        assert(queue.remove("  Eve  "));
+        assert(queue.size() == 1 && queue.items()[0].userName == "FrankX");
+
+        // Clear empties the queue (used on unlock / leave).
+        queue.clear();
+        assert(queue.empty() && queue.size() == 0);
+
+        // Capacity bound evicts oldest entries.
+        for (size_t i = 0; i < PendingAdmissionQueue::kMaxPendingRequests + 5; ++i)
+            assert(queue.recordBlockedJoin("User" + std::to_string(i), static_cast<double>(i)));
+        assert(queue.size() == PendingAdmissionQueue::kMaxPendingRequests);
+        assert(queue.items().front().userName ==
+               "User" + std::to_string(PendingAdmissionQueue::kMaxPendingRequests + 4));
+        assert(queue.items().back().userName == "User5");
+    }
+
     std::cout << "test_room_lock_state PASSED\n";
     return 0;
 }

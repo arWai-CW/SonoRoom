@@ -48,6 +48,7 @@
 #include "RoomAudioFormat.h"
 #include "RoomAudioWatchdog.h"
 #include "RoomDeviceBuffer.h"
+#include "RoomDrawerLayout.h"
 #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
 #include "RoomStreamOutput.h"
 #endif
@@ -224,50 +225,53 @@ public:
     }
 
     /** Pops up a dialog letting the user save the processor's state to a file. */
-    void askUserToSaveState (const String& fileSuffix = String())
+    void askUserToSaveState(const String& fileSuffix = String())
     {
-       #if JUCE_MODAL_LOOPS_PERMITTED
-        FileChooser fc (TRANS("Save current state"), getLastFile(), getFilePatterns (fileSuffix));
+        stateFileChooser =
+            std::make_unique<FileChooser>(TRANS("Save current state"), getLastFile(), getFilePatterns(fileSuffix));
+        auto flags = FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles |
+                     FileBrowserComponent::warnAboutOverwriting;
 
-        if (fc.browseForFileToSave (true))
-        {
-            setLastFile (fc);
+        stateFileChooser->launchAsync(flags, [this](const FileChooser& fc) {
+            if (fc.getResult() == File{})
+                return;
+
+            setLastFile(fc);
 
             MemoryBlock data;
-            processor->getStateInformation (data);
+            processor->getStateInformation(data);
 
-            if (! fc.getResult().replaceWithData (data.getData(), data.getSize()))
-                AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon,
-                                                  TRANS("Error while saving"),
-                                                  TRANS("Couldn't write to the specified file!"));
-        }
-       #else
-        ignoreUnused (fileSuffix);
-       #endif
+            if (!fc.getResult().replaceWithData(data.getData(), data.getSize())) {
+                auto opts = MessageBoxOptions::makeOptionsOk(AlertWindow::WarningIcon, TRANS("Error while saving"),
+                                                             TRANS("Couldn't write to the specified file!"));
+                messageBox = AlertWindow::showScopedAsync(opts, nullptr);
+            }
+        });
     }
 
     /** Pops up a dialog letting the user re-load the processor's state from a file. */
-    void askUserToLoadState (const String& fileSuffix = String())
+    void askUserToLoadState(const String& fileSuffix = String())
     {
-       #if JUCE_MODAL_LOOPS_PERMITTED
-        FileChooser fc (TRANS("Load a saved state"), getLastFile(), getFilePatterns (fileSuffix));
+        stateFileChooser =
+            std::make_unique<FileChooser>(TRANS("Load a saved state"), getLastFile(), getFilePatterns(fileSuffix));
+        auto flags = FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles;
 
-        if (fc.browseForFileToOpen())
-        {
-            setLastFile (fc);
+        stateFileChooser->launchAsync(flags, [this](const FileChooser& fc) {
+            if (fc.getResult() == File{})
+                return;
+
+            setLastFile(fc);
 
             MemoryBlock data;
 
-            if (fc.getResult().loadFileAsData (data))
-                processor->setStateInformation (data.getData(), (int) data.getSize());
-            else
-                AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon,
-                                                  TRANS("Error while loading"),
-                                                  TRANS("Couldn't read from the specified file!"));
-        }
-       #else
-        ignoreUnused (fileSuffix);
-       #endif
+            if (fc.getResult().loadFileAsData(data)) {
+                processor->setStateInformation(data.getData(), (int)data.getSize());
+            } else {
+                auto opts = MessageBoxOptions::makeOptionsOk(AlertWindow::WarningIcon, TRANS("Error while loading"),
+                                                             TRANS("Couldn't read from the specified file!"));
+                messageBox = AlertWindow::showScopedAsync(opts, nullptr);
+            }
+        });
     }
 
     //==============================================================================
@@ -587,6 +591,9 @@ public:
     std::unique_ptr<AudioDeviceManager::AudioDeviceSetup> options;
     Array<MidiDeviceInfo> lastMidiDevices;
 
+    std::unique_ptr<FileChooser> stateFileChooser;
+    ScopedMessageBox messageBox;
+
 private:
 #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
     roomstream::Output streamOutput;
@@ -766,7 +773,7 @@ private:
     CallbackMaxSizeEnforcer maxSizeEnforcer { *this };
 
     //==============================================================================
-    class SettingsComponent : public Component
+    class SettingsComponent : public Component, public roomdrawer::ResponsiveDrawerContent
     {
     public:
         SettingsComponent (StandalonePluginHolder& pluginHolder,
@@ -796,6 +803,11 @@ private:
 
             addAndMakeVisible (deviceSelector);
            #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+            streamControls.setItemHeight(deviceSelector.getItemHeight());
+            streamControls.onPreferredHeightChanged = [this] {
+                if (getWidth() > 0)
+                    resized();
+            };
             addAndMakeVisible (streamControls);
            #endif
             automaticLatencyButton.setButtonText(TRANS("Automatic safe latency"));
@@ -820,7 +832,6 @@ private:
             if (auto* sono = dynamic_cast<SonobusAudioProcessor*>(owner.processor.get())) {
                 sendFormatLabel.setText(TRANS("Send format"), dontSendNotification);
                 sendFormat.setTitle(sendFormatLabel.getText());
-                sendFormatLabel.attachToComponent(&sendFormat, true);
                 sendFormat.setTooltip(TRANS("Estimated audio bandwidth per channel, before network overhead. (*) Bass dropouts have been reported with this format."));
                 for (int i = 0; i < sono->getNumberAudioCodecFormats(); ++i) {
                     SonobusAudioProcessor::AudioCodecFormatInfo format;
@@ -852,7 +863,6 @@ private:
 
                 sendChannelsLabel.setText(TRANS("Send Channels"), dontSendNotification);
                 sendChannels.setTitle(sendChannelsLabel.getText());
-                sendChannelsLabel.attachToComponent(&sendChannels, true);
                 sendChannels.setTooltip(TRANS("Mono and Stereo mix the inputs from your Input Mixer. Inputs with opposite polarity can cancel in Mono. Use one input, check polarity, or choose Send Stereo. Multichannel sends the inputs separately so listeners can mix them."));
                 sendChannels.addItem(TRANS("Send Mono"), 2);
                 sendChannels.addItem(TRANS("Send Stereo"), 3);
@@ -874,9 +884,36 @@ private:
             {
                 addAndMakeVisible (shouldMuteButton);
                 addAndMakeVisible (shouldMuteLabel);
-
-                shouldMuteLabel.attachToComponent (&shouldMuteButton, true);
+                shouldMuteButton.setTitle(shouldMuteLabel.getText());
             }
+        }
+
+        int preferredDrawerHeightForWidth(int width) const override
+        {
+            const int effectiveWidth = width > 0 ? width : 400;
+            const int itemHeight = deviceSelector.getItemHeight();
+            roomdrawer::SettingsHeightSpec spec;
+            spec.width = effectiveWidth;
+            spec.itemHeight = itemHeight;
+            spec.showSendFormat = sendFormat.isVisible();
+            spec.showSendChannels = sendChannels.isVisible();
+#if (JUCE_WINDOWS || JUCE_MAC)
+            spec.showUpdateToggle = checkForUpdatesButton.isVisible();
+#endif
+#if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+            spec.showStreamControls = true;
+            spec.streamHasActionRow = streamControls.hasVisibleActionRow();
+            spec.streamHasCableHint = streamControls.hasVisibleCableHint();
+#else
+            spec.showStreamControls = false;
+#endif
+            spec.showFeedbackLoopMute = owner.getProcessorHasPotentialFeedbackLoop();
+            return roomdrawer::settingsPreferredHeight(spec);
+        }
+
+        void setPreferredDrawerHeightCallback(std::function<void(int)> callback) override
+        {
+            onPreferredHeightChanged = std::move(callback);
         }
 
         void paint (Graphics& g) override
@@ -887,34 +924,73 @@ private:
         void resized() override
         {
             auto r = getLocalBounds();
-            // share the same left column X as sendFormat so the whole drawer lines up
-            automaticLatencyButton.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
+            const int width = r.getWidth();
+            const int itemHeight = deviceSelector.getItemHeight();
+            const bool stacked = roomdrawer::shouldStackSettingsRows(width);
+            const int leftIndent = roomdrawer::settingsLeftIndent(width);
+            const int labelHeight = roomdrawer::settingsStackedLabelHeight(itemHeight);
+
+            if (stacked)
+                automaticLatencyButton.setBounds(r.removeFromTop(itemHeight).reduced(8, 0));
+            else
+                automaticLatencyButton.setBounds(r.removeFromTop(itemHeight).withTrimmedLeft(leftIndent).reduced(8, 0));
+
 #if (JUCE_WINDOWS || JUCE_MAC)
-            checkForUpdatesButton.setBounds(
-                r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
+            if (checkForUpdatesButton.isVisible()) {
+                if (stacked)
+                    checkForUpdatesButton.setBounds(r.removeFromTop(itemHeight).reduced(8, 0));
+                else
+                    checkForUpdatesButton.setBounds(r.removeFromTop(itemHeight).withTrimmedLeft(leftIndent).reduced(8, 0));
+            }
 #endif
-            if (sendFormat.isVisible())
-                sendFormat.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
-            if (sendChannels.isVisible())
-                sendChannels.setBounds(r.removeFromTop(deviceSelector.getItemHeight()).withTrimmedLeft(138).reduced(8, 0));
 
-           #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
-            streamControls.setBounds (r.removeFromTop (streamControls.getNumRows() * deviceSelector.getItemHeight()));
-           #endif
+            auto layoutLabeledControl = [&](Label& lbl, Component& ctrl) {
+                if (!ctrl.isVisible())
+                    return;
+                if (stacked) {
+                    lbl.setJustificationType(Justification::centredLeft);
+                    lbl.setBounds(r.removeFromTop(labelHeight).reduced(8, 0));
+                    ctrl.setBounds(r.removeFromTop(itemHeight).reduced(8, 0));
+                } else {
+                    auto row = r.removeFromTop(itemHeight);
+                    lbl.setJustificationType(Justification::centredRight);
+                    lbl.setBounds(row.removeFromLeft(leftIndent).reduced(8, 0));
+                    ctrl.setBounds(row.reduced(8, 0));
+                }
+            };
 
-            if (owner.getProcessorHasPotentialFeedbackLoop())
-            {
-                auto itemHeight = deviceSelector.getItemHeight();
-                auto extra = r.removeFromTop (itemHeight);
+            layoutLabeledControl(sendFormatLabel, sendFormat);
+            layoutLabeledControl(sendChannelsLabel, sendChannels);
 
-                auto seperatorHeight = (itemHeight >> 1);
-                shouldMuteButton.setBounds (Rectangle<int> (extra.proportionOfWidth (0.35f), seperatorHeight,
-                                                            extra.proportionOfWidth (0.60f), deviceSelector.getItemHeight()));
+#if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+            streamControls.setItemHeight(itemHeight);
+            streamControls.setBounds(r.removeFromTop(streamControls.getPreferredHeight(width, itemHeight)));
+#endif
 
-                r.removeFromTop (seperatorHeight);
+            if (owner.getProcessorHasPotentialFeedbackLoop()) {
+                if (stacked) {
+                    shouldMuteLabel.setJustificationType(Justification::centredLeft);
+                    shouldMuteLabel.setBounds(r.removeFromTop(labelHeight).reduced(8, 0));
+                    shouldMuteButton.setBounds(r.removeFromTop(itemHeight).reduced(8, 0));
+                } else {
+                    auto extra = r.removeFromTop(itemHeight);
+                    auto seperatorHeight = (itemHeight >> 1);
+                    shouldMuteLabel.setJustificationType(Justification::centredRight);
+                    shouldMuteLabel.setBounds(extra.removeFromLeft(leftIndent).reduced(8, 0));
+                    shouldMuteButton.setBounds(extra.reduced(8, 0));
+                    r.removeFromTop(seperatorHeight);
+                }
             }
 
             deviceSelector.setBounds (r);
+
+            if (width > 0 && onPreferredHeightChanged) {
+                const int prefH = preferredDrawerHeightForWidth(width);
+                if (prefH != lastReportedPreferredHeight) {
+                    lastReportedPreferredHeight = prefH;
+                    onPreferredHeightChanged(prefH);
+                }
+            }
         }
 
         ~SettingsComponent() override
@@ -942,6 +1018,8 @@ private:
         ComboBox sendFormat;
         Label sendChannelsLabel;
         ComboBox sendChannels;
+        std::function<void(int)> onPreferredHeightChanged;
+        int lastReportedPreferredHeight = 0;
 
         //==============================================================================
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SettingsComponent)

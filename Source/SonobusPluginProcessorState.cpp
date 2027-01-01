@@ -74,6 +74,24 @@ uint64_t SonobusAudioProcessor::computeParamFingerprint() const
     hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(getMasterLimiterCeilingDb())));
     hash = mixFingerprint(hash, static_cast<uint64_t>(static_cast<int>(getMasterInsertTarget())));
     hash = mixFingerprint(hash, isMasterMonitorStreamMixEnabled() ? 1u : 0u);
+    for (int i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i)
+        hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(mInputChannelGroups[i].params.gain)));
+    for (int ch = 0; ch < getMixerInputChannelCount(); ++ch)
+        hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(inputChannelGain.getGain(ch))));
+    {
+        const auto dyn = inputDynamics.getParams();
+        hash = mixFingerprint(hash, dyn.gateEnabled ? 1u : 0u);
+        hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(dyn.gateThresholdDb)));
+        hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(dyn.gateRatio)));
+        hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(dyn.gateAttackMs)));
+        hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(dyn.gateReleaseMs)));
+        hash = mixFingerprint(hash, dyn.compEnabled ? 1u : 0u);
+        hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(dyn.compThresholdDb)));
+        hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(dyn.compRatio)));
+        hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(dyn.compAttackMs)));
+        hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(dyn.compReleaseMs)));
+        hash = mixFingerprint(hash, static_cast<uint64_t>(std::hash<float>{}(dyn.compMakeupDb)));
+    }
     return hash;
 }
 
@@ -603,6 +621,21 @@ void SonobusAudioProcessor::getStateInformationWithOptions(MemoryBlock& destData
     extraTree.setProperty(sharedAux2ToMonitorKey, isSharedAux2ToMonitor(), nullptr);
     extraTree.setProperty(sharedAux2ToStreamKey, isSharedAux2ToStream(), nullptr);
     extraTree.setProperty(sharedAux2SelfSendGainKey, (double)getSelfSharedAux2SendGain(), nullptr);
+    extraTree.setProperty(inputChannelGainsKey, String(inputChannelGain.serialize()), nullptr);
+    {
+        const auto dyn = inputDynamics.getParams();
+        extraTree.setProperty(inputDynGateEnabledKey, dyn.gateEnabled, nullptr);
+        extraTree.setProperty(inputDynGateThreshDbKey, (double)dyn.gateThresholdDb, nullptr);
+        extraTree.setProperty(inputDynGateRatioKey, (double)dyn.gateRatio, nullptr);
+        extraTree.setProperty(inputDynGateAttackMsKey, (double)dyn.gateAttackMs, nullptr);
+        extraTree.setProperty(inputDynGateReleaseMsKey, (double)dyn.gateReleaseMs, nullptr);
+        extraTree.setProperty(inputDynCompEnabledKey, dyn.compEnabled, nullptr);
+        extraTree.setProperty(inputDynCompThreshDbKey, (double)dyn.compThresholdDb, nullptr);
+        extraTree.setProperty(inputDynCompRatioKey, (double)dyn.compRatio, nullptr);
+        extraTree.setProperty(inputDynCompAttackMsKey, (double)dyn.compAttackMs, nullptr);
+        extraTree.setProperty(inputDynCompReleaseMsKey, (double)dyn.compReleaseMs, nullptr);
+        extraTree.setProperty(inputDynCompMakeupDbKey, (double)dyn.compMakeupDb, nullptr);
+    }
     {
         std::vector<roomeffectpresets::SlotSnapshot> aux2Slots;
         auto* mm = MessageManager::getInstanceWithoutCreating();
@@ -955,7 +988,6 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
 
             setRecordFinishOpens(extraTree.getProperty(recordFinishOpenKey, mRecordFinishOpens));
 
-#if !(JUCE_IOS)
             String urlstr = extraTree.getProperty(defRecordDirURLKey, "");
             if (urlstr.isNotEmpty()) {
                 // doublecheck it's a valid URL due to bad update
@@ -967,20 +999,15 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
                 }
                 setDefaultRecordingDirectory(url);
             } else {
-#if !JUCE_ANDROID
                 // backward compat (but not on android)
                 String filestr = extraTree.getProperty(defRecordDirKey, "");
                 if (filestr.isNotEmpty()) {
                     File recdir = File(filestr);
                     setDefaultRecordingDirectory(URL(recdir));
                 }
-#endif
             }
-#endif
 
-#if !(JUCE_IOS || JUCE_ANDROID)
             setLastBrowseDirectory(extraTree.getProperty(lastBrowseDirKey, mLastBrowseDir));
-#endif
             setSlidersSnapToMousePosition(extraTree.getProperty(sliderSnapKey, mSliderSnapToMouse));
             setMixerInsertWellHeight((int)extraTree.getProperty(mixerInsertWellHeightKey, mixerInsertWellHeight));
             setMixerInputBayCollapsed((bool)extraTree.getProperty(mixerInputBayCollapsedKey, mixerInputBayCollapsed));
@@ -1016,6 +1043,32 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
             selfSharedAux2SendGain.store(
                 roomsharedaux::clampSendGain((float)(double)extraTree.getProperty(sharedAux2SelfSendGainKey, 0.0)),
                 std::memory_order_release);
+            if (extraTree.hasProperty(inputChannelGainsKey))
+                inputChannelGain.deserialize(extraTree.getProperty(inputChannelGainsKey).toString().toStdString());
+            else
+                inputChannelGain.resetAll();
+            {
+                roominput::InputDynamicsParams dyn;
+                dyn.gateEnabled = (bool)extraTree.getProperty(inputDynGateEnabledKey, dyn.gateEnabled);
+                dyn.gateThresholdDb =
+                    (float)(double)extraTree.getProperty(inputDynGateThreshDbKey, (double)dyn.gateThresholdDb);
+                dyn.gateRatio = (float)(double)extraTree.getProperty(inputDynGateRatioKey, (double)dyn.gateRatio);
+                dyn.gateAttackMs =
+                    (float)(double)extraTree.getProperty(inputDynGateAttackMsKey, (double)dyn.gateAttackMs);
+                dyn.gateReleaseMs =
+                    (float)(double)extraTree.getProperty(inputDynGateReleaseMsKey, (double)dyn.gateReleaseMs);
+                dyn.compEnabled = (bool)extraTree.getProperty(inputDynCompEnabledKey, dyn.compEnabled);
+                dyn.compThresholdDb =
+                    (float)(double)extraTree.getProperty(inputDynCompThreshDbKey, (double)dyn.compThresholdDb);
+                dyn.compRatio = (float)(double)extraTree.getProperty(inputDynCompRatioKey, (double)dyn.compRatio);
+                dyn.compAttackMs =
+                    (float)(double)extraTree.getProperty(inputDynCompAttackMsKey, (double)dyn.compAttackMs);
+                dyn.compReleaseMs =
+                    (float)(double)extraTree.getProperty(inputDynCompReleaseMsKey, (double)dyn.compReleaseMs);
+                dyn.compMakeupDb =
+                    (float)(double)extraTree.getProperty(inputDynCompMakeupDbKey, (double)dyn.compMakeupDb);
+                inputDynamics.setParams(dyn);
+            }
             if (extraTree.hasProperty(sharedAux2RackKey)) {
                 const String aux2Xml = extraTree.getProperty(sharedAux2RackKey, String()).toString();
                 if (aux2Xml.isNotEmpty()) {
