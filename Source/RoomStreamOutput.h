@@ -257,6 +257,8 @@ public:
     void sourceStarted (juce::AudioIODevice* source) noexcept { sourceFormat.set (formatOf (source)); }
     void sourceStopped() noexcept                             { sourceFormat.set ({}); }
 
+    bool isProducing() const noexcept { return producing.load(std::memory_order_acquire) != 0; }
+
     void push (float* const* channels, int numChannels, int frames) noexcept
     {
         if (producing.load (std::memory_order_acquire) && numChannels > 0 && channels[0] != nullptr)

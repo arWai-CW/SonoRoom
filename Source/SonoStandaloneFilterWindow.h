@@ -1010,8 +1010,8 @@ private:
        #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
         auto* sonoProcessor = dynamic_cast<SonobusAudioProcessor*> (processor.get());
         if (sonoProcessor != nullptr)
-            sonoProcessor->beginStreamOutputBlock();
-       #endif
+            sonoProcessor->beginStreamOutputBlock(streamOutput.isProducing());
+#endif
         player.audioDeviceIOCallbackWithContext (inputChannelData, numInputChannels,
                                       outputChannelData, numOutputChannels, numSamples, context);
        #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
