@@ -1247,6 +1247,9 @@ MetronomeStrip::MetronomeStrip(SonobusAudioProcessor& p) : StripBase(juce::Colou
         p.getValueTreeState(), SonobusAudioProcessor::paramMetEnabled, power);
     addAndMakeVisible(power);
 
+    beatLedRow.setInterceptsMouseClicks(false, false);
+    addAndMakeVisible(beatLedRow);
+
     // Hidden proxy slider: the SliderAttachment needs a real Slider, but
     // the UI shows the prominent direct-numeric BpmEntry instead of a
     // rotary dial. BpmEntry reads/writes through this slider.
@@ -1264,21 +1267,57 @@ MetronomeStrip::MetronomeStrip(SonobusAudioProcessor& p) : StripBase(juce::Colou
     bpmEntry.setTooltip(TRANS("Tempo in BPM (click to type, +/- to nudge)"));
     addAndMakeVisible(bpmEntry);
 
+    tapButton.setClickingTogglesState(false);
+    tapButton.setButtonText(TRANS("Tap"));
+    tapButton.setTitle(TRANS("Tap Tempo"));
+    tapButton.setTooltip(TRANS("Tap Tempo (T)"));
+    tapButton.onClick = [this] {
+        if (processor.tapMetronomeTempo().has_value())
+            bpmEntry.refreshDisplay();
+    };
+    addAndMakeVisible(tapButton);
+
+    auto styleCombo = [](juce::ComboBox& box) {
+        box.setJustificationType(juce::Justification::centred);
+        box.setColour(juce::ComboBox::backgroundColourId, console::well.brighter(0.03f));
+        box.setColour(juce::ComboBox::outlineColourId, console::border);
+        box.setColour(juce::ComboBox::textColourId, console::textBright);
+        box.setColour(juce::ComboBox::arrowColourId, console::textDim);
+    };
+
     {
         const auto& presets = SonoAudio::Metronome::getTimeSignaturePresets();
         for (int i = 0; i < (int)presets.size(); ++i)
             timeSigBox.addItem(i == 0 ? TRANS("No Accent") : juce::String(presets[(size_t)i].label), i + 1);
     }
-    timeSigBox.setJustificationType(juce::Justification::centred);
-    timeSigBox.setColour(juce::ComboBox::backgroundColourId, console::well.brighter(0.03f));
-    timeSigBox.setColour(juce::ComboBox::outlineColourId, console::border);
-    timeSigBox.setColour(juce::ComboBox::textColourId, console::textBright);
-    timeSigBox.setColour(juce::ComboBox::arrowColourId, console::textDim);
+    styleCombo(timeSigBox);
     timeSigBox.setTitle(TRANS("Time Signature"));
     timeSigBox.setTooltip(TRANS("Metronome Time Signature"));
     timeSigAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         p.getValueTreeState(), SonobusAudioProcessor::paramMetTimeSig, timeSigBox);
     addAndMakeVisible(timeSigBox);
+
+    subdivBox.addItem("1x", 1);
+    subdivBox.addItem("2x", 2);
+    subdivBox.addItem("3x", 3);
+    subdivBox.addItem("4x", 4);
+    styleCombo(subdivBox);
+    subdivBox.setTitle(TRANS("Subdivision"));
+    subdivBox.setTooltip(TRANS("Metronome Subdivision"));
+    subdivAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+        p.getValueTreeState(), SonobusAudioProcessor::paramMetSubdivision, subdivBox);
+    addAndMakeVisible(subdivBox);
+
+    soundBox.addItem(TRANS("Classic Click"), 1);
+    soundBox.addItem(TRANS("Woodblock"), 2);
+    soundBox.addItem(TRANS("Rimshot"), 3);
+    soundBox.addItem(TRANS("Digital Beep"), 4);
+    styleCombo(soundBox);
+    soundBox.setTitle(TRANS("Sound"));
+    soundBox.setTooltip(TRANS("Metronome Sound"));
+    soundAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+        p.getValueTreeState(), SonobusAudioProcessor::paramMetSound, soundBox);
+    addAndMakeVisible(soundBox);
 
     syncHost.setButtonText(TRANS("Sync Host"));
     syncAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
@@ -1334,6 +1373,8 @@ MetronomeStrip::MetronomeStrip(SonobusAudioProcessor& p) : StripBase(juce::Colou
     bpm.onDragStart = [beginTx] { beginTx(TRANS("Tempo")); };
     fader.onDragStart = [beginTx] { beginTx(TRANS("Metronome Gain")); };
     timeSigBox.onChange = [beginTx] { beginTx(TRANS("Time Signature")); };
+    subdivBox.onChange = [beginTx] { beginTx(TRANS("Metronome Subdivision")); };
+    soundBox.onChange = [beginTx] { beginTx(TRANS("Metronome Sound")); };
 
     // paramMetGain is 0..1 (max = 0 dB). The range must match exactly:
     // with 0..2 the +6 dB tick would sit at the top and drags past 1.0
@@ -1362,24 +1403,60 @@ void MetronomeStrip::layoutContent()
     power.setBounds(insertHeaderRect.getX() + 3, insertHeaderRect.getY() + 1, 24, 24);
     insertHeaderLabel.setBounds(insertHeaderRect.getX() + 29, insertHeaderRect.getY(),
                                 juce::jmax(0, insertHeaderRect.getWidth() - 32), bands::insertHeader);
-    auto well = insertWellRect.reduced(8, 6);
+    auto well = insertWellRect.reduced(6, 4);
     bpm.setBounds(0, 0, 0, 0);
-    const int bpmH = juce::jmin(52, juce::jmax(36, well.getHeight() - 50));
-    bpmEntry.setBounds(well.removeFromTop(bpmH));
-    well.removeFromTop(4);
-    if (well.getHeight() >= 24) {
-        timeSigBox.setBounds(well.removeFromTop(juce::jmin(24, well.getHeight())));
-        well.removeFromTop(4);
+
+    const int ledH = beatLedRow.preferredHeight();
+    if (well.getHeight() >= ledH + 34) {
+        beatLedRow.setBounds(well.removeFromTop(ledH));
+        well.removeFromTop(3);
+    } else {
+        beatLedRow.setBounds(0, 0, 0, 0);
+    }
+
+    const int bpmH = juce::jlimit(32, 38, well.getHeight() - 78);
+    bpmEntry.setBounds(well.removeFromTop(juce::jmin(bpmH, well.getHeight())));
+    well.removeFromTop(3);
+
+    if (well.getHeight() >= 20) {
+        tapButton.setBounds(well.removeFromTop(juce::jmin(20, well.getHeight())));
+        well.removeFromTop(3);
+    } else {
+        tapButton.setBounds(0, 0, 0, 0);
+    }
+
+    if (well.getHeight() >= 20) {
+        auto sigRow = well.removeFromTop(juce::jmin(21, well.getHeight()));
+        const int subdivW = 36;
+        subdivBox.setBounds(sigRow.removeFromRight(subdivW));
+        sigRow.removeFromRight(3);
+        timeSigBox.setBounds(sigRow);
+        well.removeFromTop(3);
     } else {
         timeSigBox.setBounds(0, 0, 0, 0);
+        subdivBox.setBounds(0, 0, 0, 0);
     }
-    if (syncHost.isVisible() && well.getHeight() >= 26) {
-        syncHost.setBounds(well.removeFromTop(24).reduced(0, 1));
+
+    if (well.getHeight() >= 20) {
+        soundBox.setBounds(well.removeFromTop(juce::jmin(21, well.getHeight())));
+        well.removeFromTop(3);
+    } else {
+        soundBox.setBounds(0, 0, 0, 0);
+    }
+
+    if (syncHost.isVisible() && well.getHeight() >= 22) {
+        syncHost.setBounds(well.removeFromTop(20).reduced(0, 1));
         well.removeFromTop(2);
     } else {
         syncHost.setBounds(0, 0, 0, 0);
     }
-    record.setBounds(well.removeFromTop(juce::jmin(24, well.getHeight())).reduced(0, 1));
+
+    if (well.getHeight() >= 18) {
+        record.setBounds(well.removeFromTop(juce::jmin(20, well.getHeight())).reduced(0, 1));
+    } else {
+        record.setBounds(0, 0, 0, 0);
+    }
+
     sendsPower.setBounds(sendsHeaderRect.getX() + 3, sendsHeaderRect.getCentreY() - 12, 24, 24);
     sendsHeaderLabel.setBounds(sendsHeaderRect.getX() + 29, sendsHeaderRect.getY(),
                                juce::jmax(0, sendsHeaderRect.getWidth() - 32), bands::sendsHeader);
@@ -1403,9 +1480,20 @@ void MetronomeStrip::refreshLocalizedText()
     power.setTooltip(TRANS("Metronome Enabled"));
     bpm.setTitle(TRANS("Tempo"));
     bpmEntry.setTooltip(TRANS("Tempo in BPM (click to type, +/- to nudge)"));
+    tapButton.setButtonText(TRANS("Tap"));
+    tapButton.setTitle(TRANS("Tap Tempo"));
+    tapButton.setTooltip(TRANS("Tap Tempo (T)"));
     timeSigBox.changeItemText(1, TRANS("No Accent"));
     timeSigBox.setTitle(TRANS("Time Signature"));
     timeSigBox.setTooltip(TRANS("Metronome Time Signature"));
+    subdivBox.setTitle(TRANS("Subdivision"));
+    subdivBox.setTooltip(TRANS("Metronome Subdivision"));
+    soundBox.changeItemText(1, TRANS("Classic Click"));
+    soundBox.changeItemText(2, TRANS("Woodblock"));
+    soundBox.changeItemText(3, TRANS("Rimshot"));
+    soundBox.changeItemText(4, TRANS("Digital Beep"));
+    soundBox.setTitle(TRANS("Sound"));
+    soundBox.setTooltip(TRANS("Metronome Sound"));
     syncHost.setButtonText(TRANS("Sync Host"));
     record.setButtonText(TRANS("Record"));
     record.setTooltip(TRANS("Record Metronome to File"));
@@ -1419,6 +1507,16 @@ void MetronomeStrip::refreshLocalizedText()
     repaint();
 }
 
+void MetronomeStrip::tickBeatIndicator()
+{
+    const auto beatState = processor.getMetronomeBeatVisualState();
+    const bool needsRelayout = (beatState.beatsPerBar > 6) != (lastLedBeatsPerBar > 6) && lastLedBeatsPerBar > 0;
+    lastLedBeatsPerBar = beatState.beatsPerBar;
+    beatLedRow.updateState(beatState);
+    if (needsRelayout)
+        layoutContent();
+}
+
 void MetronomeStrip::refresh()
 {
     if (!panBar.isMouseButtonDown(true))
@@ -1426,7 +1524,79 @@ void MetronomeStrip::refresh()
     panPlate.setText(panText(panBar.getValue()));
     dbPlate.setText(juce::Decibels::toString(juce::Decibels::gainToDecibels((float)fader.getValue()), 1));
     bpmEntry.refreshDisplay();
+    tickBeatIndicator();
     lufsPlate.setIntegratedLufs(processor.getMetronomeIntegratedLufs());
+}
+
+void MetronomeStrip::BeatLedRow::updateState(const SonoAudio::MetronomeBeatState& nextState)
+{
+    const float nextIntensity =
+        nextState.active ? std::pow(juce::jlimit(0.0f, 1.0f, nextState.beatRemainRatio), 2.4f) : 0.0f;
+    const bool changed = (state.active != nextState.active) || (state.beatsPerBar != nextState.beatsPerBar) ||
+                         (state.beatIndex != nextState.beatIndex) || (state.beatCounter != nextState.beatCounter) ||
+                         (std::abs(displayedIntensity - nextIntensity) > 0.02f);
+    state = nextState;
+    displayedIntensity = nextIntensity;
+    if (changed)
+        repaint();
+}
+
+int MetronomeStrip::BeatLedRow::preferredHeight() const noexcept
+{
+    return state.beatsPerBar > 6 ? 20 : 12;
+}
+
+void MetronomeStrip::BeatLedRow::paint(juce::Graphics& g)
+{
+    auto area = getLocalBounds().toFloat().reduced(1.0f, 0.5f);
+    if (area.getWidth() < 8.0f || area.getHeight() < 6.0f)
+        return;
+
+    const int count = juce::jlimit(1, 12, state.beatsPerBar);
+    const int rows = count > 6 ? 2 : 1;
+    const int topCount = rows == 2 ? (count + 1) / 2 : count;
+    const int botCount = count - topCount;
+
+    const float rowH = area.getHeight() / (float)rows;
+    const float maxCols = (float)juce::jmax(topCount, botCount);
+    const float cellW = area.getWidth() / juce::jmax(1.0f, maxCols);
+    const float diameter = juce::jlimit(4.5f, rows == 2 ? 6.5f : 7.5f, juce::jmin(cellW - 2.5f, rowH - 2.0f));
+
+    const juce::Colour accentCol(0xffffb347);
+    const juce::Colour beatCol(0xff4fc3ff);
+    const juce::Colour offFill = console::well.brighter(0.08f);
+    const juce::Colour offRing = console::border.brighter(0.18f);
+
+    for (int i = 0; i < count; ++i) {
+        const int row = (rows == 2 && i >= topCount) ? 1 : 0;
+        const int col = row == 0 ? i : (i - topCount);
+        const int colsInRow = row == 0 ? topCount : botCount;
+        const float rowW = colsInRow * cellW;
+        const float startX = area.getCentreX() - rowW * 0.5f;
+        const float cx = startX + ((float)col + 0.5f) * cellW;
+        const float cy = area.getY() + ((float)row + 0.5f) * rowH;
+
+        const bool isCurrent = state.active && (i == state.beatIndex);
+        const bool isAccent = (i == 0 && count > 1);
+        const juce::Colour litCol = isAccent ? accentCol : beatCol;
+
+        if (isCurrent) {
+            const float level = 0.28f + 0.72f * displayedIntensity;
+            if (displayedIntensity > 0.12f) {
+                g.setColour(litCol.withAlpha(0.28f * displayedIntensity));
+                g.fillEllipse(cx - diameter * 0.85f, cy - diameter * 0.85f, diameter * 1.7f, diameter * 1.7f);
+            }
+            g.setColour(offFill.interpolatedWith(litCol, level));
+            g.fillEllipse(cx - diameter * 0.5f, cy - diameter * 0.5f, diameter, diameter);
+            g.setColour(litCol.withAlpha(0.85f));
+            g.drawEllipse(cx - diameter * 0.5f, cy - diameter * 0.5f, diameter, diameter, 0.9f);
+        } else {
+            g.setColour(isAccent ? offFill.interpolatedWith(accentCol, 0.12f) : offFill);
+            g.fillEllipse(cx - diameter * 0.5f, cy - diameter * 0.5f, diameter, diameter);
+            g.setColour(isAccent ? accentCol.withAlpha(0.35f) : offRing);
+            g.drawEllipse(cx - diameter * 0.5f, cy - diameter * 0.5f, diameter, diameter, 0.8f);
+        }
+    }
 }
 
 MetronomeStrip::BpmEntry::BpmEntry()
@@ -3687,6 +3857,14 @@ bool View::keyPressed(const juce::KeyPress& key)
         cancelAllGhostGlides();
         return true;
     }
+    if (!processor.getDisableKeyboardShortcuts() && !key.getModifiers().isCommandDown() &&
+        !key.getModifiers().isCtrlDown() && !key.getModifiers().isAltDown() &&
+        (key.getTextCharacter() == 't' || key.getTextCharacter() == 'T') &&
+        dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) == nullptr) {
+        if (processor.tapMetronomeTempo().has_value() && metStrip)
+            metStrip->refresh();
+        return true;
+    }
     return false;
 }
 
@@ -3936,6 +4114,7 @@ void View::tickMeters()
     }
     if (metStrip) {
         metStrip->meter.tick(nowSec);
+        metStrip->tickBeatIndicator();
         ++pollingStats.peakMeterTicks;
     }
     if (reverbStrip) {
