@@ -37,7 +37,7 @@ pre-commit run python-syntax-check --all-files
 
 ## Quick Standalone Header Unit Tests
 
-Run the 33 standalone C++17 header tests in parallel with content-hash binary caching (compiled with `-O1 -std=c++17 -pthread -Wall -Wextra -Werror`):
+Run the 43 standalone C++17 header tests in parallel with content-hash binary caching (compiled with `-O1 -std=c++17 -pthread -Wall -Wextra -Werror`):
 
 ```bash
 bash scripts/run_room_tests.sh
@@ -49,7 +49,7 @@ Set `SONOROOM_NO_CACHE=1` to force a cold rebuild (bypassing `${SONOROOM_TEST_CA
 SONOROOM_NO_CACHE=1 bash scripts/run_room_tests.sh
 ```
 
-Optionally override concurrency with `SONOROOM_TEST_JOBS=<n>` (defaults to CPU count, capped at 8).
+Optionally override concurrency with `SONOROOM_TEST_JOBS=<n>` (defaults to CPU count, capped at 8), append extra compiler flags with `SONOROOM_EXTRA_CXXFLAGS="..."` (included in the cache key), or run a subset of tests with `SONOROOM_TEST_FILTER="test_room_lock_state test_room_audio_gate"` (space- or comma-separated, with or without `.cpp`).
 
 To also run the VST3 plugin scan worker integration test (`scripts/test_room_plugin_scan.py`) against a built standalone binary:
 
@@ -69,7 +69,7 @@ python3 scripts/test_room_plugin_scan.py build/SonoBus_artefacts/Release/Standal
 
 ## Full CTest Suite (`SONOROOM_BUILD_TESTS=ON`)
 
-All 33 header tests plus JUCE, AOO, and Opus CTest targets are registered in `CMakeLists.txt` behind `-DSONOROOM_BUILD_TESTS=ON` (46 targets on macOS/Linux including `aoo_transport_mode`, and 45 cross-platform targets on Windows).
+All 43 header tests plus JUCE, AOO, and Opus CTest targets are registered in `CMakeLists.txt` behind `-DSONOROOM_BUILD_TESTS=ON` (63 targets on macOS/Linux including `aoo_transport_mode`, and 62 cross-platform targets on Windows).
 
 ### macOS
 
@@ -143,6 +143,97 @@ clang++ -fsyntax-only "${FLAGS[@]}" \
 cmake --preset rt-sanitize
 cmake --build build/rt-sanitize --target sonoroom_rt_test
 xvfb-run -a ctest --test-dir build/rt-sanitize --output-on-failure -R '^sonoroom_rt$'
+```
+
+## Sanitizers, Thread Safety & Formal Harnesses
+
+Run the exact sanitizer, Clang thread-safety, and formal harness checks enforced by `.github/workflows/sanitizers.yml`.
+
+### ASan + UBSan (standalone header/PBT tests + AOO tests)
+
+```bash
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:strict_string_checks=1 \
+UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+CXX=clang++ \
+SONOROOM_NO_CACHE=1 \
+SONOROOM_EXTRA_CXXFLAGS="-g -fsanitize=address,undefined -fno-omit-frame-pointer" \
+  bash scripts/run_room_tests.sh
+```
+
+AOO tests (`test_aoo_sink_detach`, `test_aoo_sink_needs_send`, `test_aoo_sink_limits`, `test_aoo_sink_channel_bounds`, `test_aoo_codec_change`, and `test_aoo_packet_bounds`) under ASan + UBSan:
+
+```bash
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:strict_string_checks=1 \
+UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+bash -euo pipefail -c '
+  BIN_DIR="$(mktemp -d)"
+  trap "rm -rf \"$BIN_DIR\"" EXIT
+  AOO_OBJ_DIR="$BIN_DIR/aoo_objs"
+  mkdir -p "$AOO_OBJ_DIR"
+  BASE_FLAGS=(-O1 -g -std=c++17 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer)
+  FLAGS=("${BASE_FLAGS[@]}" -Wall -Wextra -Werror)
+  AOO_FLAGS=(-Ideps/aoo/lib -Ideps/aoo/deps -DUSE_CODEC_OPUS=0 -DAOO_TIMEFILTER_CHECK=0 -DAOO_STATIC)
+  AOO_SOURCES=(
+    deps/aoo/lib/src/sink.cpp deps/aoo/lib/src/source.cpp deps/aoo/lib/src/common.cpp
+    deps/aoo/lib/src/codec_pcm.cpp deps/aoo/lib/src/sync.cpp deps/aoo/lib/src/time.cpp
+    deps/aoo/deps/oscpack/osc/OscOutboundPacketStream.cpp
+    deps/aoo/deps/oscpack/osc/OscPrintReceivedElements.cpp
+    deps/aoo/deps/oscpack/osc/OscReceivedElements.cpp
+    deps/aoo/deps/oscpack/osc/OscTypes.cpp
+  )
+  for src in "${AOO_SOURCES[@]}"; do
+    clang++ "${BASE_FLAGS[@]}" -w "${AOO_FLAGS[@]}" -c "$src" -o "$AOO_OBJ_DIR/${src//\//_}.o"
+  done
+  for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change test_aoo_packet_bounds; do
+    clang++ "${FLAGS[@]}" -ISource "${AOO_FLAGS[@]}" -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
+    clang++ "${BASE_FLAGS[@]}" "$BIN_DIR/${t}.o" "$AOO_OBJ_DIR"/*.o -o "$BIN_DIR/$t"
+    "$BIN_DIR/$t"
+  done
+'
+```
+
+### TSan (concurrency/PBT tests + AOO tests)
+
+```bash
+TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 \
+CXX=clang++ \
+SONOROOM_NO_CACHE=1 \
+SONOROOM_EXTRA_CXXFLAGS="-g -fsanitize=thread -fno-omit-frame-pointer" \
+SONOROOM_TEST_FILTER="test_room_audio_gate test_room_peer_roster test_room_shared_reverb_host test_room_shared_reverb_sync test_room_obs_transport test_room_peer_dispatch_index test_room_multitrack_recorder test_room_stream_bridge test_room_lock_state test_room_pbt_audio test_room_pbt_stateful test_room_endpoint_table" \
+  bash scripts/run_room_tests.sh
+```
+
+For AOO sink tests under TSan, run the AOO sink command above with `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1` and `-fsanitize=thread` in `BASE_FLAGS`.
+
+### Clang Thread Safety Analysis (`-Wthread-safety -Wthread-safety-negative`)
+
+See [Clang Thread-Safety Static Analysis (`-Wthread-safety`)](#clang-thread-safety-static-analysis--wthread-safety) above for the exact CMake flags and standalone + JUCE-header static check commands enforced by `.github/workflows/sanitizers.yml` (`thread-safety-and-formal`).
+
+### Formal Harnesses (`formal/cbmc_invariants.cpp` & `formal/genmc_lockfree.cpp`)
+
+```bash
+# formal/cbmc_invariants.cpp under ASan + UBSan
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:strict_string_checks=1 \
+UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+bash -euo pipefail -c '
+  BIN_DIR="$(mktemp -d)"
+  trap "rm -rf \"$BIN_DIR\"" EXIT
+  clang++ -O1 -g -std=c++17 -pthread -Wall -Wextra -Werror -Wthread-safety -Wthread-safety-negative \
+    -fsanitize=address,undefined -fno-omit-frame-pointer -ISource \
+    formal/cbmc_invariants.cpp -o "$BIN_DIR/cbmc_invariants"
+  "$BIN_DIR/cbmc_invariants"
+'
+
+# formal/genmc_lockfree.cpp under TSan
+TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 \
+bash -euo pipefail -c '
+  BIN_DIR="$(mktemp -d)"
+  trap "rm -rf \"$BIN_DIR\"" EXIT
+  clang++ -O1 -g -std=c++17 -pthread -Wall -Wextra -Werror -Wthread-safety -Wthread-safety-negative \
+    -fsanitize=thread -fno-omit-frame-pointer -ISource \
+    formal/genmc_lockfree.cpp -o "$BIN_DIR/genmc_lockfree"
+  "$BIN_DIR/genmc_lockfree"
+'
 ```
 
 ## DSP Hot-Path Micro-Benchmark

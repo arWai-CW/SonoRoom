@@ -7,10 +7,10 @@
 
 #include "SonobusPluginProcessor.h"
 #include "SonoLookAndFeel.h"
-#include "ConnectView.h"
 #include "RoomPendingPeers.h"
 #include "RoomReconnectState.h"
 
+class RoomLobbyView;
 class SharedReverbWindow;
 
 // Room-level undo/redo commands (SonobusTypes.h is shared with upstream code).
@@ -21,17 +21,16 @@ enum : juce::CommandID { Undo = 0x2001, Redo = 0x2002, TogglePiP = 0x2104 };
 
 //==============================================================================
 /**
-    The SonoRoom editor: hosts the Simple Room surface, the ConnectView lobby
-    overlay, the mixer and shared-reverb windows and the standalone app hooks.
+    The SonoRoom editor: hosts the Simple Room surface (including native side
+    drawers such as RoomLobbyView), the mixer and shared-reverb windows and the
+    standalone app hooks.
 */
 class SonobusAudioProcessorEditor : public AudioProcessorEditor,
                                     public MultiTimer,
                                     public AudioProcessorValueTreeState::Listener,
                                     public SonobusAudioProcessor::ClientListener,
-                                    public ComponentListener,
                                     public ApplicationCommandTarget,
-                                    public AsyncUpdater,
-                                    public ConnectView::Listener
+                                    public AsyncUpdater
 {
 public:
     SonobusAudioProcessorEditor (SonobusAudioProcessor&);
@@ -41,8 +40,6 @@ public:
     void paint (Graphics&) override;
     void resized() override;
     void timerCallback(int timerid) override;
-
-    void componentVisibilityChanged(Component& component) override;
 
     void parameterChanged (const String&, float newValue) override;
     void handleAsyncUpdate() override;
@@ -56,9 +53,6 @@ public:
     ApplicationCommandTarget* getNextCommandTarget() override {
         return findFirstTargetParentComponent();
     }
-
-    // ConnectView listener
-    void connectionsChanged(ConnectView *comp) override;
 
     // client listener
     void aooClientConnected(SonobusAudioProcessor *comp, bool success, const String & errmesg, bool reconnecting) override;
@@ -129,9 +123,12 @@ private:
     void updateState(bool rebuildInputChannels = true);
     void showMixer();
     void showSharedReverb();
-    void showConnectPopup(bool flag);
+    void openLobbyDrawer(bool toggleIfOpen = false);
+    void closeLobbyDrawer();
+    RoomLobbyView* getOpenLobbyView() const;
+    void performConnectWithInfo(const AooServerConnectionInfo& info, bool allowEmptyGroup, bool preserveLobbyState,
+                                bool isLobbyRoom = false);
     void showAudioSettings();
-    void setRoomHomeEnabled(bool enabled);
     void openRoomAudioSettingsDrawer(std::unique_ptr<Component> selector);
     void setRoomHomeBounds(juce::Rectangle<int> bounds);
     void showRoomChip(const String& text, bool preserveAcrossRoomExit = false);
@@ -174,11 +171,13 @@ private:
     void joinFromInvite(const String& text, const String& usernameOverride = {}, bool creating = false);
     bool readSimpleRoomServer(AooServerConnectionInfo& info);
     void updateSimpleRoomServerField();
+    void updateSimpleRoomUsernameField();
     void updateSimpleRoom();
     void finishInviteJoin(const String& status);
 
-    std::unique_ptr<ConnectView> mConnectView;
     RoomPendingPeers pendingPeers;
+    unsigned int connectRequestId = 0;
+    bool lobbyRoomRequest = false;
 
     String mActiveLanguageCode;
     String currGroup;
