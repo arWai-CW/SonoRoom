@@ -98,6 +98,11 @@ extern "C"
  #define AOO_RESEND_MAXNUMFRAMES 16
 #endif
 
+// max. codec blocksize in samples
+#ifndef AOO_MAX_BLOCKSIZE
+ #define AOO_MAX_BLOCKSIZE 8192
+#endif
+
 // initialize AoO library - call only once!
 AOO_API void aoo_initialize(void);
 
