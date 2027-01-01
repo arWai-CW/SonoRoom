@@ -106,7 +106,24 @@ int main()
     }
     auto* sendChannels = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramSendChannels);
     sendChannels->setValueNotifyingHost(0.5f);
+
+    // Exercise RT-safe input gain, self-monitor (paramDry), and built-in JUCE DSP dynamics
+    auto* dryParam = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramDry);
+    const float prevDry = dryParam ? dryParam->getValue() : 1.0f;
+    processor.setInputChannelGain(0, 1.5f);
+    processor.applyInputDynamicsPreset(roominput::InputDynamicsPreset::Vocal);
+    if (dryParam)
+        dryParam->setValueNotifyingHost(0.5f);
     run(128, 0.25f);
+    processor.applyInputDynamicsPreset(roominput::InputDynamicsPreset::Bypass);
+    processor.setInputChannelGain(0, 1.0f);
+    if (dryParam)
+        dryParam->setValueNotifyingHost(0.0f);
+    run(128, 0.25f);
+    if (dryParam)
+        dryParam->setValueNotifyingHost(prevDry);
+    run(128, 0.25f); // settle gain/dynamics/dry ramps before baseline send meter check
+    processor.getSendMeterSource().clearMaxNum(0);
     run(128, 0.25f);
     const float monoPeakBeforeGrowth = processor.getSendMeterSource().getMaxOverallLevel(0);
 
