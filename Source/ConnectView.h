@@ -8,17 +8,15 @@
 
 #include "SonobusPluginProcessor.h"
 #include "SonoLookAndFeel.h"
-#include "SonoChoiceButton.h"
+#include "SonoTextButton.h"
 #include "SonoDrawableButton.h"
 #include "GenericItemChooser.h"
 
-class ConnectView :
-public Component,
-public Button::Listener,
-public SonoChoiceButton::Listener,
-public GenericItemChooser::Listener,
-public TextEditor::Listener,
-public MultiTimer
+class ConnectView : public Component,
+                    public Button::Listener,
+                    public GenericItemChooser::Listener,
+                    public TextEditor::Listener,
+                    public MultiTimer
 {
 public:
     ConnectView(SonobusAudioProcessor& proc, AooServerConnectionInfo & info);

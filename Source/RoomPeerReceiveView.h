@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RoomDrawerLayout.h"
 #include "RoomEffectPresets.h"
 #include "RoomInsertHelpers.h"
 
@@ -31,22 +32,28 @@ public:
         static constexpr int statusH = 20, gapAfterStatus = 4;
         static constexpr int pickerH = 136, gapAfterPicker = 4;
         static constexpr int scanH = 26, gapAfterScan = 4;
-        static constexpr int buttonsH = 30, gapAfterButtons = 4;
-        static constexpr int detailH = 22;
+        static constexpr int buttonsH = 30, buttonRowGap = 4, gapAfterButtons = 4;
+        static constexpr int detailH = 38;
     };
 
-    static constexpr int preferredHeight =
-        LayoutMetrics::pad * 2
-        + LayoutMetrics::scopeH + LayoutMetrics::gapAfterScope
-        + LayoutMetrics::presetH + LayoutMetrics::gapAfterPreset
-        + Insert::capacity * LayoutMetrics::slotH
-        + (Insert::capacity - 1) * LayoutMetrics::slotGap
-        + LayoutMetrics::gapAfterSlots
-        + LayoutMetrics::statusH + LayoutMetrics::gapAfterStatus
-        + LayoutMetrics::pickerH + LayoutMetrics::gapAfterPicker
-        + LayoutMetrics::scanH + LayoutMetrics::gapAfterScan
-        + LayoutMetrics::buttonsH + LayoutMetrics::gapAfterButtons
-        + LayoutMetrics::detailH;
+    static constexpr int baseHeightWithoutButtons =
+        LayoutMetrics::pad * 2 + LayoutMetrics::scopeH + LayoutMetrics::gapAfterScope + LayoutMetrics::presetH +
+        LayoutMetrics::gapAfterPreset + Insert::capacity * LayoutMetrics::slotH +
+        (Insert::capacity - 1) * LayoutMetrics::slotGap + LayoutMetrics::gapAfterSlots + LayoutMetrics::statusH +
+        LayoutMetrics::gapAfterStatus + LayoutMetrics::pickerH + LayoutMetrics::gapAfterPicker + LayoutMetrics::scanH +
+        LayoutMetrics::gapAfterScan + LayoutMetrics::gapAfterButtons + LayoutMetrics::detailH;
+
+    static constexpr int preferredHeight = baseHeightWithoutButtons + LayoutMetrics::buttonsH;
+
+    static int preferredHeightForWidth(int viewWidth) noexcept
+    {
+        const int effectiveWidth = viewWidth > 0 ? viewWidth : 368;
+        return roomdrawer::peerReceivePreferredHeight(
+            roomdrawer::PeerReceiveHeightSpec{effectiveWidth, LayoutMetrics::pad, baseHeightWithoutButtons,
+                                              LayoutMetrics::buttonsH, LayoutMetrics::buttonRowGap});
+    }
+
+    std::function<void(int)> onPreferredHeightChanged;
 
     static juce::String defaultReceiveScopeKey()
     {
@@ -154,6 +161,8 @@ public:
                 &scope, &presetBox, &loadPresetButton, &savePresetButton, &deletePresetButton,
                 &status, &detail, &scan, &picker, &bypass, &edit, &remove, &up, &down })
             addAndMakeVisible(control);
+        addChildComponent(scanProgressBar);
+        scanProgressBar.setPercentageDisplay(false);
 
         refreshPresets();
         refreshChoices();
@@ -241,20 +250,42 @@ public:
         scan.setBounds(area.removeFromTop(M::scanH));
         area.removeFromTop(M::gapAfterScan);
 
-        auto buttons = area.removeFromTop(M::buttonsH);
-        const int bw = buttons.getWidth();
-        const int bypassW = juce::jlimit(58, 76, juce::roundToInt(bw * 0.22f));
-        const int editW = juce::jlimit(42, 56, juce::roundToInt(bw * 0.16f));
-        const int removeW = juce::jlimit(54, 74, juce::roundToInt(bw * 0.22f));
-        const int upW = juce::jlimit(44, 62, juce::roundToInt(bw * 0.19f));
-        bypass.setBounds(buttons.removeFromLeft(bypassW));
-        edit.setBounds(buttons.removeFromLeft(editW).reduced(2, 2));
-        remove.setBounds(buttons.removeFromLeft(removeW).reduced(2, 2));
-        up.setBounds(buttons.removeFromLeft(upW).reduced(2, 2));
-        down.setBounds(buttons.reduced(2, 2));
+        const auto buttonLayout = roomdrawer::computePeerActionButtonWidths(area.getWidth());
+        if (buttonLayout.wrapped) {
+            auto row1 = area.removeFromTop(M::buttonsH);
+            bypass.setBounds(row1.removeFromLeft(buttonLayout.widths[0]));
+            edit.setBounds(row1.removeFromLeft(buttonLayout.widths[1]).reduced(2, 2));
+            remove.setBounds(row1.reduced(2, 2));
+            area.removeFromTop(M::buttonRowGap);
+
+            auto row2 = area.removeFromTop(M::buttonsH);
+            up.setBounds(row2.removeFromLeft(buttonLayout.widths[3]).reduced(2, 2));
+            down.setBounds(row2.reduced(2, 2));
+        } else {
+            auto buttons = area.removeFromTop(M::buttonsH);
+            bypass.setBounds(buttons.removeFromLeft(buttonLayout.widths[0]));
+            edit.setBounds(buttons.removeFromLeft(buttonLayout.widths[1]).reduced(2, 2));
+            remove.setBounds(buttons.removeFromLeft(buttonLayout.widths[2]).reduced(2, 2));
+            up.setBounds(buttons.removeFromLeft(buttonLayout.widths[3]).reduced(2, 2));
+            down.setBounds(buttons.reduced(2, 2));
+        }
         area.removeFromTop(M::gapAfterButtons);
 
-        detail.setBounds(area.removeFromTop(M::detailH));
+        auto detailRow = area.removeFromTop(M::detailH);
+        if (scanProgressBar.isVisible()) {
+            detail.setBounds(detailRow.removeFromTop(20));
+            scanProgressBar.setBounds(detailRow.removeFromTop(12).reduced(2, 0));
+        } else {
+            detail.setBounds(detailRow);
+        }
+
+        if (getWidth() > 0 && onPreferredHeightChanged) {
+            const int prefH = preferredHeightForWidth(getWidth());
+            if (prefH != lastReportedPreferredHeight) {
+                lastReportedPreferredHeight = prefH;
+                onPreferredHeightChanged(prefH);
+            }
+        }
     }
 
 private:
@@ -913,31 +944,54 @@ private:
         picker.setPlugins(descriptions);
     }
 
+    void showScanProgress(const roomplugins::Progress& progress)
+    {
+        scanProgress = progress.fraction;
+        detail.setText(progress.name.isEmpty() ? TRANS("Finding installed plugins...")
+                                               : TRANS("Scanning: ") + progress.name,
+                       juce::dontSendNotification);
+    }
+
+    void finishScan(const juce::String& message)
+    {
+        scanController.stop();
+        scanProgress = -1.0;
+        scanProgressBar.setVisible(false);
+        detail.setText(message, juce::dontSendNotification);
+        resized();
+    }
+
     void startScan()
     {
         if (!scanController.start(known, *formats)) {
-            detail.setText(TRANS("Could not start the plugin scan."), juce::dontSendNotification);
-        } else {
-            detail.setText(TRANS(juce::String::fromUTF8("Scanning installed plugins\xE2\x80\xA6")), juce::dontSendNotification);
+            finishScan(TRANS("Could not start the plugin scan."));
+            refresh();
+            return;
         }
+        showScanProgress({});
+        scanProgressBar.setVisible(true);
+        resized();
         refresh();
     }
 
     void timerCallback() override
     {
         if (scanController.isScanning()) {
-            const auto state = scanController.step(known, *formats, {});
-            if (state == roomplugins::ScanController::StepState::succeeded) {
-                refreshChoices();
-                if (auto cache = known.createXml()) {
-                    cache->deleteAllChildElementsWithTagName("BLACKLISTED");
-                    cache->writeTo(roomplugins::cacheFile());
+            if (insert.expired()) {
+                finishScan({});
+            } else {
+                const auto state =
+                    scanController.step(known, *formats, [this](const auto& progress) { showScanProgress(progress); });
+                if (state == roomplugins::ScanController::StepState::succeeded) {
+                    refreshChoices();
+                    if (auto cache = known.createXml()) {
+                        cache->deleteAllChildElementsWithTagName("BLACKLISTED");
+                        cache->writeTo(roomplugins::cacheFile());
+                    }
+                    finishScan(descriptions.isEmpty() ? TRANS("No compatible plugins found.") : juce::String());
+                } else if (state == roomplugins::ScanController::StepState::failed) {
+                    finishScan(TRANS("Plugin scan did not finish. Scan again to skip the failing plugin."));
                 }
-                detail.setText(descriptions.isEmpty() ? TRANS("No compatible plugins found.") : juce::String(),
-                               juce::dontSendNotification);
-            } else if (state == roomplugins::ScanController::StepState::failed) {
-                detail.setText(TRANS("Plugin scan did not finish. Scan again to skip the failing plugin."),
-                               juce::dontSendNotification);
             }
         }
         refresh();
@@ -1079,6 +1133,8 @@ private:
 
         juce::String message;
         if (!slot) {
+            if (scanController.isScanning() || scanProgressBar.isVisible())
+                finishScan({});
             editorManager->closeForInsert(insert);
             message = TRANS("Participant disconnected.");
         } else if (channels == 0) {
@@ -1100,6 +1156,8 @@ private:
     std::shared_ptr<juce::AudioPluginFormatManager> formats = std::make_shared<juce::AudioPluginFormatManager>();
     juce::KnownPluginList known;
     juce::Array<juce::PluginDescription> descriptions;
+    double scanProgress = -1.0;
+    juce::ProgressBar scanProgressBar{scanProgress};
     roomplugins::ScanController scanController;
     juce::SharedResourcePointer<roomplugins::EditorManager> editorManager;
     juce::Label scope, status, detail;
@@ -1111,6 +1169,7 @@ private:
     roomplugins::PluginPicker picker;
     std::array<SlotRow, Insert::capacity> rows;
     int selectedIndex = 0;
+    int lastReportedPreferredHeight = 0;
     bool loading = false;
 };
 } // namespace roompeerreceive

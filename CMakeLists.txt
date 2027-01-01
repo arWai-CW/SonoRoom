@@ -350,9 +350,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/Metronome.h
         Source/RunCumulantor.cpp
         Source/RunCumulantor.h
-        Source/RunningCumulant.h
-        Source/SonoChoiceButton.cpp
-        Source/SonoChoiceButton.h
         Source/SonoDrawableButton.cpp
         Source/SonoDrawableButton.h
         Source/SonoLookAndFeel.cpp
@@ -361,7 +358,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/SonoStandaloneFilterWindow.h
         Source/SonoTextButton.cpp
         Source/SonoTextButton.h
-        Source/SonoUtility.h
         Source/RoomMixerControls.cpp
         Source/RoomMixerInsertRack.cpp
         Source/RoomMixerView.cpp
@@ -693,6 +689,7 @@ if(SONOROOM_BUILD_TESTS)
         room_input_mute
         room_loudness_meter
         room_reconnect_state
+        room_xml_helpers
         room_fx_chain_preset
         room_vca_group
         room_shared_aux_bus
@@ -704,7 +701,9 @@ if(SONOROOM_BUILD_TESTS)
         room_pbt_parsers
         room_plugin_scan_manifest
         room_peer_roster
+        room_peer_dispatch_index
         room_direct_invite_policy
+        room_drawer_layout
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)

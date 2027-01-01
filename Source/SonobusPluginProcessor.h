@@ -23,6 +23,7 @@
 #include "ChannelGroup.h"
 
 #include "RoomServerAddress.h"
+#include "RoomPeerDispatchIndex.h"
 #include "RoomPeerReceiveInsert.h"
 #include "RoomPeerRoster.h"
 #include "RoomSharedReverbHost.h"
@@ -872,6 +873,7 @@ public:
     String getRoomLockHost() const;
     bool canToggleRoomLock() const;
     bool allowUserIntoLockedRoom(const String& userName);
+    StringArray getRoomLockAllowedUsers() const;
 
     // SonoRoom P3-1: Member Mix Ratio Snapshots.
     roommixsnapshot::MixSnapshotData captureMixSnapshot(const String& name) const;
@@ -1648,6 +1650,7 @@ private:
     };
 
     OwnedArray<RemotePeer> mRemotePeers;
+    roomnet::PeerDispatchIndex<RemotePeer, EndpointState> mPeerDispatchIndex;
     std::unordered_map<EndpointState*, KnownGroupPeerInfo> mKnownGroupPeerEndpoints;
     roomaudio::PeerRoster<RemotePeer> mAudioPeerRoster;
 
