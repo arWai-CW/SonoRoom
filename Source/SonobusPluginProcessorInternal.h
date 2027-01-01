@@ -178,6 +178,18 @@ inline constexpr const char* sharedAux2ToMonitorKey = "sharedAux2ToMonitor";
 inline constexpr const char* sharedAux2ToStreamKey = "sharedAux2ToStream";
 inline constexpr const char* sharedAux2SelfSendGainKey = "sharedAux2SelfSendGain";
 inline constexpr const char* sharedAux2RackKey = "sharedAux2Rack";
+inline constexpr const char* inputChannelGainsKey = "inputChannelGains";
+inline constexpr const char* inputDynGateEnabledKey = "inputDynGateEnabled";
+inline constexpr const char* inputDynGateThreshDbKey = "inputDynGateThreshDb";
+inline constexpr const char* inputDynGateRatioKey = "inputDynGateRatio";
+inline constexpr const char* inputDynGateAttackMsKey = "inputDynGateAttackMs";
+inline constexpr const char* inputDynGateReleaseMsKey = "inputDynGateReleaseMs";
+inline constexpr const char* inputDynCompEnabledKey = "inputDynCompEnabled";
+inline constexpr const char* inputDynCompThreshDbKey = "inputDynCompThreshDb";
+inline constexpr const char* inputDynCompRatioKey = "inputDynCompRatio";
+inline constexpr const char* inputDynCompAttackMsKey = "inputDynCompAttackMs";
+inline constexpr const char* inputDynCompReleaseMsKey = "inputDynCompReleaseMs";
+inline constexpr const char* inputDynCompMakeupDbKey = "inputDynCompMakeupDb";
 
 inline constexpr const char* blockedAddressesKey = "BlockedAddresses";
 inline constexpr const char* addressKey = "Address";
@@ -261,11 +273,20 @@ struct SonobusAudioProcessor::EndpointState {
         resolveAddressLocked();
     }
 
+    EndpointState(const struct sockaddr* sa, socklen_t saLen, String ipaddr_, int port_)
+        : ipaddr(std::move(ipaddr_)), port(port_)
+    {
+        const ScopedLock sl(addressLock);
+        setRawAddressLocked(sa, saLen);
+    }
+
     DatagramSocket* owner = nullptr;
     String ipaddr;
     int port = 0;
     int64_t relayId = 0;
     aoo::net::iclient* relayClient = nullptr;
+    roomnet::EndpointKey addrKey{};
+    bool hasAddrKey = false;
 
     // Updates the destination host/port and re-resolves the cached sockaddr.
     bool setAddress(const String& newHost, int newPort)
@@ -321,8 +342,38 @@ struct SonobusAudioProcessor::EndpointState {
     // runtime state
     std::atomic<int64_t> sentBytes{0};
     std::atomic<int64_t> recvBytes{0};
+    std::atomic<int64_t> lastSeenMs{0};
+    std::atomic<int32_t> activePins{0};
 
 private:
+    bool setRawAddressLocked(const struct sockaddr* sa, socklen_t saLen)
+    {
+        addressValid = false;
+        rawaddrlen = 0;
+        memset(&rawaddr, 0, sizeof(rawaddr));
+        rawaddr.ss_family = AF_UNSPEC;
+        if (sa == nullptr)
+            return false;
+
+        socklen_t expectedLen = 0;
+        if (sa->sa_family == AF_INET)
+            expectedLen = static_cast<socklen_t>(sizeof(struct sockaddr_in));
+        else if (sa->sa_family == AF_INET6)
+            expectedLen = static_cast<socklen_t>(sizeof(struct sockaddr_in6));
+        else
+            return false;
+
+        if (saLen > 0 && saLen < expectedLen)
+            return false;
+        if (static_cast<size_t>(expectedLen) > sizeof(rawaddr))
+            return false;
+
+        memcpy(&rawaddr, sa, expectedLen);
+        rawaddrlen = expectedLen;
+        addressValid = true;
+        return true;
+    }
+
     // Held while the endpoint address changes, but never across sendto().
     bool resolveAddressLocked()
     {
@@ -703,8 +754,4 @@ public:
 
 enum { OutMixBusIndex = 0, OutSelfBusIndex, OutUserBaseBusIndex, OutUserLastBusIndex = 9 };
 
-#if JUCE_IOS
-#define ALTBUS_ACTIVE true
-#else
 #define ALTBUS_ACTIVE false
-#endif

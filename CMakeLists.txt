@@ -350,9 +350,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/RoomLobbyView.h
         Source/RunCumulantor.cpp
         Source/RunCumulantor.h
-        Source/RunningCumulant.h
-        Source/SonoChoiceButton.cpp
-        Source/SonoChoiceButton.h
         Source/SonoDrawableButton.cpp
         Source/SonoDrawableButton.h
         Source/SonoLookAndFeel.cpp
@@ -361,7 +358,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/SonoStandaloneFilterWindow.h
         Source/SonoTextButton.cpp
         Source/SonoTextButton.h
-        Source/SonoUtility.h
         Source/RoomMixerControls.cpp
         Source/RoomMixerInsertRack.cpp
         Source/RoomMixerView.cpp
@@ -683,6 +679,7 @@ if(SONOROOM_BUILD_TESTS)
         room_codec_policy
         room_net_qos
         room_stream_bridge
+        room_stream_demand
         room_obs_transport
         room_obs_installer
         room_peer_transfer_rate
@@ -690,8 +687,10 @@ if(SONOROOM_BUILD_TESTS)
         room_peer_receive_audio
         room_mixer_pan
         room_input_mute
+        room_input_gain
         room_loudness_meter
         room_reconnect_state
+        room_xml_helpers
         room_fx_chain_preset
         room_vca_group
         room_shared_aux_bus
@@ -703,7 +702,9 @@ if(SONOROOM_BUILD_TESTS)
         room_pbt_parsers
         room_plugin_scan_manifest
         room_peer_roster
+        room_peer_dispatch_index
         room_direct_invite_policy
+        room_drawer_layout
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
@@ -816,6 +817,11 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(aoo_sink_needs_send_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_sink_needs_send COMMAND aoo_sink_needs_send_test)
 
+    add_executable(aoo_sink_limits_test scripts/test_aoo_sink_limits.cpp)
+    target_include_directories(aoo_sink_limits_test PRIVATE Source)
+    target_link_libraries(aoo_sink_limits_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_sink_limits COMMAND aoo_sink_limits_test)
+
     add_executable(aoo_sink_channel_bounds_test scripts/test_aoo_sink_channel_bounds.cpp)
     target_link_libraries(aoo_sink_channel_bounds_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_sink_channel_bounds COMMAND aoo_sink_channel_bounds_test)
@@ -823,6 +829,10 @@ if(SONOROOM_BUILD_TESTS)
     add_executable(aoo_direct_invite_guard_test scripts/test_aoo_direct_invite_guard.cpp)
     target_link_libraries(aoo_direct_invite_guard_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_direct_invite_guard COMMAND aoo_direct_invite_guard_test)
+
+    add_executable(aoo_codec_change_test scripts/test_aoo_codec_change.cpp)
+    target_link_libraries(aoo_codec_change_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_codec_change COMMAND aoo_codec_change_test)
 
     if(NOT WIN32)
         add_executable(aoo_transport_mode_test
@@ -899,6 +909,10 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_effect_presets_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_effect_presets COMMAND room_effect_presets_test)
 
+    add_executable(room_plugin_scan_test scripts/test_room_plugin_scan.cpp)
+    target_link_libraries(room_plugin_scan_test PRIVATE sonoroom_test_juce)
+    add_test(NAME room_plugin_scan COMMAND room_plugin_scan_test)
+
     add_executable(room_undo_and_ghost_test scripts/test_room_undo_and_ghost.cpp)
     target_link_libraries(room_undo_and_ghost_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_undo_and_ghost COMMAND room_undo_and_ghost_test)
@@ -907,6 +921,10 @@ if(SONOROOM_BUILD_TESTS)
     target_include_directories(room_render_cache_test PRIVATE "${_sonoroom_test_juce_header_dir}")
     target_link_libraries(room_render_cache_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_render_cache COMMAND room_render_cache_test)
+
+    add_executable(room_input_dynamics_test scripts/test_room_input_dynamics.cpp)
+    target_link_libraries(room_input_dynamics_test PRIVATE sonoroom_test_juce)
+    add_test(NAME room_input_dynamics COMMAND room_input_dynamics_test)
 
     add_executable(channel_group_bounds_test
         scripts/test_channel_group_bounds.cpp
@@ -929,6 +947,24 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_stream_output_test PRIVATE SonoBus)
     add_test(NAME room_stream_output COMMAND room_stream_output_test)
 
+    add_executable(room_local_input_chain_test scripts/test_room_local_input_chain.cpp)
+    target_compile_features(room_local_input_chain_test PRIVATE cxx_std_17)
+    target_include_directories(room_local_input_chain_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_local_input_chain_test PRIVATE SonoBus)
+    add_test(NAME room_local_input_chain COMMAND room_local_input_chain_test)
+
+    add_executable(room_stream_idle_gating_test scripts/test_room_stream_idle_gating.cpp)
+    target_compile_features(room_stream_idle_gating_test PRIVATE cxx_std_17)
+    target_include_directories(room_stream_idle_gating_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_stream_idle_gating_test PRIVATE SonoBus)
+    add_test(NAME room_stream_idle_gating COMMAND room_stream_idle_gating_test)
+
+    add_executable(room_osc_auth_test scripts/test_room_osc_auth.cpp)
+    target_compile_features(room_osc_auth_test PRIVATE cxx_std_17)
+    target_include_directories(room_osc_auth_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_osc_auth_test PRIVATE SonoBus)
+    add_test(NAME room_osc_auth COMMAND room_osc_auth_test)
+
     if(SONOROOM_THREAD_SAFETY_FLAGS)
         foreach(_first_party_test_target IN ITEMS
             room_invite_test
@@ -941,9 +977,13 @@ if(SONOROOM_BUILD_TESTS)
             room_effect_presets_test
             room_undo_and_ghost_test
             room_render_cache_test
+            room_input_dynamics_test
             channel_group_bounds_test
             room_mixer_polling_test
             room_stream_output_test
+            room_local_input_chain_test
+            room_stream_idle_gating_test
+            room_osc_auth_test
         )
             target_compile_options(${_first_party_test_target} PRIVATE ${SONOROOM_THREAD_SAFETY_FLAGS})
         endforeach()

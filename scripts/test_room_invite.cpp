@@ -136,5 +136,53 @@ int main()
                                 "your-server.example:65536", "your-server.example:2x", "https://your-server.example",
                                 "your-server.example:9999999999999999" })
         ok &= check(!RoomServerAddress::parse(address), "missing or invalid server must not fall back to a default");
+
+    // Room share state across all room types:
+    // 1. Short-code private room without password.
+    const auto shortShare = RoomInvite::buildRoomShareState("AB234567", {}, false, customAddress);
+    ok &= check(shortShare.shortInvite && !shortShare.hasPassword && !shortShare.isPublic, "short room flags");
+    ok &= check(shortShare.shareableCode == "room:AB234567@your-server.example:10999", "short room code");
+    ok &= check(shortShare.linkWithPassword == "sonoroom://join/AB234567@your-server.example:10999" &&
+                    shortShare.linkWithoutPassword == shortShare.linkWithPassword,
+                "short room link");
+
+    // 2. Password-protected room (including short-code-shaped name) produces both with-password and without-password
+    // links.
+    const auto pwShare = RoomInvite::buildRoomShareState("AB234567", "s3cr3t", false, customAddress);
+    ok &= check(!pwShare.shortInvite && pwShare.hasPassword && !pwShare.isPublic && pwShare.shareableCode.isEmpty(),
+                "password room disables short code");
+    const juce::URL pwWithUrl(pwShare.linkWithPassword);
+    const juce::URL pwWithoutUrl(pwShare.linkWithoutPassword);
+    ok &= check(RoomInvite::isParameterLink(pwWithUrl) && pwWithUrl.getParameterNames().contains("p") &&
+                    pwWithUrl.getParameterValues()[pwWithUrl.getParameterNames().indexOf("p")] == "s3cr3t",
+                "password room with-password link carries password");
+    ok &= check(RoomInvite::isParameterLink(pwWithoutUrl) && !pwWithoutUrl.getParameterNames().contains("p") &&
+                    pwWithoutUrl.getParameterValues()[pwWithoutUrl.getParameterNames().indexOf("g")] == "AB234567",
+                "password room without-password link omits password");
+
+    // 3. Public room without password produces parameter link with public=1.
+    const auto pubShare = RoomInvite::buildRoomShareState("Jazz Jam", {}, true, customAddress);
+    ok &= check(!pubShare.shortInvite && !pubShare.hasPassword && pubShare.isPublic && pubShare.shareableCode.isEmpty(),
+                "public room flags");
+    const juce::URL pubUrl(pubShare.linkWithPassword);
+    ok &= check(RoomInvite::isParameterLink(pubUrl) && pubUrl.getParameterNames().contains("public") &&
+                    pubShare.linkWithPassword == pubShare.linkWithoutPassword,
+                "public room link");
+
+    // 4. Custom-name private room without password produces parameter link.
+    const auto customShare = RoomInvite::buildRoomShareState("Friday Rehearsal", {}, false, customAddress);
+    ok &= check(!customShare.shortInvite && !customShare.hasPassword && !customShare.isPublic &&
+                    customShare.shareableCode.isEmpty(),
+                "custom private room flags");
+    const juce::URL customUrl(customShare.linkWithPassword);
+    ok &= check(RoomInvite::isParameterLink(customUrl) &&
+                    customUrl.getParameterValues()[customUrl.getParameterNames().indexOf("g")] == "Friday Rehearsal" &&
+                    !customUrl.getParameterNames().contains("p") && !customUrl.getParameterNames().contains("public"),
+                "custom private room link");
+
+    // 5. Empty room name produces empty state.
+    const auto emptyShare = RoomInvite::buildRoomShareState({}, "pw", false, customAddress);
+    ok &= check(emptyShare.linkWithPassword.isEmpty() && emptyShare.shareableCode.isEmpty(), "empty room share state");
+
     return ok ? 0 : 1;
 }

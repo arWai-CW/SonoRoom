@@ -106,7 +106,24 @@ int main()
     }
     auto* sendChannels = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramSendChannels);
     sendChannels->setValueNotifyingHost(0.5f);
+
+    // Exercise RT-safe input gain, self-monitor (paramDry), and built-in JUCE DSP dynamics
+    auto* dryParam = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramDry);
+    const float prevDry = dryParam ? dryParam->getValue() : 1.0f;
+    processor.setInputChannelGain(0, 1.5f);
+    processor.applyInputDynamicsPreset(roominput::InputDynamicsPreset::Vocal);
+    if (dryParam)
+        dryParam->setValueNotifyingHost(0.5f);
     run(128, 0.25f);
+    processor.applyInputDynamicsPreset(roominput::InputDynamicsPreset::Bypass);
+    processor.setInputChannelGain(0, 1.0f);
+    if (dryParam)
+        dryParam->setValueNotifyingHost(0.0f);
+    run(128, 0.25f);
+    if (dryParam)
+        dryParam->setValueNotifyingHost(prevDry);
+    run(128, 0.25f); // settle gain/dynamics/dry ramps before baseline send meter check
+    processor.getSendMeterSource().clearMaxNum(0);
     run(128, 0.25f);
     const float monoPeakBeforeGrowth = processor.getSendMeterSource().getMaxOverallLevel(0);
 
@@ -174,6 +191,87 @@ int main()
         std::cerr << "Mono send gain changed after growing scratch capacity" << " (before=" << monoPeakBeforeGrowth
                   << " after=" << monoPeakAfterGrowth << ")\n";
         return 1;
+    }
+
+    // Verify dual-layer consumer demand gating: idle -> external stream -> monitor stream -> audition -> idle.
+    {
+        processor.setMasterInsertTarget(SonobusAudioProcessor::MasterInsertTarget::StreamMix);
+        processor.setMasterMonitorStreamMixEnabled(false);
+        processor.setSelfStreamAudition(false);
+        processor.setSelfStreamMuted(false);
+        processor.setSelfStreamGain(1.0f);
+        processor.setSelfStreamPan(0.0f);
+        processor.resetSelfStreamLoudness();
+
+        // 1. Idle (no external consumer, no monitor, no audition, no Aux 2 self-send).
+        processor.beginStreamOutputBlock(false);
+        run(128, 0.25f);
+        float peakL = -1.0f, peakR = -1.0f;
+        processor.getSelfStreamPeaks(peakL, peakR);
+        bool consumed = processor.consumeStreamMix(128, [](auto) {});
+        if (consumed || peakL != 0.0f || peakR != 0.0f) {
+            std::cerr << "Idle stream gating failed (consumed=" << consumed << " peakL=" << peakL << " peakR=" << peakR
+                      << ")\n";
+            return 1;
+        }
+        if (!(std::isinf(processor.getSelfStreamIntegratedLufs()) && processor.getSelfStreamIntegratedLufs() < 0.0f)) {
+            std::cerr << "Idle SelfStream loudness meter was unexpectedly updated\n";
+            return 1;
+        }
+
+        // 2. Wake up via external stream consumer (OBS Direct / virtual output).
+        processor.beginStreamOutputBlock(true);
+        run(128, 0.25f);
+        float firstSample = 0.0f;
+        float maxSample = 0.0f;
+        consumed = processor.consumeStreamMix(128, [&](float* const* ch) {
+            firstSample = std::abs(ch[0][0]);
+            for (int i = 0; i < 128; ++i)
+                maxSample = std::max(maxSample, std::abs(ch[0][i]));
+        });
+        processor.getSelfStreamPeaks(peakL, peakR);
+        if (!consumed || maxSample <= 0.0f || peakL <= 0.0f || peakR <= 0.0f) {
+            std::cerr << "External consumer wakeup failed (consumed=" << consumed << " max=" << maxSample
+                      << " peakL=" << peakL << " peakR=" << peakR << ")\n";
+            return 1;
+        }
+        if (firstSample >= maxSample) {
+            std::cerr << "SelfStream wakeup did not smoothly ramp from zero (first=" << firstSample
+                      << " max=" << maxSample << ")\n";
+            return 1;
+        }
+
+        // 3. Return to idle, then wake up via SelfStream Audition only (StreamMix must remain idle).
+        processor.beginStreamOutputBlock(false);
+        run(128, 0.25f);
+        processor.getSelfStreamPeaks(peakL, peakR);
+        if (processor.consumeStreamMix(128, [](auto) {}) || peakL != 0.0f || peakR != 0.0f) {
+            std::cerr << "Failed to return to idle after external consumer stopped\n";
+            return 1;
+        }
+
+        processor.setSelfStreamAudition(true);
+        processor.beginStreamOutputBlock(false);
+        run(128, 0.25f);
+        processor.getSelfStreamPeaks(peakL, peakR);
+        if (processor.consumeStreamMix(128, [](auto) {}) || peakL <= 0.0f || peakR <= 0.0f) {
+            std::cerr << "Audition-only mode should enable SelfStream while keeping StreamMix idle\n";
+            return 1;
+        }
+        processor.setSelfStreamAudition(false);
+
+        // 4. Wake up via Monitor StreamMix on StreamMix target.
+        processor.setMasterMonitorStreamMixEnabled(true);
+        processor.beginStreamOutputBlock(false);
+        run(128, 0.25f);
+        processor.getSelfStreamPeaks(peakL, peakR);
+        if (!processor.consumeStreamMix(128, [](auto) {}) || peakL <= 0.0f || peakR <= 0.0f) {
+            std::cerr << "Monitor StreamMix should wake both StreamMix and SelfStream\n";
+            return 1;
+        }
+        processor.setMasterMonitorStreamMixEnabled(false);
+        processor.beginStreamOutputBlock(false);
+        run(128, 0.25f);
     }
 
     processor.releaseResources();

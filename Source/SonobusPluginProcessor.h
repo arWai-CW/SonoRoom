@@ -23,6 +23,7 @@
 #include "ChannelGroup.h"
 
 #include "RoomServerAddress.h"
+#include "RoomPeerDispatchIndex.h"
 #include "RoomPeerReceiveInsert.h"
 #include "RoomPeerRoster.h"
 #include "RoomSharedReverbHost.h"
@@ -30,6 +31,8 @@
 #include "RoomSharedAuxBus.h"
 #include "RoomEffectPresets.h"
 #include "RoomInputMute.h"
+#include "RoomInputGain.h"
+#include "RoomInputDynamics.h"
 #include "RoomStreamMix.h"
 #include "RoomSessionMode.h"
 #include "RoomTitle.h"
@@ -40,6 +43,7 @@
 #include "RoomMultitrackRecorder.h"
 #include "RoomLockState.h"
 #include "RoomMixSnapshot.h"
+#include "RoomEndpointTable.h"
 
 namespace SonoAudio {
 class Metronome;
@@ -457,8 +461,9 @@ public:
 
     // peer stuff
 
-    EndpointState * findOrAddEndpoint(const String & host, int port, int64_t relayId = 0);
-    EndpointState * findOrAddRawEndpoint(void * rawaddr, int64_t relayId = 0);
+    EndpointState* findRawEndpoint(const struct sockaddr* rawaddr, int64_t relayId = 0);
+    EndpointState* findOrAddEndpoint(const String& host, int port, int64_t relayId = 0);
+    EndpointState* findOrAddRawEndpoint(void* rawaddr, int64_t relayId = 0);
 
     int getUdpLocalPort() const { return mUdpLocalPort; }
     IPAddress getLocalIPAddress() const { return mLocalIPAddress; }
@@ -557,7 +562,15 @@ public:
     }
     float getSelfStreamIntegratedLufs() const { return selfStreamLoudnessMeter.getIntegratedLufs(); }
     void resetSelfStreamLoudness() { selfStreamLoudnessMeter.requestReset(); }
-    void beginStreamOutputBlock() noexcept { streamMixReady.reset(); }
+    void beginStreamOutputBlock(bool externalConsumerActive = false) noexcept
+    {
+        streamMixReady.reset();
+        externalStreamConsumerActive.store(externalConsumerActive, std::memory_order_release);
+    }
+    bool isExternalStreamConsumerActive() const noexcept
+    {
+        return externalStreamConsumerActive.load(std::memory_order_acquire);
+    }
 
     // SonoRoom: master bus insert chains, configurable soft limiter, and telemetry.
     enum class MasterInsertTarget : int { StreamMix = 0, LocalOutput = 1 };
@@ -812,7 +825,12 @@ public:
     void setInputPolarityInvert(int changroup, bool invert);
     bool getInputPolarityInvert(int changroup);
 
-    bool getInputEffectsActive(int changroup) const { return mInputChannelGroups[changroup].params.invertPolarity; }
+    bool getInputEffectsActive(int changroup) const
+    {
+        if (changroup < 0 || changroup >= MAX_CHANGROUPS)
+            return inputDynamics.isAnyEnabled();
+        return mInputChannelGroups[changroup].params.invertPolarity || inputDynamics.isAnyEnabled();
+    }
 
     bool getInputMonitorEffectsActive(int changroup) const
     {
@@ -862,6 +880,7 @@ public:
     String getRoomLockHost() const;
     bool canToggleRoomLock() const;
     bool allowUserIntoLockedRoom(const String& userName);
+    StringArray getRoomLockAllowedUsers() const;
 
     // SonoRoom P3-1: Member Mix Ratio Snapshots.
     roommixsnapshot::MixSnapshotData captureMixSnapshot(const String& name) const;
@@ -1007,6 +1026,22 @@ public:
     void unmuteAllInputChannels() { inputChannelMute.unmuteAll(); }
     bool hasAnyInputChannelMuted() const { return inputChannelMute.anyMuted(getMixerInputChannelCount()); }
     int getActiveUnmutedInputChannelCount() const { return inputChannelMute.countActive(getMixerInputChannelCount()); }
+
+    // Per-input channel gain (single-group binds to group gain; multi-input supports per-channel trim).
+    float getInputChannelGain(int ch) const;
+    void setInputChannelGain(int ch, float gain);
+    void resetAllInputChannelGains();
+
+    // Built-in zero-latency JUCE DSP input dynamics (Noise Gate + Compressor).
+    roominput::InputDynamicsParams getInputDynamicsParams() const noexcept { return inputDynamics.getParams(); }
+    void setInputDynamicsParams(const roominput::InputDynamicsParams& params);
+    void applyInputDynamicsPreset(roominput::InputDynamicsPreset preset);
+    bool isInputDynamicsActive() const noexcept { return inputDynamics.isAnyEnabled(); }
+    float getInputDynamicsGainReductionDb() const noexcept { return inputDynamics.getGainReductionDb(); }
+    static constexpr int getInputDynamicsLatencySamples() noexcept
+    {
+        return roominput::InputDynamicsProcessor::getLatencySamples();
+    }
     juce::String getInputChannelCustomName(int ch) const
     {
         for (int i = 0; i < mInputChannelGroupCount && i < MAX_CHANGROUPS; ++i) {
@@ -1047,7 +1082,8 @@ public:
     bool isAnythingSoloed() const { return mAnythingSoloed.get(); }
 
     // IP block list
-    bool isAddressBlocked(const String & ipaddr) const;
+    bool isAddressBlocked(const String& ipaddr) const;
+    bool isRawAddressBlocked(const struct sockaddr* sa) const;
     void addBlockedAddress(const String & ipaddr);
     void removeBlockedAddress(const String & ipaddr);
     StringArray getAllBlockedAddresses() const;
@@ -1250,7 +1286,15 @@ private:
     void doSendData();
     void handleEvents();
 
-    bool handleOtherMessage(EndpointState * endpoint, const char *msg, int32_t n);
+    struct AuthorizedOscPeer {
+        String userName;
+        String groupName;
+        String currentGroup;
+    };
+
+    bool resolveAuthorizedOscPeer(EndpointState* endpoint, AuthorizedOscPeer& outPeer, bool requireJoinedGroup = false);
+    bool handleOtherMessage(EndpointState* endpoint, const char* msg, int32_t n);
+    static bool canHandleUnknownEndpointOscMessage(const char* msg, int32_t n);
 
     int32_t sendPeerMessage(RemotePeer * peer, const char *msg, int32_t n);
 
@@ -1328,7 +1372,12 @@ private:
     void loadGlobalState();
     bool storeGlobalState();
 
-    void handleLatInfo(const juce::var & obj);
+    // Cover the full latency mesh at the peer cap: (MAX_PEERS + 1) sources x MAX_PEERS destinations.
+    static constexpr int kMaxLatInfoTotalEntries = (MAX_PEERS + 1) * MAX_PEERS;
+    static constexpr int kMaxLatInfoEntriesPerMessage = 256;
+
+    void handleLatInfo(const juce::var& obj, const String& expectedDestName);
+    void applyLatInfoEntriesLocked(const juce::var& infolist, const String& expectedDestName, int peerCount);
     juce::var getAllLatInfo();
     float estimateIncomingLatencyMs(const RemotePeer& peer, float bufferTimeMs) const;
     void sendReqLatInfoToAll();
@@ -1422,6 +1471,8 @@ private:
     std::shared_ptr<std::atomic<uint64_t>> masterPostInsertGeneration = std::make_shared<std::atomic<uint64_t>>(0);
     std::shared_ptr<std::atomic<bool>> masterPostInsertRestoring = std::make_shared<std::atomic<bool>>(false);
     roomstream::FreshMix streamMixReady;
+    std::atomic<bool> externalStreamConsumerActive{false};
+    roomstream::StreamDemandTracker mStreamDemandTracker;
     roomsharedreverb::PluginHost sharedReverbHostPlugin;
     std::unique_ptr<DocumentWindow> sharedReverbPluginEditor;
     aoo::isource::pointer sharedReverbSource;
@@ -1574,8 +1625,10 @@ private:
     roomloudness::IntegratedLoudnessMeter metLoudnessMeter;
     roomloudness::IntegratedLoudnessMeter outputLoudnessMeter;
 
-    // Per-input channel output mute state (control + audio thread).
+    // Per-input channel output mute, gain, and built-in input dynamics (control + audio thread).
     roominput::ChannelMuteController inputChannelMute;
+    roominput::ChannelGainController inputChannelGain;
+    roominput::InputDynamicsProcessor inputDynamics;
 
     // AOO stuff
     aoo::isource::pointer mAooDummySource;
@@ -1615,32 +1668,18 @@ private:
     mutable CriticalSection  mClientLock;
     CriticalSection  mSourceFormatLock;
 
-    struct EndpointKey {
-        uint8_t addr[16]{};
-        uint16_t port = 0;
-        uint8_t family = 0; // 1 = IPv4, 2 = IPv6
-        uint8_t reserved = 0;
-        bool operator==(const EndpointKey& o) const noexcept
-        {
-            return family == o.family && port == o.port && std::memcmp(addr, o.addr, sizeof(addr)) == 0;
-        }
-    };
-    struct EndpointKeyHash {
-        size_t operator()(const EndpointKey& k) const noexcept
-        {
-            uint64_t h1 = 0, h2 = 0;
-            std::memcpy(&h1, k.addr, 8);
-            std::memcpy(&h2, k.addr + 8, 8);
-            size_t h = std::hash<uint64_t>{}(h1) ^ (std::hash<uint64_t>{}(h2) * 0x9e3779b97f4a7c15ULL);
-            h ^= std::hash<uint32_t>{}((static_cast<uint32_t>(k.port) << 8) | k.family) + 0x9e3779b9U + (h << 6) +
-                 (h >> 2);
-            return h;
-        }
-    };
+    using EndpointKey = roomnet::EndpointKey;
+    using EndpointKeyHash = roomnet::EndpointKeyHash;
 
-    OwnedArray<EndpointState> mEndpoints;
-    std::unordered_map<EndpointKey, EndpointState*, EndpointKeyHash> mEndpointByAddr;
-    std::unordered_map<int64_t, EndpointState*> mEndpointByRelayId;
+    std::shared_ptr<EndpointState> findRawEndpointShared(const struct sockaddr* rawaddr, int64_t relayId = 0);
+    std::shared_ptr<EndpointState> findEndpointShared(const String& host, int port, int64_t relayId = 0);
+    std::shared_ptr<EndpointState> findOrAddRawEndpointShared(const void* rawaddr, int64_t relayId = 0,
+                                                              bool isAuthoritative = true);
+    std::shared_ptr<EndpointState> findOrAddEndpointShared(const String& host, int port, int64_t relayId = 0,
+                                                           bool isAuthoritative = true);
+    bool isEndpointProtectedLocked(const EndpointState* ep) const;
+
+    roomnet::BoundedEndpointTable<EndpointState> mEndpointTable;
 
     struct KnownGroupPeerInfo {
         String groupName;
@@ -1648,6 +1687,7 @@ private:
     };
 
     OwnedArray<RemotePeer> mRemotePeers;
+    roomnet::PeerDispatchIndex<RemotePeer, EndpointState> mPeerDispatchIndex;
     std::unordered_map<EndpointState*, KnownGroupPeerInfo> mKnownGroupPeerEndpoints;
     roomaudio::PeerRoster<RemotePeer> mAudioPeerRoster;
 
@@ -1797,6 +1837,7 @@ private:
     AudioProcessorValueTreeState mState;
     UndoManager                  mUndoManager;
 
+    friend struct OscChatSecurityTestAccess;
 };
 
 
