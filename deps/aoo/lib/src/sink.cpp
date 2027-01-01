@@ -58,16 +58,18 @@ int32_t aoo_sink_invite_source(aoo_sink *sink, void *endpoint,
 }
 
 int32_t aoo::sink::invite_source(void *endpoint, int32_t id, aoo_replyfn fn){
+    std::unique_lock<std::mutex> alloc_lock(source_alloc_mutex_);
     // try to find existing source (including detached nodes)
     auto src = find_source_any(endpoint, id);
     if (!src){
-        // add new source node and invite!
-        sources_.emplace_front(endpoint, fn, id, 0);
-        src = &sources_.front();
-        src->set_protocol_flags(protocol_flags_);
+        // add new source node (or reuse a detached slot at capacity) and invite!
+        src = acquire_source_slot_locked(endpoint, fn, id, 0, false, AOO_MSG_INVITE);
+        if (!src){
+            return 0;
+        }
     } else if (src->is_detached()){
         src->reattach(false);
-        src->set_protocol_flags(protocol_flags_);
+        src->set_protocol_flags(protocol_flags_.load(std::memory_order_acquire));
     }
     src->request_invite();
 
@@ -255,6 +257,11 @@ int32_t aoo::sink::set_option(int32_t opt, void *ptr, int32_t size)
         CHECKARG(int32_t);
         protocol_flags_ = as<int32_t>(ptr) & 0xff;
         break;
+    // max sources
+    case aoo_opt_max_sources:
+        CHECKARG(int32_t);
+        max_sources_.store(std::max<int32_t>(1, as<int32_t>(ptr)), std::memory_order_release);
+        break;
     // unknown
     default:
         LOG_WARNING("aoo_sink: unsupported option " << opt);
@@ -316,6 +323,14 @@ int32_t aoo::sink::get_option(int32_t opt, void *ptr, int32_t size)
     case aoo_opt_protocol_flags:
         CHECKARG(int32_t);
         as<int32_t>(ptr) = protocol_flags_;
+        break;
+    case aoo_opt_max_sources:
+        CHECKARG(int32_t);
+        as<int32_t>(ptr) = max_sources_.load(std::memory_order_acquire);
+        break;
+    case aoo_opt_source_count:
+        CHECKARG(int32_t);
+        as<int32_t>(ptr) = source_count_.load(std::memory_order_acquire);
         break;
     // unknown
     default:
@@ -651,6 +666,30 @@ aoo::source_desc * sink::find_source_by_salt(void *endpoint, int32_t salt){
     return nullptr;
 }
 
+aoo::source_desc * sink::acquire_source_slot_locked(void *endpoint, aoo_replyfn fn, int32_t id,
+                                                    int32_t salt, bool push_add_event, const char *reason){
+    const int32_t limit = max_sources_.load(std::memory_order_acquire);
+    const int32_t flags = protocol_flags_.load(std::memory_order_acquire);
+    if (source_count_.load(std::memory_order_relaxed) < limit){
+        sources_.emplace_front(endpoint, fn, id, salt);
+        source_count_.fetch_add(1, std::memory_order_release);
+        auto *src = &sources_.front();
+        src->set_protocol_flags(flags);
+        return src;
+    }
+    for (auto& src : sources_){
+        if (src.is_detached() && src.try_rebind(endpoint, fn, id, salt, push_add_event, flags)){
+            return &src;
+        }
+    }
+    const uint64_t dropped = dropped_source_count_.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (dropped == 1 || (dropped % 1024) == 0){
+        LOG_WARNING("aoo_sink: source limit (" << limit << ") reached on " << reason
+                    << "; dropped " << dropped << " source(s)");
+    }
+    return nullptr;
+}
+
 void sink::update_sources(){
     for (auto& src : sources_){
         if (!src.is_detached()){
@@ -696,13 +735,16 @@ int32_t sink::handle_format_message(void *endpoint, aoo_replyfn fn,
         return 0;
     }
     // try to find existing source (including detached nodes)
-    auto src = find_source_any(endpoint, id);
-
-    if (!src){
-        // not found - add new source
-        sources_.emplace_front(endpoint, fn, id, salt);
-        src = &sources_.front();
-        src->set_protocol_flags(protocol_flags_);
+    source_desc *src = nullptr;
+    {
+        std::unique_lock<std::mutex> alloc_lock(source_alloc_mutex_);
+        src = find_source_any(endpoint, id);
+        if (!src){
+            src = acquire_source_slot_locked(endpoint, fn, id, salt, true, AOO_MSG_FORMAT);
+            if (!src){
+                return 0;
+            }
+        }
     }
 
     return src->handle_format(*this, salt, f, (const char *)settings, size, version, (const char *) userfmt, ufsize);
@@ -736,21 +778,31 @@ int32_t sink::handle_data_message(void *endpoint, aoo_replyfn fn,
         LOG_WARNING("bad channel onset " << d.channel << " for " << AOO_MSG_DATA << " message");
         return 0;
     }
-    // try to find existing source (including detached nodes)
-    auto src = find_source_any(endpoint, id);
-    if (src){
-        if (src->is_detached()){
+    // fast path: active existing source (no allocation lock)
+    if (auto *src = find_source(endpoint, id)){
+        return src->handle_data(*this, salt, d);
+    }
+
+    source_desc *active_src = nullptr;
+    {
+        std::unique_lock<std::mutex> alloc_lock(source_alloc_mutex_);
+        // try to find existing source (including detached nodes)
+        auto *src = find_source_any(endpoint, id);
+        if (src){
+            if (src->is_detached()){
+                return 0;
+            }
+            active_src = src;
+        } else {
+            // discard data message, add source (if under limit or detached slot available) and request format!
+            src = acquire_source_slot_locked(endpoint, fn, id, salt, true, AOO_MSG_DATA);
+            if (src){
+                src->request_format();
+            }
             return 0;
         }
-        return src->handle_data(*this, salt, d);
-    } else {
-        // discard data message, add source and request format!
-        sources_.emplace_front(endpoint, fn, id, salt);
-        src = &sources_.front();
-        src->set_protocol_flags(protocol_flags_);
-        src->request_format();
-        return 0;
     }
+    return active_src->handle_data(*this, salt, d);
 }
 
 int32_t sink::handle_compact_data_message(void *endpoint, aoo_replyfn fn,
@@ -895,10 +947,42 @@ void source_desc::reattach_locked(bool push_add_event){
     if (push_add_event){
         event e;
         e.type = AOO_SOURCE_ADD_EVENT;
-        e.source.endpoint = endpoint_;
-        e.source.id = id_;
+        e.source.endpoint = endpoint();
+        e.source.id = id();
         push_event(e);
     }
+}
+
+bool source_desc::try_rebind(void *endpoint, aoo_replyfn fn, int32_t id, int32_t salt,
+                             bool push_add_event, int32_t protocol_flags){
+    unique_lock lock(mutex_);
+    if (!detached_.load(std::memory_order_relaxed)){
+        return false;
+    }
+    if (streamstate_.has_pending_send(true)){
+        return false;
+    }
+    endpoint_.store(endpoint, std::memory_order_relaxed);
+    fn_.store(fn, std::memory_order_relaxed);
+    id_.store(id, std::memory_order_relaxed);
+    salt_.store(salt, std::memory_order_relaxed);
+    protocol_flags_.store(protocol_flags, std::memory_order_relaxed);
+    detached_salt_ = 0;
+    streamstate_.reset();
+    {
+        scoped_lock<spinlock> el(eventqueuelock_);
+        eventqueue_.reset();
+        detached_.store(false, std::memory_order_release);
+        if (push_add_event && eventqueue_.write_available()){
+            event e;
+            e.type = AOO_SOURCE_ADD_EVENT;
+            e.source.endpoint = endpoint;
+            e.source.id = id;
+            eventqueue_.write(e);
+        }
+    }
+    LOG_DEBUG("reused detached source slot for id " << id);
+    return true;
 }
 
 int32_t source_desc::get_format(aoo_format_storage &format){
@@ -1055,7 +1139,7 @@ void source_desc::do_update(const sink &s, bool format_change){
             streamstate_.request_recover();
         }
 
-        LOG_DEBUG("update source " << id_ << ": sr = " << decoder_->samplerate()
+        LOG_DEBUG("update source " << id() << ": sr = " << decoder_->samplerate()
                     << ", blocksize = " << decoder_->blocksize() << ", nchannels = "
                     << decoder_->nchannels() << ", bufsize = " << nbuffers * nsamples);
     }
@@ -1099,7 +1183,7 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
     }
 
     // see what protocol flags are in the LSB of the version
-    protocol_flags_ = (0xFF & version);
+    protocol_flags_.store(0xFF & version, std::memory_order_release);
     
     // read format
     const auto format_result = decoder_->read_format(f, settings, size);
@@ -1116,8 +1200,8 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
     // push event
     event e;
     e.type = AOO_SOURCE_FORMAT_EVENT;
-    e.source.endpoint = endpoint_;
-    e.source.id = id_;
+    e.source.endpoint = endpoint();
+    e.source.id = id();
     push_event(e);
 
     return 1;
@@ -1244,8 +1328,8 @@ int32_t source_desc::handle_ping(const sink &s, time_tag tt){
     // push "ping" event
     event e;
     e.type = AOO_PING_EVENT;
-    e.ping.endpoint = endpoint_;
-    e.ping.id = id_;
+    e.ping.endpoint = endpoint();
+    e.ping.id = id();
     e.ping.tt1 = tt.to_uint64();
     e.ping.tt2 = tt2.to_uint64();
     e.ping.tt3 = 0;
@@ -1256,7 +1340,22 @@ int32_t source_desc::handle_ping(const sink &s, time_tag tt){
 
 bool source_desc::send(const sink& s){
     if (is_detached()){
-        return streamstate_.take_uninvite() ? send_uninvite(s) : false;
+        void *ep = nullptr;
+        aoo_replyfn fn = nullptr;
+        int32_t src_id = -1;
+        bool pending_uninvite = false;
+        {
+            shared_lock lock(mutex_);
+            if (is_detached()){
+                pending_uninvite = streamstate_.take_uninvite();
+                if (pending_uninvite){
+                    ep = endpoint_.load(std::memory_order_relaxed);
+                    fn = fn_.load(std::memory_order_relaxed);
+                    src_id = id_.load(std::memory_order_relaxed);
+                }
+            }
+        }
+        return pending_uninvite ? send_uninvite(s, ep, fn, src_id) : false;
     }
 
     bool didsomething = false;
@@ -1296,8 +1395,8 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     int32_t gap = streamstate_.get_gap();
 
     event e;
-    e.source.endpoint = endpoint_;
-    e.source.id = id_;
+    e.source.endpoint = endpoint();
+    e.source.id = id();
     if (lost > 0){
         // push packet loss event
         e.type = AOO_BLOCK_LOST_EVENT;
@@ -1410,8 +1509,9 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     // update resampler (SonoRoom: clamp dynamic resampling rates within +/-1% of nominal to prevent runaway pitch/glitches)
     const double nomSrcSr = decoder_->samplerate() > 0 ? static_cast<double>(decoder_->samplerate()) : 48000.0;
     const double nomSinkSr = s.samplerate() > 0 ? static_cast<double>(s.samplerate()) : 48000.0;
-    const double clampedSrcSr = std::isfinite(samplerate_) && samplerate_ > 0.0
-        ? std::clamp(samplerate_, nomSrcSr * sonoroom_playout::min_resampler_rate_factor,
+    const double curSrcSr = samplerate_.load(std::memory_order_relaxed);
+    const double clampedSrcSr = std::isfinite(curSrcSr) && curSrcSr > 0.0
+        ? std::clamp(curSrcSr, nomSrcSr * sonoroom_playout::min_resampler_rate_factor,
                      nomSrcSr * sonoroom_playout::max_resampler_rate_factor)
         : nomSrcSr;
     const double rawSinkSr = s.real_samplerate();
@@ -1453,11 +1553,12 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
         // starting at the desired sink channel offset.
         // out of bound source channels are silently ignored.
         const int32_t sink_channels = s.nchannels();
-        if (channel_ >= 0 && channel_ < sink_channels
+        const int32_t channel = channel_.load(std::memory_order_relaxed);
+        if (channel >= 0 && channel < sink_channels
             && stride > 0 && numsampleframes > 0 && numsampleframes <= stride){
-            const int32_t max_channels = std::min(nchannels, sink_channels - channel_);
+            const int32_t max_channels = std::min(nchannels, sink_channels - channel);
             for (int32_t i = 0; i < max_channels; ++i){
-                const int32_t chn = channel_ + i;
+                const int32_t chn = channel + i;
                 auto out = buffer + static_cast<size_t>(stride) * static_cast<size_t>(chn);
                 for (int32_t j = 0; j < numsampleframes; ++j){
                     out[j] += buf[static_cast<size_t>(j) * static_cast<size_t>(nchannels) + static_cast<size_t>(i)];
@@ -1471,8 +1572,8 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
             // push "start" event
             event e;
             e.type = AOO_SOURCE_STATE_EVENT;
-            e.source_state.endpoint = endpoint_;
-            e.source_state.id = id_;
+            e.source_state.endpoint = endpoint();
+            e.source_state.id = id();
             e.source_state.state = AOO_SOURCE_STATE_PLAY;
             push_event(e);
         }
@@ -1484,8 +1585,8 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
             playout_.reset();
             event e;
             e.type = AOO_SOURCE_STATE_EVENT;
-            e.source_state.endpoint = endpoint_;
-            e.source_state.id = id_;
+            e.source_state.endpoint = endpoint();
+            e.source_state.id = id();
             e.source_state.state = AOO_SOURCE_STATE_STOP;
             push_event(e);
 
@@ -1723,8 +1824,8 @@ block* source_desc::add_packet(const sink& s, const data_packet& d){
             }
         }
         // add new block
-        double srate = d.samplerate > 0 ? d.samplerate : samplerate_;
-        int32_t chan = d.channel >= 0 ? d.channel : channel_;
+        double srate = d.samplerate > 0 ? d.samplerate : samplerate_.load(std::memory_order_relaxed);
+        int32_t chan = d.channel >= 0 ? d.channel : channel_.load(std::memory_order_relaxed);
         if (chan < 0 || chan >= sink_channels){
             chan = 0;
         }
@@ -2014,70 +2115,77 @@ resend_missing_done:;
 // /aoo/src/<id>/format <version> <sink>
 
 bool source_desc::send_format_request(const sink& s) {
-    if (!is_detached() && streamstate_.need_format()){
-        LOG_VERBOSE("request format for source " << id_);
-        char buf[AOO_MAXPACKETSIZE];
-        osc::OutboundPacketStream msg(buf, sizeof(buf));
-
-        // make OSC address pattern
-        const int32_t max_addr_size = AOO_MSG_DOMAIN_LEN +
-                AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_FORMAT_LEN;
-        char address[max_addr_size];
-        snprintf(address, sizeof(address), "%s%s/%d%s",
-                 AOO_MSG_DOMAIN, AOO_MSG_SOURCE, id_, AOO_MSG_FORMAT);
-
-        msg << osc::BeginMessage(address) << s.id() << (int32_t)make_version(s.protocol_flags())
-            << osc::EndMessage;
-
-        dosend(msg.Data(), (int32_t)msg.Size());
-
-        return true;
-    } else {
-        return false;
+    void *ep = nullptr;
+    aoo_replyfn fn = nullptr;
+    int32_t src_id = -1;
+    {
+        shared_lock lock(mutex_);
+        if (is_detached() || !streamstate_.need_format()){
+            return false;
+        }
+        ep = endpoint_.load(std::memory_order_relaxed);
+        fn = fn_.load(std::memory_order_relaxed);
+        src_id = id_.load(std::memory_order_relaxed);
     }
+    LOG_VERBOSE("request format for source " << src_id);
+    char buf[AOO_MAXPACKETSIZE];
+    osc::OutboundPacketStream msg(buf, sizeof(buf));
+
+    // make OSC address pattern
+    const int32_t max_addr_size = AOO_MSG_DOMAIN_LEN +
+            AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_FORMAT_LEN;
+    char address[max_addr_size];
+    snprintf(address, sizeof(address), "%s%s/%d%s",
+             AOO_MSG_DOMAIN, AOO_MSG_SOURCE, src_id, AOO_MSG_FORMAT);
+
+    msg << osc::BeginMessage(address) << s.id() << (int32_t)make_version(s.protocol_flags())
+        << osc::EndMessage;
+
+    dosend_to(ep, fn, msg.Data(), (int32_t)msg.Size());
+
+    return true;
 }
 
 
 // /aoo/src/<id>/codecchange <sink> <numchannels> <samplerate> <blocksize> <codec> <options...>
 
 bool source_desc::send_codec_change_request(const sink& s) {
-    if (!is_detached() && streamstate_.need_codec_change()){
-        LOG_VERBOSE("request change of codec for source " << id_);
-        char buf[AOO_MAXPACKETSIZE];
-        osc::OutboundPacketStream msg(buf, sizeof(buf));
-
+    char buf[AOO_MAXPACKETSIZE];
+    osc::OutboundPacketStream msg(buf, sizeof(buf));
+    void *ep = nullptr;
+    aoo_replyfn fn = nullptr;
+    int32_t src_id = -1;
+    {
+        shared_lock lock(mutex_);
+        if (is_detached() || !streamstate_.need_codec_change()){
+            return false;
+        }
+        ep = endpoint_.load(std::memory_order_relaxed);
+        fn = fn_.load(std::memory_order_relaxed);
+        src_id = id_.load(std::memory_order_relaxed);
         int32_t size = 0;
         const aoo_format_storage & f = streamstate_.get_codec_change_format(size);
-        
+
         // make OSC address pattern
         const int32_t max_addr_size = AOO_MSG_DOMAIN_LEN +
                 AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_CODEC_CHANGE_LEN;
         char address[max_addr_size];
         snprintf(address, sizeof(address), "%s%s/%d%s",
-                 AOO_MSG_DOMAIN, AOO_MSG_SOURCE, id_, AOO_MSG_CODEC_CHANGE);
+                 AOO_MSG_DOMAIN, AOO_MSG_SOURCE, src_id, AOO_MSG_CODEC_CHANGE);
 
-        msg << osc::BeginMessage(address) << s.id() << f.header.nchannels << f.header.samplerate << f.header.blocksize << f.header.codec << osc::Blob(f.data, size)
+        msg << osc::BeginMessage(address) << s.id() << f.header.nchannels << f.header.samplerate
+            << f.header.blocksize << f.header.codec << osc::Blob(f.data, size)
             << osc::EndMessage;
-
-        dosend(msg.Data(), (int32_t)msg.Size());
-
-        return true;
-    } else {
-        return false;
     }
+    LOG_VERBOSE("request change of codec for source " << src_id);
+    dosend_to(ep, fn, msg.Data(), (int32_t)msg.Size());
+
+    return true;
 }
 
 // /aoo/src/<id>/data <sink> <salt> <seq0> <frame0> <seq1> <frame1> ...
 
 int32_t source_desc::send_data_request(const sink &s){
-    // called without lock!
-    shared_lock lock(mutex_);
-    if (is_detached()){
-        return 0;
-    }
-    int32_t salt = salt_.load(std::memory_order_acquire);
-    lock.unlock();
-
     const int32_t maxaddrsize = AOO_MSG_DOMAIN_LEN +
             AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_DATA_LEN;
     const int32_t maxdatasize = s.packetsize() - maxaddrsize - 16; // id + salt + padding
@@ -2085,9 +2193,21 @@ int32_t source_desc::send_data_request(const sink &s){
 
     int32_t totalrequests = 0;
     data_request batch[64];
-    while (!is_detached()){
+    for (;;){
         int32_t count = 0;
+        int32_t salt = 0;
+        void *ep = nullptr;
+        aoo_replyfn fn = nullptr;
+        int32_t src_id = -1;
         {
+            shared_lock lock(mutex_);
+            if (is_detached()){
+                break;
+            }
+            salt = salt_.load(std::memory_order_acquire);
+            ep = endpoint_.load(std::memory_order_relaxed);
+            fn = fn_.load(std::memory_order_relaxed);
+            src_id = id_.load(std::memory_order_relaxed);
             scoped_lock<spinlock> ql(resendqueuelock_);
             const int32_t avail = resendqueue_.read_available();
             if (avail <= 0){
@@ -2098,14 +2218,14 @@ int32_t source_desc::send_data_request(const sink &s){
                 resendqueue_.read(batch[i]);
             }
         }
-        if (count <= 0 || is_detached()){
+        if (count <= 0){
             break;
         }
         char buf[AOO_MAXPACKETSIZE];
         osc::OutboundPacketStream msg(buf, sizeof(buf));
         char address[maxaddrsize];
         snprintf(address, sizeof(address), "%s%s/%d%s",
-                 AOO_MSG_DOMAIN, AOO_MSG_SOURCE, id_, AOO_MSG_DATA);
+                 AOO_MSG_DOMAIN, AOO_MSG_SOURCE, src_id, AOO_MSG_DATA);
 
         msg << osc::BeginMessage(address) << s.id() << salt;
         for (int32_t i = 0; i < count; ++i){
@@ -2113,7 +2233,7 @@ int32_t source_desc::send_data_request(const sink &s){
         }
         msg << osc::EndMessage;
 
-        dosend(msg.Data(), (int32_t)msg.Size());
+        dosend_to(ep, fn, msg.Data(), (int32_t)msg.Size());
         totalrequests += count;
     }
     return totalrequests;
@@ -2121,7 +2241,7 @@ int32_t source_desc::send_data_request(const sink &s){
 
 // AoO/<id>/ping <sink>
 
-bool source_desc::send_uninvite(const sink& s){
+bool source_desc::send_uninvite(const sink& s, void *endpoint, aoo_replyfn fn, int32_t id){
     char buffer[AOO_MAXPACKETSIZE];
     osc::OutboundPacketStream msg(buffer, sizeof(buffer));
 
@@ -2130,78 +2250,97 @@ bool source_desc::send_uninvite(const sink& s){
             + AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_UNINVITE_LEN;
     char address[max_addr_size];
     snprintf(address, sizeof(address), "%s%s/%d%s",
-             AOO_MSG_DOMAIN, AOO_MSG_SOURCE, id_, AOO_MSG_UNINVITE);
+             AOO_MSG_DOMAIN, AOO_MSG_SOURCE, id, AOO_MSG_UNINVITE);
 
     msg << osc::BeginMessage(address) << s.id() << osc::EndMessage;
 
-    dosend(msg.Data(), (int32_t)msg.Size());
+    dosend_to(endpoint, fn, msg.Data(), (int32_t)msg.Size());
 
-    LOG_DEBUG("send /uninvite source " << id_);
+    LOG_DEBUG("send /uninvite source " << id);
 
     return true;
 }
 
 bool source_desc::send_notifications(const sink& s){
-    // called without lock!
     bool didsomething = false;
 
     time_tag pingtime1;
     time_tag pingtime2;
-    if (!is_detached() && streamstate_.need_ping(pingtime1, pingtime2)){
-    #if 1
-        // only send ping if source is active
-        if (!is_detached() && streamstate_.get_state() == AOO_SOURCE_STATE_PLAY){
-    #else
-        {
-    #endif
-            auto lost_blocks = streamstate_.get_lost_since_ping();
+    bool do_ping = false;
+    int32_t lost_blocks = 0;
+    stream_state::invitation_state invitation = stream_state::NONE;
+    void *ep = nullptr;
+    aoo_replyfn fn = nullptr;
+    int32_t src_id = -1;
+    int32_t proto_flags = 0;
 
-            char buffer[AOO_MAXPACKETSIZE];
-            osc::OutboundPacketStream msg(buffer, sizeof(buffer));
-
-            // make OSC address pattern
-            const int32_t max_addr_size = AOO_MSG_DOMAIN_LEN
-                    + AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_PING_LEN;
-            char address[max_addr_size];
-            snprintf(address, sizeof(address), "%s%s/%d%s",
-                     AOO_MSG_DOMAIN, AOO_MSG_SOURCE, id_, AOO_MSG_PING);
-
-            msg << osc::BeginMessage(address) << s.id()
-                << osc::TimeTag(pingtime1.to_uint64())
-                << osc::TimeTag(pingtime2.to_uint64())
-                << lost_blocks
-                << osc::EndMessage;
-
-            dosend(msg.Data(), (int32_t)msg.Size());
-
-            LOG_DEBUG("send /ping to source " << id_);
-            didsomething = true;
+    {
+        shared_lock lock(mutex_);
+        if (is_detached()){
+            return false;
         }
+        ep = endpoint_.load(std::memory_order_relaxed);
+        fn = fn_.load(std::memory_order_relaxed);
+        src_id = id_.load(std::memory_order_relaxed);
+        proto_flags = protocol_flags_.load(std::memory_order_acquire);
+
+        if (streamstate_.need_ping(pingtime1, pingtime2)){
+        #if 1
+            // only send ping if source is active
+            if (streamstate_.get_state() == AOO_SOURCE_STATE_PLAY){
+        #else
+            {
+        #endif
+                lost_blocks = streamstate_.get_lost_since_ping();
+                do_ping = true;
+            }
+        }
+        invitation = streamstate_.get_invitation_state();
     }
 
-    auto invitation = streamstate_.get_invitation_state();
+    if (do_ping){
+        char buffer[AOO_MAXPACKETSIZE];
+        osc::OutboundPacketStream msg(buffer, sizeof(buffer));
+
+        // make OSC address pattern
+        const int32_t max_addr_size = AOO_MSG_DOMAIN_LEN
+                + AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_PING_LEN;
+        char address[max_addr_size];
+        snprintf(address, sizeof(address), "%s%s/%d%s",
+                 AOO_MSG_DOMAIN, AOO_MSG_SOURCE, src_id, AOO_MSG_PING);
+
+        msg << osc::BeginMessage(address) << s.id()
+            << osc::TimeTag(pingtime1.to_uint64())
+            << osc::TimeTag(pingtime2.to_uint64())
+            << lost_blocks
+            << osc::EndMessage;
+
+        dosend_to(ep, fn, msg.Data(), (int32_t)msg.Size());
+
+        LOG_DEBUG("send /ping to source " << src_id);
+        didsomething = true;
+    }
+
     if (invitation == stream_state::INVITE){
-        if (!is_detached()){
-            char buffer[AOO_MAXPACKETSIZE];
-            osc::OutboundPacketStream msg(buffer, sizeof(buffer));
+        char buffer[AOO_MAXPACKETSIZE];
+        osc::OutboundPacketStream msg(buffer, sizeof(buffer));
 
-            // make OSC address pattern
-            const int32_t max_addr_size = AOO_MSG_DOMAIN_LEN
-                    + AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_INVITE_LEN;
-            char address[max_addr_size];
-            snprintf(address, sizeof(address), "%s%s/%d%s",
-                     AOO_MSG_DOMAIN, AOO_MSG_SOURCE, id_, AOO_MSG_INVITE);
+        // make OSC address pattern
+        const int32_t max_addr_size = AOO_MSG_DOMAIN_LEN
+                + AOO_MSG_SOURCE_LEN + 16 + AOO_MSG_INVITE_LEN;
+        char address[max_addr_size];
+        snprintf(address, sizeof(address), "%s%s/%d%s",
+                 AOO_MSG_DOMAIN, AOO_MSG_SOURCE, src_id, AOO_MSG_INVITE);
 
-            msg << osc::BeginMessage(address) << s.id() << (int32_t) protocol_flags_ << osc::EndMessage;
+        msg << osc::BeginMessage(address) << s.id() << proto_flags << osc::EndMessage;
 
-            dosend(msg.Data(), (int32_t)msg.Size());
+        dosend_to(ep, fn, msg.Data(), (int32_t)msg.Size());
 
-            LOG_DEBUG("send /invite to source " << id_ << " flags: " << protocol_flags_);
+        LOG_DEBUG("send /invite to source " << src_id << " flags: " << proto_flags);
 
-            didsomething = true;
-        }
+        didsomething = true;
     } else if (invitation == stream_state::UNINVITE){
-        if (send_uninvite(s)){
+        if (send_uninvite(s, ep, fn, src_id)){
             didsomething = true;
         }
     }

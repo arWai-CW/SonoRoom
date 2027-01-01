@@ -817,6 +817,11 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(aoo_sink_needs_send_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_sink_needs_send COMMAND aoo_sink_needs_send_test)
 
+    add_executable(aoo_sink_limits_test scripts/test_aoo_sink_limits.cpp)
+    target_include_directories(aoo_sink_limits_test PRIVATE Source)
+    target_link_libraries(aoo_sink_limits_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_sink_limits COMMAND aoo_sink_limits_test)
+
     add_executable(aoo_sink_channel_bounds_test scripts/test_aoo_sink_channel_bounds.cpp)
     target_link_libraries(aoo_sink_channel_bounds_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_sink_channel_bounds COMMAND aoo_sink_channel_bounds_test)
@@ -958,6 +963,12 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_stream_idle_gating_test PRIVATE SonoBus)
     add_test(NAME room_stream_idle_gating COMMAND room_stream_idle_gating_test)
 
+    add_executable(room_osc_auth_test scripts/test_room_osc_auth.cpp)
+    target_compile_features(room_osc_auth_test PRIVATE cxx_std_17)
+    target_include_directories(room_osc_auth_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_osc_auth_test PRIVATE SonoBus)
+    add_test(NAME room_osc_auth COMMAND room_osc_auth_test)
+
     if(SONOROOM_THREAD_SAFETY_FLAGS)
         foreach(_first_party_test_target IN ITEMS
             room_invite_test
@@ -976,6 +987,7 @@ if(SONOROOM_BUILD_TESTS)
             room_stream_output_test
             room_local_input_chain_test
             room_stream_idle_gating_test
+            room_osc_auth_test
         )
             target_compile_options(${_first_party_test_target} PRIVATE ${SONOROOM_THREAD_SAFETY_FLAGS})
         endforeach()
