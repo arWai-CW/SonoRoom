@@ -1305,7 +1305,7 @@ void InsertRack::openEditor(int slot)
     auto plugin = insert->getPlugin(slot);
     if (!plugin)
         return;
-    editorManager->openOrFocus(std::move(plugin), target, channelName, getTopLevelComponent());
+    editorManager->openOrFocus(std::move(plugin), target, channelName, getTopLevelComponent(), onPluginEditorClosed);
     refresh();
 }
 

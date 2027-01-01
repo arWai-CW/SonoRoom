@@ -68,7 +68,7 @@
 | `CI_MACOS_RUNNER` | `macos.yml` (`build` 與 `package-mac-universal`，同時用於 `build` ccache key) | `macos-15` | `blacksmith-12vcpu-macos-26` 或 `blacksmith-6vcpu-macos-15` |
 | `CI_MACOS_X64_RUNNER` | `macos.yml` (`build-macos-x64`，同時用於 ccache key) | `macos-15-intel` | 自訂 x86_64 macOS 標籤 |
 | `CI_WINDOWS_RUNNER` | `macos.yml` (`windows`，同時用於 `SCCACHE_GHA_VERSION`) | `windows-2022` | 自訂或 Blacksmith 對應 Windows 標籤（`windows-2025` 實測退化至 16.3m 且 CTest 失敗，不建議預設啟用） |
-| `CI_LINUX_RUNNER` | `macos.yml` (`release`)、`realtime-sanitizer.yml` (`realtime-sanitizer`)、`lint.yml` (`clang-format`) | `ubuntu-latest` / `ubuntu-24.04` | `blacksmith-4vcpu-ubuntu-2404` |
+| `CI_LINUX_RUNNER` | `macos.yml` (`unit-tests`、`release`)、`realtime-sanitizer.yml` (`realtime-sanitizer`)、`lint.yml` (`clang-format`)、`sanitizers.yml` (`asan-ubsan`、`tsan`、`thread-safety-and-formal`) | `ubuntu-latest` / `ubuntu-24.04` | `blacksmith-4vcpu-ubuntu-2404` |
 
 > 注意：`macos.yml` 的 `workflow_dispatch` 若手動觸發，輸入欄位 `inputs.macos_runner` 優先權高於 `vars.CI_MACOS_RUNNER`（`pull_request` 與 `push` 觸發時 `inputs.macos_runner` 為空，會直接套用 `vars.CI_MACOS_RUNNER`）。
 

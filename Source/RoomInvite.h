@@ -82,6 +82,13 @@ namespace RoomInvite
         return url.toString(true);
     }
 
+    struct ParameterInvite {
+        juce::String groupName;
+        juce::String groupPassword;
+        bool groupIsPublic = false;
+        RoomServerAddress::Address server;
+    };
+
     struct RoomShareState {
         bool shortInvite = false;
         bool hasPassword = false;
@@ -123,6 +130,39 @@ namespace RoomInvite
             && (base.equalsIgnoreCase(parameterBase) || url.getScheme() == "sonobus"
                 || base == "http://go.sonobus.net/sblaunch"
                 || base == "https://go.sonobus.net/sblaunch");
+    }
+
+    inline bool parseParameterLink(const juce::URL& url, ParameterInvite& out)
+    {
+        if (!isParameterLink(url))
+            return false;
+
+        const auto& pnames = url.getParameterNames();
+        const auto& pvals = url.getParameterValues();
+
+        RoomServerAddress::Address server;
+        if (url.toString(false).equalsIgnoreCase(parameterBase)) {
+            const auto index = pnames.indexOf("server", true);
+            if (index >= 0 && !(server = RoomServerAddress::parse(pvals[index])))
+                return false;
+        }
+        out.server = server;
+
+        int ind = pnames.indexOf("g", true);
+        if (ind >= 0) {
+            out.groupName = pvals[ind];
+            if ((ind = pnames.indexOf("p", true)) >= 0)
+                out.groupPassword = pvals[ind];
+            else
+                out.groupPassword.clear();
+
+            if ((ind = pnames.indexOf("public", true)) >= 0)
+                out.groupIsPublic = pvals[ind].getIntValue() > 0;
+            else
+                out.groupIsPublic = false;
+        }
+
+        return true;
     }
 
     inline juce::String extractLink(const juce::String& text)

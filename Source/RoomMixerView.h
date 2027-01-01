@@ -258,7 +258,27 @@ public:
 
     void refresh();
 
+    void tickBeatIndicator();
+
 private:
+    // ---------------------------------------------------------------------
+    // BeatLedRow: multi-beat visual LED bar driven by lock-free audio state
+    // (no juce::Timer; polled by roommixer::View's meter timer). Beat 1
+    // highlights amber/gold; remaining beats highlight cool cyan/blue and
+    // decay smoothly after each beat. Wraps cleanly to 2 rows for > 6 beats.
+    // ---------------------------------------------------------------------
+    class BeatLedRow final : public juce::Component
+    {
+    public:
+        void updateState(const SonoAudio::MetronomeBeatState& nextState);
+        int preferredHeight() const noexcept;
+        void paint(juce::Graphics& g) override;
+
+    private:
+        SonoAudio::MetronomeBeatState state{};
+        float displayedIntensity = 0.0f;
+    };
+
     // ---------------------------------------------------------------------
     // BpmEntry: prominent direct-numeric tempo input. Large bold BPM number
     // with a subtle 'BPM' caption below; single/double click enters keyboard
@@ -301,9 +321,13 @@ private:
 
     SonobusAudioProcessor& processor;
     PowerIcon power, sendsPower;
+    BeatLedRow beatLedRow;
     juce::Slider bpm;
     BpmEntry bpmEntry;
+    StudioButton tapButton{"Tap", juce::Colour(0xffe08b3e)};
     juce::ComboBox timeSigBox;
+    juce::ComboBox subdivBox;
+    juce::ComboBox soundBox;
     StudioButton syncHost { {}, console::blue }, record { {}, console::blue };
     StudioButton sendRow { {}, console::blue };
     StudioButton preFaderButton { {}, console::amberSolo };
@@ -312,7 +336,8 @@ private:
     StudioButton streamButton { "STR", juce::Colour(0xff2ea67a) };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> powerAttach, syncAttach, recordAttach, sendsPowerAttach, sendAttach, streamRowAttach, muteAttach, streamBtnAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bpmAttach, gainAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> timeSigAttach;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> timeSigAttach, subdivAttach, soundAttach;
+    int lastLedBeatsPerBar = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -338,11 +363,14 @@ private:
     class ReverbEditorWindow final : public juce::DocumentWindow
     {
     public:
-        explicit ReverbEditorWindow(const juce::String& title);
+        explicit ReverbEditorWindow(const juce::String& title, std::function<void()> onClosedIn = {});
 
         ~ReverbEditorWindow() override;
 
         void closeButtonPressed() override;
+
+    private:
+        std::function<void()> onClosed;
     };
 
     void openSharedReverbPluginEditor();

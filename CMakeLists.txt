@@ -338,8 +338,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/AutoUpdater.h
         Source/ChannelGroup.cpp
         Source/ChannelGroup.h
-        Source/ConnectView.cpp
-        Source/ConnectView.h
         Source/DebugLogC.h
         Source/EffectParams.cpp
         Source/EffectParams.h
@@ -348,6 +346,8 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/LevelMeterLookAndFeelMethods.h
         Source/Metronome.cpp
         Source/Metronome.h
+        Source/RoomLobbyView.cpp
+        Source/RoomLobbyView.h
         Source/RunCumulantor.cpp
         Source/RunCumulantor.h
         Source/SonoDrawableButton.cpp
@@ -704,7 +704,10 @@ if(SONOROOM_BUILD_TESTS)
         room_peer_roster
         room_peer_dispatch_index
         room_direct_invite_policy
+        room_mic_test_latency
+        room_persistent_state
         room_drawer_layout
+        room_tap_tempo
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
@@ -791,6 +794,7 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_multitrack_recorder_test PRIVATE Threads::Threads)
     target_link_libraries(room_pbt_stateful_test PRIVATE Threads::Threads)
     target_link_libraries(room_peer_roster_test PRIVATE Threads::Threads)
+    target_link_libraries(room_persistent_state_test PRIVATE Threads::Threads)
 
     add_library(sonoroom_test_aoo_pcm STATIC
         deps/aoo/lib/src/sink.cpp
@@ -833,6 +837,10 @@ if(SONOROOM_BUILD_TESTS)
     add_executable(aoo_codec_change_test scripts/test_aoo_codec_change.cpp)
     target_link_libraries(aoo_codec_change_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_codec_change COMMAND aoo_codec_change_test)
+
+    add_executable(aoo_packet_bounds_test scripts/test_aoo_packet_bounds.cpp)
+    target_link_libraries(aoo_packet_bounds_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_packet_bounds COMMAND aoo_packet_bounds_test)
 
     if(NOT WIN32)
         add_executable(aoo_transport_mode_test
@@ -941,6 +949,12 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_mixer_polling_test PRIVATE SonoBus)
     add_test(NAME room_mixer_polling COMMAND room_mixer_polling_test)
 
+    add_executable(room_persistent_state_integration_test scripts/test_room_persistent_state_integration.cpp)
+    target_compile_features(room_persistent_state_integration_test PRIVATE cxx_std_17)
+    target_include_directories(room_persistent_state_integration_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_persistent_state_integration_test PRIVATE SonoBus)
+    add_test(NAME room_persistent_state_integration COMMAND room_persistent_state_integration_test)
+
     add_executable(room_stream_output_test scripts/test_room_stream_output.cpp)
     target_compile_features(room_stream_output_test PRIVATE cxx_std_17)
     target_include_directories(room_stream_output_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
@@ -959,6 +973,11 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_stream_idle_gating_test PRIVATE SonoBus)
     add_test(NAME room_stream_idle_gating COMMAND room_stream_idle_gating_test)
 
+    add_executable(room_mic_test_and_peer_jitter_test scripts/test_room_mic_test_and_peer_jitter.cpp)
+    target_compile_features(room_mic_test_and_peer_jitter_test PRIVATE cxx_std_17)
+    target_include_directories(room_mic_test_and_peer_jitter_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_mic_test_and_peer_jitter_test PRIVATE SonoBus)
+    add_test(NAME room_mic_test_and_peer_jitter COMMAND room_mic_test_and_peer_jitter_test)
     add_executable(room_osc_auth_test scripts/test_room_osc_auth.cpp)
     target_compile_features(room_osc_auth_test PRIVATE cxx_std_17)
     target_include_directories(room_osc_auth_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
@@ -980,9 +999,11 @@ if(SONOROOM_BUILD_TESTS)
             room_input_dynamics_test
             channel_group_bounds_test
             room_mixer_polling_test
+            room_persistent_state_integration_test
             room_stream_output_test
             room_local_input_chain_test
             room_stream_idle_gating_test
+            room_mic_test_and_peer_jitter_test
             room_osc_auth_test
         )
             target_compile_options(${_first_party_test_target} PRIVATE ${SONOROOM_THREAD_SAFETY_FLAGS})

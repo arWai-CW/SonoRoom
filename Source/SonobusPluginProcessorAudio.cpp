@@ -514,12 +514,12 @@ bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginIns
     {
         const ScopedLock savedLock(sharedReverbSavedLock);
         if (plugin) {
-            roomeffectpresets::SlotSnapshot snap;
-            snap.description = plugin->getPluginDescription();
+            auto snap = std::make_shared<roomeffectpresets::SlotSnapshot>();
+            snap->description = plugin->getPluginDescription();
             if (savedState && savedState->getSize() > 0)
-                snap.state = *savedState;
+                snap->state = *savedState;
             else
-                plugin->getStateInformation(snap.state);
+                plugin->getStateInformation(snap->state);
             savedSharedReverbPlugin = std::move(snap);
         } else {
             savedSharedReverbPlugin.reset();
@@ -529,7 +529,7 @@ bool SonobusAudioProcessor::setSharedReverbPlugin(std::unique_ptr<AudioPluginIns
     if (previous)
         previous->releaseResources();
     resetPersistentStateTracking();
-    markPersistentStateDirty();
+    markPersistentStateDirty(PersistentStateDirtyLayer::Plugins);
     return true;
 }
 
@@ -542,7 +542,7 @@ void SonobusAudioProcessor::clearSharedReverbPlugin()
     markSharedReverbDestinationsDirty();
     setSharedReverbPlugin(nullptr);
     notifySendThread();
-    markPersistentStateDirty();
+    markPersistentStateDirty(PersistentStateDirtyLayer::Plugins);
 }
 
 bool SonobusAudioProcessor::hasSharedReverbPlugin() const
@@ -599,7 +599,7 @@ void SonobusAudioProcessor::prepareSharedReverbPlugin(double sampleRate, int blo
         bool hasSaved = false;
         {
             const ScopedLock savedLock(sharedReverbSavedLock);
-            hasSaved = savedSharedReverbPlugin.has_value();
+            hasSaved = savedSharedReverbPlugin != nullptr;
         }
         if (hasSaved && !sharedReverbRestoring.load()) {
             auto alive = sharedReverbAlive;
@@ -627,7 +627,7 @@ void SonobusAudioProcessor::restoreSavedSharedReverbPluginIfReady()
     if (sampleRate <= 0 || blockSize <= 0 || sharedReverbHostPlugin.hasPlugin() || sharedReverbRestoring.load())
         return;
 
-    std::optional<roomeffectpresets::SlotSnapshot> snapshot;
+    SlotSnapshotPtr snapshot;
     {
         const ScopedLock savedLock(sharedReverbSavedLock);
         snapshot = savedSharedReverbPlugin;
@@ -675,13 +675,16 @@ void SonobusAudioProcessor::restoreSharedReverbSnapshotAsync(
     }
     {
         const ScopedLock savedLock(sharedReverbSavedLock);
-        savedSharedReverbPlugin = snapshot;
+        if (snapshot)
+            savedSharedReverbPlugin = std::make_shared<const roomeffectpresets::SlotSnapshot>(*snapshot);
+        else
+            savedSharedReverbPlugin.reset();
     }
     const uint64_t expectedGen = ++sharedReverbGeneration;
     sharedReverbRestoring.store(false);
     if (!snapshot) {
         clearSharedReverbHostPluginOnMessageThread();
-        notifyPersistentStateChanged();
+        notifyPluginStateChanged();
         return;
     }
     if (sharedReverbHostPlugin.hasPlugin() &&
@@ -715,7 +718,7 @@ void SonobusAudioProcessor::restoreSharedReverbSnapshotAsync(
             if (!setSharedReverbPlugin(std::move(instance), &snapshotCopy.state))
                 DBG("Shared reverb restore rejected restored plugin: " << snapshotCopy.description.name);
             else
-                notifyPersistentStateChanged();
+                notifyPluginStateChanged();
         });
 }
 
@@ -1190,6 +1193,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         mMetronome->setTempo(mettempo);
         const auto& metTs = SonoAudio::Metronome::getTimeSignaturePreset(mMetTimeSig.get());
         mMetronome->setTimeSignature(metTs.beatsPerBar, metTs.beatUnit);
+        mMetronome->setSubdivision(SonoAudio::Metronome::subdivisionFactorFromIndex(mMetSubdivision.get()));
         double beattime = 0.0;
         if (syncmethost && hostPlaying && rposInfo->getPpqPosition()) {
             beattime = *rposInfo->getPpqPosition();
