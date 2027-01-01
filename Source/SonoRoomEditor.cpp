@@ -171,7 +171,7 @@ private:
 class ParticipantTile : public Component, public SettableTooltipClient
 {
 public:
-    static constexpr int minimumHeight = 260;
+    static constexpr int minimumHeight = 282;
 
     ParticipantTile(SonobusAudioProcessor& processor, int index,
                     roomrendercache::TileShadowCache* shadowCacheIn = nullptr)
@@ -236,6 +236,22 @@ public:
                     processor.setRemotePeerTransportMode(index, mode);
                 });
         };
+        networkStats.onJitterModeChanged = [this, &processor, index](SonobusAudioProcessor::AutoNetBufferMode mode) {
+            if (!representsPeer(processor, index))
+                return;
+            processor.setRemotePeerAutoresizeBufferMode(index, mode);
+            SonobusAudioProcessor::LatencyInfo latency;
+            processor.getRemotePeerLatencyInfo(index, latency);
+            networkStats.update(processor, index, latency, processor.getRemotePeerBufferTime(index));
+        };
+        networkStats.onJitterBufferMsChanged = [this, &processor, index](float bufferMs) {
+            if (!representsPeer(processor, index))
+                return;
+            processor.setRemotePeerBufferTime(index, bufferMs);
+            SonobusAudioProcessor::LatencyInfo latency;
+            processor.getRemotePeerLatencyInfo(index, latency);
+            networkStats.update(processor, index, latency, processor.getRemotePeerBufferTime(index));
+        };
         meter.setInterceptsMouseClicks(false, false);
         for (auto* child : std::initializer_list<Component*> { &name, &connectionBadge, &networkStats, &meter, &volume, &peerReconnect, &peerMute })
             addAndMakeVisible(child);
@@ -265,6 +281,7 @@ public:
         peerMute.setTooltip(action);
         peerReconnect.setTitle(TRANS("Reconnect peer"));
         peerReconnect.setTooltip(TRANS("Reconnect peer"));
+        networkStats.refreshLocalizedText();
     }
 
     void update(SonobusAudioProcessor& processor, int index)
@@ -1214,7 +1231,18 @@ public:
             return;
         }
         rememberDrawerTrigger();
-        drawer.setContent(std::make_unique<RoomMicTest>(processor), 150);
+        auto* adm = getAudioDeviceManagerFn ? getAudioDeviceManagerFn() : nullptr;
+        std::function<void()> openSettings;
+        if (adm != nullptr && audioSettings.onClick) {
+            Component::SafePointer<RoomSurface> safeSurface(this);
+            openSettings = [safeSurface] {
+                if (safeSurface && safeSurface->audioSettings.onClick)
+                    safeSurface->audioSettings.onClick();
+            };
+        }
+        auto micTestView = std::make_unique<RoomMicTest>(processor, adm, std::move(openSettings));
+        const int prefHeight = micTestView->getPreferredHeight();
+        drawer.setContent(std::move(micTestView), prefHeight);
         drawerKind = DrawerKind::micTest;
         drawer.setDrawerTitle(TRANS("Mic Test"));
         finishDrawerOpen();
