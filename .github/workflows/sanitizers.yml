@@ -56,6 +56,7 @@ jobs:
             test_room_shared_reverb_host
             test_room_shared_reverb_send
             test_room_shared_reverb_sync
+            test_room_peer_dispatch_index
             test_room_device_buffer
             test_room_jitter_tuning
             test_room_session_mode
@@ -75,6 +76,7 @@ jobs:
             test_room_input_mute
             test_room_loudness_meter
             test_room_reconnect_state
+            test_room_xml_helpers
             test_room_fx_chain_preset
             test_room_vca_group
             test_room_shared_aux_bus
@@ -138,6 +140,7 @@ jobs:
             test_room_shared_reverb_host
             test_room_shared_reverb_sync
             test_room_obs_transport
+            test_room_peer_dispatch_index
             test_room_multitrack_recorder
             test_room_stream_bridge
             test_room_lock_state

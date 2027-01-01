@@ -161,6 +161,7 @@ private:
     void toggleSimpleRoomChat();
     void notifySimpleRoomChatEvents();
     void notifyRoomLockStateChanged();
+    void notifyRoomLockBlockedJoin(const String& userName, bool isLocalBlocked);
     void showSimpleRoom(bool show);
     Component::SafePointer<DialogWindow> micTestDialog;
     void setupSimpleRoom();
