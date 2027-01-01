@@ -114,6 +114,7 @@ public:
     void applyUiScaleLive(float scale);
 
     void updateUseKeybindings();
+    void refreshSimpleRoomHomeData();
 
 private:
     SonobusAudioProcessor& processor;
@@ -185,6 +186,12 @@ private:
     void updateSimpleRoom();
     void finishInviteJoin(const String& status, roomstatus::Severity severity = roomstatus::Severity::Info,
                           roomstatus::Action action = {});
+    void openRecentsFromHome();
+    void connectRecentRoomFromHome(AooServerConnectionInfo info);
+#if !(JUCE_IOS || JUCE_ANDROID)
+    void toggleBuiltInServerFromUI(bool fillAddressOnStart);
+    void fillBuiltInServerAddressFromHome();
+#endif
 
     RoomPendingPeers pendingPeers;
     unsigned int connectRequestId = 0;

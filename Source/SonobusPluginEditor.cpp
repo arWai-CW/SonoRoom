@@ -1403,36 +1403,7 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
             break;
         }
         case SonobusCommands::ToggleBuiltInServer: {
-            if (JUCEApplicationBase::isStandaloneApp()) {
-                const bool enable = !processor.isAooServerRunning();
-                processor.setAooServerEnabled(enable);
-                if (enable) {
-                    if (processor.isAooServerRunning())
-                        showRoomChip(TRANS("Built-in server started (port 10999)."), roomstatus::Severity::Info);
-                    else
-                        showRoomChip(
-                            TRANS("Failed to start built-in server (port 10999)."), roomstatus::Severity::Error,
-                            {TRANS("Retry"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
-                                 if (!safe)
-                                     return;
-                                 safe->processor.setAooServerEnabled(true);
-                                 if (safe->processor.isAooServerRunning())
-                                     safe->showRoomChip(TRANS("Built-in server started (port 10999)."),
-                                                        roomstatus::Severity::Info);
-                                 else
-                                     safe->showRoomChip(TRANS("Failed to start built-in server (port 10999)."),
-                                                        roomstatus::Severity::Error);
-                                 if (safe->menuBarModel)
-                                     safe->menuBarModel->menuItemsChanged();
-                                 safe->commandManager.commandStatusChanged();
-                             }});
-                } else {
-                    showRoomChip(TRANS("Built-in server stopped."));
-                }
-                if (menuBarModel)
-                    menuBarModel->menuItemsChanged();
-                commandManager.commandStatusChanged();
-            }
+            toggleBuiltInServerFromUI(false);
             break;
         }
         case StandardApplicationCommandIDs::quit: {

@@ -778,6 +778,311 @@ private:
     bool hovered = false;
 };
 
+// ---------------------------------------------------------------------------
+// Clickable recent room card displayed on Home for one-click reconnect.
+// ---------------------------------------------------------------------------
+class RecentRoomRow final : public Button
+{
+public:
+    RecentRoomRow() : Button("recentRoomRow")
+    {
+        setMouseCursor(MouseCursor::PointingHandCursor);
+        setWantsKeyboardFocus(true);
+        setMouseClickGrabsKeyboardFocus(false);
+    }
+
+    void setConnectionInfo(const AooServerConnectionInfo& infoIn)
+    {
+        info = infoIn;
+        roomDisplayName = info.groupName.trim();
+        serverDisplayText = RoomServerAddress::Address{info.serverHost, info.serverPort}.toString();
+        refreshLocalizedText();
+        repaint();
+    }
+
+    const AooServerConnectionInfo& getConnectionInfo() const noexcept { return info; }
+
+    void refreshLocalizedText()
+    {
+        const String titleText = serverDisplayText.isNotEmpty()
+                                     ? TRANS("Rejoin") + " " + roomDisplayName + " (" + serverDisplayText + ")"
+                                     : TRANS("Rejoin") + " " + roomDisplayName;
+        setTitle(titleText);
+        setTooltip(titleText);
+    }
+
+    void paintButton(Graphics& g, bool hovered, bool pressed) override
+    {
+        auto b = getLocalBounds().toFloat().reduced(0.5f);
+        Colour fill = surface;
+        if (!isEnabled())
+            fill = surface.withAlpha(0.55f);
+        else if (pressed)
+            fill = surfaceHigh.brighter(0.06f);
+        else if (hovered)
+            fill = surfaceHigh;
+
+        g.setColour(fill);
+        g.fillRoundedRectangle(b, 10.0f);
+        g.setColour(hovered && isEnabled() ? edgeControl : edge);
+        g.drawRoundedRectangle(b, 10.0f, 1.0f);
+
+        auto content = getLocalBounds().reduced(12, 6);
+        const String actionText = TRANS("Rejoin");
+        const auto actionFont = roomFont(12.0f, Font::bold);
+        const int actionW = jmin(86, GlyphArrangement::getStringWidthInt(actionFont, actionText) + 12);
+        auto actionArea = content.removeFromRight(actionW);
+        content.removeFromRight(8);
+
+        g.setColour(isEnabled() ? violetAccent : textMuted);
+        g.setFont(actionFont);
+        g.drawFittedText(actionText, actionArea, Justification::centredRight, 1, 0.85f);
+
+        auto topLine = content.removeFromTop(20);
+        g.setColour(isEnabled() ? textPrimary : textMuted);
+        g.setFont(roomFont(14.5f, Font::bold));
+        g.drawText(roomDisplayName, topLine, Justification::centredLeft, true);
+
+        g.setColour(textSecondary);
+        g.setFont(roomFont(12.0f));
+        g.drawText(serverDisplayText, content, Justification::centredLeft, true);
+
+        if (shouldDrawFocusRing(*this)) {
+            g.setColour(focusRing);
+            g.drawRoundedRectangle(b.reduced(1.0f), 9.0f, 2.0f);
+        }
+    }
+
+private:
+    AooServerConnectionInfo info{};
+    String roomDisplayName;
+    String serverDisplayText;
+};
+
+// ---------------------------------------------------------------------------
+// Side-drawer content explaining SonoRoom's server model (no default public
+// server, default port 10998) and providing a one-click built-in local server
+// toggle on desktop standalone builds.
+// ---------------------------------------------------------------------------
+class ServerHelpView final : public Component
+{
+public:
+    explicit ServerHelpView(SonobusAudioProcessor& processorIn, std::function<void()> onToggleLocalServerIn = {})
+        : processor(processorIn), onToggleLocalServer(std::move(onToggleLocalServerIn))
+    {
+        for (auto* label : {&introLabel, &opt1Body, &opt2Body, &opt3Body, &localStatusLabel}) {
+            label->setFont(roomFont(13.0f));
+            label->setColour(Label::textColourId, textSecondary);
+            label->setJustificationType(Justification::topLeft);
+            label->setInterceptsMouseClicks(false, false);
+            addAndMakeVisible(label);
+        }
+        for (auto* heading : {&opt1Title, &opt2Title, &opt3Title, &localSectionTitle}) {
+            heading->setFont(roomFont(13.5f, Font::bold));
+            heading->setColour(Label::textColourId, textPrimary);
+            heading->setJustificationType(Justification::topLeft);
+            heading->setInterceptsMouseClicks(false, false);
+            addAndMakeVisible(heading);
+        }
+
+        localErrorLabel.setFont(roomFont(12.5f));
+        localErrorLabel.setColour(Label::textColourId, redMutedText);
+        localErrorLabel.setJustificationType(Justification::topLeft);
+        localErrorLabel.setInterceptsMouseClicks(false, false);
+        addChildComponent(localErrorLabel);
+
+        localToggleButton.setWantsKeyboardFocus(true);
+        localToggleButton.setMouseClickGrabsKeyboardFocus(false);
+        localToggleButton.onClick = [this] {
+            if (onToggleLocalServer)
+                onToggleLocalServer();
+        };
+        addChildComponent(localToggleButton);
+
+        refreshLocalizedText();
+        syncServerState(processor.isAooServerRunning(), {});
+    }
+
+    static bool supportsBuiltInServerControl() noexcept
+    {
+#if !(JUCE_IOS || JUCE_ANDROID)
+        return JUCEApplicationBase::isStandaloneApp();
+#else
+        return false;
+#endif
+    }
+
+    void syncServerState(bool running, const String& errorText)
+    {
+        serverRunning = running;
+        serverErrorText = errorText;
+        const bool showLocalControls = supportsBuiltInServerControl();
+        localSectionTitle.setVisible(showLocalControls);
+        localStatusLabel.setVisible(showLocalControls);
+        localToggleButton.setVisible(showLocalControls);
+        localErrorLabel.setVisible(showLocalControls && errorText.isNotEmpty());
+        localErrorLabel.setText(errorText, dontSendNotification);
+
+        if (showLocalControls) {
+            localStatusLabel.setText(running
+                                         ? TRANS("Local server running (127.0.0.1:10999)")
+                                         : TRANS("Local server is off. Start it to test locally or host on your LAN."),
+                                     dontSendNotification);
+            localStatusLabel.setColour(Label::textColourId, running ? greenSpeak : textSecondary);
+            const String btnText =
+                running ? TRANS("Stop local server") : TRANS("Enable local server (127.0.0.1:10999)");
+            localToggleButton.setButtonText(btnText);
+            localToggleButton.setTitle(btnText);
+            localToggleButton.setTooltip(btnText);
+        }
+        relayoutAndNotify();
+    }
+
+    void refreshLocalizedText()
+    {
+        introLabel.setText(
+            TRANS("SonoRoom does not ship with a default public cloud server. The default connection port is 10998."),
+            dontSendNotification);
+        opt1Title.setText(TRANS("1. Join with an invite code or link"), dontSendNotification);
+        opt1Body.setText(TRANS("Paste room:CODE@host[:port] or a sonoroom://join/... link at the top of Home. Invite "
+                               "codes already include the server address."),
+                         dontSendNotification);
+        opt2Title.setText(TRANS("2. Built-in local server (port 10999)"), dontSendNotification);
+        opt2Body.setText(TRANS("On desktop standalone, enable the built-in AOO server on demand and connect to "
+                               "127.0.0.1:10999 (or your LAN IP:10999)."),
+                         dontSendNotification);
+        opt3Title.setText(TRANS("3. Self-host aooserver for remote rehearsal"), dontSendNotification);
+        opt3Body.setText(TRANS("Run aooserver on a reachable machine or VPS (default port 10998), then enter "
+                               "host[:port] in Server address."),
+                         dontSendNotification);
+        localSectionTitle.setText(TRANS("Built-in local server"), dontSendNotification);
+        syncServerState(serverRunning, serverErrorText);
+    }
+
+    int getPreferredHeight(int width = 340) const
+    {
+        const int innerW = jmax(180, width - 32);
+        const int cardTextW = jmax(150, innerW - 24);
+        int y = 16;
+        y += estimateLabelHeight(introLabel, innerW) + 14;
+        y += 12 + estimateLabelHeight(opt1Title, cardTextW) + 4 + estimateLabelHeight(opt1Body, cardTextW) + 12 + 10;
+        y += 12 + estimateLabelHeight(opt2Title, cardTextW) + 4 + estimateLabelHeight(opt2Body, cardTextW) + 12 + 10;
+        y += 12 + estimateLabelHeight(opt3Title, cardTextW) + 4 + estimateLabelHeight(opt3Body, cardTextW) + 12 + 14;
+        if (supportsBuiltInServerControl()) {
+            y += 12 + estimateLabelHeight(localSectionTitle, cardTextW) + 6 +
+                 estimateLabelHeight(localStatusLabel, cardTextW) + 10;
+            if (serverErrorText.isNotEmpty())
+                y += estimateLabelHeight(localErrorLabel, cardTextW) + 8;
+            y += 38 + 12 + 16;
+        } else {
+            y += 12;
+        }
+        return y;
+    }
+
+    void paint(Graphics& g) override
+    {
+        for (const auto& card : cardRects) {
+            g.setColour(surface);
+            g.fillRoundedRectangle(card.toFloat(), 10.0f);
+            g.setColour(edge);
+            g.drawRoundedRectangle(card.toFloat().reduced(0.5f), 10.0f, 1.0f);
+        }
+    }
+
+    void resized() override
+    {
+        cardRects.clear();
+        const int pad = 16;
+        const int innerW = jmax(160, getWidth() - pad * 2);
+        const int cardTextW = jmax(140, innerW - 24);
+        int y = 16;
+
+        const int introH = estimateLabelHeight(introLabel, innerW);
+        introLabel.setBounds(pad, y, innerW, introH);
+        y += introH + 14;
+
+        auto layoutCard = [&](Label& heading, Label& body, int gapAfter) {
+            const int h1 = estimateLabelHeight(heading, cardTextW);
+            const int h2 = estimateLabelHeight(body, cardTextW);
+            const int cardH = 12 + h1 + 4 + h2 + 12;
+            cardRects.add({pad, y, innerW, cardH});
+            heading.setBounds(pad + 12, y + 12, cardTextW, h1);
+            body.setBounds(pad + 12, y + 12 + h1 + 4, cardTextW, h2);
+            y += cardH + gapAfter;
+        };
+
+        layoutCard(opt1Title, opt1Body, 10);
+        layoutCard(opt2Title, opt2Body, 10);
+        layoutCard(opt3Title, opt3Body, 14);
+
+        if (supportsBuiltInServerControl()) {
+            const int hTitle = estimateLabelHeight(localSectionTitle, cardTextW);
+            const int hStatus = estimateLabelHeight(localStatusLabel, cardTextW);
+            const int hErr = serverErrorText.isNotEmpty() ? estimateLabelHeight(localErrorLabel, cardTextW) : 0;
+            const int cardH = 12 + hTitle + 6 + hStatus + (hErr > 0 ? (6 + hErr) : 0) + 10 + 38 + 12;
+            cardRects.add({pad, y, innerW, cardH});
+            int cy = y + 12;
+            localSectionTitle.setBounds(pad + 12, cy, cardTextW, hTitle);
+            cy += hTitle + 6;
+            localStatusLabel.setBounds(pad + 12, cy, cardTextW, hStatus);
+            cy += hStatus;
+            if (hErr > 0) {
+                cy += 6;
+                localErrorLabel.setBounds(pad + 12, cy, cardTextW, hErr);
+                cy += hErr;
+            }
+            cy += 10;
+            localToggleButton.setBounds(pad + 12, cy, cardTextW, 38);
+            y += cardH + 16;
+        }
+        lastPreferredHeight = y;
+    }
+
+    std::function<void(int)> onPreferredHeightChanged;
+
+private:
+    static int estimateLabelHeight(const Label& label, int width)
+    {
+        const auto text = label.getText();
+        if (text.isEmpty() || width <= 0)
+            return 0;
+        AttributedString as;
+        as.setFont(label.getFont());
+        as.append(text);
+        as.setWordWrap(AttributedString::byWord);
+        TextLayout tl;
+        tl.createLayout(as, (float)width);
+        return jmax(18, (int)std::ceil(tl.getHeight()) + 4);
+    }
+
+    void relayoutAndNotify()
+    {
+        const int w = getWidth() > 0 ? getWidth() : 340;
+        const int pref = getPreferredHeight(w);
+        if (pref != lastPreferredHeight) {
+            lastPreferredHeight = pref;
+            if (onPreferredHeightChanged)
+                onPreferredHeightChanged(pref);
+        }
+        resized();
+        repaint();
+    }
+
+    SonobusAudioProcessor& processor;
+    std::function<void()> onToggleLocalServer;
+    Label introLabel;
+    Label opt1Title, opt1Body;
+    Label opt2Title, opt2Body;
+    Label opt3Title, opt3Body;
+    Label localSectionTitle, localStatusLabel, localErrorLabel;
+    RoomButton localToggleButton{RoomButton::Style::primary};
+    Array<Rectangle<int>> cardRects;
+    bool serverRunning = false;
+    String serverErrorText;
+    int lastPreferredHeight = 0;
+};
+
 } // namespace
 
 class SonobusAudioProcessorEditor::RoomSurface : public Component, private Timer
@@ -795,12 +1100,26 @@ public:
         title.setFont(roomFont(30.0f, Font::bold));
         title.setColour(Label::textColourId, textPrimary);
         title.setInterceptsMouseClicks(false, false);
-        for (auto* label : { &subtitle, &nameLabel, &serverLabel, &codeLabel, &roomNameLabel, &waiting, &inputLabel })
+        for (auto* label : {&subtitle, &nameLabel, &serverLabel, &codeLabel, &roomNameLabel, &recentsHeaderLabel,
+                            &joinHintLabel, &localServerStatusLabel, &waiting, &inputLabel})
             label->setColour(Label::textColourId, textSecondary);
-        for (auto* label : { &subtitle, &nameLabel, &serverLabel, &codeLabel, &roomNameLabel, &waiting, &inputLabel })
+        for (auto* label : {&subtitle, &nameLabel, &serverLabel, &codeLabel, &roomNameLabel, &recentsHeaderLabel,
+                            &waiting, &inputLabel})
             label->setFont(roomFont(14.0f));
-        for (auto* label : { &nameLabel, &serverLabel, &codeLabel, &roomNameLabel })
+        for (auto* label : {&nameLabel, &serverLabel, &codeLabel, &roomNameLabel, &recentsHeaderLabel})
             label->setFont(roomFont(12.0f, Font::bold).withExtraKerningFactor(0.05f));
+        joinHintLabel.setFont(roomFont(12.0f));
+        joinHintLabel.setColour(Label::textColourId, textMuted);
+        joinHintLabel.setJustificationType(Justification::centredLeft);
+        joinHintLabel.setInterceptsMouseClicks(false, false);
+        serverInlineNotice.setFont(roomFont(12.5f));
+        serverInlineNotice.setColour(Label::textColourId, redMutedText);
+        serverInlineNotice.setJustificationType(Justification::topLeft);
+        serverInlineNotice.setInterceptsMouseClicks(false, false);
+        serverInlineNotice.setVisible(false);
+        localServerStatusLabel.setFont(roomFont(12.5f));
+        localServerStatusLabel.setJustificationType(Justification::centredLeft);
+        localServerStatusLabel.setInterceptsMouseClicks(false, false);
         intro.setColour(Label::textColourId, textMuted);
         intro.setFont(roomFont(12.0f, Font::bold).withExtraKerningFactor(0.24f));
         intro.setInterceptsMouseClicks(false, false);
@@ -958,13 +1277,73 @@ public:
         language.setTitle(TRANS("Language"));
         language.setTooltip(TRANS("Language"));
 
+        homeViewport.setViewedComponent(&homeContent, false);
+        homeViewport.setScrollBarsShown(true, false);
+        homeViewport.setScrollBarThickness(8);
+        homeViewport.getVerticalScrollBar().setColour(ScrollBar::thumbColourId, Colour(0x33ffffff));
+        addAndMakeVisible(homeViewport);
+
+        for (auto* item : std::initializer_list<Component*>{&intro,
+                                                            &title,
+                                                            &subtitle,
+                                                            &nameLabel,
+                                                            &name,
+                                                            &codeLabel,
+                                                            &code,
+                                                            &join,
+                                                            &joinHintLabel,
+                                                            &recentsHeaderLabel,
+                                                            &recentsViewAllButton,
+                                                            &serverLabel,
+                                                            &serverHelpButton,
+                                                            &server,
+                                                            &serverInlineNotice,
+                                                            &localServerStatusLabel,
+                                                            &localServerButton,
+                                                            &useLocalServerButton,
+                                                            &roomNameLabel,
+                                                            &roomNameInput,
+                                                            &create,
+                                                            &lobby,
+                                                            &micTest})
+            homeContent.addAndMakeVisible(item);
+
+        for (int i = 0; i < maxHomeRecents; ++i) {
+            recentRows[i].onClick = [this, i] {
+                if (onReconnectRecent)
+                    onReconnectRecent(recentRows[i].getConnectionInfo());
+            };
+            homeContent.addChildComponent(recentRows[i]);
+        }
+
+        recentsViewAllButton.setWantsKeyboardFocus(true);
+        recentsViewAllButton.setMouseClickGrabsKeyboardFocus(false);
+        recentsViewAllButton.onClick = [this] {
+            if (onOpenRecents)
+                onOpenRecents();
+        };
+
+        serverHelpButton.setWantsKeyboardFocus(true);
+        serverHelpButton.setMouseClickGrabsKeyboardFocus(false);
+        serverHelpButton.onClick = [this] { openServerHelpDrawer(); };
+
+        localServerButton.setWantsKeyboardFocus(true);
+        localServerButton.setMouseClickGrabsKeyboardFocus(false);
+        localServerButton.onClick = [this] {
+            if (onToggleLocalServer)
+                onToggleLocalServer();
+        };
+
+        useLocalServerButton.setWantsKeyboardFocus(true);
+        useLocalServerButton.setMouseClickGrabsKeyboardFocus(false);
+        useLocalServerButton.onClick = [this] {
+            if (onUseLocalServerAddress)
+                onUseLocalServerAddress();
+        };
+
         for (auto* item : std::initializer_list<Component*>{
-                 &intro,           &title,          &subtitle,      &nameLabel, &serverLabel,
-                 &codeLabel,       &roomNameLabel,  &roomLink,      &waiting,   &name,
-                 &server,          &code,           &roomNameInput, &micTest,   &join,
-                 &create,          &lobby,          &copy,          &copyCode,  &sessionModeToggle,
-                 &metTopBarButton, &lockRoomButton, &rebuildRoom,   &pipButton, &peers,
-                 &controls,        &language,       &uiScale,       &mixer,     &chatButton})
+                 &roomLink, &waiting, &copy, &copyCode, &sessionModeToggle, &metTopBarButton, &lockRoomButton,
+                 &rebuildRoom, &pipButton, &peers, &controls, &language, &uiScale, &mixer, &chatButton})
             addAndMakeVisible(item);
 
         chatButton.setVisible(false);
@@ -1049,6 +1428,8 @@ public:
             metTopBarButton.updateBeatState(metBeat, processor.hasRemoteMetronome());
             controls.updateMetBeatState(metBeat);
         });
+
+        refreshLocalizedText();
     }
 
     bool keyPressed(const KeyPress& key) override
@@ -1083,7 +1464,8 @@ public:
     // floating windows. Closing (or replacing the content) destroys the
     // hosted component, which e.g. stops the mic-test loopback.
     // ------------------------------------------------------------------
-    enum class DrawerKind { none, audioSettings, sharedReverb, micTest, peerInserts, lobby };
+    enum class DrawerKind { none, audioSettings, sharedReverb, micTest, peerInserts, lobby, serverHelp };
+    enum class ServerNoticeKind { none, missingAddress, localServerFailed };
 
     class DrawerScrim final : public Component
     {
@@ -1296,6 +1678,29 @@ public:
         finishDrawerOpen();
     }
 
+    void openServerHelpDrawer()
+    {
+        if (drawerKind == DrawerKind::serverHelp) {
+            closeDrawer();
+            return;
+        }
+        rememberDrawerTrigger();
+        auto view = std::make_unique<ServerHelpView>(processor, [this] {
+            if (onToggleLocalServer)
+                onToggleLocalServer();
+        });
+        view->syncServerState(processor.isAooServerRunning(), currentServerHelpErrorText());
+        view->onPreferredHeightChanged = [this](int newHeight) {
+            if (drawerKind == DrawerKind::serverHelp)
+                drawer.setPreferredHeight(newHeight);
+        };
+        const int prefHeight = view->getPreferredHeight();
+        drawer.setContent(std::move(view), prefHeight);
+        drawerKind = DrawerKind::serverHelp;
+        drawer.setDrawerTitle(TRANS("Server setup help"));
+        finishDrawerOpen();
+    }
+
     void openLobbyDrawer(std::unique_ptr<RoomLobbyView> view, bool toggleIfOpen)
     {
         if (drawerKind == DrawerKind::lobby) {
@@ -1326,6 +1731,122 @@ public:
         if (drawerKind != DrawerKind::lobby)
             return nullptr;
         return dynamic_cast<RoomLobbyView*>(drawer.contentComponent());
+    }
+
+    static bool supportsBuiltInServerOnHome() noexcept
+    {
+#if !(JUCE_IOS || JUCE_ANDROID)
+        return JUCEApplicationBase::isStandaloneApp();
+#else
+        return false;
+#endif
+    }
+
+    String serverNoticeTextForKind(ServerNoticeKind kind) const
+    {
+        switch (kind) {
+        case ServerNoticeKind::missingAddress:
+            return supportsBuiltInServerOnHome()
+                       ? TRANS("Enter a server address (host[:port]), or enable the local server below.")
+                       : TRANS("Enter a server address (host[:port]). Open Server setup help for options.");
+        case ServerNoticeKind::localServerFailed:
+            return TRANS("Could not start the built-in server on port 10999. Another app may be using that port.");
+        case ServerNoticeKind::none:
+        default:
+            return {};
+        }
+    }
+
+    String currentServerHelpErrorText() const
+    {
+        return serverNoticeKind == ServerNoticeKind::localServerFailed
+                   ? serverNoticeTextForKind(ServerNoticeKind::localServerFailed)
+                   : String();
+    }
+
+    void setServerInlineNotice(ServerNoticeKind kind, bool announce = true)
+    {
+        const auto text = serverNoticeTextForKind(kind);
+        const bool changed = (serverNoticeKind != kind) || (serverInlineNotice.getText() != text);
+        serverNoticeKind = kind;
+        serverInlineNotice.setText(text, dontSendNotification);
+        serverInlineNotice.setVisible(text.isNotEmpty());
+        if (auto* helpView = dynamic_cast<ServerHelpView*>(drawer.contentComponent()))
+            helpView->syncServerState(processor.isAooServerRunning(), currentServerHelpErrorText());
+        if (announce && text.isNotEmpty())
+            juce::AccessibilityHandler::postAnnouncement(text, juce::AccessibilityHandler::AnnouncementPriority::high);
+        if (changed) {
+            layoutHomeContent();
+            repaint();
+        }
+    }
+
+    void refreshBuiltInServerState()
+    {
+        const bool showLocal = supportsBuiltInServerOnHome();
+        const bool running = showLocal && processor.isAooServerRunning();
+        homeContent.localServerRunning = running;
+
+        localServerStatusLabel.setVisible(showLocal);
+        localServerButton.setVisible(showLocal);
+
+        const bool showUseBtn = showLocal && running && server.getText().trim() != "127.0.0.1:10999";
+        useLocalServerButton.setVisible(showUseBtn);
+
+        if (showLocal) {
+            localServerStatusLabel.setText(
+                running ? TRANS("Local server running (127.0.0.1:10999)")
+                        : TRANS("No default public server. Start the local server for testing or LAN."),
+                dontSendNotification);
+            localServerStatusLabel.setColour(Label::textColourId, running ? greenSpeak : textSecondary);
+            const String btnText =
+                running ? TRANS("Stop local server") : TRANS("Enable local server (127.0.0.1:10999)");
+            localServerButton.setButtonText(btnText);
+            localServerButton.setTitle(btnText);
+            localServerButton.setTooltip(btnText);
+            const String useText = TRANS("Use 127.0.0.1:10999");
+            useLocalServerButton.setButtonText(useText);
+            useLocalServerButton.setTitle(useText);
+            useLocalServerButton.setTooltip(useText);
+        }
+
+        if (auto* helpView = dynamic_cast<ServerHelpView*>(drawer.contentComponent()))
+            helpView->syncServerState(running, currentServerHelpErrorText());
+
+        if (!inRoom) {
+            layoutHomeContent();
+            homeContent.repaint();
+        }
+    }
+
+    void refreshRecentRooms()
+    {
+        Array<AooServerConnectionInfo> recents;
+        processor.getRecentServerConnectionInfos(recents);
+        const int count = jmin(maxHomeRecents, recents.size());
+        activeRecentCount = count;
+        const bool hasRecents = count > 0;
+        recentsHeaderLabel.setVisible(hasRecents);
+        recentsViewAllButton.setVisible(hasRecents);
+        for (int i = 0; i < maxHomeRecents; ++i) {
+            if (i < count) {
+                recentRows[i].setConnectionInfo(recents.getReference(i));
+                recentRows[i].setVisible(true);
+            } else {
+                recentRows[i].setVisible(false);
+            }
+        }
+        if (!inRoom) {
+            layoutHomeContent();
+            homeContent.repaint();
+        }
+    }
+
+    void setHomeRecentButtonsEnabled(bool enabled)
+    {
+        recentsViewAllButton.setEnabled(enabled);
+        for (int i = 0; i < maxHomeRecents; ++i)
+            recentRows[i].setEnabled(enabled);
     }
 
     void refreshAudioSettingsDrawer(std::unique_ptr<Component> selector)
@@ -1437,11 +1958,14 @@ public:
     {
         if (drawerKind == DrawerKind::none)
             return;
+        const bool wasLobby = (drawerKind == DrawerKind::lobby);
         drawerKind = DrawerKind::none;
         drawerPeerName.clear();
         drawer.clearContent(); // destroys hosted component (stops mic-test loopback, etc.)
         drawer.setVisible(false);
         drawerScrim.setVisible(false);
+        if (wasLobby && !inRoom)
+            refreshRecentRooms();
         resized();
         if (drawerReturnFocus != nullptr && drawerReturnFocus->isShowing())
             drawerReturnFocus->grabKeyboardFocus();
@@ -1449,30 +1973,7 @@ public:
         repaint();
     }
 
-    void paint(Graphics& g) override
-    {
-        backgroundCache.paint(g, getWidth(), getHeight(), inkBg, inkGlow);
-
-        if (!pipMode && !inRoom && formWidth > 0) {
-            // hairline separators in the home form
-            auto area = getLocalBounds();
-            const float cx = area.getCentreX();
-            for (const auto y : separators) {
-                g.setColour(Colour(0x12ffffff));
-                g.fillRect(cx - formWidth * 0.5f, (float)y, (float)formWidth, 1.0f);
-                g.setColour(textMuted);
-                g.setFont(roomFont(10.5f, Font::bold).withExtraKerningFactor(0.14f));
-                const int labelW = GlyphArrangement::getStringWidthInt(g.getCurrentFont(), separatorLabel) + 20;
-                const float lx = cx - labelW * 0.5f;
-                const float edgeL = cx - formWidth * 0.5f, edgeR = cx + formWidth * 0.5f;
-                g.setColour(Colour(0x14ffffff));
-                g.fillRect(edgeL, (float)y - 0.5f, lx - 8.0f - edgeL, 1.0f);
-                g.fillRect(lx + labelW + 8.0f, (float)y - 0.5f, edgeR - (lx + labelW + 8.0f), 1.0f);
-                g.setColour(textSecondary);
-                g.drawText(separatorLabel, (int)lx, (int)((float)y - 7.0f), labelW, 14, Justification::centred);
-            }
-        }
-    }
+    void paint(Graphics& g) override { backgroundCache.paint(g, getWidth(), getHeight(), inkBg, inkGlow); }
 
     void paintOverChildren(Graphics& g) override
     {
@@ -1620,17 +2121,19 @@ public:
             controls.addAndMakeVisible(&audioSettings);
             audioSettings.setIconOnly(true);
         } else {
-            addAndMakeVisible(&audioSettings);
+            homeContent.addAndMakeVisible(&audioSettings);
             audioSettings.setIconOnly(false);
         }
+        homeViewport.setVisible(!inRoom);
         title.setVisible(!inRoom);
         roomTitleButton.setVisible(inRoom && !editingRoomTitle);
         roomTitleEditor.setVisible(inRoom && editingRoomTitle);
         language.setVisible(true);
         uiScale.setVisible(true);
         pipButton.setVisible(true);
-        for (auto* item : std::initializer_list<Component*> { &intro, &subtitle, &nameLabel, &serverLabel, &codeLabel,
-                            &roomNameLabel, &name, &server, &code, &roomNameInput, &join, &create, &lobby, &micTest })
+        for (auto* item : std::initializer_list<Component*>{
+                 &intro, &subtitle, &nameLabel, &serverLabel, &codeLabel, &roomNameLabel, &joinHintLabel, &name,
+                 &server, &code, &roomNameInput, &join, &create, &lobby, &micTest, &serverHelpButton})
             item->setVisible(!inRoom);
         for (auto* item : std::initializer_list<Component*>{&roomLink, &controls, &sessionModeToggle, &metTopBarButton,
                                                             &lockRoomButton, &rebuildRoom})
@@ -1641,6 +2144,11 @@ public:
         mixer.setVisible(inRoom);
         chatButton.setVisible(inRoom);
         chatBubble.setVisible(inRoom && chatBubbleOpen);
+        if (!inRoom) {
+            refreshRecentRooms();
+            refreshBuiltInServerState();
+            serverInlineNotice.setVisible(serverNoticeKind != ServerNoticeKind::none);
+        }
         statusBanner.setHiddenForPiP(pipMode);
     }
 
@@ -1667,7 +2175,6 @@ public:
         }
         pipOverlay.setInRoom(joined);
         applyVisibilityForCurrentState();
-        separators.clear();
         resized();
         repaint();
     }
@@ -1997,7 +2504,7 @@ public:
             layoutChatBubble();
             layoutKnockBanner();
         } else {
-            // Home: single centred column
+            // Home: scrollable centred progressive layout
             controlBarHeight = 0;
             controls.setBounds({});
             mixerViewport.setVisible(false);
@@ -2013,65 +2520,199 @@ public:
             roomTitleButton.setBounds({});
             roomTitleEditor.setBounds({});
 
-            const int w = jmin(area.getWidth() - 48, 460);
-            formWidth = w;
-            auto col = Rectangle<int>(area.getCentreX() - w / 2, 0, w, area.getHeight());
-            // content column is roughly 640pt tall; bias slightly above true centre
-            int y = jmax(18, (area.getHeight() - 640) / 2 + 4);
-
-            intro.setJustificationType(Justification::centred);
-            title.setFont(roomFont(34.0f, Font::bold));
-            title.setJustificationType(Justification::centred);
-            subtitle.setJustificationType(Justification::centred);
-            intro.setBounds(col.getX(), y, w, 16);
-            y += 16 + 6;
-            title.setBounds(col.getX(), y, w, 42);
-            y += 42 + 6;
-            subtitle.setBounds(col.getX(), y, w, 20);
-            y += 20 + 26;
-
-            nameLabel.setBounds(col.getX(), y, w, 16);
-            y += 16 + 5;
-            name.setBounds(col.getX(), y, w, 46);
-            y += 46 + 16;
-
-            codeLabel.setBounds(col.getX(), y, w, 16);
-            y += 16 + 5;
-            code.setBounds(col.getX(), y, w - 102, 46);
-            join.setBounds(col.getX() + w - 92, y, 92, 46);
-            y += 46 + 24;
-
-            // hairline separator position recorded for paint()
-            separators.clear();
-            separators.add(y);
-            separatorLabel = TRANS("SERVER & OTHER OPTIONS").toUpperCase();
-            y += 22;
-
-            serverLabel.setBounds(col.getX(), y, w, 16);
-            y += 16 + 5;
-            server.setBounds(col.getX(), y, w, 44);
-            y += 44 + 14;
-
-            roomNameLabel.setBounds(col.getX(), y, w, 16);
-            y += 16 + 5;
-            roomNameInput.setBounds(col.getX(), y, w, 44);
-            y += 44 + 18;
-
-            create.setBounds(col.getX(), y, w, 48);
-            y += 48 + 8;
-            lobby.setBounds(col.getX(), y, w, 32);
-            y += 32 + 16;
-
-            // footer links centred as a pair
-            const int fw = 110;
-            const int fx = col.getCentreX() - fw - 10;
-            micTest.setBounds(fx, y, fw, 26);
-            audioSettings.setBounds(fx + fw + 20, y, fw + 10, 26);
-            footerLinksY = y + 26;
-            y += 26;
+            homeViewport.setVisible(true);
+            homeViewport.setBounds(area);
+            layoutHomeContent();
         }
         layoutStatusBanner();
         repaint();
+    }
+
+    static int estimateWrappedLabelHeight(const Label& label, int width, int minH = 18)
+    {
+        const auto text = label.getText();
+        if (text.isEmpty() || width <= 0)
+            return minH;
+        AttributedString as;
+        as.setFont(label.getFont());
+        as.append(text);
+        as.setWordWrap(AttributedString::byWord);
+        TextLayout tl;
+        tl.createLayout(as, (float)width);
+        return jmax(minH, (int)std::ceil(tl.getHeight()) + 4);
+    }
+
+    void layoutHomeContent()
+    {
+        if (inRoom || pipMode)
+            return;
+
+        const int vpW = homeViewport.getWidth();
+        const int vpH = homeViewport.getHeight();
+        if (vpW <= 0 || vpH <= 0)
+            return;
+
+        const int scrollBarW = homeViewport.getScrollBarThickness();
+        const int availW = jmax(240, vpW - scrollBarW);
+        const int sidePad = availW < 360 ? 14 : 24;
+        const int w = jmin(availW - sidePad * 2, 460);
+        formWidth = w;
+        const int x = (availW - w) / 2;
+
+        // First pass: compute exact content height so we can vertically centre
+        // when the window is taller than the form, and scroll cleanly when smaller.
+        const auto measure = [&](int yStart, bool applyBounds) -> int {
+            int y = yStart;
+            const int subH = estimateWrappedLabelHeight(subtitle, w, 20);
+            if (applyBounds) {
+                intro.setJustificationType(Justification::centred);
+                title.setFont(roomFont(w < 340 ? 28.0f : 34.0f, Font::bold));
+                title.setJustificationType(Justification::centred);
+                subtitle.setJustificationType(Justification::centred);
+                intro.setBounds(x, y, w, 16);
+                title.setBounds(x, y + 20, w, w < 340 ? 34 : 42);
+                subtitle.setBounds(x, y + (w < 340 ? 58 : 66), w, subH);
+            }
+            y += (w < 340 ? 58 : 66) + subH + 20;
+
+            // Section 1: Identity & Join a Room
+            if (applyBounds) {
+                nameLabel.setBounds(x, y, w, 16);
+                name.setBounds(x, y + 21, w, 44);
+            }
+            y += 21 + 44 + 14;
+
+            const int joinW = jmin(92, jmax(76, w / 3));
+            const int codeW = w - joinW - 8;
+            if (applyBounds) {
+                codeLabel.setBounds(x, y, w, 16);
+                code.setBounds(x, y + 21, codeW, 44);
+                join.setBounds(x + codeW + 8, y + 21, joinW, 44);
+            }
+            y += 21 + 44 + 6;
+
+            const int joinHintH = estimateWrappedLabelHeight(joinHintLabel, w, 16);
+            if (applyBounds)
+                joinHintLabel.setBounds(x, y, w, joinHintH);
+            y += joinHintH + 18;
+
+            // Section 2: Recent Rooms (hidden when no history exists)
+            if (activeRecentCount > 0) {
+                const int viewAllTextW =
+                    GlyphArrangement::getStringWidthInt(roomFont(13.5f), recentsViewAllButton.getButtonText()) + 16;
+                const int viewAllW = jlimit(64, jmax(64, w / 2), viewAllTextW);
+                if (applyBounds) {
+                    recentsHeaderLabel.setBounds(x, y + 4, w - viewAllW - 8, 18);
+                    recentsViewAllButton.setBounds(x + w - viewAllW, y, viewAllW, 26);
+                }
+                y += 26 + 8;
+
+                constexpr int rowH = 50;
+                for (int i = 0; i < activeRecentCount; ++i) {
+                    if (applyBounds)
+                        recentRows[i].setBounds(x, y, w, rowH);
+                    y += rowH + (i + 1 < activeRecentCount ? 8 : 0);
+                }
+                y += 20;
+            }
+
+            // Section 3: Create a Room & Server
+            if (applyBounds) {
+                homeContent.separatorX = x;
+                homeContent.separatorW = w;
+                homeContent.separatorY = y;
+            }
+            y += 20;
+
+            const int helpTextW =
+                GlyphArrangement::getStringWidthInt(roomFont(13.5f), serverHelpButton.getButtonText()) + 16;
+            const int helpW = jlimit(96, jmax(96, w / 2), helpTextW);
+            if (applyBounds) {
+                serverLabel.setBounds(x, y + 4, w - helpW - 8, 16);
+                serverHelpButton.setBounds(x + w - helpW, y, helpW, 24);
+            }
+            y += 24 + 6;
+
+            if (applyBounds)
+                server.setBounds(x, y, w, 44);
+            y += 44 + 8;
+
+            // Persistent inline validation / server startup error notice
+            if (serverNoticeKind != ServerNoticeKind::none) {
+                const int noticeTextW = jmax(140, w - 20);
+                const int noticeH = estimateWrappedLabelHeight(serverInlineNotice, noticeTextW, 18);
+                const int boxH = noticeH + 12;
+                if (applyBounds) {
+                    homeContent.serverNoticeBounds = {x, y, w, boxH};
+                    serverInlineNotice.setBounds(x + 10, y + 6, noticeTextW, noticeH);
+                }
+                y += boxH + 10;
+            } else if (applyBounds) {
+                homeContent.serverNoticeBounds = {};
+            }
+
+            // Desktop standalone built-in local server status + on-demand button
+            if (supportsBuiltInServerOnHome()) {
+                const int cardTextW = jmax(140, w - 34);
+                const int statusH = estimateWrappedLabelHeight(localServerStatusLabel, cardTextW, 18);
+                const bool showUse = useLocalServerButton.isVisible();
+                const bool stackButtons = showUse && w < 380;
+                const int btnAreaH = stackButtons ? (34 + 6 + 32) : 34;
+                const int cardH = 10 + statusH + 8 + btnAreaH + 10;
+                if (applyBounds) {
+                    homeContent.localServerCardBounds = {x, y, w, cardH};
+                    homeContent.localServerDotPos = {x + 13.0f, y + 10.0f + jmin(statusH, 18) * 0.5f};
+                    localServerStatusLabel.setBounds(x + 24, y + 10, cardTextW, statusH);
+                    const int btnY = y + 10 + statusH + 8;
+                    if (showUse) {
+                        if (stackButtons) {
+                            localServerButton.setBounds(x + 10, btnY, w - 20, 34);
+                            useLocalServerButton.setBounds(x + 10, btnY + 40, w - 20, 32);
+                        } else {
+                            const int useW = jmin(156, (w - 28) / 2);
+                            const int mainW = w - 20 - useW - 8;
+                            localServerButton.setBounds(x + 10, btnY, mainW, 34);
+                            useLocalServerButton.setBounds(x + 10 + mainW + 8, btnY, useW, 34);
+                        }
+                    } else {
+                        localServerButton.setBounds(x + 10, btnY, w - 20, 34);
+                    }
+                }
+                y += cardH + 12;
+            } else if (applyBounds) {
+                homeContent.localServerCardBounds = {};
+            }
+
+            if (applyBounds) {
+                roomNameLabel.setBounds(x, y, w, 16);
+                roomNameInput.setBounds(x, y + 21, w, 44);
+            }
+            y += 21 + 44 + 14;
+
+            if (applyBounds) {
+                create.setBounds(x, y, w, 46);
+                lobby.setBounds(x, y + 54, w, 32);
+            }
+            y += 46 + 8 + 32 + 14;
+
+            // Footer links centred as a pair
+            const int gap = 12;
+            const int fw = jmin(126, (w - gap) / 2);
+            const int totalFooterW = fw * 2 + gap;
+            const int fx = x + (w - totalFooterW) / 2;
+            if (applyBounds) {
+                micTest.setBounds(fx, y, fw, 26);
+                audioSettings.setBounds(fx + fw + gap, y, fw, 26);
+            }
+            y += 26 + 20;
+            return y;
+        };
+
+        const int contentH = measure(12, false);
+        const int topOffset = contentH < vpH ? jmax(12, (vpH - contentH) / 2) : 12;
+        const int totalH = measure(topOffset, true);
+        homeContent.setSize(availW, jmax(vpH, totalH));
+        homeContent.repaint();
     }
 
     void layoutChatBubble()
@@ -3885,6 +4526,15 @@ public:
         nameLabel.setText(TRANS("YOUR NAME"), dontSendNotification);
         serverLabel.setText(TRANS("SERVER ADDRESS"), dontSendNotification);
         codeLabel.setText(TRANS("ROOM CODE OR INVITE LINK"), dontSendNotification);
+        joinHintLabel.setText(TRANS("Invite codes and links already include the server address."),
+                              dontSendNotification);
+        recentsHeaderLabel.setText(TRANS("RECENT ROOMS"), dontSendNotification);
+        recentsViewAllButton.setButtonText(TRANS("View all"));
+        recentsViewAllButton.setTitle(TRANS("View all recent rooms"));
+        recentsViewAllButton.setTooltip(TRANS("Open recent rooms list"));
+        serverHelpButton.setButtonText(TRANS("Server setup help"));
+        serverHelpButton.setTitle(TRANS("Server setup help"));
+        serverHelpButton.setTooltip(TRANS("Learn how SonoRoom servers work and how to enable the local server"));
         roomNameLabel.setText(TRANS("ROOM NAME (OPTIONAL)"), dontSendNotification);
         waiting.setText(TRANS("Waiting for someone to join. Send them your link."), dontSendNotification);
         inputLabel.setText(TRANS("Your input"), dontSendNotification);
@@ -3950,7 +4600,11 @@ public:
         uiScale.setTooltip(TRANS("UI Scale"));
         refreshLanguageSelector(processor.getLanguageOverrideCode());
 
-        separatorLabel = TRANS("SERVER & OTHER OPTIONS").toUpperCase();
+        homeContent.separatorLabel = TRANS("CREATE A ROOM & SERVER").toUpperCase();
+        for (int i = 0; i < activeRecentCount; ++i)
+            recentRows[i].refreshLocalizedText();
+        setServerInlineNotice(serverNoticeKind, false);
+        refreshBuiltInServerState();
 
         // refresh the open drawer title and any localizable hosted content
         drawer.refreshLocalizedChrome();
@@ -3958,6 +4612,9 @@ public:
             case DrawerKind::micTest:       drawer.setDrawerTitle(TRANS("Mic Test")); break;
             case DrawerKind::audioSettings: drawer.setDrawerTitle(TRANS("Audio Settings")); break;
             case DrawerKind::sharedReverb:  drawer.setDrawerTitle(TRANS("Shared reverb")); break;
+            case DrawerKind::serverHelp:
+                drawer.setDrawerTitle(TRANS("Server setup help"));
+                break;
             case DrawerKind::lobby:
                 drawer.setDrawerTitle(TRANS("Lobby"));
                 break;
@@ -3979,12 +4636,16 @@ public:
             micTestView->refreshLocalizedText();
         else if (auto* insertsView = dynamic_cast<roompeerreceive::View*>(drawer.contentComponent()))
             insertsView->refreshLocalizedText();
+        else if (auto* helpView = dynamic_cast<ServerHelpView*>(drawer.contentComponent()))
+            helpView->refreshLocalizedText();
         else if (auto* lobbyView = dynamic_cast<RoomLobbyView*>(drawer.contentComponent()))
             lobbyView->refreshLocalizedText();
 
         statusBanner.refreshLocalizedText();
         if (statusBanner.hasActiveStatus() && getWidth() > 0)
             layoutStatusBanner();
+        if (!inRoom)
+            layoutHomeContent();
         if (recIndicatorButton.isVisible() && getWidth() > 0)
             resized();
         repaint();
@@ -3997,12 +4658,71 @@ public:
     SideDrawer drawer;
     DrawerKind drawerKind = DrawerKind::none;
     String drawerPeerName;
+    static constexpr int maxHomeRecents = 3;
+
+    class HomeContent final : public Component
+    {
+    public:
+        void paint(Graphics& g) override
+        {
+            if (separatorW > 0 && separatorY > 0) {
+                const float edgeL = (float)separatorX;
+                const float edgeR = (float)(separatorX + separatorW);
+                const float cx = edgeL + separatorW * 0.5f;
+                g.setFont(roomFont(10.5f, Font::bold).withExtraKerningFactor(0.14f));
+                const int labelW =
+                    jmin(separatorW - 24, GlyphArrangement::getStringWidthInt(g.getCurrentFont(), separatorLabel) + 20);
+                const float lx = cx - labelW * 0.5f;
+                g.setColour(Colour(0x14ffffff));
+                if (lx - 8.0f > edgeL)
+                    g.fillRect(edgeL, (float)separatorY - 0.5f, lx - 8.0f - edgeL, 1.0f);
+                if (edgeR > lx + labelW + 8.0f)
+                    g.fillRect(lx + labelW + 8.0f, (float)separatorY - 0.5f, edgeR - (lx + labelW + 8.0f), 1.0f);
+                g.setColour(textSecondary);
+                g.drawFittedText(separatorLabel, (int)lx, separatorY - 7, labelW, 14, Justification::centred, 1);
+            }
+
+            if (!serverNoticeBounds.isEmpty()) {
+                auto b = serverNoticeBounds.toFloat();
+                g.setColour(redDestruct.withAlpha(0.14f));
+                g.fillRoundedRectangle(b, 8.0f);
+                g.setColour(redDestruct.withAlpha(0.55f));
+                g.drawRoundedRectangle(b.reduced(0.5f), 8.0f, 1.0f);
+            }
+
+            if (!localServerCardBounds.isEmpty()) {
+                auto b = localServerCardBounds.toFloat();
+                g.setColour(surface);
+                g.fillRoundedRectangle(b, 10.0f);
+                g.setColour(localServerRunning ? greenSpeak.withAlpha(0.45f) : edge);
+                g.drawRoundedRectangle(b.reduced(0.5f), 10.0f, 1.0f);
+                g.setColour(localServerRunning ? greenSpeak : textMuted);
+                g.fillEllipse(localServerDotPos.x - 3.5f, localServerDotPos.y - 3.5f, 7.0f, 7.0f);
+            }
+        }
+
+        int separatorX = 0;
+        int separatorW = 0;
+        int separatorY = 0;
+        String separatorLabel;
+        Rectangle<int> serverNoticeBounds;
+        Rectangle<int> localServerCardBounds;
+        Point<float> localServerDotPos;
+        bool localServerRunning = false;
+    };
+
+    HomeContent homeContent;
+    Viewport homeViewport;
     Label intro { {}, TRANS("MUSIC TOGETHER, LIVE") };
     Label title { {}, TRANS("SonoRoom") };
     Label subtitle { {}, TRANS("Create a room or join a friend to start playing.") };
     Label nameLabel { {}, TRANS("YOUR NAME") };
     Label serverLabel { {}, TRANS("SERVER ADDRESS") };
     Label codeLabel { {}, TRANS("ROOM CODE OR INVITE LINK") };
+    Label joinHintLabel{{}, TRANS("Invite codes and links already include the server address.")};
+    Label recentsHeaderLabel{{}, TRANS("RECENT ROOMS")};
+    Label serverInlineNotice;
+    Label localServerStatusLabel;
     Label roomNameLabel { {}, TRANS("ROOM NAME (OPTIONAL)") };
     Label roomLink;
     String shareableRoomCode, shareableRoomLink, shareableRoomLinkWithoutPassword;
@@ -4019,6 +4739,13 @@ public:
     RoomButton join { RoomButton::Style::primary };
     RoomButton create { RoomButton::Style::primary };
     RoomButton lobby { RoomButton::Style::ghost };
+    RoomButton recentsViewAllButton{RoomButton::Style::ghost};
+    RoomButton serverHelpButton{RoomButton::Style::ghost};
+    RoomButton localServerButton{RoomButton::Style::pill};
+    RoomButton useLocalServerButton{RoomButton::Style::ghost};
+    RecentRoomRow recentRows[maxHomeRecents];
+    int activeRecentCount = 0;
+    ServerNoticeKind serverNoticeKind = ServerNoticeKind::none;
     RoomButton copy { RoomButton::Style::pill };
     RoomButton copyCode { RoomButton::Style::pill };
     RoomButton leave { RoomButton::Style::danger };
@@ -4689,6 +5416,10 @@ public:
     Component::SafePointer<Component> drawerReturnFocus;
     std::function<void(bool)> onTogglePiP;
     std::function<void(const String&)> onSendChatMessage;
+    std::function<void()> onOpenRecents;
+    std::function<void(const AooServerConnectionInfo&)> onReconnectRecent;
+    std::function<void()> onToggleLocalServer;
+    std::function<void()> onUseLocalServerAddress;
 
     ComboBox language;
     ComboBox uiScale;
@@ -4716,7 +5447,6 @@ public:
     int customMixerHeight = -1;
     String selfName, selfInitial;
     Rectangle<float> selfAvatarBounds;
-    int footerLinksY = 0;
     bool inRoom = false;
     int formWidth = 0;
     int controlBarHeight = 0;
@@ -4873,7 +5603,19 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     };
     roomHome->code.onReturnKey = [this] { joinFromInvite(roomHome->code.getText()); };
     roomHome->server.setText(processor.getRoomServerAddress(), false);
-    roomHome->server.onTextChange = [this] { processor.setRoomServerAddress(roomHome->server.getText().trim()); };
+    roomHome->server.onTextChange = [this] {
+        const auto text = roomHome->server.getText().trim();
+        processor.setRoomServerAddress(text);
+        if (RoomServerAddress::parse(text))
+            roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::none, false);
+        roomHome->refreshBuiltInServerState();
+    };
+    roomHome->onOpenRecents = [this] { openRecentsFromHome(); };
+    roomHome->onReconnectRecent = [this](const AooServerConnectionInfo& info) { connectRecentRoomFromHome(info); };
+#if !(JUCE_IOS || JUCE_ANDROID)
+    roomHome->onToggleLocalServer = [this] { toggleBuiltInServerFromUI(true); };
+    roomHome->onUseLocalServerAddress = [this] { fillBuiltInServerAddressFromHome(); };
+#endif
     roomHome->server.onReturnKey = [this] {
         if (roomHome->code.getText().isNotEmpty())
             joinFromInvite(roomHome->code.getText());
@@ -5073,6 +5815,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
         roomHome->join.setEnabled(false);
         roomHome->create.setEnabled(false);
         roomHome->lobby.setEnabled(false);
+        roomHome->setHomeRecentButtonsEnabled(false);
     }
     performConnectWithInfo(info, false, false, false);
 }
@@ -5119,7 +5862,7 @@ bool SonobusAudioProcessorEditor::readSimpleRoomServer(AooServerConnectionInfo& 
         const auto message = TRANS("Enter a server address (host[:port]).");
         if (roomHome) {
             showSimpleRoom(true);
-            roomHome->showChip(message, roomstatus::Severity::Warning);
+            roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::missingAddress, true);
             if (roomHome->server.isShowing())
                 roomHome->server.grabKeyboardFocus();
         } else {
@@ -5128,6 +5871,8 @@ bool SonobusAudioProcessorEditor::readSimpleRoomServer(AooServerConnectionInfo& 
         return false;
     }
     processor.setRoomServerAddress(address.toString());
+    if (roomHome)
+        roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::none, false);
     info.serverHost = address.host;
     info.serverPort = address.port;
     return true;
@@ -5135,8 +5880,10 @@ bool SonobusAudioProcessorEditor::readSimpleRoomServer(AooServerConnectionInfo& 
 
 void SonobusAudioProcessorEditor::updateSimpleRoomServerField()
 {
-    if (roomHome)
+    if (roomHome) {
         roomHome->server.setText(processor.getRoomServerAddress(), false);
+        roomHome->refreshBuiltInServerState();
+    }
 }
 
 void SonobusAudioProcessorEditor::updateSimpleRoomUsernameField()
@@ -5145,6 +5892,102 @@ void SonobusAudioProcessorEditor::updateSimpleRoomUsernameField()
         roomHome->name.setText(processor.getCurrentUsername(), false);
 }
 
+void SonobusAudioProcessorEditor::openRecentsFromHome()
+{
+    openLobbyDrawer(false);
+    if (auto* lobby = getOpenLobbyView()) {
+        lobby->updateRecents();
+        lobby->showTab(RoomLobbyView::Tab::recents);
+    }
+}
+
+void SonobusAudioProcessorEditor::connectRecentRoomFromHome(AooServerConnectionInfo info)
+{
+    if (roomJoinPending || processor.isRetryingServerConnection())
+        return;
+    if (info.userName.trim().isEmpty()) {
+        const auto fallbackName =
+            roomHome && roomHome->isVisible() ? roomHome->name.getText().trim() : processor.getCurrentUsername().trim();
+        if (fallbackName.isEmpty()) {
+            if (roomHome) {
+                roomHome->showChip(TRANS("Enter your name first."));
+                if (roomHome->name.isShowing())
+                    roomHome->name.grabKeyboardFocus();
+            }
+            return;
+        }
+        info.userName = fallbackName;
+    }
+    if (info.serverHost.isEmpty() && !readSimpleRoomServer(info))
+        return;
+    if (roomHome) {
+        roomJoinPending = true;
+        pendingCreatedRoomTitle.clear();
+        processor.setRoomTitle({}, false);
+        roomHome->showChip(TRANS("Joining room..."));
+        roomHome->join.setEnabled(false);
+        roomHome->create.setEnabled(false);
+        roomHome->lobby.setEnabled(false);
+        roomHome->setHomeRecentButtonsEnabled(false);
+    }
+    connectWithInfo(info);
+}
+
+void SonobusAudioProcessorEditor::refreshSimpleRoomHomeData()
+{
+    if (!roomHome)
+        return;
+    roomHome->refreshRecentRooms();
+    roomHome->refreshBuiltInServerState();
+}
+
+#if !(JUCE_IOS || JUCE_ANDROID)
+void SonobusAudioProcessorEditor::toggleBuiltInServerFromUI(bool fillAddressOnStart)
+{
+    if (!JUCEApplicationBase::isStandaloneApp())
+        return;
+
+    const bool enable = !processor.isAooServerRunning();
+    if (enable) {
+        processor.setAooServerEnabled(true);
+        if (processor.isAooServerRunning()) {
+            if (fillAddressOnStart) {
+                processor.setRoomServerAddress("127.0.0.1:10999");
+                updateSimpleRoomServerField();
+            }
+            if (roomHome)
+                roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::none, false);
+            showRoomChip(TRANS("Built-in server started (port 10999)."));
+        } else {
+            processor.setAooServerEnabled(false);
+            if (roomHome)
+                roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::localServerFailed, true);
+            showRoomChip(TRANS("Failed to start built-in server (port 10999)."));
+        }
+    } else {
+        processor.setAooServerEnabled(false);
+        if (roomHome && roomHome->serverNoticeKind == RoomSurface::ServerNoticeKind::localServerFailed)
+            roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::none, false);
+        showRoomChip(TRANS("Built-in server stopped."));
+    }
+
+    if (roomHome)
+        roomHome->refreshBuiltInServerState();
+    if (menuBarModel)
+        menuBarModel->menuItemsChanged();
+    commandManager.commandStatusChanged();
+}
+
+void SonobusAudioProcessorEditor::fillBuiltInServerAddressFromHome()
+{
+    if (!JUCEApplicationBase::isStandaloneApp() || !processor.isAooServerRunning())
+        return;
+    processor.setRoomServerAddress("127.0.0.1:10999");
+    updateSimpleRoomServerField();
+    if (roomHome)
+        roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::none, false);
+}
+#endif
 void SonobusAudioProcessorEditor::finishInviteJoin(const String& status, roomstatus::Severity severity,
                                                    roomstatus::Action action)
 {
@@ -5166,6 +6009,7 @@ void SonobusAudioProcessorEditor::finishInviteJoin(const String& status, roomsta
     roomHome->join.setEnabled(true);
     roomHome->create.setEnabled(true);
     roomHome->lobby.setEnabled(true);
+    roomHome->setHomeRecentButtonsEnabled(true);
     roomHome->showChip(copyStatus, effectiveSeverity, std::move(effectiveAction));
 }
 
@@ -5332,7 +6176,9 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
     roomHome->setRoom(joined);
     roomHome->create.setButtonText(reconnecting ? TRANS("Cancel reconnect") : TRANS("Create room"));
     roomHome->join.setEnabled(!roomJoinPending && !reconnecting);
+    roomHome->create.setEnabled(!roomJoinPending || reconnecting);
     roomHome->lobby.setEnabled(!roomJoinPending && !reconnecting);
+    roomHome->setHomeRecentButtonsEnabled(!roomJoinPending && !reconnecting);
     roomHome->rebuildRoom.setEnabled(!roomRebuildState.active && !roomJoinPending);
     if (joined && isSimpleRoomVisible()) {
         if (currConnected && currGroup.isNotEmpty())
