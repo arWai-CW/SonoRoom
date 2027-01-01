@@ -1279,6 +1279,13 @@ private:
     void doSendData();
     void handleEvents();
 
+    struct AuthorizedOscPeer {
+        String userName;
+        String groupName;
+        String currentGroup;
+    };
+
+    bool resolveAuthorizedOscPeer(EndpointState* endpoint, AuthorizedOscPeer& outPeer, bool requireJoinedGroup = false);
     bool handleOtherMessage(EndpointState* endpoint, const char* msg, int32_t n);
     static bool canHandleUnknownEndpointOscMessage(const char* msg, int32_t n);
 
@@ -1358,7 +1365,12 @@ private:
     void loadGlobalState();
     bool storeGlobalState();
 
-    void handleLatInfo(const juce::var & obj);
+    // Cover the full latency mesh at the peer cap: (MAX_PEERS + 1) sources x MAX_PEERS destinations.
+    static constexpr int kMaxLatInfoTotalEntries = (MAX_PEERS + 1) * MAX_PEERS;
+    static constexpr int kMaxLatInfoEntriesPerMessage = 256;
+
+    void handleLatInfo(const juce::var& obj, const String& expectedDestName);
+    void applyLatInfoEntriesLocked(const juce::var& infolist, const String& expectedDestName, int peerCount);
     juce::var getAllLatInfo();
     float estimateIncomingLatencyMs(const RemotePeer& peer, float bufferTimeMs) const;
     void sendReqLatInfoToAll();
@@ -1816,6 +1828,7 @@ private:
     AudioProcessorValueTreeState mState;
     UndoManager                  mUndoManager;
 
+    friend struct OscChatSecurityTestAccess;
 };
 
 
