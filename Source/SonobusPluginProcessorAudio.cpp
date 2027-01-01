@@ -1190,6 +1190,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         mMetronome->setTempo(mettempo);
         const auto& metTs = SonoAudio::Metronome::getTimeSignaturePreset(mMetTimeSig.get());
         mMetronome->setTimeSignature(metTs.beatsPerBar, metTs.beatUnit);
+        mMetronome->setSubdivision(SonoAudio::Metronome::subdivisionFactorFromIndex(mMetSubdivision.get()));
         double beattime = 0.0;
         if (syncmethost && hostPlaying && rposInfo->getPpqPosition()) {
             beattime = *rposInfo->getPpqPosition();

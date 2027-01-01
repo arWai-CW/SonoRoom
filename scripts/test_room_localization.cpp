@@ -183,6 +183,20 @@ int main(int argc, char** argv)
         "Built-in server started (port 10999).",
         "Failed to start built-in server (port 10999).",
         "Built-in server stopped.",
+        // Metronome Tap Tempo, Sound Presets & Subdivisions
+        "Tap",
+        "Tap Tempo",
+        "Tap Tempo (T)",
+        "Subdivision",
+        "Metronome Subdivision",
+        "Sound",
+        "Metronome Sound",
+        "Classic Click",
+        "Woodblock",
+        "Rimshot",
+        "Digital Beep",
+        "Remote",
+        "Remote Metronome",
     };
 
     const char* coreUtf8Keys[] = {
