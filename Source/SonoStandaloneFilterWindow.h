@@ -360,11 +360,13 @@ public:
                                                           maxNumInputs,
                                                           minNumOutputs,
                                                           maxNumOutputs));
-       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+#if JUCE_WINDOWS || JUCE_MAC
+        o.content->setSize(500, 628);
+#elif JUCE_LINUX
         o.content->setSize (500, 600);
-       #else
+#else
         o.content->setSize (500, 550);
-       #endif
+#endif
 
         //o.dialogTitle                   = TRANS("Audio/MIDI Settings");
         o.dialogTitle                   = TRANS("Audio Settings");
@@ -405,6 +407,9 @@ public:
             for (auto & prop : props.getAllKeys()) {
                 DBG("after state key: " << prop );
             }
+
+            if (auto* propertiesFile = dynamic_cast<PropertiesFile*>(settings.get()))
+                propertiesFile->saveIfNeeded();
         }
     }
 
@@ -886,6 +891,14 @@ private:
             };
             addAndMakeVisible(automaticLatencyButton);
 
+#if (JUCE_WINDOWS || JUCE_MAC)
+            checkForUpdatesButton.setButtonText(TRANS("Automatically check for updates"));
+            checkForUpdatesButton.setClickingTogglesState(true);
+            checkForUpdatesButton.getToggleStateValue().referTo(owner.shouldCheckForNewVersion);
+            checkForUpdatesButton.onClick = [this] { owner.saveAudioDeviceState(); };
+            addAndMakeVisible(checkForUpdatesButton);
+#endif
+
             if (auto* sono = dynamic_cast<SonobusAudioProcessor*>(owner.processor.get())) {
                 sendFormatLabel.setText(TRANS("Send format"), dontSendNotification);
                 sendFormat.setTitle(sendFormatLabel.getText());
@@ -954,6 +967,9 @@ private:
             spec.itemHeight = itemHeight;
             spec.showSendFormat = sendFormat.isVisible();
             spec.showSendChannels = sendChannels.isVisible();
+#if (JUCE_WINDOWS || JUCE_MAC)
+            spec.showUpdateToggle = checkForUpdatesButton.isVisible();
+#endif
 #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
             spec.showStreamControls = true;
             spec.streamHasActionRow = streamControls.hasVisibleActionRow();
@@ -988,6 +1004,16 @@ private:
                 automaticLatencyButton.setBounds(r.removeFromTop(itemHeight).reduced(8, 0));
             else
                 automaticLatencyButton.setBounds(r.removeFromTop(itemHeight).withTrimmedLeft(leftIndent).reduced(8, 0));
+
+#if (JUCE_WINDOWS || JUCE_MAC)
+            if (checkForUpdatesButton.isVisible()) {
+                if (stacked)
+                    checkForUpdatesButton.setBounds(r.removeFromTop(itemHeight).reduced(8, 0));
+                else
+                    checkForUpdatesButton.setBounds(
+                        r.removeFromTop(itemHeight).withTrimmedLeft(leftIndent).reduced(8, 0));
+            }
+#endif
 
             auto layoutLabeledControl = [&](Label& lbl, Component& ctrl) {
                 if (!ctrl.isVisible())
@@ -1056,6 +1082,9 @@ private:
         Label shouldMuteLabel;
         ToggleButton shouldMuteButton;
         ToggleButton automaticLatencyButton;
+#if (JUCE_WINDOWS || JUCE_MAC)
+        ToggleButton checkForUpdatesButton;
+#endif
         Label sendFormatLabel;
         ComboBox sendFormat;
         Label sendChannelsLabel;

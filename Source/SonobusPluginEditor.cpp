@@ -10,7 +10,6 @@
 #include "AutoUpdater.h"
 #include "SharedReverbView.h"
 #include "RoomLobbyView.h"
-#include "RoomMixerView.h"
 #include "RoomStyle.h"
 
 enum {
@@ -22,18 +21,9 @@ using namespace SonoAudio;
 
 //==============================================================================
 SonobusAudioProcessorEditor::SonobusAudioProcessorEditor(SonobusAudioProcessor& p)
-    : AudioProcessorEditor(&p), processor(p), sonoLookAndFeel(p.getUseUniversalFont())
+    : AudioProcessorEditor(&p), processor(p)
 {
-    if (p.getUseUniversalFont()) {
-#if JUCE_WINDOWS
-        SonoLookAndFeel::setFontScale(1.35f);
-#else
-        SonoLookAndFeel::setFontScale(1.25f);
-#endif
-    }
-    else {
-        SonoLookAndFeel::setFontScale(1.0f);
-    }
+    SonoLookAndFeel::setFontScale(1.0f);
 
     LookAndFeel::setDefaultLookAndFeel(&sonoLookAndFeel);
 
@@ -43,7 +33,7 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor(SonobusAudioProcessor& 
 
     setupLocalisation(processor.getLanguageOverrideCode());
 
-    sonoLookAndFeel.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
+    sonoLookAndFeel.setLanguageCode(mActiveLanguageCode);
 
     Array<AooServerConnectionInfo> recents;
     processor.getRecentServerConnectionInfos(recents);
@@ -193,17 +183,8 @@ void SonobusAudioProcessorEditor::updateUseKeybindings()
 
     commandManager.getKeyMappings()->resetToDefaultMappings();
 
-    if (processor.getDisableKeyboardShortcuts()) {
-        removeKeyListener(commandManager.getKeyMappings());
-    } else {
-        addKeyListener (commandManager.getKeyMappings());
-    }
-
-    if (mMixerWindow) {
-        mMixerWindow->removeKeyListener(commandManager.getKeyMappings());
-        if (!processor.getDisableKeyboardShortcuts())
-            mMixerWindow->addKeyListener(commandManager.getKeyMappings());
-    }
+    removeKeyListener(commandManager.getKeyMappings());
+    addKeyListener(commandManager.getKeyMappings());
 }
 
 void SonobusAudioProcessorEditor::aooClientConnected(SonobusAudioProcessor *comp, bool success, const String & errmesg, bool reconnecting)
@@ -572,44 +553,6 @@ void SonobusAudioProcessorEditor::showSharedReverb()
     }
     mSharedReverbWindow->setVisible(true);
     mSharedReverbWindow->toFront(true);
-}
-
-void SonobusAudioProcessorEditor::showMixer()
-{
-    if (!mMixerWindow) {
-        mMixerWindow = std::make_unique<roompeerreceive::Window>(TRANS("Mixer"));
-        mMixerWindow->setContentOwned(new roommixer::View(
-                                          processor, [this] { showSharedReverb(); }, {},
-                                          [this]() -> StringArray {
-                                              if (JUCEApplicationBase::isStandaloneApp() && getAudioDeviceManager) {
-                                                  if (auto* adm = getAudioDeviceManager()) {
-                                                      if (auto* cad = adm->getCurrentAudioDevice()) {
-                                                          StringArray names;
-                                                          auto activeIns = cad->getActiveInputChannels();
-                                                          auto allNames = cad->getInputChannelNames();
-                                                          for (int ni = 0; ni < allNames.size(); ++ni)
-                                                              if (activeIns[ni])
-                                                                  names.add(allNames[ni]);
-                                                          return names;
-                                                      }
-                                                  }
-                                              }
-                                              return {};
-                                          }),
-                                      true);
-        mMixerWindow->setResizable(true, false);
-        // The bus bay + self strip need at least embeddedMinWidth; keep the
-        // floating window from squeezing the console narrower than that.
-        mMixerWindow->setResizeLimits(juce::jmax(760, roommixer::View::embeddedMinWidth), 640, 2400, 1000);
-        const auto display = Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
-        const auto available = display ? display->userBounds.toNearestInt() : Rectangle<int>(0, 0, 690, 670);
-        mMixerWindow->centreAroundComponent(this, jmin(available.getWidth(), mMixerWindow->getWidth()),
-                                            jmin(available.getHeight(), mMixerWindow->getHeight()));
-        if (!processor.getDisableKeyboardShortcuts())
-            mMixerWindow->addKeyListener(commandManager.getKeyMappings());
-    }
-    mMixerWindow->setVisible(true);
-    mMixerWindow->toFront(true);
 }
 
 void SonobusAudioProcessorEditor::showAudioSettings()
@@ -1295,9 +1238,8 @@ bool SonobusAudioProcessorEditor::saveSettingsToFile(const File& file)
 
 enum { MenuFileIndex = 0, MenuEditIndex, MenuRoomIndex, MenuViewIndex };
 
-void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCommandInfo& info) {
-    bool useKeybindings = !processor.getDisableKeyboardShortcuts();
-
+void SonobusAudioProcessorEditor::getCommandInfo(CommandID cmdID, ApplicationCommandInfo& info)
+{
     switch (cmdID) {
         case SonoRoomCommandIDs::Undo:
         {
@@ -1312,8 +1254,7 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
                              : TRANS("Undo last action"),
                          TRANS("Edit"), 0);
             info.setActive(um.canUndo());
-            if (useKeybindings)
-                info.addDefaultKeypress('z', ModifierKeys::commandModifier);
+            info.addDefaultKeypress('z', ModifierKeys::commandModifier);
             break;
         }
         case SonoRoomCommandIDs::Redo:
@@ -1329,12 +1270,10 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
                              : TRANS("Redo last action"),
                          TRANS("Edit"), 0);
             info.setActive(um.canRedo());
-            if (useKeybindings) {
-                info.addDefaultKeypress('z', ModifierKeys::commandModifier | ModifierKeys::shiftModifier);
+            info.addDefaultKeypress('z', ModifierKeys::commandModifier | ModifierKeys::shiftModifier);
 #if !JUCE_MAC
-                info.addDefaultKeypress('y', ModifierKeys::commandModifier);
+            info.addDefaultKeypress('y', ModifierKeys::commandModifier);
 #endif
-            }
             break;
         }
         case SonoRoomCommandIDs::TogglePiP:
@@ -1349,45 +1288,33 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
         case SonobusCommands::MuteAllInput:
             info.setInfo(TRANS("Mute All Input"), TRANS("Toggle Mute all input"), TRANS("Room"), 0);
             info.setActive(true);
-            if (useKeybindings) {
-                info.addDefaultKeypress ('m', ModifierKeys::noModifiers);
-                info.addDefaultKeypress('m', ModifierKeys::commandModifier);
-            }
+            info.addDefaultKeypress('m', ModifierKeys::noModifiers);
+            info.addDefaultKeypress('m', ModifierKeys::commandModifier);
             break;
         case SonobusCommands::MuteAllPeers:
             info.setInfo(TRANS("Mute All Users"), TRANS("Toggle Mute all users"), TRANS("Room"), 0);
             info.setActive(true);
-            if (useKeybindings) {
-                info.addDefaultKeypress ('u', ModifierKeys::commandModifier);
-            }
+            info.addDefaultKeypress('u', ModifierKeys::commandModifier);
             break;
         case SonobusCommands::ChatToggle:
             info.setInfo(TRANS("Show/Hide Chat"), TRANS("Show or hide the chat bubble"), TRANS("View"), 0);
             info.setActive(true);
-            if (useKeybindings) {
-                info.addDefaultKeypress ('y', ModifierKeys::commandModifier);
-            }
+            info.addDefaultKeypress('c', ModifierKeys::commandModifier | ModifierKeys::shiftModifier);
             break;
         case SonobusCommands::Connect:
             info.setInfo(TRANS("Open Lobby"), TRANS("Browse public rooms and connect to a server"), TRANS("Room"), 0);
             info.setActive(!currConnected || currGroup.isEmpty());
-            if (useKeybindings) {
-                info.addDefaultKeypress ('n', ModifierKeys::commandModifier);
-            }
+            info.addDefaultKeypress('n', ModifierKeys::commandModifier);
             break;
         case SonobusCommands::Disconnect:
             info.setInfo(TRANS("Leave Room"), TRANS("Leave Room"), TRANS("Room"), 0);
             info.setActive(currConnected && currGroup.isNotEmpty());
-            if (useKeybindings) {
-                info.addDefaultKeypress ('d', ModifierKeys::commandModifier);
-            }
+            info.addDefaultKeypress('d', ModifierKeys::commandModifier);
             break;
         case SonobusCommands::ShowOptions:
             info.setInfo(TRANS("Audio Settings"), TRANS("Open audio device settings"), TRANS("Room"), 0);
             info.setActive(true);
-            if (useKeybindings) {
-                info.addDefaultKeypress (',', ModifierKeys::commandModifier);
-            }
+            info.addDefaultKeypress(',', ModifierKeys::commandModifier);
             break;
         case SonobusCommands::CheckForNewVersion:
             info.setInfo(TRANS("Check For New Version"), TRANS("Check for New Version"), TRANS("File"), 0);
@@ -1396,9 +1323,7 @@ void SonobusAudioProcessorEditor::getCommandInfo (CommandID cmdID, ApplicationCo
         case SonobusCommands::CopyGroupLink:
             info.setInfo(TRANS("Copy Room Link"), TRANS("Copy room link to clipboard"), TRANS("Room"), 0);
             info.setActive(currConnected && !currGroup.isEmpty());
-            if (useKeybindings) {
-                info.addDefaultKeypress ('c', ModifierKeys::commandModifier | ModifierKeys::altModifier);
-            }
+            info.addDefaultKeypress('c', ModifierKeys::commandModifier | ModifierKeys::altModifier);
             break;
         case SonobusCommands::ToggleBuiltInServer:
             info.setInfo(TRANS("Enable Built-In Server (Port 10999)"),

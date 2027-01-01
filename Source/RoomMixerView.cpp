@@ -4208,8 +4208,7 @@ bool View::keyPressed(const juce::KeyPress& key)
         cancelAllGhostGlides();
         return true;
     }
-    if (!processor.getDisableKeyboardShortcuts() && !key.getModifiers().isCommandDown() &&
-        !key.getModifiers().isCtrlDown() && !key.getModifiers().isAltDown() &&
+    if (!key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() && !key.getModifiers().isAltDown() &&
         (key.getTextCharacter() == 't' || key.getTextCharacter() == 'T') &&
         dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) == nullptr) {
         if (processor.tapMetronomeTempo().has_value() && metStrip)

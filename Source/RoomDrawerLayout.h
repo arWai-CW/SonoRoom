@@ -76,6 +76,7 @@ struct SettingsHeightSpec {
     bool streamHasActionRow = false;
     bool streamHasCableHint = false;
     bool showFeedbackLoopMute = false;
+    bool showUpdateToggle = false;
     int deviceSelectorMinHeight = kBaseDeviceSelectorHeight;
 };
 
@@ -86,6 +87,8 @@ inline constexpr int settingsPreferredHeight(const SettingsHeightSpec& spec) noe
     const int labelH = settingsStackedLabelHeight(itemH);
 
     int height = itemH; // automaticLatencyButton
+    if (spec.showUpdateToggle)
+        height += itemH;
     if (spec.showSendFormat)
         height += stacked ? (labelH + itemH) : itemH;
     if (spec.showSendChannels)
