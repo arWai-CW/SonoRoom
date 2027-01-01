@@ -259,7 +259,14 @@ roomrecorder::StemConfig makeStemConfigFromWriter(std::unique_ptr<AudioFormatWri
             return false;
         return sharedWriter->writeFromFloatArrays(channels, nCh, nSamples);
     };
-    cfg.closeCallback = [sharedWriter]() mutable { sharedWriter.reset(); };
+    // Flush explicitly before releasing the writer: WAV/FLAC headers and buffered
+    // samples must be on disk before closeCallback returns, since callers (and
+    // tests) read the files right after stopRecordingToFile().
+    cfg.closeCallback = [sharedWriter]() mutable {
+        if (sharedWriter)
+            sharedWriter->flush();
+        sharedWriter.reset();
+    };
     return cfg;
 }
 
