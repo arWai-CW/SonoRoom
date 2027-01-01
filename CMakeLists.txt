@@ -687,6 +687,7 @@ if(SONOROOM_BUILD_TESTS)
         room_peer_receive_audio
         room_mixer_pan
         room_input_mute
+        room_input_gain
         room_loudness_meter
         room_reconnect_state
         room_xml_helpers
@@ -918,6 +919,10 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_render_cache_test PRIVATE sonoroom_test_juce)
     add_test(NAME room_render_cache COMMAND room_render_cache_test)
 
+    add_executable(room_input_dynamics_test scripts/test_room_input_dynamics.cpp)
+    target_link_libraries(room_input_dynamics_test PRIVATE sonoroom_test_juce)
+    add_test(NAME room_input_dynamics COMMAND room_input_dynamics_test)
+
     add_executable(channel_group_bounds_test
         scripts/test_channel_group_bounds.cpp
         Source/ChannelGroup.cpp
@@ -945,11 +950,23 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_stream_output_test PRIVATE SonoBus)
     add_test(NAME room_stream_output COMMAND room_stream_output_test)
 
+    add_executable(room_local_input_chain_test scripts/test_room_local_input_chain.cpp)
+    target_compile_features(room_local_input_chain_test PRIVATE cxx_std_17)
+    target_include_directories(room_local_input_chain_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_local_input_chain_test PRIVATE SonoBus)
+    add_test(NAME room_local_input_chain COMMAND room_local_input_chain_test)
+
     add_executable(room_stream_idle_gating_test scripts/test_room_stream_idle_gating.cpp)
     target_compile_features(room_stream_idle_gating_test PRIVATE cxx_std_17)
     target_include_directories(room_stream_idle_gating_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
     target_link_libraries(room_stream_idle_gating_test PRIVATE SonoBus)
     add_test(NAME room_stream_idle_gating COMMAND room_stream_idle_gating_test)
+
+    add_executable(room_osc_auth_test scripts/test_room_osc_auth.cpp)
+    target_compile_features(room_osc_auth_test PRIVATE cxx_std_17)
+    target_include_directories(room_osc_auth_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_osc_auth_test PRIVATE SonoBus)
+    add_test(NAME room_osc_auth COMMAND room_osc_auth_test)
 
     if(SONOROOM_THREAD_SAFETY_FLAGS)
         foreach(_first_party_test_target IN ITEMS
@@ -963,11 +980,14 @@ if(SONOROOM_BUILD_TESTS)
             room_effect_presets_test
             room_undo_and_ghost_test
             room_render_cache_test
+            room_input_dynamics_test
             channel_group_bounds_test
             room_mixer_polling_test
             room_persistent_state_integration_test
             room_stream_output_test
+            room_local_input_chain_test
             room_stream_idle_gating_test
+            room_osc_auth_test
         )
             target_compile_options(${_first_party_test_target} PRIVATE ${SONOROOM_THREAD_SAFETY_FLAGS})
         endforeach()
