@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPLv3-or-later WITH Appstore-exception
 // Copyright (C) 2020 Jesse Chappell
 
+#include "RoomAooSinkDispatch.h"
 #include "SonobusPluginProcessorInternal.h"
 
 using namespace SonoAudio;
@@ -987,6 +988,8 @@ void SonobusAudioProcessor::configurePeerAooStreams(RemotePeer& peer)
     int32_t playoutConcealment = 1;
     peer.oursink->set_option(aoo_opt_playout_concealment, AOO_ARG(playoutConcealment));
     peer.updatePlayoutDrain();
+    peer.oursink->set_max_sources(roomaoosinkdispatch::kPeerSinkMaxSources);
+    peer.sharedWetSink->set_max_sources(roomaoosinkdispatch::kSharedWetSinkMaxSources);
     peer.sharedWetSinkBlockSize = currSamplesPerBlock;
     peer.oursink->setup(getSampleRate(), peer.sharedWetSinkBlockSize, getMainBusNumOutputChannels());
     peer.sharedWetSink->setup(getSampleRate(), peer.sharedWetSinkBlockSize, 2);

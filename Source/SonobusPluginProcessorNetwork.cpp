@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPLv3-or-later WITH Appstore-exception
 // Copyright (C) 2020 Jesse Chappell
 
+#include "RoomAooSinkDispatch.h"
 #include "SonobusPluginProcessorInternal.h"
 
 #if !JUCE_WINDOWS
@@ -1034,7 +1035,7 @@ void SonobusAudioProcessor::doReceiveData()
             if (type == AOO_TYPE_SINK) {
                 if (!endpoint)
                     continue;
-                // forward OSC packet to matching sink(s)
+                // forward OSC packet to matching sink(s) from verified peer endpoint only
                 const ScopedReadLock sl(mCoreLock);
 
                 auto applySinkAcceptState = [this](RemotePeer* remote) {
@@ -1047,10 +1048,13 @@ void SonobusAudioProcessor::doReceiveData()
                     }
                 };
 
+                int32_t sinkId = 0;
                 if (id == AOO_ID_NONE) {
                     // compact data message: probe endpoint-indexed peer(s) in O(1), with controlled fallback
                     mPeerDispatchIndex.dispatchCompact(endpoint.get(), mRemotePeers, [&](RemotePeer* remote) {
-                        if (!remote->oursink)
+                        if (!remote->oursink || remote->endpoint != endpoint.get() ||
+                            !roomaoosinkdispatch::shouldDeliverSinkMessage(remote->endpoint, endpoint.get(), 0, id,
+                                                                           AOO_ID_NONE, AOO_ID_WILDCARD))
                             return false;
                         if (!remote->oursink->handle_message(buf, nbytes, endpoint.get(), endpoint_send))
                             return false;
@@ -1061,10 +1065,13 @@ void SonobusAudioProcessor::doReceiveData()
                         shouldNotifyEvent = true;
                         return true;
                     });
-                } else if (id == AOO_ID_WILDCARD) {
-                    for (auto& remote : mRemotePeers) {
-                        if (!remote->oursink)
-                            continue;
+                } else if (id != AOO_ID_WILDCARD) {
+                    // AOO_ID_WILDCARD sink packets are rejected (shouldDeliverSinkMessage); concrete
+                    // sink ids are dispatched only to the peer that owns the id from this endpoint.
+                    if (auto* remote = mPeerDispatchIndex.findById(id);
+                        remote && remote->oursink && remote->oursink->get_id(sinkId) &&
+                        roomaoosinkdispatch::shouldDeliverSinkMessage(remote->endpoint, endpoint.get(), sinkId, id,
+                                                                      AOO_ID_NONE, AOO_ID_WILDCARD)) {
                         if (remote->oursink->handle_message(buf, nbytes, endpoint.get(), endpoint_send)) {
                             applySinkAcceptState(remote);
                         }
@@ -1073,14 +1080,6 @@ void SonobusAudioProcessor::doReceiveData()
                         }
                         shouldNotifyEvent = true;
                     }
-                } else if (auto* remote = mPeerDispatchIndex.findById(id); remote && remote->oursink) {
-                    if (remote->oursink->handle_message(buf, nbytes, endpoint.get(), endpoint_send)) {
-                        applySinkAcceptState(remote);
-                    }
-                    if (remote->oursink->needs_send()) {
-                        shouldNotifySend = true;
-                    }
-                    shouldNotifyEvent = true;
                 }
 
             } else if (type == AOO_TYPE_SOURCE) {
