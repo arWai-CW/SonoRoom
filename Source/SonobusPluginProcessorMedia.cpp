@@ -70,6 +70,110 @@ float SonobusAudioProcessor::getMetronomeMonitor() const
     return mMetChannelGroup.params.monitor;
 }
 
+bool SonobusAudioProcessor::loadBackingTrackFile(const File& file)
+{
+    return mBackingTrackPlayer.loadFile(file);
+}
+
+void SonobusAudioProcessor::clearBackingTrack()
+{
+    mBackingTrackPlayer.clearTrack();
+    mBackingTrackPeakL.store(0.0f, std::memory_order_relaxed);
+    mBackingTrackPeakR.store(0.0f, std::memory_order_relaxed);
+}
+
+void SonobusAudioProcessor::playBackingTrack() noexcept
+{
+    mBackingTrackPlayer.play();
+}
+
+void SonobusAudioProcessor::pauseBackingTrack() noexcept
+{
+    mBackingTrackPlayer.pause();
+}
+
+void SonobusAudioProcessor::stopBackingTrack() noexcept
+{
+    mBackingTrackPlayer.stop();
+}
+
+void SonobusAudioProcessor::toggleBackingTrackPlayPause() noexcept
+{
+    mBackingTrackPlayer.togglePlayPause();
+}
+
+void SonobusAudioProcessor::seekBackingTrackSeconds(double seconds) noexcept
+{
+    mBackingTrackPlayer.seekToSeconds(seconds);
+}
+
+void SonobusAudioProcessor::seekBackingTrackNormalized(double norm) noexcept
+{
+    mBackingTrackPlayer.seekToNormalized(norm);
+}
+
+void SonobusAudioProcessor::setBackingTrackLooping(bool loop) noexcept
+{
+    mBackingTrackPlayer.setLooping(loop);
+}
+
+bool SonobusAudioProcessor::isBackingTrackLooping() const noexcept
+{
+    return mBackingTrackPlayer.isLooping();
+}
+
+bool SonobusAudioProcessor::isBackingTrackPlaying() const noexcept
+{
+    return mBackingTrackPlayer.isPlaying();
+}
+
+bool SonobusAudioProcessor::hasBackingTrack() const noexcept
+{
+    return mBackingTrackPlayer.hasTrack();
+}
+
+double SonobusAudioProcessor::getBackingTrackCurrentSeconds() const noexcept
+{
+    return mBackingTrackPlayer.getCurrentSeconds();
+}
+
+double SonobusAudioProcessor::getBackingTrackDurationSeconds() const noexcept
+{
+    return mBackingTrackPlayer.getDurationSeconds();
+}
+
+double SonobusAudioProcessor::getBackingTrackProgressNormalized() const noexcept
+{
+    return mBackingTrackPlayer.getProgressNormalized();
+}
+
+String SonobusAudioProcessor::getBackingTrackName() const
+{
+    return mBackingTrackPlayer.getTrackName();
+}
+
+String SonobusAudioProcessor::getBackingTrackErrorMessage() const
+{
+    return mBackingTrackPlayer.getErrorMessage();
+}
+
+String SonobusAudioProcessor::getBackingTrackWildcardFilters() const
+{
+    return mBackingTrackPlayer.getSupportedWildcardFilters();
+}
+
+void SonobusAudioProcessor::getBackingTrackPeaks(float& outLeft, float& outRight) const noexcept
+{
+    outLeft = mBackingTrackPeakL.exchange(0.0f, std::memory_order_relaxed);
+    outRight = mBackingTrackPeakR.exchange(0.0f, std::memory_order_relaxed);
+}
+
+void SonobusAudioProcessor::setBackingTrackSendGain(float gain)
+{
+    if (auto* param = mState.getParameter(paramBackingTrackSendGain))
+        param->setValueNotifyingHost(param->convertTo0to1(jlimit(0.0f, 1.0f, gain)));
+}
+
 namespace
 {
 

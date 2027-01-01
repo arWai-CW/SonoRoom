@@ -704,9 +704,11 @@ if(SONOROOM_BUILD_TESTS)
         room_peer_roster
         room_peer_dispatch_index
         room_direct_invite_policy
+        room_status_policy
         room_mic_test_latency
         room_persistent_state
         room_drawer_layout
+        room_backing_track
         room_tap_tempo
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
@@ -794,6 +796,7 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_multitrack_recorder_test PRIVATE Threads::Threads)
     target_link_libraries(room_pbt_stateful_test PRIVATE Threads::Threads)
     target_link_libraries(room_peer_roster_test PRIVATE Threads::Threads)
+    target_link_libraries(room_backing_track_test PRIVATE Threads::Threads)
     target_link_libraries(room_persistent_state_test PRIVATE Threads::Threads)
 
     add_library(sonoroom_test_aoo_pcm STATIC
@@ -833,6 +836,10 @@ if(SONOROOM_BUILD_TESTS)
     add_executable(aoo_direct_invite_guard_test scripts/test_aoo_direct_invite_guard.cpp)
     target_link_libraries(aoo_direct_invite_guard_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_direct_invite_guard COMMAND aoo_direct_invite_guard_test)
+
+    add_executable(aoo_pcm_validation_test scripts/test_aoo_pcm_validation.cpp)
+    target_link_libraries(aoo_pcm_validation_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_pcm_validation COMMAND aoo_pcm_validation_test)
 
     add_executable(aoo_codec_change_test scripts/test_aoo_codec_change.cpp)
     target_link_libraries(aoo_codec_change_test PRIVATE sonoroom_test_aoo_pcm)
@@ -978,6 +985,11 @@ if(SONOROOM_BUILD_TESTS)
     target_include_directories(room_home_progressive_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
     target_link_libraries(room_home_progressive_test PRIVATE SonoBus)
     add_test(NAME room_home_progressive COMMAND room_home_progressive_test)
+    add_executable(room_status_banner_test scripts/test_room_status_banner.cpp)
+    target_compile_features(room_status_banner_test PRIVATE cxx_std_17)
+    target_include_directories(room_status_banner_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_status_banner_test PRIVATE SonoBus)
+    add_test(NAME room_status_banner COMMAND room_status_banner_test)
 
     add_executable(room_mic_test_and_peer_jitter_test scripts/test_room_mic_test_and_peer_jitter.cpp)
     target_compile_features(room_mic_test_and_peer_jitter_test PRIVATE cxx_std_17)
@@ -1010,6 +1022,7 @@ if(SONOROOM_BUILD_TESTS)
             room_local_input_chain_test
             room_stream_idle_gating_test
             room_home_progressive_test
+            room_status_banner_test
             room_mic_test_and_peer_jitter_test
             room_osc_auth_test
         )
