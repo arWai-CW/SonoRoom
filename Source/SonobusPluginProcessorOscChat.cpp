@@ -436,6 +436,36 @@ void SonobusAudioProcessor::broadcastRoomLock()
     }
 }
 
+bool SonobusAudioProcessor::canHandleUnknownEndpointOscMessage(const char* msg, int32_t n)
+{
+    int32_t type = SONOBUS_MSGTYPE_UNKNOWN;
+    if (!sonobusOscParsePattern(msg, n, type))
+        return false;
+
+    // Peer-only control messages require an existing RemotePeer or known group endpoint.
+    switch (type) {
+    case SONOBUS_MSGTYPE_PING:
+    case SONOBUS_MSGTYPE_CHAT:
+    case SONOBUS_MSGTYPE_REQLATINFO:
+    case SONOBUS_MSGTYPE_LATINFO:
+    case SONOBUS_MSGTYPE_SUGGESTLAT:
+    case SONOBUS_MSGTYPE_SUGGESTGROUP:
+    case SONOBUS_MSGTYPE_BLOCKEDINFO:
+        break;
+    default:
+        return false;
+    }
+
+    try {
+        osc::ReceivedPacket packet(msg, n);
+        osc::ReceivedMessage message(packet);
+        (void)message;
+        return true;
+    } catch (const osc::Exception&) {
+        return false;
+    }
+}
+
 bool SonobusAudioProcessor::handleOtherMessage(EndpointState* endpoint, const char* msg, int32_t n)
 {
     // try to parse it as an OSC /sb  message

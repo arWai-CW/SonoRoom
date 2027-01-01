@@ -17,6 +17,7 @@ TESTS=(
     "test_room_codec_policy.cpp"
     "test_room_net_qos.cpp"
     "test_room_stream_bridge.cpp"
+    "test_room_stream_demand.cpp"
     "test_room_obs_transport.cpp"
     "test_room_obs_installer.cpp"
     "test_room_peer_transfer_rate.cpp"
@@ -26,6 +27,7 @@ TESTS=(
     "test_room_input_mute.cpp"
     "test_room_loudness_meter.cpp"
     "test_room_reconnect_state.cpp"
+    "test_room_xml_helpers.cpp"
     "test_room_fx_chain_preset.cpp"
     "test_room_vca_group.cpp"
     "test_room_shared_aux_bus.cpp"
@@ -37,6 +39,9 @@ TESTS=(
     "test_room_pbt_parsers.cpp"
     "test_room_plugin_scan_manifest.cpp"
     "test_room_peer_roster.cpp"
+    "test_room_direct_invite_policy.cpp"
+    "test_room_endpoint_table.cpp"
+    "test_room_drawer_layout.cpp"
 )
 
 run_hash_stdin() {

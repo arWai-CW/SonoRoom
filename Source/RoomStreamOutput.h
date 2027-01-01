@@ -3,6 +3,7 @@
 
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "RoomDrawerLayout.h"
 #include "RoomObsPluginInstaller.h"
 #include "RoomObsTransport.h"
 #include "RoomStreamBridge.h"
@@ -10,6 +11,8 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
+#include <functional>
 #include <mutex>
 #include <thread>
 
@@ -40,6 +43,16 @@ public:
         }
     };
 
+    using ObsInspectFn = std::function<obs::InstallStatus()>;
+
+    struct ObsPluginStatusSnapshot {
+        obs::InstallStatus status{obs::InstallState::notInstalled, {}, {}, {}};
+        bool initialized = false;
+        std::uint64_t generation = 0;
+    };
+
+    explicit Output(ObsInspectFn inspector = {}) : obsStatusInspector(std::move(inspector)) {}
+
     static constexpr const char* kObsDirectType = "OBS";
 
     static Destination obsDirectDestination()
@@ -54,31 +67,68 @@ public:
 
     bool isObsDirectSelected() const { return isObsDirectDestination (selected); }
 
-    obs::InstallStatus obsPluginStatus() const { return obs::inspectDefault(); }
+    ObsPluginStatusSnapshot obsPluginStatusSnapshot() const
+    {
+        std::lock_guard<std::mutex> lock(obsStatusMutex);
+        return obsStatusCache;
+    }
+
+    obs::InstallStatus obsPluginStatus() const { return obsPluginStatusSnapshot().status; }
+
+    void requestObsPluginStatusRefresh()
+    {
+        std::lock_guard<std::mutex> lock(obsStatusMutex);
+        if (obsStatusStopRequested)
+            return;
+        obsStatusRefreshPending = true;
+        if (!obsStatusWorker.joinable())
+            obsStatusWorker = std::thread([this] { runObsStatusWorker(); });
+        obsStatusCv.notify_one();
+    }
+
+    bool waitForObsPluginStatusIdle(std::chrono::milliseconds timeout = std::chrono::milliseconds(2000)) const
+    {
+        std::unique_lock<std::mutex> lock(obsStatusMutex);
+        return obsStatusDoneCv.wait_for(lock, timeout, [this] {
+            return obsStatusStopRequested || (!obsStatusRefreshPending && !obsStatusInFlight);
+        });
+    }
 
     obs::ActionResult installObsPlugin()
     {
-        const auto status = obs::inspectDefault();
-        return obs::installPlugin (status.payloadPath, status.targetPath, true);
+        const auto status = inspectObsPluginNow();
+        const auto result = obs::installPlugin(status.payloadPath, status.targetPath, true);
+        requestObsPluginStatusRefresh();
+        return result;
     }
 
     obs::ActionResult installObsPluginTo (const std::filesystem::path& targetPath)
     {
-        const auto status = obs::inspectDefault();
-        return obs::installPlugin (status.payloadPath, targetPath, true);
+        const auto status = inspectObsPluginNow();
+        const auto result = obs::installPlugin(status.payloadPath, targetPath, true);
+        requestObsPluginStatusRefresh();
+        return result;
     }
 
     obs::ActionResult uninstallObsPlugin()
     {
-        return obs::uninstallPlugin (obs::defaultObsPluginTarget(), true);
+        const auto result = obs::uninstallPlugin(obs::defaultObsPluginTarget(), true);
+        requestObsPluginStatusRefresh();
+        return result;
     }
 
-    ~Output() override { close(); }
+    ~Output() override
+    {
+        close();
+        stopObsStatusWorker();
+    }
 
     void restore (const juce::PropertySet& settings)
     {
         selected = {settings.getValue ("streamOutputType"), settings.getValue ("streamOutputDevice"),
                     settings.getValue ("streamOutputDeviceId")};
+        if (isObsDirectSelected())
+            requestObsPluginStatusRefresh();
     }
 
     void select (Destination destination, juce::PropertySet* settings)
@@ -92,6 +142,8 @@ public:
             settings->setValue ("streamOutputDevice", selected.name);
             settings->setValue ("streamOutputDeviceId", selected.id);
         }
+        if (isObsDirectSelected())
+            requestObsPluginStatusRefresh();
     }
 
     const Destination& selection() const { return selected; }
@@ -102,6 +154,8 @@ public:
     {
         if (canRetry())
             attempted = false;
+        if (isObsDirectSelected())
+            requestObsPluginStatusRefresh();
     }
 
     std::vector<Destination> destinations()
@@ -202,6 +256,8 @@ public:
 
     void sourceStarted (juce::AudioIODevice* source) noexcept { sourceFormat.set (formatOf (source)); }
     void sourceStopped() noexcept                             { sourceFormat.set ({}); }
+
+    bool isProducing() const noexcept { return producing.load(std::memory_order_acquire) != 0; }
 
     void push (float* const* channels, int numChannels, int frames) noexcept
     {
@@ -486,12 +542,67 @@ private:
         }
     }
 
+    obs::InstallStatus inspectObsPluginNow() const
+    {
+        return obsStatusInspector ? obsStatusInspector() : obs::inspectDefault();
+    }
+
+    void stopObsStatusWorker()
+    {
+        std::thread workerToJoin;
+        {
+            std::lock_guard<std::mutex> lock(obsStatusMutex);
+            obsStatusStopRequested = true;
+            workerToJoin = std::move(obsStatusWorker);
+        }
+        obsStatusCv.notify_all();
+        obsStatusDoneCv.notify_all();
+        if (workerToJoin.joinable())
+            workerToJoin.join();
+    }
+
+    void runObsStatusWorker()
+    {
+        for (;;) {
+            {
+                std::unique_lock<std::mutex> lock(obsStatusMutex);
+                obsStatusCv.wait(lock, [this] { return obsStatusStopRequested || obsStatusRefreshPending; });
+                if (obsStatusStopRequested)
+                    return;
+                obsStatusRefreshPending = false;
+                obsStatusInFlight = true;
+            }
+
+            const auto inspected = inspectObsPluginNow();
+
+            bool notifyIdle = false;
+            {
+                std::lock_guard<std::mutex> lock(obsStatusMutex);
+                obsStatusInFlight = false;
+                if (obsStatusStopRequested) {
+                    obsStatusDoneCv.notify_all();
+                    return;
+                }
+                obsStatusCache.status = inspected;
+                obsStatusCache.initialized = true;
+                ++obsStatusCache.generation;
+                notifyIdle = !obsStatusRefreshPending;
+            }
+            if (notifyIdle)
+                obsStatusDoneCv.notify_all();
+        }
+    }
+
     juce::String obsDirectStatusMessage() const
     {
         if (obsRing != nullptr && obsRing->isConsumerActive())
             return TRANS ("Connected to OBS Direct (48 kHz)");
 
-        const auto status = obs::inspectDefault();
+        const auto snapshot = obsPluginStatusSnapshot();
+        if (!snapshot.initialized)
+            return TRANS("Ready: add SonoRoom Audio in OBS.");
+
+        const auto& status = snapshot.status;
         if (status.state == obs::InstallState::payloadMissing)
             return TRANS ("OBS plugin not bundled.");
         if (status.state == obs::InstallState::notInstalled)
@@ -547,6 +658,16 @@ private:
     std::condition_variable obsCv;
     std::atomic<bool> obsStopRequested {false};
     bool obsActive = false;
+
+    const ObsInspectFn obsStatusInspector;
+    mutable std::mutex obsStatusMutex;
+    std::condition_variable obsStatusCv;
+    mutable std::condition_variable obsStatusDoneCv;
+    std::thread obsStatusWorker;
+    ObsPluginStatusSnapshot obsStatusCache;
+    bool obsStatusRefreshPending = false;
+    bool obsStatusInFlight = false;
+    bool obsStatusStopRequested = false;
 };
 
 #pragma push_macro("Component")
@@ -558,8 +679,7 @@ public:
         : stream (output), list (stream.destinations())
     {
         using namespace juce;
-        label.setText (TRANS ("Stream output"), dontSendNotification);
-        label.attachToComponent (&chooser, true);
+        label.setText(TRANS("Stream output"), dontSendNotification);
         chooser.setTitle (label.getText());
         chooser.setTooltip (TRANS ("Sends the first two main output channels to OBS Direct or a separate audio device."));
         chooser.addItem (TRANS ("Off"), 1);
@@ -638,19 +758,98 @@ public:
         detail.setMinimumHorizontalScale (1.0f);
         detail.setColour (Label::textColourId, roomstyle::textMuted);
         detail.setTooltip (TRANS ("In OBS, add SonoRoom Audio (OBS Direct) or the matching Audio Input Capture device."));
+        stream.requestObsPluginStatusRefresh();
         refreshObsUiState();
         timerCallback();
         startTimer (500);
     }
 
+    std::function<void()> onPreferredHeightChanged;
+
     int getNumRows() const { return getVbCable != nullptr ? 4 : 2; }
+
+    void setItemHeight(int height)
+    {
+        if (height > 0)
+            rowItemHeight = height;
+    }
+
+    bool hasVisibleActionRow() const
+    {
+        const bool obsMode = stream.isObsDirectSelected();
+        if (obsMode) {
+            if ((obsPluginBtn != nullptr && obsPluginBtn->isVisible()) ||
+                (obsPortableBtn != nullptr && obsPortableBtn->isVisible()))
+                return true;
+        } else if (getVbCable != nullptr && getVbCable->isVisible()) {
+            return true;
+        }
+        return reconnect.isVisible();
+    }
+
+    bool hasVisibleCableHint() const
+    {
+        return !stream.isObsDirectSelected() && getVbCable != nullptr && cableHint.isVisible();
+    }
+
+    int getPreferredHeight(int width, int itemHeight = 24) const
+    {
+        const int effectiveWidth = width > 0 ? width : 400;
+        const int effectiveItemH = itemHeight > 0 ? itemHeight : rowItemHeight;
+        return roomdrawer::streamControlsPreferredHeight(roomdrawer::StreamControlsHeightSpec{
+            effectiveWidth, effectiveItemH, hasVisibleActionRow(), hasVisibleCableHint()});
+    }
 
     void resized() override
     {
-        auto bounds = getLocalBounds().withTrimmedLeft (138).reduced (8, 0);
-        const auto rowHeight = bounds.getHeight() / getNumRows();
-        auto chooserRow = bounds.removeFromTop (rowHeight);
+        const int width = getWidth();
+        const int itemH = rowItemHeight > 0 ? rowItemHeight : 24;
+        const bool stacked = roomdrawer::shouldStackSettingsRows(width);
         const bool obsMode = stream.isObsDirectSelected();
+
+        if (stacked) {
+            label.setJustificationType(juce::Justification::centredLeft);
+            auto bounds = getLocalBounds().reduced(8, 0);
+            label.setBounds(bounds.removeFromTop(roomdrawer::settingsStackedLabelHeight(itemH)));
+            chooser.setBounds(bounds.removeFromTop(itemH));
+
+            std::array<juce::Component*, 3> actions{};
+            int actionCount = 0;
+            if (obsMode) {
+                if (obsPluginBtn != nullptr && obsPluginBtn->isVisible())
+                    actions[static_cast<size_t>(actionCount++)] = obsPluginBtn.get();
+                if (obsPortableBtn != nullptr && obsPortableBtn->isVisible())
+                    actions[static_cast<size_t>(actionCount++)] = obsPortableBtn.get();
+            } else if (getVbCable != nullptr && getVbCable->isVisible()) {
+                actions[static_cast<size_t>(actionCount++)] = getVbCable.get();
+            }
+            if (reconnect.isVisible() && actionCount < static_cast<int>(actions.size()))
+                actions[static_cast<size_t>(actionCount++)] = &reconnect;
+
+            if (actionCount > 0) {
+                auto actionRow = bounds.removeFromTop(itemH);
+                constexpr int gap = 4;
+                const int usableW = juce::jmax(0, actionRow.getWidth() - gap * (actionCount - 1));
+                for (int i = 0; i < actionCount; ++i) {
+                    const int slotW = (i + 1 == actionCount) ? actionRow.getWidth() : (usableW / actionCount);
+                    actions[static_cast<size_t>(i)]->setBounds(actionRow.removeFromLeft(slotW).reduced(0, 2));
+                    if (i + 1 < actionCount)
+                        actionRow.removeFromLeft(gap);
+                }
+            }
+
+            detail.setBounds(bounds.removeFromTop(itemH));
+            if (hasVisibleCableHint())
+                cableHint.setBounds(bounds.removeFromTop(3 * itemH));
+            return;
+        }
+
+        label.setJustificationType(juce::Justification::centredRight);
+        const int leftIndent = roomdrawer::settingsLeftIndent(width);
+        auto full = getLocalBounds();
+        auto chooserRow = full.removeFromTop(itemH);
+        label.setBounds(chooserRow.removeFromLeft(leftIndent).reduced(8, 0));
+        chooserRow = chooserRow.reduced(8, 0);
 
         if (obsMode)
         {
@@ -668,7 +867,7 @@ public:
 
         chooser.setBounds (chooserRow);
 
-        auto statusRow = bounds.removeFromTop (rowHeight);
+        auto statusRow = full.removeFromTop(itemH).withTrimmedLeft(leftIndent).reduced(8, 0);
         if (obsMode && obsPortableBtn != nullptr && obsPortableBtn->isVisible())
         {
             obsPortableBtn->setBounds (statusRow.removeFromRight (88).reduced (2));
@@ -679,15 +878,23 @@ public:
             statusRow.removeFromRight (96);
         detail.setBounds (statusRow);
 
-        if (! obsMode && getVbCable != nullptr && cableHint.isVisible())
-            cableHint.setBounds (bounds);
+        if (hasVisibleCableHint())
+            cableHint.setBounds(full.withTrimmedLeft(leftIndent).reduced(8, 0));
     }
 
 private:
     void refreshObsUiState()
     {
+        const auto snapshot = stream.obsPluginStatusSnapshot();
+        lastObsGeneration = snapshot.generation;
+        refreshObsUiState(snapshot.status);
+    }
+
+    void refreshObsUiState(const obs::InstallStatus& st)
+    {
+        const bool hadActionRow = hasVisibleActionRow();
+        const bool hadCableHint = hasVisibleCableHint();
         const bool obsMode = stream.isObsDirectSelected();
-        const auto st = stream.obsPluginStatus();
         lastObsState = st.state;
 
         const bool hasPayload = (st.state != obs::InstallState::payloadMissing);
@@ -716,6 +923,9 @@ private:
             getVbCable->setVisible (! obsMode);
             cableHint.setVisible (! obsMode);
         }
+        if ((hadActionRow != hasVisibleActionRow() || hadCableHint != hasVisibleCableHint()) &&
+            onPreferredHeightChanged)
+            onPreferredHeightChanged();
         resized();
     }
 
@@ -780,15 +990,20 @@ private:
     {
         if (reconnect.isVisible() != stream.canRetry())
         {
+            const bool hadActionRow = hasVisibleActionRow();
             reconnect.setVisible (stream.canRetry());
+            if (hadActionRow != hasVisibleActionRow() && onPreferredHeightChanged)
+                onPreferredHeightChanged();
             resized();
         }
 
         if (stream.isObsDirectSelected())
         {
-            const auto st = stream.obsPluginStatus();
-            if (st.state != lastObsState)
-                refreshObsUiState();
+            const auto snapshot = stream.obsPluginStatusSnapshot();
+            if (snapshot.generation != lastObsGeneration || snapshot.status.state != lastObsState) {
+                lastObsGeneration = snapshot.generation;
+                refreshObsUiState(snapshot.status);
+            }
         }
 
         const auto statusText = actionFeedback.isNotEmpty()
@@ -808,7 +1023,9 @@ private:
     std::unique_ptr<roomstyle::RoomButton> obsPortableBtn;
     std::unique_ptr<juce::FileChooser> portableChooser;
     juce::String actionFeedback;
-    obs::InstallState lastObsState = obs::InstallState::payloadMissing;
+    obs::InstallState lastObsState = obs::InstallState::notInstalled;
+    std::uint64_t lastObsGeneration = 0;
+    int rowItemHeight = 24;
 };
 #pragma pop_macro("Component")
 }

@@ -1,7 +1,9 @@
 #pragma once
 
 #include "RoomPluginScanManifest.h"
+#include <functional>
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <string>
 #include <unordered_set>
 
 namespace roomplugins
@@ -81,6 +83,7 @@ public:
         : plugins(list), formats(manager), guard(std::move(guardFile)), manifest(manifestPtr)
     {
         juce::PluginDirectoryScanner::applyBlacklistingsFromDeadMansPedal(plugins, guard);
+        buildIndexes();
     }
 
     template <typename Publish>
@@ -88,6 +91,7 @@ public:
     {
         while (formatIndex < formats.getNumFormats()) {
             auto& format = *formats.getFormat(formatIndex);
+            const auto formatNameStd = format.getName().toStdString();
 
             if (!formatInitialized) {
                 publish(Progress{formatIndex == 0 ? -1.0 : fraction(0.0), {}});
@@ -97,19 +101,25 @@ public:
                 formatInitialized = true;
                 scanner = std::make_unique<juce::PluginDirectoryScanner>(plugins, format, juce::FileSearchPath(), false,
                                                                          guard);
+                syncBlacklistFromPlugins();
             }
 
             while (candidateIndex < candidates.size()) {
                 const auto identifier = candidates[candidateIndex];
-                if (identifier.isEmpty() || plugins.getBlacklistedFiles().contains(identifier)) {
+                if (identifier.isEmpty()) {
+                    ++candidateIndex;
+                    continue;
+                }
+
+                const auto identifierStd = identifier.toStdString();
+                if (isBlacklisted(identifierStd)) {
                     ++candidateIndex;
                     continue;
                 }
 
                 const bool isPath = juce::File::isAbsolutePath(identifier);
-                const bool knownHasEntry = knownContainsIdentifier(plugins, identifier, format.getName());
-                const bool manifestMatches =
-                    isPath && manifest != nullptr && manifest->isUnchanged(identifier.toStdString());
+                const bool knownHasEntry = hasKnownEntry(formatNameStd, identifierStd);
+                const bool manifestMatches = isPath && manifest != nullptr && manifest->isUnchanged(identifierStd);
 
                 // Warm skip: plugin is already indexed and its on-disk fingerprint is unchanged.
                 if (isPath && knownHasEntry && manifestMatches) {
@@ -126,13 +136,23 @@ public:
                     publish(Progress{fraction(localProgress), name});
 
                 const bool forceRescan = isPath && manifest != nullptr && !manifestMatches;
+                const int prevFailedCount = scanner->getFailedFiles().size();
                 juce::String scannedName;
                 scanner->setFilesOrIdentifiersToScan(juce::StringArray{identifier});
                 scanner->scanNextFile(!forceRescan, scannedName);
 
-                if (isPath && manifest != nullptr && !plugins.getBlacklistedFiles().contains(identifier) &&
-                    knownContainsIdentifier(plugins, identifier, format.getName())) {
-                    manifest->recordPath(identifier.toStdString());
+                syncBlacklistFromPlugins();
+                const bool blacklistedAfterScan = isBlacklisted(identifierStd);
+                if (!knownHasEntry && !blacklistedAfterScan && scanner->getFailedFiles().size() == prevFailedCount) {
+                    if (auto desc = plugins.getTypeForFile(identifier)) {
+                        knownIndex.insert(
+                            KnownKey{desc->pluginFormatName.toStdString(), desc->fileOrIdentifier.toStdString()});
+                    }
+                }
+
+                if (isPath && manifest != nullptr && !blacklistedAfterScan &&
+                    hasKnownEntry(formatNameStd, identifierStd)) {
+                    manifest->recordPath(identifierStd);
                 }
 
                 ++candidateIndex;
@@ -149,6 +169,60 @@ public:
     }
 
 private:
+    struct KnownKey {
+        std::string formatName;
+        std::string identifier;
+
+        bool operator==(const KnownKey& other) const noexcept
+        {
+            return formatName == other.formatName && identifier == other.identifier;
+        }
+    };
+
+    struct KnownKeyHash {
+        size_t operator()(const KnownKey& key) const noexcept
+        {
+            const size_t h1 = std::hash<std::string>{}(key.formatName);
+            const size_t h2 = std::hash<std::string>{}(key.identifier);
+            return h1 ^ (h2 + 0x9e3779b9u + (h1 << 6) + (h1 >> 2));
+        }
+    };
+
+    void buildIndexes()
+    {
+        const auto types = plugins.getTypes();
+        knownIndex.reserve(static_cast<size_t>(types.size()));
+        for (const auto& desc : types)
+            knownIndex.insert(KnownKey{desc.pluginFormatName.toStdString(), desc.fileOrIdentifier.toStdString()});
+
+        const auto& blacklisted = plugins.getBlacklistedFiles();
+        blacklistedIndex.reserve(static_cast<size_t>(blacklisted.size()));
+        syncedBlacklistCount = 0;
+        syncBlacklistFromPlugins();
+    }
+
+    void syncBlacklistFromPlugins()
+    {
+        const auto& blacklisted = plugins.getBlacklistedFiles();
+        if (blacklisted.size() < syncedBlacklistCount) {
+            blacklistedIndex.clear();
+            syncedBlacklistCount = 0;
+        }
+        for (int i = syncedBlacklistCount; i < blacklisted.size(); ++i)
+            blacklistedIndex.insert(blacklisted[i].toStdString());
+        syncedBlacklistCount = blacklisted.size();
+    }
+
+    bool isBlacklisted(const std::string& identifier) const
+    {
+        return blacklistedIndex.find(identifier) != blacklistedIndex.end();
+    }
+
+    bool hasKnownEntry(const std::string& formatName, const std::string& identifier) const
+    {
+        return knownIndex.find(KnownKey{formatName, identifier}) != knownIndex.end();
+    }
+
     void reorderForDeadMansPedal(juce::StringArray& list) const
     {
         if (!guard.existsAsFile())
@@ -175,6 +249,9 @@ private:
     roompluginmanifest::Manifest* manifest = nullptr;
     std::unique_ptr<juce::PluginDirectoryScanner> scanner;
     juce::StringArray candidates;
+    std::unordered_set<KnownKey, KnownKeyHash> knownIndex;
+    std::unordered_set<std::string> blacklistedIndex;
+    int syncedBlacklistCount = 0;
     int candidateIndex = 0;
     int formatIndex = 0;
     bool formatInitialized = false;

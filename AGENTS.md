@@ -149,7 +149,7 @@ xvfb-run -a ctest --test-dir build/rt-sanitize --output-on-failure -R '^sonoroom
 
 Run the exact sanitizer, Clang thread-safety, and formal harness checks enforced by `.github/workflows/sanitizers.yml`.
 
-### ASan + UBSan (33 standalone header/PBT tests + AOO sink tests)
+### ASan + UBSan (standalone header/PBT tests + AOO tests)
 
 ```bash
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:strict_string_checks=1 \
@@ -160,7 +160,7 @@ SONOROOM_EXTRA_CXXFLAGS="-g -fsanitize=address,undefined -fno-omit-frame-pointer
   bash scripts/run_room_tests.sh
 ```
 
-AOO sink tests (`test_aoo_sink_detach`, `test_aoo_sink_needs_send`, and `test_aoo_sink_channel_bounds`) under ASan + UBSan:
+AOO tests (`test_aoo_sink_detach`, `test_aoo_sink_needs_send`, `test_aoo_sink_channel_bounds`, and `test_aoo_codec_change`) under ASan + UBSan:
 
 ```bash
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:strict_string_checks=1 \
@@ -184,7 +184,7 @@ bash -euo pipefail -c '
   for src in "${AOO_SOURCES[@]}"; do
     clang++ "${BASE_FLAGS[@]}" -w "${AOO_FLAGS[@]}" -c "$src" -o "$AOO_OBJ_DIR/${src//\//_}.o"
   done
-  for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds; do
+  for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds test_aoo_codec_change; do
     clang++ "${FLAGS[@]}" "${AOO_FLAGS[@]}" -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
     clang++ "${BASE_FLAGS[@]}" "$BIN_DIR/${t}.o" "$AOO_OBJ_DIR"/*.o -o "$BIN_DIR/$t"
     "$BIN_DIR/$t"
@@ -192,14 +192,14 @@ bash -euo pipefail -c '
 '
 ```
 
-### TSan (10 concurrency/PBT tests + AOO sink tests)
+### TSan (concurrency/PBT tests + AOO tests)
 
 ```bash
 TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 \
 CXX=clang++ \
 SONOROOM_NO_CACHE=1 \
 SONOROOM_EXTRA_CXXFLAGS="-g -fsanitize=thread -fno-omit-frame-pointer" \
-SONOROOM_TEST_FILTER="test_room_audio_gate test_room_peer_roster test_room_shared_reverb_host test_room_shared_reverb_sync test_room_obs_transport test_room_multitrack_recorder test_room_stream_bridge test_room_lock_state test_room_pbt_audio test_room_pbt_stateful" \
+SONOROOM_TEST_FILTER="test_room_audio_gate test_room_peer_roster test_room_shared_reverb_host test_room_shared_reverb_sync test_room_obs_transport test_room_multitrack_recorder test_room_stream_bridge test_room_lock_state test_room_pbt_audio test_room_pbt_stateful test_room_endpoint_table" \
   bash scripts/run_room_tests.sh
 ```
 
@@ -238,12 +238,28 @@ bash -euo pipefail -c '
 
 ## DSP Hot-Path Micro-Benchmark
 
-Build and run the zero-dependency C++17 RT hot-path benchmark (`128` and `256` sample blocks at 48 kHz; supports `--json`):
+Build and run the zero-dependency C++17 RT hot-path benchmark (`128` and `256` sample blocks at 48 kHz; supports `--json`). `.github/workflows/macos.yml` (`unit-tests`) compiles this benchmark with strict warnings and validates `--json` output on every PR and push to `main`:
 
 ```bash
 clang++ -O2 -std=c++17 -Wall -Wextra -Werror -ISource -Ideps/aoo/lib/src scripts/bench_room_dsp.cpp -o /tmp/bench_room_dsp
 /tmp/bench_room_dsp
-/tmp/bench_room_dsp --json
+/tmp/bench_room_dsp --json | python3 -m json.tool >/dev/null
+```
+
+## Thread Safety & Formal Verification (TLA+ / CBMC / GenMC)
+
+`.github/workflows/sanitizers.yml` (`thread-safety-and-formal`) runs Clang `-Wthread-safety` checks, `formal/cbmc_invariants.cpp` (ASan+UBSan), `formal/genmc_lockfree.cpp` (TSan), and TLA+ TLC checks for `formal/RoomLockProtocol.tla` and `formal/MultitrackRecorderLifecycle.tla` using pinned `tla2tools.jar` `v1.7.4`. See `formal/README.md` for full local verification commands, including `-metadir` usage:
+
+```bash
+META_DIR="$(mktemp -d)"
+java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC \
+  -workers auto -metadir "$META_DIR/RoomLockProtocol" \
+  -simulate num=500 -depth 50 -seed 1 \
+  -config formal/RoomLockProtocol.cfg formal/RoomLockProtocol.tla
+java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC \
+  -workers auto -metadir "$META_DIR/MultitrackRecorderLifecycle" \
+  -config formal/MultitrackRecorderLifecycle.cfg formal/MultitrackRecorderLifecycle.tla
+rm -rf "$META_DIR"
 ```
 
 ## Audio Benchmark Unit Tests

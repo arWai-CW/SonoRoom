@@ -86,7 +86,7 @@ jobs:
             clang++ $BASE_FLAGS -w $AOO_FLAGS -c "$src" -o "$obj"
           ' _
 
-          printf '%s\0' test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds | xargs -0 -n 1 -P "$JOBS" bash -c '
+          printf '%s\0' test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds test_aoo_codec_change | xargs -0 -n 1 -P "$JOBS" bash -c '
             set -euo pipefail
             t="$1"
             echo "[asan+ubsan] building & running $t"
@@ -128,6 +128,7 @@ jobs:
             test_room_lock_state
             test_room_pbt_audio
             test_room_pbt_stateful
+            test_room_endpoint_table
           )
 
           CXX=clang++ \
@@ -155,7 +156,7 @@ jobs:
             clang++ $BASE_FLAGS -w $AOO_FLAGS -c "$src" -o "$obj"
           ' _
 
-          printf '%s\0' test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds | xargs -0 -n 1 -P "$JOBS" bash -c '
+          printf '%s\0' test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds test_aoo_codec_change | xargs -0 -n 1 -P "$JOBS" bash -c '
             set -euo pipefail
             t="$1"
             echo "[tsan] building & running $t"
@@ -246,3 +247,34 @@ jobs:
             -fsanitize=thread -fno-omit-frame-pointer -ISource \
             formal/genmc_lockfree.cpp -o "$BIN_DIR/genmc_lockfree"
           "$BIN_DIR/genmc_lockfree"
+      - name: Cache TLA+ tools (v1.7.4)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/tla-cache/tla2tools.jar
+          key: ${{ runner.os }}-tla2tools-v1.7.4-936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+      - name: Run TLA+ TLC model checks
+        run: |
+          set -euo pipefail
+          if ! command -v java >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends default-jre-headless
+          fi
+          java -version
+          cache_dir="$RUNNER_TEMP/tla-cache"
+          jar="$cache_dir/tla2tools.jar"
+          expected_sha="936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+          mkdir -p "$cache_dir"
+          if [[ ! -f "$jar" ]]; then
+            curl -fsSL https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$jar.tmp"
+            mv "$jar.tmp" "$jar"
+          fi
+          printf '%s  %s\n' "$expected_sha" "$jar" | sha256sum -c -
+          META_DIR="$(mktemp -d)"
+          trap 'rm -rf "$META_DIR"' EXIT
+          java -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
+            -workers auto -metadir "$META_DIR/RoomLockProtocol" \
+            -simulate num=500 -depth 50 -seed 1 \
+            -config formal/RoomLockProtocol.cfg formal/RoomLockProtocol.tla
+          java -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
+            -workers auto -metadir "$META_DIR/MultitrackRecorderLifecycle" \
+            -config formal/MultitrackRecorderLifecycle.cfg formal/MultitrackRecorderLifecycle.tla

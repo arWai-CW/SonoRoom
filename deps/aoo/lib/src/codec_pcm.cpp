@@ -147,6 +147,11 @@ int32_t codec_setformat(void *enc, aoo_format *f)
         LOG_WARNING("PCM: bad blocksize " << fmt->header.blocksize
                     << ", using 64 samples");
         fmt->header.blocksize = 64;
+    } else if (fmt->header.blocksize > AOO_MAX_BLOCKSIZE){
+        LOG_WARNING("PCM: blocksize " << fmt->header.blocksize
+                    << " exceeds maximum " << AOO_MAX_BLOCKSIZE
+                    << ", clamping to " << AOO_MAX_BLOCKSIZE << " samples");
+        fmt->header.blocksize = AOO_MAX_BLOCKSIZE;
     }
     // validate samplerate
     if (fmt->header.samplerate <= 0){
@@ -161,7 +166,7 @@ int32_t codec_setformat(void *enc, aoo_format *f)
         fmt->header.nchannels = 1;
     }
     // validate bitdepth
-    if (fmt->bitdepth < 0 || fmt->bitdepth > AOO_PCM_BITDEPTH_SIZE){
+    if (fmt->bitdepth < 0 || fmt->bitdepth >= AOO_PCM_BITDEPTH_SIZE){
         LOG_WARNING("PCM: bad bitdepth, using 32bit float");
         fmt->bitdepth = AOO_PCM_FLOAT32;
     }
@@ -178,20 +183,22 @@ int32_t encoder_readformat(void *enc, aoo_format *fmt,
                            const char *buf, int32_t size)
 {
     if (size >= 4){
-        auto c = static_cast<codec *>(enc);
-        // TODO validate
-        if (!strcmp(fmt->codec, AOO_CODEC_PCM) && fmt->blocksize > 0
-                && fmt->samplerate > 0 && fmt->blocksize > 0)
+        if (fmt->codec && !strcmp(fmt->codec, AOO_CODEC_PCM)
+                && fmt->nchannels > 0
+                && fmt->samplerate > 0
+                && fmt->blocksize > 0
+                && fmt->blocksize <= AOO_MAX_BLOCKSIZE)
         {
-            memcpy(&c->format.header, fmt, sizeof(aoo_format));
-            c->format.bitdepth = (aoo_pcm_bitdepth)aoo::from_bytes<int32_t>(buf);
-            c->format.header.codec = AOO_CODEC_PCM; // !
-            //print_settings(c->format);
-            
-            if (codec_setformat(enc, &c->format.header)) {     
-                // it could have been modified during validation, need to re-write the base format of 
+            aoo_format_pcm f;
+            memcpy(&f.header, fmt, sizeof(aoo_format));
+            f.bitdepth = (aoo_pcm_bitdepth)aoo::from_bytes<int32_t>(buf);
+            f.header.codec = AOO_CODEC_PCM; // !
+            //print_settings(f);
+
+            if (codec_setformat(enc, &f.header)) {
+                // it could have been modified during validation, need to re-write the base format of
                 // passed in value
-                memcpy(fmt, &c->format.header, sizeof(aoo_format));
+                memcpy(fmt, &f.header, sizeof(aoo_format));
                 return 4;
             }
             else {
@@ -356,9 +363,11 @@ int32_t decoder_readformat(void *dec, aoo_format *fmt,
 {
     if (size >= 4){
         auto c = static_cast<codec *>(dec);
-        // TODO validate
-        if (!strcmp(fmt->codec, AOO_CODEC_PCM) && fmt->blocksize > 0
-                && fmt->samplerate > 0 && fmt->blocksize > 0)
+        if (fmt->codec && !strcmp(fmt->codec, AOO_CODEC_PCM)
+                && fmt->nchannels > 0
+                && fmt->samplerate > 0
+                && fmt->blocksize > 0
+                && fmt->blocksize <= AOO_MAX_BLOCKSIZE)
         {
             memcpy(&c->format.header, fmt, sizeof(aoo_format));
             c->format.bitdepth = (aoo_pcm_bitdepth)aoo::from_bytes<int32_t>(buf);
