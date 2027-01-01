@@ -294,25 +294,10 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
     mSupportDir = options.getDefaultFile().getParentDirectory();
 
-#if (JUCE_IOS)
-    mDefaultRecordDir = URL(File::getSpecialLocation (File::userDocumentsDirectory));
-    if (mDefaultRecordDir.isLocalFile()) {
-        mLastBrowseDir = mDefaultRecordDir.getLocalFile().getFullPathName();
-    }
-    DBG("Default record dir: " << mDefaultRecordDir.toString(false));
-#elif (JUCE_ANDROID)
-    //auto parentDir = File::getSpecialLocation (File::userApplicationDataDirectory);
-    //parentDir = parentDir.getChildFile("Recordings");
-    //mDefaultRecordDir = URL(parentDir);
-    //mLastBrowseDir = mDefaultRecordDir.getLocalFile().getFullPathName();
-    // LEAVE EMPTY by default
-#else
     auto parentDir = File::getSpecialLocation (File::userMusicDirectory);
     parentDir = parentDir.getChildFile("SonoRoom").getChildFile("Recordings");
     mDefaultRecordDir = URL(parentDir);
     mLastBrowseDir = mDefaultRecordDir.getLocalFile().getFullPathName();
-#endif
-
 
     initFormats();
 
@@ -831,6 +816,7 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
 
     inputChannelMute.clearAbove(inchannels);
     inputChannelMute.resetRamps(inchannels);
+    inputChannelGain.resetRamps();
 
     for (int i = 0; /*i < mInputChannelGroupCount && */ i < MAX_CHANGROUPS; ++i) {
         mInputChannelGroups[i].init(sampleRate);
@@ -867,6 +853,9 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     setupSourceFormatsForAll();
 
     ensureBuffers(samplesPerBlock);
+
+    inputDynamics.prepare(sampleRate, jmax(samplesPerBlock, 2048, inputPostBuffer.getNumSamples()),
+                          jmax(2, inchannels, inputPostBuffer.getNumChannels()));
 
     mMetChannelGroup.init(sampleRate);
     mRecMetChannelGroup.init(sampleRate);
@@ -1098,6 +1087,11 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
         const int channels = jmax(sendCapacity, inputPostBuffer.getNumChannels());
         inputPostBuffer.setSize(channels, numSamples, false, false, true);
         inputPreBuffer.setSize(channels, numSamples, false, false, true);
+    }
+    if (getSampleRate() > 0.0 && (inputDynamics.getPreparedChannels() < inputPostBuffer.getNumChannels() ||
+                                  inputDynamics.getPreparedBlockSize() < inputPostBuffer.getNumSamples())) {
+        inputDynamics.prepare(getSampleRate(), inputPostBuffer.getNumSamples(),
+                              jmax(2, inputPostBuffer.getNumChannels()));
     }
     if (metBuffer.getNumSamples() < numSamples || metBuffer.getNumChannels() != maxchans) {
         metBuffer.setSize(maxchans, numSamples, false, false, true);
