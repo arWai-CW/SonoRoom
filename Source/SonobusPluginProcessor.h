@@ -994,10 +994,6 @@ public:
 
     juce::UndoManager& getUndoManager() { return mUndoManager; }
 
-    bool getDisableKeyboardShortcuts() const { return mDisableKeyboardShortcuts; }
-    void setDisableKeyboardShortcuts(bool flag) {  mDisableKeyboardShortcuts = flag; }
-
-
     struct VideoLinkInfo
     {
         ValueTree getValueTree() const;
@@ -1298,9 +1294,6 @@ public:
     // ui scale factor (persisted, clamped)
     void setUiScaleFactor(float scale) { mUiScaleFactor = jlimit(0.75f, 2.0f, scale); }
     float getUiScaleFactor() const { return mUiScaleFactor; }
-
-    void setUseUniversalFont(bool flag) { mUseUniversalFont = flag; }
-    bool getUseUniversalFont() const { return mUseUniversalFont; }
 
 private:
     //==============================================================================
@@ -1903,7 +1896,6 @@ private:
     int mixerInputBayWidth = 138;
     bool mixerLiveSmoothEnabled = false;
     int mixerLiveSmoothDurationMs = 1500;
-    bool mDisableKeyboardShortcuts = false;
     VideoLinkInfo mVideoLinkInfo;
 
     File mSupportDir;
@@ -1913,7 +1905,6 @@ private:
 
     String mLangOverrideCode;
     float mUiScaleFactor = 1.0f;
-    bool mUseUniversalFont = false;
 
     // main state
     AudioProcessorValueTreeState mState;

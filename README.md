@@ -98,7 +98,7 @@ Prebuilt desktop releases and SHA-256 checksums are published on [GitHub Release
 - Download **`SonoRoom-windows-x64-setup.exe`** (per-user installer into Local AppData, Start menu shortcut, deep-link registration, no administrator rights required) or **`SonoRoom-windows-x64.zip`** (portable folder with `SonoRoom.exe`).
 - Release binaries are currently unsigned and may trigger a Windows SmartScreen prompt. See [CODE_SIGNING.md](CODE_SIGNING.md) for signing status and verification details.
 - **Audio & Plugins**: SonoRoom automatically tries installed **ASIO** drivers on first launch and falls back to **WASAPI**. VST3 plugins are scanned from `%CommonProgramFiles%\VST3` and `%LOCALAPPDATA%\Programs\Common\VST3` (`x64`). Only the host of a shared effect needs the plugin installed.
-- **Updates**: Installed and writable portable copies support user-approved, checksum-verified in-place updates (can be disabled in Settings; no background service).
+- **Updates**: Installed and writable portable copies support user-approved, checksum-verified in-place updates (can be disabled via **Automatically check for updates** in **Audio Settings**; no background service).
 
 ### macOS (Universal `arm64` + `x86_64`, macOS 10.15+)
 

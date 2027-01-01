@@ -18,16 +18,16 @@ public:
 class SonoLookAndFeel : public SonoLookAndFeelBase
 {
 public:
-    SonoLookAndFeel(bool useUniversalFont=false);
+    SonoLookAndFeel();
 
-    void setLanguageCode(const String & lang, bool useUniversalFont=false);
+    void setLanguageCode(const String& lang);
 
     //void fillWithBackgroundTexture (Graphics&);
     //static void fillWithBackgroundTexture (Component&, Graphics&);
 
     void setLabelCornerRadius(float val) { labelCornerRadius = val; }
     float getLabelCornerRadius() const { return labelCornerRadius; }
-    
+
     void drawTabButton (TabBarButton& button, Graphics&, bool isMouseOver, bool isMouseDown) override;
     void drawTabbedButtonBarBackground (TabbedButtonBar&, Graphics&) override;
     void drawTabAreaBehindFrontButton (TabbedButtonBar&, Graphics&, int, int) override;
@@ -44,10 +44,9 @@ public:
 
     Font getMenuBarFont (MenuBarComponent& menuBar, int /*itemIndex*/, const String& /*itemText*/) override;
 
-    
     Button* createSliderButton (Slider&, const bool isIncrement) override;
     Label* createSliderTextBox (Slider&) override;
-    
+
     Font getTextButtonFont (TextButton&, int buttonHeight) override;
     void drawButtonText (Graphics& g, TextButton& button, bool /*isMouseOverButton*/, bool /*isButtonDown*/) override;
 
@@ -61,7 +60,7 @@ public:
                              const String& fileSizeDescription, const String& fileTimeDescription,
                              bool isDirectory, bool isItemSelected, int itemIndex,
                              DirectoryContentsDisplayComponent&) override;
-    
+
     Button* createFileBrowserGoUpButton() override;
 
     void layoutFileBrowserComponent (FileBrowserComponent&,
@@ -90,7 +89,7 @@ public:
     void drawLinearSlider (Graphics&, int x, int y, int width, int height,
                            float sliderPos, float minSliderPos, float maxSliderPos,
                            const Slider::SliderStyle, Slider&) override;
-    
+
     Font getSliderPopupFont (Slider&) override;
     int getSliderPopupPlacement (Slider&) override;
 
@@ -101,18 +100,17 @@ public:
     void drawDrawableButton (Graphics& g, DrawableButton& button,
                              bool /*isMouseOverButton*/, bool /*isButtonDown*/) override;
 
-    
     void drawCallOutBoxBackground (CallOutBox& box, Graphics& g,
                                    const Path& path, Image& cachedImage) override;
 
     Font getLabelFont (Label& label) override;
     void drawLabel (Graphics& g, Label& label) override;
-    
+
     PopupMenu::Options getOptionsForComboBoxPopupMenu (ComboBox&, Label&) override;
     Font getComboBoxFont (ComboBox&) override;
     Font getPopupMenuFont() override;
     void drawPopupMenuBackground (Graphics& g, [[maybe_unused]] int width, [[maybe_unused]] int height) override;
-  
+
     void drawTooltip (Graphics& g, const String& text, int width, int height) override;
 
 
@@ -130,8 +128,6 @@ protected:
 
     float labelCornerRadius = 4.0f;
     String languageCode;
-
-    bool mUseUniversalFont = false;
 
 public:
 #include "LevelMeterLookAndFeelMethods.h"

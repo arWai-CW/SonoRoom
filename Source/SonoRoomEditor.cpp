@@ -1055,8 +1055,7 @@ public:
     {
         if (key.isKeyCode(KeyPress::escapeKey) && dismissStatusOnEscape())
             return true;
-        if (inRoom && !editingRoomTitle && !processor.getDisableKeyboardShortcuts() &&
-            !key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() &&
+        if (inRoom && !editingRoomTitle && !key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() &&
             !key.getModifiers().isAltDown() && (key.getTextCharacter() == 't' || key.getTextCharacter() == 'T') &&
             dynamic_cast<TextEditor*>(Component::getCurrentlyFocusedComponent()) == nullptr) {
             if (!processor.isMetronomeEnabled() && processor.hasRemoteMetronome())
@@ -1248,6 +1247,12 @@ public:
         finishDrawerOpen();
     }
 
+#if (JUCE_WINDOWS || JUCE_MAC)
+    static constexpr int audioSettingsDrawerHeight = 576;
+#else
+    static constexpr int audioSettingsDrawerHeight = 548;
+#endif
+
     void openAudioSettingsDrawer(std::unique_ptr<Component> selector)
     {
         if (drawerKind == DrawerKind::audioSettings) {
@@ -1257,7 +1262,7 @@ public:
         if (!selector)
             return;
         rememberDrawerTrigger();
-        int prefHeight = 548;
+        int prefHeight = audioSettingsDrawerHeight;
         if (auto* responsive = dynamic_cast<roomdrawer::ResponsiveDrawerContent*>(selector.get())) {
             responsive->setPreferredDrawerHeightCallback([this](int newHeight) {
                 if (drawerKind == DrawerKind::audioSettings)
@@ -1326,7 +1331,7 @@ public:
     void refreshAudioSettingsDrawer(std::unique_ptr<Component> selector)
     {
         if (drawerKind == DrawerKind::audioSettings && selector) {
-            int prefHeight = 548;
+            int prefHeight = audioSettingsDrawerHeight;
             if (auto* responsive = dynamic_cast<roomdrawer::ResponsiveDrawerContent*>(selector.get())) {
                 responsive->setPreferredDrawerHeightCallback([this](int newHeight) {
                     if (drawerKind == DrawerKind::audioSettings)
@@ -3223,9 +3228,8 @@ public:
 
     // ------------------------------------------------------------------
     // Independent circular Mixer button anchored bottom-left of the
-    // connected view, outside the control bar pill. Overrides clicked() so
-    // the embedded mixer expands/collapses even though editor setup also
-    // assigns onClick (legacy floating-window path); the embedded toggle wins.
+    // connected view, outside the control bar pill. Toggles the embedded
+    // mixer console open or closed.
     // ------------------------------------------------------------------
     class MixerToggleButton : public TextButton
     {
@@ -3237,14 +3241,7 @@ public:
             setMouseClickGrabsKeyboardFocus(false);
         }
 
-        void clicked(const ModifierKeys&) override
-        {
-            // Editor setup assigns onClick for the legacy floating mixer
-            // window; the embedded console replaces it, so the handler is
-            // swallowed before sendClickMessage() invokes it.
-            onClick = nullptr;
-            owner.toggleMixerExpanded();
-        }
+        void clicked(const ModifierKeys&) override { owner.toggleMixerExpanded(); }
 
         void paintButton(Graphics& g, bool hovered, bool pressed) override
         {
@@ -4751,10 +4748,10 @@ void SonobusAudioProcessorEditor::applyLanguageLive(const String & langCode)
     setupLocalisation(langCode);
 
     // update fonts / CJK typeface selection everywhere
-    sonoLookAndFeel.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
+    sonoLookAndFeel.setLanguageCode(mActiveLanguageCode);
 
     if (roomHome) {
-        roomHome->look.setLanguageCode(mActiveLanguageCode, processor.getUseUniversalFont());
+        roomHome->look.setLanguageCode(mActiveLanguageCode);
         roomHome->refreshLocalizedText();
         if (roomHome->drawerKind == RoomSurface::DrawerKind::audioSettings && createStandaloneAudioSettingsComponent)
             roomHome->refreshAudioSettingsDrawer(createStandaloneAudioSettingsComponent());
@@ -4932,7 +4929,6 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         roomHome->showChip({});
         updateState(true);
     };
-    roomHome->mixer.onClick = [this] { showMixer(); };
     roomHome->rebuildRoom.onClick = [this] { rebuildCurrentRoomInPlace(); };
     roomHome->audioSettings.onClick = [this] { showAudioSettings(); };
     roomHome->micTest.onClick = [this] { roomHome->openMicTestDrawer(); };
