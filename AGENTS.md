@@ -160,7 +160,7 @@ SONOROOM_EXTRA_CXXFLAGS="-g -fsanitize=address,undefined -fno-omit-frame-pointer
   bash scripts/run_room_tests.sh
 ```
 
-AOO tests (`test_aoo_sink_detach`, `test_aoo_sink_needs_send`, `test_aoo_sink_channel_bounds`, and `test_aoo_codec_change`) under ASan + UBSan:
+AOO tests (`test_aoo_sink_detach`, `test_aoo_sink_needs_send`, `test_aoo_sink_limits`, `test_aoo_sink_channel_bounds`, and `test_aoo_codec_change`) under ASan + UBSan:
 
 ```bash
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:strict_string_checks=1 \
@@ -184,8 +184,8 @@ bash -euo pipefail -c '
   for src in "${AOO_SOURCES[@]}"; do
     clang++ "${BASE_FLAGS[@]}" -w "${AOO_FLAGS[@]}" -c "$src" -o "$AOO_OBJ_DIR/${src//\//_}.o"
   done
-  for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds test_aoo_codec_change; do
-    clang++ "${FLAGS[@]}" "${AOO_FLAGS[@]}" -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
+  for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change; do
+    clang++ "${FLAGS[@]}" -ISource "${AOO_FLAGS[@]}" -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
     clang++ "${BASE_FLAGS[@]}" "$BIN_DIR/${t}.o" "$AOO_OBJ_DIR"/*.o -o "$BIN_DIR/$t"
     "$BIN_DIR/$t"
   done
@@ -199,7 +199,7 @@ TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 \
 CXX=clang++ \
 SONOROOM_NO_CACHE=1 \
 SONOROOM_EXTRA_CXXFLAGS="-g -fsanitize=thread -fno-omit-frame-pointer" \
-SONOROOM_TEST_FILTER="test_room_audio_gate test_room_peer_roster test_room_shared_reverb_host test_room_shared_reverb_sync test_room_obs_transport test_room_multitrack_recorder test_room_stream_bridge test_room_lock_state test_room_pbt_audio test_room_pbt_stateful test_room_endpoint_table" \
+SONOROOM_TEST_FILTER="test_room_audio_gate test_room_peer_roster test_room_shared_reverb_host test_room_shared_reverb_sync test_room_obs_transport test_room_peer_dispatch_index test_room_multitrack_recorder test_room_stream_bridge test_room_lock_state test_room_pbt_audio test_room_pbt_stateful test_room_endpoint_table" \
   bash scripts/run_room_tests.sh
 ```
 

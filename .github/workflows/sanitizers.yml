@@ -91,7 +91,7 @@ jobs:
             t="$1"
             echo "[asan+ubsan] building & running $t"
             # shellcheck disable=SC2086
-            clang++ $FLAGS $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
+            clang++ $FLAGS -ISource $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
             # shellcheck disable=SC2086
             clang++ $BASE_FLAGS "$BIN_DIR/${t}.o" "$AOO_OBJ_DIR"/*.o -o "$BIN_DIR/$t"
             "$BIN_DIR/$t"
@@ -162,7 +162,7 @@ jobs:
             t="$1"
             echo "[tsan] building & running $t"
             # shellcheck disable=SC2086
-            clang++ $FLAGS $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
+            clang++ $FLAGS -ISource $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
             # shellcheck disable=SC2086
             clang++ $BASE_FLAGS "$BIN_DIR/${t}.o" "$AOO_OBJ_DIR"/*.o -o "$BIN_DIR/$t"
             "$BIN_DIR/$t"
