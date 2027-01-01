@@ -472,6 +472,8 @@ public:
             drawIcon(g, icon, juce::Rectangle<float>(bounds.getCentreX() - iconSize * 0.5f,
                                                bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize),
                      iconColour.withMultipliedAlpha(alpha));
+            if (badgeCount > 0)
+                drawBadge(g, bounds);
             return;
         }
         auto textArea = bounds.reduced(6.0f, 0.0f);
@@ -489,6 +491,8 @@ public:
             textWidth = textArea.getWidth();
         }
         g.drawFittedText(getButtonText(), textArea.toNearestInt(), Justification::centred, 1);
+        if (badgeCount > 0)
+            drawBadge(g, bounds);
     }
 
     enum class Icon {
@@ -519,6 +523,14 @@ public:
     {
         if (activeWarning != warning) {
             activeWarning = warning;
+            repaint();
+        }
+    }
+    void setBadgeCount(int count)
+    {
+        const int clamped = jmax(0, count);
+        if (badgeCount != clamped) {
+            badgeCount = clamped;
             repaint();
         }
     }
@@ -766,11 +778,29 @@ private:
         repaint();
     }
 
+    void drawBadge(Graphics& g, juce::Rectangle<float> bounds) const
+    {
+        const String badgeText = badgeCount > 9 ? "9+" : String(badgeCount);
+        const auto font = roomFont(9.5f, Font::bold);
+        const float badgeH = 14.0f;
+        const float badgeW = jmax(badgeH, GlyphArrangement::getStringWidth(font, badgeText) + 6.0f);
+        const auto badgeRect =
+            juce::Rectangle<float>(bounds.getRight() - badgeW + 0.5f, bounds.getY() - 0.5f, badgeW, badgeH);
+        g.setColour(redDestruct);
+        g.fillRoundedRectangle(badgeRect, badgeH * 0.5f);
+        g.setColour(inkBg);
+        g.drawRoundedRectangle(badgeRect, badgeH * 0.5f, 1.2f);
+        g.setColour(Colours::white);
+        g.setFont(font);
+        g.drawText(badgeText, badgeRect.toNearestInt(), Justification::centred, false);
+    }
+
     Style style;
     Icon icon = Icon::none;
     bool iconOnly = false;
     bool activeDanger = false;
     bool activeWarning = false;
+    int badgeCount = 0;
     Colour accent;
     float targetHover = 0.0f, targetPress = 0.0f;
     float hover = 0.0f, press = 0.0f;

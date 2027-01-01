@@ -407,11 +407,7 @@ void SonobusAudioProcessorEditor::roomLockBlockedJoin(SonobusAudioProcessor* com
     juce::MessageManager::callAsync([safe, userName, isLocalBlocked] {
         if (!safe)
             return;
-        const String display = userName.isNotEmpty() ? userName : TRANS("Unknown");
-        if (isLocalBlocked)
-            safe->showRoomChip(TRANS("Room is locked by ") + display);
-        else
-            safe->showRoomChip(TRANS("Room locked — blocked ") + display);
+        safe->notifyRoomLockBlockedJoin(userName, isLocalBlocked);
     });
 }
 

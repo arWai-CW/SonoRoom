@@ -872,6 +872,7 @@ public:
     String getRoomLockHost() const;
     bool canToggleRoomLock() const;
     bool allowUserIntoLockedRoom(const String& userName);
+    StringArray getRoomLockAllowedUsers() const;
 
     // SonoRoom P3-1: Member Mix Ratio Snapshots.
     roommixsnapshot::MixSnapshotData captureMixSnapshot(const String& name) const;
