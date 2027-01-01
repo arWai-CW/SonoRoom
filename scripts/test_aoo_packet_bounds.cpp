@@ -438,8 +438,8 @@ bool testDoReceiveDataEndpointGuard()
     }
 
     const std::string sinkBlock = content.substr(sinkStart, sourceStart - sinkStart);
-    if (!require(sinkBlock.find("remote->endpoint != endpoint") != std::string::npos,
-                 "doReceiveData() AOO_TYPE_SINK loop must verify remote->endpoint == endpoint")) {
+    if (!require(sinkBlock.find("remote->endpoint != endpoint.get()") != std::string::npos,
+                 "doReceiveData() AOO_TYPE_SINK loop must verify remote->endpoint == endpoint.get()")) {
         return false;
     }
 
