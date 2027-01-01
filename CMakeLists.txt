@@ -350,9 +350,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/Metronome.h
         Source/RunCumulantor.cpp
         Source/RunCumulantor.h
-        Source/RunningCumulant.h
-        Source/SonoChoiceButton.cpp
-        Source/SonoChoiceButton.h
         Source/SonoDrawableButton.cpp
         Source/SonoDrawableButton.h
         Source/SonoLookAndFeel.cpp
@@ -361,7 +358,6 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
         Source/SonoStandaloneFilterWindow.h
         Source/SonoTextButton.cpp
         Source/SonoTextButton.h
-        Source/SonoUtility.h
         Source/RoomMixerControls.cpp
         Source/RoomMixerInsertRack.cpp
         Source/RoomMixerView.cpp
