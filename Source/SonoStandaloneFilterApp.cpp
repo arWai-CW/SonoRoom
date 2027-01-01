@@ -155,96 +155,40 @@ public:
                                           + "_" + Uuid().toString());
     }
 
-    virtual StandalonePluginHolder* createHeadlessPlugin ()
+    virtual StandalonePluginHolder* createHeadlessPlugin()
     {
+        return runWithLaunchSetup([this](AudioDeviceManager::AudioDeviceSetup& setupOptions) {
 #ifdef JucePlugin_PreferredChannelConfigurations
-        StandalonePluginHolder::PluginInOuts channels[] = { JucePlugin_PreferredChannelConfigurations };
-#endif
-
-        AudioDeviceManager::AudioDeviceSetup setupOptions;
-        setupOptions.sampleRate = 48000;
-        setupOptions.bufferSize = 128;
-
-        File settingsFile = appProperties.getStorageParameters().getDefaultFile();
-        File crashSentinelFile = settingsFile.getSiblingFile(crashSentinelName);
-        if (crashSentinelFile.existsAsFile()) {
-            DBG("CRASH SENTINEL STILL EXISTS, moving old settings away!");
-            settingsFile.moveFileTo(getCrashBackupFile(settingsFile));
-            Timer::callAfterDelay (800, []()
-                                   {
-                AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon,
-                                                  TRANS("Crashed Last Time"),
-                                                  TRANS("Looks like you crashed on launch last time, restoring default settings!"));
-            });
-        }
-        else {
-            crashSentinelFile.create();
-        }
-
-        String prefDevname;
-
-        auto plugh = new StandalonePluginHolder (appProperties.getUserSettings(), false,
-                                                 prefDevname, &setupOptions
-#ifdef JucePlugin_PreferredChannelConfigurations
-                                                 , juce::Array<StandalonePluginHolder::PluginInOuts> (channels, juce::numElementsInArray (channels))
+            StandalonePluginHolder::PluginInOuts channels[] = {JucePlugin_PreferredChannelConfigurations};
+            const juce::Array<StandalonePluginHolder::PluginInOuts> channelConfig(channels,
+                                                                                  juce::numElementsInArray(channels));
 #else
-                                                 , {}
+            const juce::Array<StandalonePluginHolder::PluginInOuts> channelConfig;
 #endif
-                                                 , false, !doInitialConnect);
+            String prefDevname;
 
-
-        // if we got here, we didn't crash on initialization!
-        crashSentinelFile.deleteFile();
-
-        return plugh;
+            return new StandalonePluginHolder(appProperties.getUserSettings(), false, prefDevname, &setupOptions,
+                                              channelConfig, false, !doInitialConnect);
+        });
     }
 
     virtual StandaloneFilterWindow* createWindow()
     {
-       #ifdef JucePlugin_PreferredChannelConfigurations
-        StandalonePluginHolder::PluginInOuts channels[] = { JucePlugin_PreferredChannelConfigurations };
-       #endif
+        return runWithLaunchSetup([this](AudioDeviceManager::AudioDeviceSetup& setupOptions) {
+#ifdef JucePlugin_PreferredChannelConfigurations
+            StandalonePluginHolder::PluginInOuts channels[] = {JucePlugin_PreferredChannelConfigurations};
+            const juce::Array<StandalonePluginHolder::PluginInOuts> channelConfig(channels,
+                                                                                  juce::numElementsInArray(channels));
+#else
+            const juce::Array<StandalonePluginHolder::PluginInOuts> channelConfig;
+#endif
+            LookAndFeel::setDefaultLookAndFeel(&sonoLNF);
 
-        AudioDeviceManager::AudioDeviceSetup setupOptions;
-        setupOptions.sampleRate = 48000;
-        setupOptions.bufferSize = 128;
-
-        File settingsFile = appProperties.getStorageParameters().getDefaultFile();
-        File crashSentinelFile = settingsFile.getSiblingFile(crashSentinelName);
-        if (crashSentinelFile.existsAsFile()) {
-            DBG("CRASH SENTINEL STILL EXISTS, moving old settings away!");
-            settingsFile.moveFileTo(getCrashBackupFile(settingsFile));
-            Timer::callAfterDelay (800, []()
-            {
-                AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon,
-                                                  TRANS("Crashed Last Time"),
-                                                  TRANS("Looks like you crashed on launch last time, restoring default settings!"));
-            });
-        }
-        else {
-            crashSentinelFile.create();
-        }
-
-        LookAndFeel::setDefaultLookAndFeel(&sonoLNF);
-
-        auto wind = new StandaloneFilterWindow (getApplicationName(),
-                                           LookAndFeel::getDefaultLookAndFeel().findColour (ResizableWindow::backgroundColourId),
-                                           appProperties.getUserSettings(),
-                                           false, {}, &setupOptions
-                                          #ifdef JucePlugin_PreferredChannelConfigurations
-                                           , juce::Array<StandalonePluginHolder::PluginInOuts> (channels, juce::numElementsInArray (channels))
-                                          #else
-                                           , {}
-                                          #endif
-                                          //#if JUCE_DONT_AUTO_OPEN_MIDI_DEVICES_ON_MOBILE
-                                           , false
-                                          //#endif
-                                           );
-
-        // if we got here, we didn't crash on initialization!
-        crashSentinelFile.deleteFile();
-
-        return wind;
+            return new StandaloneFilterWindow(
+                getApplicationName(),
+                LookAndFeel::getDefaultLookAndFeel().findColour(ResizableWindow::backgroundColourId),
+                appProperties.getUserSettings(), false, {}, &setupOptions, channelConfig, false);
+        });
     }
 
     void setupDefaultConnInfo() {
@@ -319,8 +263,6 @@ public:
         const String headlessSpecDesc("-q|--headless");
 
         const String loadSetupSpecDesc("-l|--load-setup <setup-filename>");
-
-        
 
         app.addCommand ({ helpSpec, helpSpec, TRANS("Prints the list of commands"), {}, nullptr });
         app.addCommand ({ versionSpec, versionSpec, TRANS("Prints the current version number only"), {}, nullptr });
@@ -767,7 +709,7 @@ public:
             });
         }
     }
-        
+
     void suspended() override
     {
         DBG("suspended");
@@ -792,14 +734,14 @@ public:
         for (auto & prop : props.getAllKeys()) {
             DBG("save state key: " << prop );
         }
-        
-        Desktop::getInstance().setScreenSaverEnabled(true);        
+
+        Desktop::getInstance().setScreenSaverEnabled(true);
     }
 
     void resumed() override
     {
         Desktop::getInstance().setScreenSaverEnabled(false);
-        
+
 #if JUCE_STANDALONE_FILTER_WINDOW_USE_KIOSK_MODE
         Desktop::getInstance().setKioskModeComponent (nullptr, false);
         Desktop::getInstance().setKioskModeComponent (mainWindow.get(), false);
@@ -816,7 +758,7 @@ public:
             mainWindow->getDeviceManager().restartLastAudioDevice();
         }
     }
-    
+
     //==============================================================================
     void systemRequestedQuit() override
     {
@@ -828,7 +770,6 @@ public:
 
         appProperties.saveIfNeeded();
 
-        
         if (mainWindow.get() != nullptr) {
             if (auto * editor = mainWindow->getEditor()) {
                 if (auto * sonoeditor = dynamic_cast<SonobusAudioProcessorEditor*>(editor)) {
@@ -839,7 +780,7 @@ public:
                 }
             }
         }
-        
+
         if (ModalComponentManager::getInstance()->cancelAllModalComponents())
         {
             Timer::callAfterDelay (100, []()
@@ -869,6 +810,36 @@ protected:
     // used only in headless mode
     std::unique_ptr<StandalonePluginHolder> pluginHolder;
 
+private:
+    template <typename CreateFn>
+    auto
+    runWithLaunchSetup(CreateFn&& create) -> decltype(create(std::declval<AudioDeviceManager::AudioDeviceSetup&>()))
+    {
+        AudioDeviceManager::AudioDeviceSetup setupOptions;
+        setupOptions.sampleRate = 48000;
+        setupOptions.bufferSize = 128;
+
+        File settingsFile = appProperties.getStorageParameters().getDefaultFile();
+        File crashSentinelFile = settingsFile.getSiblingFile(crashSentinelName);
+        if (crashSentinelFile.existsAsFile()) {
+            DBG("CRASH SENTINEL STILL EXISTS, moving old settings away!");
+            settingsFile.moveFileTo(getCrashBackupFile(settingsFile));
+            Timer::callAfterDelay(800, []() {
+                AlertWindow::showMessageBoxAsync(
+                    AlertWindow::WarningIcon, TRANS("Crashed Last Time"),
+                    TRANS("Looks like you crashed on launch last time, restoring default settings!"));
+            });
+        } else {
+            crashSentinelFile.create();
+        }
+
+        auto* created = create(setupOptions);
+
+        // if we got here, we didn't crash on initialization!
+        crashSentinelFile.deleteFile();
+
+        return created;
+    }
 };
 
 } // namespace juce
