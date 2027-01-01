@@ -65,6 +65,7 @@ jobs:
             test_room_codec_policy
             test_room_net_qos
             test_room_stream_bridge
+            test_room_stream_demand
             test_room_obs_transport
             test_room_obs_installer
             test_room_peer_transfer_rate
@@ -85,6 +86,7 @@ jobs:
             test_room_pbt_parsers
             test_room_plugin_scan_manifest
             test_room_backing_track
+            test_room_endpoint_table
           )
 
           for t in "${TESTS[@]}"; do
@@ -103,7 +105,7 @@ jobs:
             AOO_OBJS+=("$obj")
           done
 
-          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds; do
+          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds test_aoo_codec_change; do
             echo "[asan+ubsan] building & running $t"
             # shellcheck disable=SC2086
             clang++ "${FLAGS[@]}" $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
@@ -143,6 +145,7 @@ jobs:
             test_room_pbt_audio
             test_room_pbt_stateful
             test_room_backing_track
+            test_room_endpoint_table
           )
 
           for t in "${TESTS[@]}"; do
@@ -161,7 +164,7 @@ jobs:
             AOO_OBJS+=("$obj")
           done
 
-          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds; do
+          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds test_aoo_codec_change; do
             echo "[tsan] building & running $t"
             # shellcheck disable=SC2086
             clang++ "${FLAGS[@]}" $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"

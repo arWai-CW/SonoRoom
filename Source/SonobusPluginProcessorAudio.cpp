@@ -1045,8 +1045,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         }
     }
 
-    const bool selfStreamOk = fits(selfStreamWorkBuffer, 2) && fits(streamMixBuffer, 2);
-
     // handle what's going to be monitored
     inputBuffer.clear(0, numSamples);
 
@@ -1629,13 +1627,46 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     const bool streamMuted = selfStreamMuted.load(std::memory_order_acquire);
     const bool sendMuted = mMainSendMute.get();
     const bool audition = selfStreamAudition.load(std::memory_order_acquire);
+    const auto masterTarget = getMasterInsertTarget();
+    const bool monitorStreamMix = isMasterMonitorStreamMixEnabled();
+    const bool externalStreamConsumer = externalStreamConsumerActive.load(std::memory_order_acquire);
 
-    if (!selfStreamOk) {
+    // Snapshot Shared Aux 2 state once so demand gating and Aux 2 routing stay consistent.
+    bool aux2HasOutput = false;
+    roomsharedaux::BusRuntimeState aux2State{};
+    aux2State.bypassed = sharedAux2Bypassed.load(std::memory_order_acquire);
+    aux2State.muted = sharedAux2Muted.load(std::memory_order_acquire);
+    aux2State.soloed = sharedAux2Soloed.load(std::memory_order_acquire);
+    aux2State.hasPlugins = mSharedAux2Rack && mSharedAux2Rack->hasAnySlot();
+    aux2State.returnGain = roomsharedaux::clampReturnGain(sharedAux2ReturnGain.load(std::memory_order_acquire));
+    const bool aux2BufferOk = numSamples > 0 && fits(sharedAux2BusBuffer, 2);
+    const bool aux2CanRun = !aux2State.bypassed && !aux2State.muted && aux2State.hasPlugins && aux2BufferOk;
+    const float selfAux2Send = aux2CanRun ? selfSharedAux2SendGain.load(std::memory_order_acquire) : 0.0f;
+    const bool sharedAux2WantsSelf = aux2CanRun && roomsharedaux::shouldRouteSelfToAux(sendMuted, selfAux2Send);
+
+    const auto streamDemand = roomstream::evaluateStreamDemand({
+        fits(streamMixBuffer, 2),
+        fits(selfStreamWorkBuffer, 2),
+        externalStreamConsumer,
+        masterTarget == MasterInsertTarget::StreamMix,
+        monitorStreamMix,
+        micTestLoopback,
+        streamMuted,
+        audition,
+        sharedAux2WantsSelf,
+    });
+    const auto streamTransitions = mStreamDemandTracker.update(streamDemand);
+    const bool needStreamMix = streamDemand.needStreamMix;
+    const bool needSelfStream = streamDemand.needSelfStream;
+
+    if (!needSelfStream) {
         selfStreamPeakL.store(0.0f, std::memory_order_relaxed);
         selfStreamPeakR.store(0.0f, std::memory_order_relaxed);
         selfStreamLoudnessMeter.processSilence(numSamples);
-    }
-    if (selfStreamOk) {
+        mLastSelfStreamGain = 0.0f;
+        mLastSelfStreamPanL = 1.0f;
+        mLastSelfStreamPanR = 1.0f;
+    } else {
         selfStreamWorkBuffer.clear(0, numSamples);
         if (!sendMuted) {
             int voiceIdx = 0;
@@ -1658,6 +1689,11 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         const float span = selfStreamPan.load(std::memory_order_acquire);
         const float panL = span >= 0.0f ? (1.0f - span) : 1.0f;
         const float panR = span >= 0.0f ? 1.0f : (1.0f + span);
+        if (streamTransitions.selfStreamWokeUp) {
+            mLastSelfStreamGain = 0.0f;
+            mLastSelfStreamPanL = panL;
+            mLastSelfStreamPanR = panR;
+        }
 
         selfStreamInsert->withLocalAudio(selfStreamWorkBuffer, 2, numSamples, [&](auto& audio) {
             const float gainL = sgain * panL;
@@ -1707,15 +1743,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
 
     // SonoRoom P4-2: Aux 2 (Shared Delay / Glue Bus) — strictly lock-free & allocation-free.
     // Fast-path skips clearing/processing when bypassed, muted, empty rack, or all sends are zero.
-    bool aux2HasOutput = false;
-    roomsharedaux::BusRuntimeState aux2State{};
-    aux2State.bypassed = sharedAux2Bypassed.load(std::memory_order_acquire);
-    aux2State.muted = sharedAux2Muted.load(std::memory_order_acquire);
-    aux2State.soloed = sharedAux2Soloed.load(std::memory_order_acquire);
-    aux2State.hasPlugins = mSharedAux2Rack && mSharedAux2Rack->hasAnySlot();
-    aux2State.returnGain = roomsharedaux::clampReturnGain(sharedAux2ReturnGain.load(std::memory_order_acquire));
-    const bool aux2BufferOk = numSamples > 0 && fits(sharedAux2BusBuffer, 2);
-    if (!aux2State.bypassed && !aux2State.muted && aux2State.hasPlugins && aux2BufferOk) {
+    if (aux2CanRun) {
         sharedAux2BusBuffer.clear(0, numSamples);
         for (auto* peer : mRemotePeers) {
             const float peerAux2Send = peer->sharedAux2SendGain.load(std::memory_order_relaxed);
@@ -1735,8 +1763,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                 sharedAux2BusBuffer.addFrom(1, 0, peer->workBuffer, 0, 0, numSamples, peerAux2Send);
             aux2State.anySendActive = true;
         }
-        const float selfAux2Send = selfSharedAux2SendGain.load(std::memory_order_acquire);
-        if (selfStreamOk && roomsharedaux::shouldRouteSelfToAux(sendMuted, selfAux2Send)) {
+        if (needSelfStream && sharedAux2WantsSelf) {
             for (int ch = 0; ch < 2; ++ch)
                 sharedAux2BusBuffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples, selfAux2Send);
             aux2State.anySendActive = true;
@@ -1775,14 +1802,14 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         sharedAux2LoudnessMeter.processSilence(numSamples);
     }
 
-    if (selfStreamOk) {
+    if (needStreamMix) {
         const int streamChannels = jmin(2, totalOutputChannels);
         streamMixBuffer.clear(0, numSamples);
         for (int channel = 0; channel < streamChannels; ++channel)
             streamMixBuffer.copyFrom(channel, 0, buffer, channel, 0, numSamples);
         if (streamChannels == 1)
             streamMixBuffer.copyFrom(1, 0, streamMixBuffer, 0, 0, numSamples);
-        if (!streamMuted) {
+        if (needSelfStream && !streamMuted) {
             for (int ch = 0; ch < 2; ++ch)
                 streamMixBuffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
         }
@@ -1817,7 +1844,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         else
             buffer.addFrom(channel, 0, inputBuffer, channel, 0, numSamples, drynow);
     }
-    if (selfStreamOk && !streamMuted && audition && !micTestLoopback) {
+    if (needSelfStream && !streamMuted && audition && !micTestLoopback) {
         for (int ch = 0; ch < jmin(2, totalOutputChannels); ++ch)
             buffer.addFrom(ch, 0, selfStreamWorkBuffer, ch, 0, numSamples);
     }
@@ -1994,7 +2021,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     // post-insert -> non-finite guard), with selectable StreamMix / LocalOutput target.
     {
         const auto limiterParams = getMasterLimiterParams();
-        const auto target = getMasterInsertTarget();
+        const auto target = masterTarget;
         const int localInsertChannels = jmin(2, totalOutputChannels);
         const float blockSeconds = static_cast<float>(numSamples) / jmax(1.0f, static_cast<float>(getSampleRate()));
         const float grDecay = 12.0f * blockSeconds;
@@ -2035,9 +2062,12 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                 mSafetySoftClipCount.fetch_add(res.softClippedSamples, std::memory_order_relaxed);
         };
 
+        if (streamTransitions.streamMixWokeUp)
+            masterStreamSoftLimiter.reset();
+
         if (target == MasterInsertTarget::StreamMix) {
             bool streamTelemetryUpdated = false;
-            if (selfStreamOk) {
+            if (needStreamMix) {
                 processInsert(masterInsert, streamMixBuffer, 2, [](auto&) {});
                 const auto streamRes = masterStreamSoftLimiter.processBlock(streamMixBuffer.getArrayOfWritePointers(),
                                                                             2, numSamples, limiterParams);
@@ -2049,7 +2079,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                 streamTelemetryUpdated = true;
                 streamMixReady.publish(numSamples);
             }
-            if (isMasterMonitorStreamMixEnabled() && selfStreamOk && !micTestLoopback) {
+            if (monitorStreamMix && needStreamMix && !micTestLoopback) {
                 const int copyChannels = jmin(2, totalOutputChannels);
                 for (int ch = 0; ch < copyChannels; ++ch)
                     buffer.copyFrom(ch, 0, streamMixBuffer, ch, 0, numSamples);
@@ -2086,7 +2116,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                                                                                 totalOutputChannels, numSamples);
             updateMasterTelemetry(localRes, buffer, totalOutputChannels);
             accumulateSafety(localRes, localSanitized);
-            if (selfStreamOk) {
+            if (needStreamMix) {
                 const auto streamRes = masterStreamSoftLimiter.processBlock(streamMixBuffer.getArrayOfWritePointers(),
                                                                             2, numSamples, limiterParams);
                 const auto streamSanitized =
@@ -2095,8 +2125,8 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                 streamMixReady.publish(numSamples);
             }
         }
-        if (!selfStreamOk)
-            beginStreamOutputBlock();
+        if (!needStreamMix)
+            streamMixReady.reset();
     }
     outputMeterSource.measureBlock(buffer, 0, numSamples);
     {
