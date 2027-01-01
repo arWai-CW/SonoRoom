@@ -294,25 +294,10 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
     mSupportDir = options.getDefaultFile().getParentDirectory();
 
-#if (JUCE_IOS)
-    mDefaultRecordDir = URL(File::getSpecialLocation (File::userDocumentsDirectory));
-    if (mDefaultRecordDir.isLocalFile()) {
-        mLastBrowseDir = mDefaultRecordDir.getLocalFile().getFullPathName();
-    }
-    DBG("Default record dir: " << mDefaultRecordDir.toString(false));
-#elif (JUCE_ANDROID)
-    //auto parentDir = File::getSpecialLocation (File::userApplicationDataDirectory);
-    //parentDir = parentDir.getChildFile("Recordings");
-    //mDefaultRecordDir = URL(parentDir);
-    //mLastBrowseDir = mDefaultRecordDir.getLocalFile().getFullPathName();
-    // LEAVE EMPTY by default
-#else
     auto parentDir = File::getSpecialLocation (File::userMusicDirectory);
     parentDir = parentDir.getChildFile("SonoRoom").getChildFile("Recordings");
     mDefaultRecordDir = URL(parentDir);
     mLastBrowseDir = mDefaultRecordDir.getLocalFile().getFullPathName();
-#endif
-
 
     initFormats();
 
