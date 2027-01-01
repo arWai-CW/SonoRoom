@@ -875,3 +875,4 @@ countries: it
 "Use a room name of at most 128 characters." = "Usa un nome stanza di massimo 128 caratteri."
 "Enter a room name first." = "Inserisci prima un nome stanza."
 "Share this link with others to connect with SonoRoom:" = "Condividi questo link con altri per connettersi con SonoRoom:"
+"Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?" = "Registrazione in corso. La registrazione verrà interrotta e salvata prima di uscire. Sei sicuro di voler uscire?"

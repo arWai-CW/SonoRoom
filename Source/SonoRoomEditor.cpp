@@ -1257,17 +1257,9 @@ public:
             const int stems = processor.getActiveRecordingStemCount();
             processor.stopRecordingToFile();
             const auto dir = processor.getLastRecordingDirectory();
-            String msg;
-            if (dir.exists()) {
-                if (stems > 0)
-                    msg = TRANS("Saved %1 stems to %2").replace("%1", String(stems)).replace("%2", dir.getFileName());
-                else
-                    msg = TRANS("Saved stems to ") + dir.getFileName();
-                if (processor.getRecordFinishOpens())
-                    dir.revealToUser();
-            } else {
-                msg = TRANS("Recording stopped");
-            }
+            const String msg = SonobusAudioProcessorEditor::formatRecordingSavedMessage(stems, dir);
+            if (dir.exists() && processor.getRecordFinishOpens())
+                dir.revealToUser();
             showChip(msg);
             recIndicatorButton.setVisible(false);
             resized();
@@ -2165,6 +2157,7 @@ public:
             chatButton.setActiveState(false);
             pipOverlay.setUnreadCount(0);
             statusBanner.clearIfInfo();
+            preserveChipOnRoomExit = false;
             recIndicatorButton.setVisible(false);
             clearPendingAdmissions();
         } else if (!wasInRoom) {
@@ -2180,17 +2173,21 @@ public:
     }
 
     void showChip(const String& text, roomstatus::Severity severity = roomstatus::Severity::Info,
-                  roomstatus::Action action = {})
+                  roomstatus::Action action = {}, bool preserveAcrossRoomExit = false)
     {
+        preserveChipOnRoomExit = preserveAcrossRoomExit && text.isNotEmpty();
         if (text.isEmpty()) {
             statusBanner.clear();
             repaint();
             return;
         }
-        statusBanner.show({text, severity, std::move(action)}, Time::getMillisecondCounterHiRes(), pipMode);
+        statusBanner.show({text, severity, std::move(action)}, Time::getMillisecondCounterHiRes(), pipMode,
+                          preserveAcrossRoomExit);
         layoutStatusBanner();
         repaint();
     }
+
+    bool isPreservingChipOnRoomExit() const noexcept { return preserveChipOnRoomExit; }
 
     void clearProgressStatus()
     {
@@ -2764,8 +2761,6 @@ public:
         if (drawerKind == DrawerKind::none)
             knockBanner.toFront(false);
     }
-
-    void showChipBoundsOnly() {}
 
     int mixerHeightWithoutScrollBar(int contentWidth, int bar) const
     {
@@ -5453,6 +5448,7 @@ public:
     int lastTileCount = -1;
     int currentDrawerCarve = 0;
     bool currentDrawerOverlay = false;
+    bool preserveChipOnRoomExit = false;
     Array<int> separators;
     String separatorLabel;
     roomrendercache::TileShadowCache tileShadowCache;
@@ -5627,8 +5623,10 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->join.onClick = roomHome->code.onReturnKey;
     roomHome->create.onClick = [this] {
         if (processor.isRetryingServerConnection()) {
+            const bool hadActiveRecording = processor.isRecordingToFile();
             processor.disconnectFromServer();
-            roomHome->showChip({});
+            if (!hadActiveRecording)
+                roomHome->showChip({});
             updateState(true);
         } else {
             pendingCreatedRoomTitle = roomHome->roomNameInput.getText().trim();
@@ -5667,8 +5665,10 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     };
     roomHome->leave.onClick = [this] {
         cancelPendingRoomRebuild();
+        const bool hadActiveRecording = processor.isRecordingToFile();
         processor.disconnectFromServer();
-        roomHome->showChip({});
+        if (!hadActiveRecording)
+            roomHome->showChip({});
         updateState(true);
     };
     roomHome->rebuildRoom.onClick = [this] { rebuildCurrentRoomInPlace(); };
@@ -6301,10 +6301,15 @@ void SonobusAudioProcessorEditor::setRoomHomeBounds(juce::Rectangle<int> bounds)
 }
 
 void SonobusAudioProcessorEditor::showRoomChip(const String& text, roomstatus::Severity severity,
-                                               roomstatus::Action action)
+                                               roomstatus::Action action, bool preserveAcrossRoomExit)
 {
     if (roomHome)
-        roomHome->showChip(text, severity, std::move(action));
+        roomHome->showChip(text, severity, std::move(action), preserveAcrossRoomExit);
+}
+
+bool SonobusAudioProcessorEditor::isPreservingRoomChipOnExit() const
+{
+    return roomHome && roomHome->isPreservingChipOnRoomExit();
 }
 
 String SonobusAudioProcessorEditor::roomShareText() const

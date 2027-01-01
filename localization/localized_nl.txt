@@ -850,3 +850,4 @@ countries: nl
 "Use a room name of at most 128 characters." = "Gebruik een kamernaam van maximaal 128 tekens."
 "Enter a room name first." = "Voer eerst een kamernaam in."
 "Share this link with others to connect with SonoRoom:" = "Deel deze link met anderen om verbinding te maken met SonoRoom:"
+"Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?" = "Opname is actief. Uw opname wordt gestopt en opgeslagen voordat u afsluit. Weet u zeker dat u wilt afsluiten?"

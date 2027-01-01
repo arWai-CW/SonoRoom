@@ -56,7 +56,8 @@ public:
 
     std::function<void()> onDismissed;
 
-    void show(const StatusMessage& message, double nowMs, bool hiddenForPiP = false)
+    void show(const StatusMessage& message, double nowMs, bool hiddenForPiP = false,
+              bool preserveInfoOnRoomExit = false)
     {
         if (message.text.isEmpty()) {
             clear();
@@ -64,6 +65,7 @@ public:
         }
 
         active = true;
+        preserveInfoOnRoomExit_ = preserveInfoOnRoomExit;
         currentText = message.text;
         currentSeverity = message.severity;
         currentAction = message.action;
@@ -83,6 +85,7 @@ public:
         if (!active && !isVisible())
             return;
         active = false;
+        preserveInfoOnRoomExit_ = false;
         currentText.clear();
         currentSeverity = Severity::Info;
         currentAction = {};
@@ -94,7 +97,7 @@ public:
 
     void clearIfInfo()
     {
-        if (active && !shouldPreserveOnRoomExit(currentSeverity))
+        if (active && !preserveInfoOnRoomExit_ && !shouldPreserveOnRoomExit(currentSeverity))
             clear();
     }
 
@@ -401,6 +404,7 @@ private:
     roomstyle::RoomButton dismissButton{roomstyle::RoomButton::Style::ghost};
 
     bool active = false;
+    bool preserveInfoOnRoomExit_ = false;
     bool pipHidden = false;
     juce::String currentText;
     Severity currentSeverity = Severity::Info;

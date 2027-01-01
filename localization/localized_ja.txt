@@ -1421,6 +1421,7 @@ countries: ja
 "Random" = "ランダム"
 "Show" = "表示"
 "Hide" = "非表示"
+"Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?" = "録音中です。終了する前に録音を停止して保存します。終了してもよろしいですか？"
 "Tap" = "タップ"
 "Tap Tempo" = "タップテンポ"
 "Tap Tempo (T)" = "タップテンポ（T）"

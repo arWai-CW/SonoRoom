@@ -108,6 +108,7 @@ int main(int argc, char** argv)
         "Could not start recording",
         "No recording directory configured",
         "Could not create recording directory: ",
+        "Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?",
         // P3-1 Mix Snapshots & Room Lock
         "Snaps",
         "Mix Snapshots",

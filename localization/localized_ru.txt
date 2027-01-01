@@ -863,3 +863,4 @@ countries: ru
 "Use a room name of at most 128 characters." = "Используйте название комнаты длиной не более 128 символов."
 "Enter a room name first." = "Сначала введите название комнаты."
 "Share this link with others to connect with SonoRoom:" = "Поделитесь этой ссылкой, чтобы подключиться к SonoRoom:"
+"Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?" = "Идёт запись. Перед выходом запись будет остановлена и сохранена. Вы уверены, что хотите выйти?"

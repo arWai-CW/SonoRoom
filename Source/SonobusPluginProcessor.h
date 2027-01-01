@@ -1163,6 +1163,10 @@ public:
                                          bool /*isLocalBlocked*/)
         {
         }
+        virtual void recordingAutoStopped(SonobusAudioProcessor* /*comp*/, int /*stemCount*/,
+                                          const juce::File& /*directory*/)
+        {
+        }
     };
 
     void addClientListener(ClientListener * l) {
@@ -1205,6 +1209,7 @@ public:
     bool startRecordingToFile(const URL & recordLocation, const String & filename, URL & mainreturl, uint32 recordOptions=RecordDefaultOptions, RecordFileFormat fileformat=FileFormatDefault);
     bool startOneClickRecording();
     bool stopRecordingToFile();
+    bool stopRecordingForSessionEnd();
     bool isRecordingToFile() const;
     double getElapsedRecordTime() const;
     juce::File getLastRecordingDirectory() const;
@@ -1801,6 +1806,7 @@ private:
     mutable CriticalSection mRoomLockMutex;
     roomlock::RoomLockController mRoomLock;
     std::atomic<bool> mInPlaceRoomRebuildActive { false };
+    std::atomic<bool> mAutoStopRecordingInProgress{false};
     int getSafeCodecFormat(int formatIndex) const;
     // SonoRoom: RT heartbeat and safety telemetry
     std::atomic<std::int64_t> mLastProcessBlockMs { 0 };

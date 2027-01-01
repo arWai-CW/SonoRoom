@@ -147,25 +147,25 @@ SonobusAudioProcessorEditor::~SonobusAudioProcessorEditor()
         LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
-static void doActuallyQuit (int result, SonobusAudioProcessorEditor* editor)
-{
-    if (result != 0) {
-        JUCEApplicationBase::quit();
-    }
-}
-
 bool SonobusAudioProcessorEditor::requestedQuit()
 {
-    // allow quit if we are not connected
-    if (currConnected && currGroup.isNotEmpty()) {
-        // pop up confirmation
-        AlertWindow::showOkCancelBox (AlertWindow::WarningIcon,
-        TRANS("Quit Confirmation"),
-        TRANS("You are connected, are you sure you want to quit?"),
-        TRANS ("Quit"),
-        String(),
-        nullptr,
-        ModalCallbackFunction::create (doActuallyQuit, this));
+    const bool isRecording = processor.isRecordingToFile();
+    const bool isInRoom = currConnected && currGroup.isNotEmpty();
+
+    if (isRecording || isInRoom) {
+        const String message = isRecording ? TRANS("Recording is active. Your recording will be stopped and saved "
+                                                   "before quitting. Are you sure you want to quit?")
+                                           : TRANS("You are connected, are you sure you want to quit?");
+
+        auto safe = Component::SafePointer<SonobusAudioProcessorEditor>(this);
+        AlertWindow::showOkCancelBox(AlertWindow::WarningIcon, TRANS("Quit Confirmation"), message, TRANS("Quit"),
+                                     String(), nullptr, ModalCallbackFunction::create([safe](int result) {
+                                         if (result != 0) {
+                                             if (safe && safe->processor.isRecordingToFile())
+                                                 safe->processor.stopRecordingToFile();
+                                             JUCEApplicationBase::quit();
+                                         }
+                                     }));
 
         return false;
     }
@@ -377,6 +377,43 @@ void SonobusAudioProcessorEditor::roomLockBlockedJoin(SonobusAudioProcessor* com
         if (!safe)
             return;
         safe->notifyRoomLockBlockedJoin(userName, isLocalBlocked);
+    });
+}
+
+String SonobusAudioProcessorEditor::formatRecordingSavedMessage(int stemCount, const juce::File& directory)
+{
+    if (directory.exists()) {
+        if (stemCount > 0)
+            return TRANS("Saved %1 stems to %2")
+                .replace("%1", String(stemCount))
+                .replace("%2", directory.getFileName());
+        return TRANS("Saved stems to ") + directory.getFileName();
+    }
+    return TRANS("Recording stopped");
+}
+
+void SonobusAudioProcessorEditor::handleRecordingAutoStopped(int stemCount, const juce::File& directory)
+{
+    const String msg = formatRecordingSavedMessage(stemCount, directory);
+    if (directory.exists() && processor.getRecordFinishOpens())
+        directory.revealToUser();
+
+    showRoomChip(msg, roomstatus::Severity::Info, {}, true);
+}
+
+void SonobusAudioProcessorEditor::recordingAutoStopped(SonobusAudioProcessor* comp, int stemCount,
+                                                       const juce::File& directory)
+{
+    juce::ignoreUnused(comp);
+    if (juce::MessageManager::getInstanceWithoutCreating() != nullptr &&
+        juce::MessageManager::getInstance()->isThisTheMessageThread()) {
+        handleRecordingAutoStopped(stemCount, directory);
+        return;
+    }
+    auto safe = juce::Component::SafePointer<SonobusAudioProcessorEditor>(this);
+    juce::MessageManager::callAsync([safe, stemCount, directory] {
+        if (safe)
+            safe->handleRecordingAutoStopped(stemCount, directory);
     });
 }
 
@@ -615,6 +652,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                         continue;
                     }
                     cancelPendingRoomRebuild();
+                    processor.stopRecordingForSessionEnd();
                     statstr = TRANS("Failed to rebuild room: ") + ev.message;
                     if (auto* lobby = getOpenLobbyView())
                         lobby->lobbyDisconnected();
@@ -824,7 +862,8 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             String statstr;
             if (ev.success) {
                 statstr = TRANS("Left Group: ") + ev.group;
-                setSimpleRoomStatus({});
+                if (!isPreservingRoomChipOnExit())
+                    setSimpleRoomStatus({});
             } else {
                 statstr = TRANS("Failed to leave group: ") + ev.message;
                 setSimpleRoomStatus(
@@ -1381,8 +1420,10 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
         }
         case SonobusCommands::Disconnect: {
             cancelPendingRoomRebuild();
+            const bool hadActiveRecording = processor.isRecordingToFile();
             processor.disconnectFromServer();
-            showRoomChip({});
+            if (!hadActiveRecording)
+                showRoomChip({});
             updateState();
             break;
         }

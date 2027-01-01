@@ -1428,6 +1428,7 @@ countries: tw hk mo
 "Random" = "隨機"
 "Show" = "顯示"
 "Hide" = "隱藏"
+"Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?" = "正在錄音。退出前將自動停止並儲存錄音，確定要退出嗎？"
 "Tap" = "定速"
 "Tap Tempo" = "敲擊定速"
 "Tap Tempo (T)" = "敲擊定速（T）"

@@ -854,3 +854,4 @@ countries: ko
 "Use a room name of at most 128 characters." = "방 이름은 최대 128자까지 사용할 수 있습니다."
 "Enter a room name first." = "먼저 방 이름을 입력하세요."
 "Share this link with others to connect with SonoRoom:" = "다른 사람과 이 링크를 공유하여 SonoRoom에 연결하세요:"
+"Recording is active. Your recording will be stopped and saved before quitting. Are you sure you want to quit?" = "녹음이 진행 중입니다. 종료하기 전에 녹음을 중지하고 저장합니다. 정말 종료하시겠습니까?"

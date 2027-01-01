@@ -259,7 +259,14 @@ roomrecorder::StemConfig makeStemConfigFromWriter(std::unique_ptr<AudioFormatWri
             return false;
         return sharedWriter->writeFromFloatArrays(channels, nCh, nSamples);
     };
-    cfg.closeCallback = [sharedWriter]() mutable { sharedWriter.reset(); };
+    // Flush explicitly before releasing the writer: WAV/FLAC headers and buffered
+    // samples must be on disk before closeCallback returns, since callers (and
+    // tests) read the files right after stopRecordingToFile().
+    cfg.closeCallback = [sharedWriter]() mutable {
+        if (sharedWriter)
+            sharedWriter->flush();
+        sharedWriter.reset();
+    };
     return cfg;
 }
 
@@ -598,6 +605,26 @@ bool SonobusAudioProcessor::stopRecordingToFile()
         sendRemotePeerInfoUpdate();
 
     return wasActive;
+}
+
+bool SonobusAudioProcessor::stopRecordingForSessionEnd()
+{
+    if (!isRecordingToFile())
+        return false;
+
+    if (mAutoStopRecordingInProgress.exchange(true, std::memory_order_acq_rel))
+        return false;
+
+    const int stemCount = getActiveRecordingStemCount();
+    const bool stopped = stopRecordingToFile();
+    mAutoStopRecordingInProgress.store(false, std::memory_order_release);
+
+    if (!stopped)
+        return false;
+
+    const auto dir = getLastRecordingDirectory();
+    clientListeners.call(&SonobusAudioProcessor::ClientListener::recordingAutoStopped, this, stemCount, dir);
+    return true;
 }
 
 bool SonobusAudioProcessor::isRecordingToFile() const
