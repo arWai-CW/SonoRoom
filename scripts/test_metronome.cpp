@@ -168,5 +168,156 @@ int main()
         }
     }
 
+    // 7. Lock-free beat visual state tracks beatIndex, beatsPerBar, beatRemainRatio, beatCounter
+    {
+        auto met = makeMet(3); // 4/4, 24000 samples per beat
+        std::vector<float> bufL((size_t)blockSize, 0.0f);
+        std::vector<float> bufR((size_t)blockSize, 0.0f);
+
+        auto runSamples = [&](int count) {
+            for (int done = 0; done < count; done += blockSize) {
+                const int n = std::min(blockSize, count - done);
+                std::fill(bufL.begin(), bufL.begin() + n, 0.0f);
+                std::fill(bufR.begin(), bufR.begin() + n, 0.0f);
+                met->processMix(n, bufL.data(), bufR.data(), 0.0, true);
+            }
+        };
+
+        // Just after beat 1 (bar accent)
+        runSamples(512);
+        auto st = met->getBeatVisualState();
+        ok &= check(st.beatsPerBar == 4, "beat state: 4/4 reports 4 beatsPerBar");
+        ok &= check(st.beatIndex == 0, "beat state: beat 1 is index 0");
+        ok &= check(st.beatCounter == 1, "beat state: beatCounter == 1 after beat 1");
+        ok &= check(st.beatRemainRatio > 0.9f && st.beatRemainRatio <= 1.0f,
+                    "beat state: high remain ratio right after beat 1");
+
+        // Advance to just after beat 2 (24000 + 512 total)
+        runSamples(24000);
+        st = met->getBeatVisualState();
+        ok &= check(st.beatIndex == 1, "beat state: beat 2 is index 1");
+        ok &= check(st.beatCounter == 2, "beat state: beatCounter == 2 after beat 2");
+
+        // Advance to beat 4 (72000 + 512 total)
+        runSamples(48000);
+        st = met->getBeatVisualState();
+        ok &= check(st.beatIndex == 3, "beat state: beat 4 is index 3");
+        ok &= check(st.beatCounter == 4, "beat state: beatCounter == 4 after beat 4");
+
+        // Wrap around to next bar beat 1 (96000 + 512 total)
+        runSamples(24000);
+        st = met->getBeatVisualState();
+        ok &= check(st.beatIndex == 0, "beat state: wraps back to index 0 on next bar");
+        ok &= check(st.beatCounter == 5, "beat state: beatCounter == 5 on bar 2 beat 1");
+    }
+
+    // 8. Subdivisions (2x, 3x, 4x) in both relative and host-sync modes
+    {
+        auto collectAllEvents = [&](SonoAudio::Metronome& met, int totalSamples, bool relativeTime) {
+            struct Ev {
+                int sampleIndex;
+                float amp;
+            };
+            std::vector<Ev> evs;
+            std::vector<float> bufL((size_t)blockSize, 0.0f);
+            std::vector<float> bufR((size_t)blockSize, 0.0f);
+            int lastSample = -100;
+            for (int pos = 0; pos < totalSamples; pos += blockSize) {
+                const int n = std::min(blockSize, totalSamples - pos);
+                std::fill(bufL.begin(), bufL.begin() + n, 0.0f);
+                std::fill(bufR.begin(), bufR.begin() + n, 0.0f);
+                const double ppq = (pos / sampleRate) * (bpm / 60.0);
+                met.processMix(n, bufL.data(), bufR.data(), ppq, relativeTime);
+                for (int i = 0; i < n; ++i) {
+                    const int globalSample = pos + i;
+                    if (bufL[(size_t)i] > 0.08f && (globalSample - lastSample) > 8) {
+                        evs.push_back({globalSample, bufL[(size_t)i]});
+                        lastSample = globalSample;
+                    }
+                }
+            }
+            return evs;
+        };
+
+        for (int factor : {2, 3, 4}) {
+            for (bool rel : {true, false}) {
+                auto met = makeMet(3); // 4/4, 24000 samples/beat
+                met->setSubdivision(factor);
+                // 1 full beat + a little margin -> expect factor + 1 clicks (bar + (factor-1) subdivs + beat 2)
+                auto evs = collectAllEvents(*met, 25000, rel);
+                ok &= check((int)evs.size() == factor + 1, "subdivision: exact click count across 1 beat");
+                if ((int)evs.size() == factor + 1) {
+                    ok &= check(evs[0].amp > 0.55f, "subdivision: first click is bar accent");
+                    ok &= check(evs.back().amp > 0.25f && evs.back().amp < 0.55f, "subdivision: beat 2 is main beat");
+                    const int expectedStep = 24000 / factor;
+                    for (int k = 1; k < factor; ++k) {
+                        ok &= check(std::abs(evs[(size_t)k].sampleIndex - k * expectedStep) <= 2,
+                                    "subdivision: interior click spacing");
+                        ok &=
+                            check(evs[(size_t)k].amp < 0.22f, "subdivision: interior click attenuated below main beat");
+                    }
+                }
+            }
+        }
+    }
+
+    // 9. Sound presets (Classic Click, Woodblock, Rimshot, Digital Beep) & sample-rate re-synthesis
+    {
+        auto renderOneClick = [&](SonoAudio::Metronome& met, int totalSamples) {
+            std::vector<float> out((size_t)totalSamples, 0.0f);
+            std::vector<float> outR((size_t)totalSamples, 0.0f);
+            met.resetRelativeStart();
+            met.processMix(totalSamples, out.data(), outR.data(), 0.0, true);
+            return out;
+        };
+
+        auto met = makeMet(3);
+        std::vector<std::vector<float>> rendered;
+        for (int p = 0; p < 4; ++p) {
+            met->setSoundPreset(SonoAudio::Metronome::soundPresetFromIndex(p));
+            auto buf = renderOneClick(*met, 4096);
+            float peak = 0.0f;
+            bool allFinite = true;
+            for (float s : buf) {
+                if (!std::isfinite(s))
+                    allFinite = false;
+                peak = std::max(peak, std::abs(s));
+            }
+            ok &= check(allFinite, "sound preset: all samples finite");
+            ok &= check(peak > 0.2f && peak <= 1.0f, "sound preset: non-silent and bounded peak");
+            rendered.push_back(std::move(buf));
+        }
+
+        // Verify synthesized presets are distinct from Classic Click and from each other
+        auto maxDiff = [](const std::vector<float>& a, const std::vector<float>& b) {
+            float d = 0.0f;
+            for (size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+                d = std::max(d, std::abs(a[i] - b[i]));
+            return d;
+        };
+        ok &= check(maxDiff(rendered[0], rendered[1]) > 0.1f, "Woodblock differs from Classic Click");
+        ok &= check(maxDiff(rendered[1], rendered[2]) > 0.1f, "Rimshot differs from Woodblock");
+        ok &= check(maxDiff(rendered[2], rendered[3]) > 0.1f, "Digital Beep differs from Rimshot");
+
+        // Verify Digital Beep maintains frequency (no pitch drift) when sample rate doubles 48k -> 96k
+        met->setSoundPreset(SonoAudio::MetronomeSoundPreset::DigitalBeep);
+        auto countZeroCrossings = [](const std::vector<float>& x, int start, int len) {
+            int zc = 0;
+            for (int i = start + 1; i < start + len && i < (int)x.size(); ++i)
+                if ((x[(size_t)i - 1] <= 0.0f && x[(size_t)i] > 0.0f) ||
+                    (x[(size_t)i - 1] >= 0.0f && x[(size_t)i] < 0.0f))
+                    ++zc;
+            return zc;
+        };
+        auto beep48 = renderOneClick(*met, 2048);
+        const int zc48 = countZeroCrossings(beep48, 200, 960); // 20 ms at 48 kHz
+
+        met->setSampleRate(96000.0);
+        auto beep96 = renderOneClick(*met, 4096);
+        const int zc96 = countZeroCrossings(beep96, 400, 1920); // 20 ms at 96 kHz
+        ok &= check(zc48 > 40 && std::abs(zc96 - zc48) <= 4,
+                    "Digital Beep preserves pitch across 48k -> 96k sample rate change");
+    }
+
     return ok ? 0 : 1;
 }

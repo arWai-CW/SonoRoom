@@ -149,6 +149,20 @@ int main(int argc, char** argv)
         "VCA Group",
         "Assign VCA Group",
         "Show / Hide VCA group faders (A / B / C / D)",
+        // Metronome Tap Tempo, Sound Presets & Subdivisions
+        "Tap",
+        "Tap Tempo",
+        "Tap Tempo (T)",
+        "Subdivision",
+        "Metronome Subdivision",
+        "Sound",
+        "Metronome Sound",
+        "Classic Click",
+        "Woodblock",
+        "Rimshot",
+        "Digital Beep",
+        "Remote",
+        "Remote Metronome",
     };
 
     const char* coreUtf8Keys[] = {
