@@ -13,6 +13,17 @@ namespace
 {
 constexpr double kTwoPi = 6.28318530717958647692;
 
+// Short cosine fade over the tail of a click buffer so playback stopping on the last
+// sample never produces a step (pop) at the buffer end.
+float tailFadeGain(int i, int numSamples, int fadeSamples) noexcept
+{
+    if (fadeSamples <= 0 || i < numSamples - fadeSamples)
+        return 1.0f;
+    const double x = (double)(i - (numSamples - fadeSamples)) / (double)fadeSamples;
+    const double kPi = kTwoPi * 0.5;
+    return (float)(0.5 * (1.0 + std::cos(kPi * x)));
+}
+
 // Deterministic xorshift32 noise generator for rimshot transients (no std::rand global state).
 float nextDeterministicNoise(uint32_t& state) noexcept
 {
@@ -29,13 +40,15 @@ void synthesizeWoodblock(AudioSampleBuffer& buf, double sr, double freq1, double
     float* dst = buf.getWritePointer(0);
     const double decaySamples = std::max(1.0, sr * (decayMs / 1000.0));
     const double attackSamples = std::max(1.0, sr * 0.0008); // 0.8 ms crisp attack
+    const int fadeSamples = std::max(4, std::min(numSamples / 4, (int)std::lrint(sr * 0.003)));
     for (int i = 0; i < numSamples; ++i) {
         const double t = i / sr;
         const double attack = std::min(1.0, i / attackSamples);
         const double env = attack * std::exp(-i / decaySamples);
         const double body = 0.72 * std::sin(kTwoPi * freq1 * t) + 0.28 * std::sin(kTwoPi * freq2 * t);
         const double click = 0.35 * std::exp(-i / std::max(1.0, sr * 0.0018)) * std::sin(kTwoPi * freq2 * 1.45 * t);
-        dst[i] = (float)std::clamp((body + click) * env * amp, -0.95, 0.95);
+        const double gain = env * (double)tailFadeGain(i, numSamples, fadeSamples);
+        dst[i] = (float)std::clamp((body + click) * gain * amp, -0.95, 0.95);
     }
 }
 
@@ -48,6 +61,7 @@ void synthesizeRimshot(AudioSampleBuffer& buf, double sr, double bodyFreq, doubl
     const double bodyDecay = std::max(1.0, sr * (decayMs / 1000.0));
     const double noiseDecay = std::max(1.0, sr * (decayMs * 0.38 / 1000.0));
     const double attackSamples = std::max(1.0, sr * 0.0004);
+    const int fadeSamples = std::max(4, std::min(numSamples / 4, (int)std::lrint(sr * 0.004)));
     uint32_t rng = seed != 0 ? seed : 0x12345678U;
     float prevNoise = 0.0f;
     for (int i = 0; i < numSamples; ++i) {
@@ -59,7 +73,8 @@ void synthesizeRimshot(AudioSampleBuffer& buf, double sr, double bodyFreq, doubl
         const double noiseTerm = 0.65 * hpNoise * std::exp(-i / noiseDecay);
         const double bodyTerm = (0.55 * std::sin(kTwoPi * bodyFreq * t) + 0.30 * std::sin(kTwoPi * crackFreq * t)) *
                                 std::exp(-i / bodyDecay);
-        dst[i] = (float)std::clamp((noiseTerm + bodyTerm) * attack * amp, -0.95, 0.95);
+        const double gain = attack * (double)tailFadeGain(i, numSamples, fadeSamples);
+        dst[i] = (float)std::clamp((noiseTerm + bodyTerm) * gain * amp, -0.95, 0.95);
     }
 }
 
