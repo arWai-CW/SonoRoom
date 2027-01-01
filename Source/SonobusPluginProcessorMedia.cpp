@@ -114,28 +114,6 @@ std::unique_ptr<AudioFormat> makeRecordingAudioFormat(SonobusAudioProcessor::Rec
 
 std::unique_ptr<OutputStream> makeRecordingStream(const URL& parent, String& name, URL& returl, const String& mimetype)
 {
-#if JUCE_ANDROID
-    auto parentTree = AndroidDocument::fromDocument(parent);
-    if (!parentTree.hasValue() && parent.isLocalFile())
-        parentTree = AndroidDocument::fromFile(parent.getLocalFile());
-    if (parentTree.hasValue()) {
-        auto fileurl = parent.getChildURL(name);
-        auto bname = File::getCurrentWorkingDirectory().getChildFile(name).getFileNameWithoutExtension();
-        auto doc = parentTree.createChildDocumentWithTypeAndName(mimetype, bname);
-        if (!doc.hasValue()) {
-            if (fileurl.isLocalFile()) {
-                auto file = fileurl.getLocalFile().getNonexistentSibling();
-                name = file.getFileName();
-                returl = URL(file);
-                return std::unique_ptr<OutputStream>(file.createOutputStream());
-            }
-        } else {
-            returl = doc.getUrl();
-            return doc.createOutputStream();
-        }
-    }
-    return nullptr;
-#else
     juce::ignoreUnused(mimetype);
     URL fileurl = parent.getChildURL(name);
     if (fileurl.isLocalFile()) {
@@ -145,47 +123,18 @@ std::unique_ptr<OutputStream> makeRecordingStream(const URL& parent, String& nam
         return std::unique_ptr<OutputStream>(file.createOutputStream());
     }
     return nullptr;
-#endif
 }
 
 bool deleteExistingRecording(const URL& parent, const String& name)
 {
-#if JUCE_ANDROID
-    auto childurl = parent.getChildURL(name);
-    auto doc = AndroidDocument::fromDocument(childurl);
-    if (doc.hasValue())
-        return doc.deleteDocument();
-    if (childurl.isLocalFile())
-        return childurl.getLocalFile().deleteFile();
-    return false;
-#else
     URL fileurl = parent.getChildURL(name);
     if (fileurl.isLocalFile())
         return fileurl.getLocalFile().deleteFile();
     return false;
-#endif
 }
 
 URL makeRecordingChildDirUrl(const URL& parent, const String& name)
 {
-#if JUCE_ANDROID
-    auto parentTree = AndroidDocument::fromDocument(parent);
-    if (!parentTree.hasValue() && parent.isLocalFile())
-        parentTree = AndroidDocument::fromFile(parent.getLocalFile());
-    if (parentTree.hasValue()) {
-        auto childDir = parentTree.createChildDirectory(name);
-        if (childDir.hasValue())
-            return childDir.getUrl();
-    } else {
-        auto recdirurl = parent.getChildURL(name);
-        if (recdirurl.isLocalFile()) {
-            File recdir = recdirurl.getLocalFile().getNonexistentSibling();
-            if (recdir.createDirectory())
-                return URL(recdir);
-        }
-    }
-    return URL();
-#else
     auto recdirurl = parent.getChildURL(name);
     if (recdirurl.isLocalFile()) {
         File recdir = recdirurl.getLocalFile().getNonexistentSibling();
@@ -193,7 +142,6 @@ URL makeRecordingChildDirUrl(const URL& parent, const String& name)
             return URL(recdir);
     }
     return URL();
-#endif
 }
 
 roomrecorder::StemConfig makeStemConfigFromWriter(std::unique_ptr<AudioFormatWriter> writer, int numChannels)
@@ -211,29 +159,63 @@ roomrecorder::StemConfig makeStemConfigFromWriter(std::unique_ptr<AudioFormatWri
     return cfg;
 }
 
+struct RecordingWriterSpec {
+    SonobusAudioProcessor::RecordFileFormat fileFormat = SonobusAudioProcessor::FileFormatWAV;
+    String baseExt;
+    double sampleRate = 48000.0;
+    int bitsPerSample = 24;
+};
+
+std::string makePeerStemBaseName(const String& userName)
+{
+    return "02_" + roomrecorder::sanitizeStemName(userName.toStdString(), "Peer");
+}
+
+std::unique_ptr<AudioFormatWriter> createRecordingWriter(const URL& dir, const std::string& stemName, int numChannels,
+                                                         const RecordingWriterSpec& spec, URL& returl,
+                                                         String* errorOut = nullptr)
+{
+    int stemQual = 0;
+    String stemExt;
+    String stemMime;
+    auto stemFormat = makeRecordingAudioFormat(spec.fileFormat, numChannels, spec.baseExt, stemQual, stemExt, stemMime);
+    if (!stemFormat)
+        return nullptr;
+
+    String fileName = File::createLegalFileName(String::fromUTF8(stemName.c_str()) + stemExt);
+
+    if (auto fileStream = makeRecordingStream(dir, fileName, returl, stemMime)) {
+        if (auto writer = stemFormat->createWriterFor(fileStream, AudioFormatWriter::Options{}
+                                                                      .withSampleRate(spec.sampleRate)
+                                                                      .withNumChannels(numChannels)
+                                                                      .withBitsPerSample(spec.bitsPerSample)
+                                                                      .withQualityOptionIndex(stemQual))) {
+            return writer;
+        }
+        if (errorOut != nullptr)
+            *errorOut = TRANS("Error creating writer for ") + returl.toString(false);
+        else
+            DBG("Error creating mid-session user writer for " << returl.toString(false));
+    } else {
+        if (errorOut != nullptr)
+            *errorOut = TRANS("Error creating output file: ") + dir.getChildURL(fileName).toString(false);
+        else
+            DBG("Error creating mid-session user output file: " << dir.getChildURL(fileName).toString(false));
+    }
+    return nullptr;
+}
+
 } // namespace
 
 bool SonobusAudioProcessor::startOneClickRecording()
 {
     URL baseDir = mDefaultRecordDir;
-#if !(JUCE_IOS || JUCE_ANDROID)
     if (baseDir.isEmpty()) {
         File fallback =
             File::getSpecialLocation(File::userMusicDirectory).getChildFile("SonoRoom").getChildFile("Recordings");
         baseDir = URL(fallback);
         mDefaultRecordDir = baseDir;
     }
-#elif JUCE_IOS
-    if (baseDir.isEmpty()) {
-        baseDir = URL(File::getSpecialLocation(File::userDocumentsDirectory));
-        mDefaultRecordDir = baseDir;
-    }
-#else
-    if (baseDir.isEmpty()) {
-        mLastError = TRANS("No recording directory configured");
-        return false;
-    }
-#endif
 
     if (baseDir.isLocalFile()) {
         File dir = baseDir.getLocalFile();
@@ -296,50 +278,43 @@ bool SonobusAudioProcessor::startRecordingToFile(const URL& recordLocationUrl, c
     URL activeRecDirUrl;
     std::unordered_set<std::string> usedNames;
 
-    auto createWriter = [&](const URL& dir, String stemBaseName, int numChannels, URL& returl,
+    const RecordingWriterSpec writerSpec{fileformat, baseExt, sampleRate, bitsPerSample};
+
+    auto createWriter = [&](const URL& dir, const String& stemBaseName, int numChannels, URL& returl,
                             bool deduplicate) -> std::unique_ptr<AudioFormatWriter> {
-        int stemQual = 0;
-        String stemExt;
-        String stemMime;
-        auto stemFormat = makeRecordingAudioFormat(fileformat, numChannels, baseExt, stemQual, stemExt, stemMime);
-        if (!stemFormat)
-            return nullptr;
+        const std::string sanitized = roomrecorder::sanitizeStemName(stemBaseName.toStdString(), "Track");
+        const std::string finalStem = deduplicate ? roomrecorder::deduplicateStemName(sanitized, usedNames) : sanitized;
 
-        std::string sanitized = roomrecorder::sanitizeStemName(stemBaseName.toStdString(), "Track");
-        std::string finalStem = deduplicate ? roomrecorder::deduplicateStemName(sanitized, usedNames) : sanitized;
-
-        String fileName = String::fromUTF8(finalStem.c_str()) + stemExt;
-        fileName = File::createLegalFileName(fileName);
-
-        if (auto fileStream = makeRecordingStream(dir, fileName, returl, stemMime)) {
-            if (auto writer = stemFormat->createWriterFor(fileStream, AudioFormatWriter::Options{}
-                                                                          .withSampleRate(sampleRate)
-                                                                          .withNumChannels(numChannels)
-                                                                          .withBitsPerSample(bitsPerSample)
-                                                                          .withQualityOptionIndex(stemQual))) {
-                return writer;
-            }
-            mLastError = TRANS("Error creating writer for ") + returl.toString(false);
-            DBG(mLastError);
-        } else {
-            mLastError = TRANS("Error creating output file: ") + dir.getChildURL(fileName).toString(false);
+        String error;
+        auto writer = createRecordingWriter(dir, finalStem, numChannels, writerSpec, returl, &error);
+        if (!writer && error.isNotEmpty()) {
+            mLastError = error;
             DBG(mLastError);
         }
-        return nullptr;
+        return writer;
+    };
+
+    auto registerBus = [&](const URL& dir, roomrecorder::BusStem stem, const String& stemBaseName, int numChannels,
+                           bool deduplicate, const char* logPrefix, bool overwriteMainUrl = false) -> bool {
+        juce::ignoreUnused(logPrefix);
+        URL returl;
+        if (auto writer = createWriter(dir, stemBaseName, numChannels, returl, deduplicate)) {
+            if (mRecorderEngine.registerBusStem(stem, makeStemConfigFromWriter(std::move(writer), numChannels))) {
+                DBG(logPrefix << returl.toString(false));
+                if (overwriteMainUrl || mainreturl.isEmpty())
+                    mainreturl = returl;
+                ret = true;
+                return true;
+            }
+        }
+        return false;
     };
 
     if (recordOptions == RecordMix) {
         deleteExistingRecording(recordLocationUrl, usefile.getFileName());
-        URL returl;
-        if (auto writer = createWriter(recordLocationUrl, usefile.getFileNameWithoutExtension(), totalRecordingChannels,
-                                       returl, false)) {
-            if (mRecorderEngine.registerBusStem(roomrecorder::BusStem::Master,
-                                                makeStemConfigFromWriter(std::move(writer), totalRecordingChannels))) {
-                DBG("Started recording only mix file " << returl.toString(false));
-                mainreturl = returl;
-                activeRecDirUrl = recordLocationUrl;
-                ret = true;
-            }
+        if (registerBus(recordLocationUrl, roomrecorder::BusStem::Master, usefile.getFileNameWithoutExtension(),
+                        totalRecordingChannels, false, "Started recording only mix file ", true)) {
+            activeRecDirUrl = recordLocationUrl;
         }
     } else {
         auto recdir = makeRecordingChildDirUrl(recordLocationUrl, usefile.getFileNameWithoutExtension());
@@ -351,18 +326,9 @@ bool SonobusAudioProcessor::startRecordingToFile(const URL& recordLocationUrl, c
         }
         activeRecDirUrl = recdir;
 
-        if (recordOptions & RecordMix) {
-            URL returl;
-            if (auto writer = createWriter(recdir, "00_Master", totalRecordingChannels, returl, true)) {
-                if (mRecorderEngine.registerBusStem(
-                        roomrecorder::BusStem::Master,
-                        makeStemConfigFromWriter(std::move(writer), totalRecordingChannels))) {
-                    DBG("Created master output file: " << returl.toString(false));
-                    mainreturl = returl;
-                    ret = true;
-                }
-            }
-        }
+        if (recordOptions & RecordMix)
+            registerBus(recdir, roomrecorder::BusStem::Master, "00_Master", totalRecordingChannels, true,
+                        "Created master output file: ", true);
 
         if (recordOptions & RecordSelf) {
             int selfChans = 0;
@@ -377,57 +343,21 @@ bool SonobusAudioProcessor::startRecordingToFile(const URL& recordLocationUrl, c
             mSelfRecordChannels = jlimit(
                 1, MAX_PANNERS, selfChans > 0 ? selfChans : mActiveInputChannels.load(std::memory_order_relaxed));
 
-            URL returl;
-            if (auto writer = createWriter(recdir, "01_Self", mSelfRecordChannels, returl, true)) {
-                if (mRecorderEngine.registerBusStem(roomrecorder::BusStem::Self,
-                                                    makeStemConfigFromWriter(std::move(writer), mSelfRecordChannels))) {
-                    DBG("Created self output file: " << returl.toString(false));
-                    if (mainreturl.isEmpty())
-                        mainreturl = returl;
-                    ret = true;
-                }
-            }
+            registerBus(recdir, roomrecorder::BusStem::Self, "01_Self", mSelfRecordChannels, true,
+                        "Created self output file: ");
         }
 
-        if (recordOptions & RecordMixMinusSelf) {
-            URL returl;
-            if (auto writer = createWriter(recdir, "MixMinusSelf", totalRecordingChannels, returl, true)) {
-                if (mRecorderEngine.registerBusStem(
-                        roomrecorder::BusStem::MixMinus,
-                        makeStemConfigFromWriter(std::move(writer), totalRecordingChannels))) {
-                    DBG("Created mix-minus output file: " << returl.toString(false));
-                    if (mainreturl.isEmpty())
-                        mainreturl = returl;
-                    ret = true;
-                }
-            }
-        }
+        if (recordOptions & RecordMixMinusSelf)
+            registerBus(recdir, roomrecorder::BusStem::MixMinus, "MixMinusSelf", totalRecordingChannels, true,
+                        "Created mix-minus output file: ");
 
-        if (recordOptions & RecordSharedAux1) {
-            URL returl;
-            if (auto writer = createWriter(recdir, "Aux1_SharedReverb", 2, returl, true)) {
-                if (mRecorderEngine.registerBusStem(roomrecorder::BusStem::SharedAux1,
-                                                    makeStemConfigFromWriter(std::move(writer), 2))) {
-                    DBG("Created shared aux1 output file: " << returl.toString(false));
-                    if (mainreturl.isEmpty())
-                        mainreturl = returl;
-                    ret = true;
-                }
-            }
-        }
+        if (recordOptions & RecordSharedAux1)
+            registerBus(recdir, roomrecorder::BusStem::SharedAux1, "Aux1_SharedReverb", 2, true,
+                        "Created shared aux1 output file: ");
 
-        if (recordOptions & RecordSharedAux2) {
-            URL returl;
-            if (auto writer = createWriter(recdir, "Aux2_SharedAux2", 2, returl, true)) {
-                if (mRecorderEngine.registerBusStem(roomrecorder::BusStem::SharedAux2,
-                                                    makeStemConfigFromWriter(std::move(writer), 2))) {
-                    DBG("Created shared aux2 output file: " << returl.toString(false));
-                    if (mainreturl.isEmpty())
-                        mainreturl = returl;
-                    ret = true;
-                }
-            }
-        }
+        if (recordOptions & RecordSharedAux2)
+            registerBus(recdir, roomrecorder::BusStem::SharedAux2, "Aux2_SharedAux2", 2, true,
+                        "Created shared aux2 output file: ");
 
         if (recordOptions & RecordIndividualUsers) {
             struct PeerSnap {
@@ -451,8 +381,7 @@ bool SonobusAudioProcessor::startRecordingToFile(const URL& recordLocationUrl, c
 
             for (const auto& peer : peers) {
                 const int numchan = jlimit(1, MAX_PANNERS, peer.recvChannels);
-                const std::string cleanPeer = roomrecorder::sanitizeStemName(peer.userName.toStdString(), "Peer");
-                const String userBaseName = String("02_") + String::fromUTF8(cleanPeer.c_str());
+                const String userBaseName = String::fromUTF8(makePeerStemBaseName(peer.userName).c_str());
 
                 URL returl;
                 if (auto writer = createWriter(recdir, userBaseName, numchan, returl, true)) {
@@ -524,39 +453,20 @@ bool SonobusAudioProcessor::registerPeerRecorderStem(uint64_t recorderId, const 
         activeOpts = mActiveRecordOptions;
         baseExt = mActiveRecordExt;
 
-        const std::string cleanPeer = roomrecorder::sanitizeStemName(userName.toStdString(), "Peer");
-        const std::string baseName = "02_" + cleanPeer;
-        finalStem = roomrecorder::deduplicateStemName(baseName, mActiveRecordUsedNames);
+        finalStem = roomrecorder::deduplicateStemName(makePeerStemBaseName(userName), mActiveRecordUsedNames);
     }
 
     if ((activeOpts & RecordIndividualUsers) == 0 || sampleRate <= 0.0)
         return false;
 
     const int numchan = jlimit(1, MAX_PANNERS, recvChannels > 0 ? recvChannels : 2);
-    int stemQual = 0;
-    String stemExt;
-    String stemMime;
-    auto stemFormat = makeRecordingAudioFormat(fileformat, numchan, baseExt, stemQual, stemExt, stemMime);
-    if (!stemFormat)
-        return false;
-
-    String userfilename = File::createLegalFileName(String::fromUTF8(finalStem.c_str()) + stemExt);
+    const RecordingWriterSpec writerSpec{fileformat, baseExt, sampleRate, bitsPerSample};
     URL returl;
-    if (auto fileStream = makeRecordingStream(dir, userfilename, returl, stemMime)) {
-        if (auto writer = stemFormat->createWriterFor(fileStream, AudioFormatWriter::Options{}
-                                                                      .withSampleRate(sampleRate)
-                                                                      .withNumChannels(numchan)
-                                                                      .withBitsPerSample(bitsPerSample)
-                                                                      .withQualityOptionIndex(stemQual))) {
-            if (mRecorderEngine.registerPeerStem(recorderId, makeStemConfigFromWriter(std::move(writer), numchan))) {
-                DBG("Registered mid-session user stem: " << returl.toString(false));
-                return true;
-            }
-        } else {
-            DBG("Error creating mid-session user writer for " << returl.toString(false));
+    if (auto writer = createRecordingWriter(dir, finalStem, numchan, writerSpec, returl)) {
+        if (mRecorderEngine.registerPeerStem(recorderId, makeStemConfigFromWriter(std::move(writer), numchan))) {
+            DBG("Registered mid-session user stem: " << returl.toString(false));
+            return true;
         }
-    } else {
-        DBG("Error creating mid-session user output file: " << dir.getChildURL(userfilename).toString(false));
     }
     return false;
 }

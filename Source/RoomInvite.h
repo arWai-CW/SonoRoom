@@ -82,6 +82,39 @@ namespace RoomInvite
         return url.toString(true);
     }
 
+    struct RoomShareState {
+        bool shortInvite = false;
+        bool hasPassword = false;
+        bool isPublic = false;
+        juce::String shareableCode;
+        juce::String linkWithPassword;
+        juce::String linkWithoutPassword;
+    };
+
+    inline RoomShareState buildRoomShareState(const juce::String& groupName, const juce::String& password,
+                                              bool isPublic, const RoomServerAddress::Address& server = {})
+    {
+        RoomShareState state;
+        if (groupName.isEmpty())
+            return state;
+
+        state.isPublic = isPublic;
+        const auto code = parseCode(groupName);
+        state.shortInvite = code.isNotEmpty() && code == groupName && !isPublic && password.isEmpty();
+        if (state.shortInvite) {
+            state.shareableCode = shareableCode(code, server);
+            state.linkWithPassword = link(code, server);
+            state.linkWithoutPassword = state.linkWithPassword;
+            return state;
+        }
+
+        state.hasPassword = password.isNotEmpty();
+        state.linkWithPassword = parameterLink(groupName, password, isPublic, server);
+        state.linkWithoutPassword =
+            state.hasPassword ? parameterLink(groupName, {}, isPublic, server) : state.linkWithPassword;
+        return state;
+    }
+
     inline bool isParameterLink(const juce::URL& url)
     {
         const auto base = url.toString(false);
