@@ -86,7 +86,7 @@ jobs:
             clang++ $BASE_FLAGS -w $AOO_FLAGS -c "$src" -o "$obj"
           ' _
 
-          printf '%s\0' test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds test_aoo_codec_change | xargs -0 -n 1 -P "$JOBS" bash -c '
+          printf '%s\0' test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change | xargs -0 -n 1 -P "$JOBS" bash -c '
             set -euo pipefail
             t="$1"
             echo "[asan+ubsan] building & running $t"
@@ -157,7 +157,7 @@ jobs:
             clang++ $BASE_FLAGS -w $AOO_FLAGS -c "$src" -o "$obj"
           ' _
 
-          printf '%s\0' test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_channel_bounds test_aoo_codec_change | xargs -0 -n 1 -P "$JOBS" bash -c '
+          printf '%s\0' test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change | xargs -0 -n 1 -P "$JOBS" bash -c '
             set -euo pipefail
             t="$1"
             echo "[tsan] building & running $t"

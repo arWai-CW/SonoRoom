@@ -44,6 +44,7 @@ TESTS=(
     "test_room_direct_invite_policy.cpp"
     "test_room_endpoint_table.cpp"
     "test_room_drawer_layout.cpp"
+    "test_room_tap_tempo.cpp"
 )
 
 run_hash_stdin() {

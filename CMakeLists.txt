@@ -705,6 +705,7 @@ if(SONOROOM_BUILD_TESTS)
         room_peer_dispatch_index
         room_direct_invite_policy
         room_drawer_layout
+        room_tap_tempo
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)
@@ -816,6 +817,11 @@ if(SONOROOM_BUILD_TESTS)
     add_executable(aoo_sink_needs_send_test scripts/test_aoo_sink_needs_send.cpp)
     target_link_libraries(aoo_sink_needs_send_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_sink_needs_send COMMAND aoo_sink_needs_send_test)
+
+    add_executable(aoo_sink_limits_test scripts/test_aoo_sink_limits.cpp)
+    target_include_directories(aoo_sink_limits_test PRIVATE Source)
+    target_link_libraries(aoo_sink_limits_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_sink_limits COMMAND aoo_sink_limits_test)
 
     add_executable(aoo_sink_channel_bounds_test scripts/test_aoo_sink_channel_bounds.cpp)
     target_link_libraries(aoo_sink_channel_bounds_test PRIVATE sonoroom_test_aoo_pcm)
