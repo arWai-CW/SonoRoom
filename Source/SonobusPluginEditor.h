@@ -9,6 +9,8 @@
 #include "SonoLookAndFeel.h"
 #include "RoomPendingPeers.h"
 #include "RoomReconnectState.h"
+#include "RoomStatusAction.h"
+#include "RoomStatusPolicy.h"
 
 class RoomLobbyView;
 class SharedReverbWindow;
@@ -129,7 +131,8 @@ private:
     void showAudioSettings();
     void openRoomAudioSettingsDrawer(std::unique_ptr<Component> selector);
     void setRoomHomeBounds(juce::Rectangle<int> bounds);
-    void showRoomChip(const String& text);
+    void showRoomChip(const String& text, roomstatus::Severity severity = roomstatus::Severity::Info,
+                      roomstatus::Action action = {});
     String roomShareText() const;
     void updateServerStatusLabel(const String& mesg, bool mainonly = true);
     void addChatSystemMessage(const String& group, const String& user, const String& message);
@@ -161,14 +164,27 @@ private:
     void setupSimpleRoom();
     bool isSimpleRoomVisible() const;
     bool layoutSimpleRoom(juce::Rectangle<int> bounds);
-    void setSimpleRoomStatus(const String& status);
+    struct LastJoinRequest {
+        String inviteText;
+        String usernameOverride;
+        bool creating = false;
+        bool valid = false;
+    };
+    LastJoinRequest lastJoinRequest;
+    void setSimpleRoomStatus(const String& status, roomstatus::Severity severity = roomstatus::Severity::Info,
+                             roomstatus::Action action = {});
+    void clearSimpleRoomProgressStatus();
+    bool dismissSimpleRoomStatusOnEscape();
     void refreshSimpleRoomParticipants();
     void joinFromInvite(const String& text, const String& usernameOverride = {}, bool creating = false);
+    void retryLastJoin();
+    void cancelPendingInviteJoin();
     bool readSimpleRoomServer(AooServerConnectionInfo& info);
     void updateSimpleRoomServerField();
     void updateSimpleRoomUsernameField();
     void updateSimpleRoom();
-    void finishInviteJoin(const String& status);
+    void finishInviteJoin(const String& status, roomstatus::Severity severity = roomstatus::Severity::Info,
+                          roomstatus::Action action = {});
 
     RoomPendingPeers pendingPeers;
     unsigned int connectRequestId = 0;
