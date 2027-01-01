@@ -7,6 +7,7 @@
 #include "RoomMixerView.h"
 #include "SharedReverbView.h"
 
+#include "RoomDrawerLayout.h"
 #include "RoomInvite.h"
 #include "RoomPendingPeers.h"
 #include "RoomLocalization.h"
@@ -860,17 +861,27 @@ public:
         lockRoomButton.setIconOnly(true);
         lockRoomButton.setVisible(false);
         lockRoomButton.onClick = [this] {
-            if (!processor.canToggleRoomLock())
+            if (!inRoom)
                 return;
-            const bool nextLocked = !processor.isRoomLocked();
-            if (processor.setRoomLocked(nextLocked)) {
-                syncRoomLockButton(true);
-                showChip(nextLocked ? TRANS("Room locked — new members blocked") : TRANS("Room unlocked"));
-            } else {
-                syncRoomLockButton(true);
-                const auto host = processor.getRoomLockHost();
-                showChip(host.isNotEmpty() ? TRANS("Room locked by ") + host : TRANS("Unable to change room lock"));
+            if (!processor.isRoomLocked()) {
+                if (!processor.canToggleRoomLock())
+                    return;
+                if (processor.setRoomLocked(true)) {
+                    syncRoomLockButton(true);
+                    showChip(TRANS("Room locked — new members blocked"));
+                } else {
+                    syncRoomLockButton(true);
+                    const auto host = processor.getRoomLockHost();
+                    showChip(host.isNotEmpty() ? TRANS("Room locked by ") + host : TRANS("Unable to change room lock"));
+                }
+                return;
             }
+            if (processor.canToggleRoomLock()) {
+                openRoomLockPopover();
+                return;
+            }
+            const auto host = processor.getRoomLockHost();
+            showChip(host.isNotEmpty() ? TRANS("Room locked by ") + host : TRANS("Room locked"));
         };
         copy.setIcon(RoomButton::Icon::link);
         copy.setIconOnly(true);
@@ -971,6 +982,9 @@ public:
         };
 
         drawer.onClose = [this] { closeDrawer(); };
+        knockBanner.onAllow = [this](const String& user) { admitPendingUser(user); };
+        knockBanner.onDismiss = [this](const String& user) { dismissPendingUser(user); };
+        addChildComponent(knockBanner);
         addChildComponent(drawerScrim);
         addChildComponent(drawer);
 
@@ -1027,6 +1041,7 @@ public:
     {
         meterTimer.stop();
         stopTimer();
+        dismissRoomLockPopover();
         pipOverlay.dismiss();
         setLookAndFeel(nullptr);
     }
@@ -1088,6 +1103,8 @@ public:
         }
 
         Component* contentComponent() const { return content.get(); }
+
+        int contentWidth() const { return viewport.getMaximumVisibleWidth(); }
 
         void setDrawerTitle(const String& text)
         {
@@ -1202,7 +1219,15 @@ public:
         if (!selector)
             return;
         rememberDrawerTrigger();
-        drawer.setContent(std::move(selector), 548);
+        int prefHeight = 548;
+        if (auto* responsive = dynamic_cast<roomdrawer::ResponsiveDrawerContent*>(selector.get())) {
+            responsive->setPreferredDrawerHeightCallback([this](int newHeight) {
+                if (drawerKind == DrawerKind::audioSettings)
+                    drawer.setPreferredHeight(newHeight);
+            });
+            prefHeight = responsive->preferredDrawerHeightForWidth(drawer.contentWidth());
+        }
+        drawer.setContent(std::move(selector), prefHeight);
         drawerKind = DrawerKind::audioSettings;
         drawer.setDrawerTitle(TRANS("Audio Settings"));
         finishDrawerOpen();
@@ -1230,8 +1255,17 @@ public:
 
     void refreshAudioSettingsDrawer(std::unique_ptr<Component> selector)
     {
-        if (drawerKind == DrawerKind::audioSettings && selector)
-            drawer.setContent(std::move(selector), 548);
+        if (drawerKind == DrawerKind::audioSettings && selector) {
+            int prefHeight = 548;
+            if (auto* responsive = dynamic_cast<roomdrawer::ResponsiveDrawerContent*>(selector.get())) {
+                responsive->setPreferredDrawerHeightCallback([this](int newHeight) {
+                    if (drawerKind == DrawerKind::audioSettings)
+                        drawer.setPreferredHeight(newHeight);
+                });
+                prefHeight = responsive->preferredDrawerHeightForWidth(drawer.contentWidth());
+            }
+            drawer.setContent(std::move(selector), prefHeight);
+        }
     }
 
     void refreshLanguageSelector(const String& overrideCode)
@@ -1276,11 +1310,15 @@ public:
         drawerPeerName = peerName;
         const auto master = processor.getMasterInsert();
         const bool isMaster = !target.owner_before(master) && !master.owner_before(target);
-        drawer.setContent(std::make_unique<roompeerreceive::View>(
-                              std::move(target), peerName,
-                              isMaster ? roompeerreceive::View::masterScopeKey()
-                                       : roompeerreceive::View::defaultReceiveScopeKey()),
-                          roompeerreceive::View::preferredHeight);
+        auto view = std::make_unique<roompeerreceive::View>(std::move(target), peerName,
+                                                            isMaster ? roompeerreceive::View::masterScopeKey()
+                                                                     : roompeerreceive::View::defaultReceiveScopeKey());
+        view->onPreferredHeightChanged = [this](int newHeight) {
+            if (drawerKind == DrawerKind::peerInserts)
+                drawer.setPreferredHeight(newHeight);
+        };
+        const int prefHeight = roompeerreceive::View::preferredHeightForWidth(drawer.contentWidth());
+        drawer.setContent(std::move(view), prefHeight);
         drawerKind = DrawerKind::peerInserts;
         drawer.setDrawerTitle(TRANS("Inserts") + " " + String::fromUTF8("\xC2\xB7") + " " + peerName);
         finishDrawerOpen();
@@ -1443,6 +1481,8 @@ public:
             cancelRenameRoom();
             closeDrawer();
             setChatBubbleOpen(false);
+            knockBanner.setVisible(false);
+            dismissRoomLockPopover();
             pipOverlay.setRoomTitle(inRoom ? roomTitleButton.getTitleText() : TRANS("SonoRoom"));
             pipOverlay.setInRoom(inRoom);
             pipOverlay.setUnreadCount(chatUnreadCount);
@@ -1553,6 +1593,7 @@ public:
             pipOverlay.setUnreadCount(0);
             chip.setVisible(false);
             recIndicatorButton.setVisible(false);
+            clearPendingAdmissions();
         } else if (!wasInRoom) {
             lastSeenChatEventCount = processor.getAllChatEvents().size();
             chatUnreadCount = 0;
@@ -1589,6 +1630,10 @@ public:
         const double nowMs = Time::getMillisecondCounterHiRes();
         if (chip.isVisible() && nowMs - chipSinceMs > 2600.0) {
             chip.setVisible(false);
+            repaint();
+        }
+        if (knockBanner.isVisible() && nowMs - knockBannerSinceMs > 10000.0) {
+            knockBanner.setVisible(false);
             repaint();
         }
         if (inRoom) {
@@ -1871,6 +1916,7 @@ public:
             peers.setBounds(area);
             layoutTiles();
             layoutChatBubble();
+            layoutKnockBanner();
         } else {
             // Home: single centred column
             controlBarHeight = 0;
@@ -1960,6 +2006,20 @@ public:
         const int y = jmax(60, chatButton.getY() - h - 10);
         chatBubble.setBounds(x, y, w, h);
         chatBubble.toFront(false);
+    }
+
+    void layoutKnockBanner()
+    {
+        if (!knockBanner.isVisible() || !inRoom || pipMode)
+            return;
+        const int maxW = jmax(260, getWidth() - 48);
+        const int w = jmin(maxW, jlimit(280, 480, knockBanner.preferredWidth()));
+        const int h = KnockBanner::bannerHeight;
+        const int x = jmax(24, (getWidth() - w) / 2);
+        const int y = jmax(64, roomLink.getBottom() + 8);
+        knockBanner.setBounds(x, y, w, h);
+        if (drawerKind == DrawerKind::none)
+            knockBanner.toFront(false);
     }
 
     void showChipBoundsOnly() {}
@@ -3728,7 +3788,8 @@ public:
     Label codeLabel { {}, TRANS("ROOM CODE OR INVITE LINK") };
     Label roomNameLabel { {}, TRANS("ROOM NAME (OPTIONAL)") };
     Label roomLink;
-    String shareableRoomCode, shareableRoomLink;
+    String shareableRoomCode, shareableRoomLink, shareableRoomLinkWithoutPassword;
+    bool shareableRoomHasPassword = false;
     String defaultRoomTitleText;
     Label inputLabel { {}, TRANS("Your input") };
     Label waiting { {}, TRANS("Waiting for someone to join. Send them your link.") };
@@ -3745,36 +3806,466 @@ public:
     RoomButton copyCode { RoomButton::Style::pill };
     RoomButton leave { RoomButton::Style::danger };
     RoomButton mute { RoomButton::Style::pill };
+    class KnockBanner final : public Component
+    {
+    public:
+        static constexpr int bannerHeight = 42;
+
+        KnockBanner()
+        {
+            messageLabel.setFont(roomFont(13.0f, Font::bold));
+            messageLabel.setColour(Label::textColourId, textPrimary);
+            messageLabel.setJustificationType(Justification::centredLeft);
+            messageLabel.setMinimumHorizontalScale(0.85f);
+            messageLabel.setInterceptsMouseClicks(false, false);
+
+            allowButton.setButtonText(TRANS("Allow"));
+            allowButton.setTitle(TRANS("Allow"));
+            allowButton.onClick = [this] {
+                if (onAllow && currentUserName.isNotEmpty())
+                    onAllow(currentUserName);
+            };
+
+            dismissButton.setButtonText(TRANS("Dismiss"));
+            dismissButton.setTitle(TRANS("Dismiss"));
+            dismissButton.onClick = [this] {
+                if (onDismiss && currentUserName.isNotEmpty())
+                    onDismiss(currentUserName);
+            };
+
+            addAndMakeVisible(messageLabel);
+            addAndMakeVisible(allowButton);
+            addAndMakeVisible(dismissButton);
+        }
+
+        void setRequest(const String& userName, int totalPending)
+        {
+            currentUserName = userName;
+            String text = TRANS("%1 tried to join").replace("%1", userName);
+            if (totalPending > 1)
+                text += " (+" + String(totalPending - 1) + ")";
+            messageLabel.setText(text, dontSendNotification);
+            resized();
+            repaint();
+        }
+
+        const String& getUserName() const noexcept { return currentUserName; }
+
+        int preferredWidth() const
+        {
+            const int textW = GlyphArrangement::getStringWidthInt(messageLabel.getFont(), messageLabel.getText());
+            const int allowW = jmax(
+                68, GlyphArrangement::getStringWidthInt(roomFont(13.5f, Font::bold), allowButton.getButtonText()) + 24);
+            const int dismissW = jmax(
+                68,
+                GlyphArrangement::getStringWidthInt(roomFont(13.5f, Font::bold), dismissButton.getButtonText()) + 20);
+            return 38 + textW + 14 + allowW + 6 + dismissW + 14;
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced(10, 6);
+            r.removeFromLeft(24);
+            const int dismissW = jmax(
+                64,
+                GlyphArrangement::getStringWidthInt(roomFont(13.5f, Font::bold), dismissButton.getButtonText()) + 18);
+            const int allowW = jmax(
+                68, GlyphArrangement::getStringWidthInt(roomFont(13.5f, Font::bold), allowButton.getButtonText()) + 22);
+            dismissButton.setBounds(r.removeFromRight(dismissW));
+            r.removeFromRight(6);
+            allowButton.setBounds(r.removeFromRight(allowW));
+            r.removeFromRight(10);
+            messageLabel.setBounds(r);
+        }
+
+        void paint(Graphics& g) override
+        {
+            auto b = getLocalBounds().toFloat().reduced(1.0f);
+            roomstyle::drawSoftShadow(g, b, 12.0f, 8.0f, {0.0f, 4.0f}, Colour(0x88000000));
+            g.setColour(Colour(0xf5262038));
+            g.fillRoundedRectangle(b, 12.0f);
+            g.setColour(latencyWarn.withAlpha(0.65f));
+            g.drawRoundedRectangle(b, 12.0f, 1.2f);
+            const auto iconBox = Rectangle<float>(b.getX() + 10.0f, b.getCentreY() - 8.0f, 16.0f, 16.0f);
+            RoomButton::drawIcon(g, RoomButton::Icon::lock, iconBox, latencyWarn.brighter(0.2f));
+        }
+
+        std::function<void(const String&)> onAllow;
+        std::function<void(const String&)> onDismiss;
+
+    private:
+        String currentUserName;
+        Label messageLabel;
+        RoomButton allowButton{RoomButton::Style::primary};
+        RoomButton dismissButton{RoomButton::Style::ghost};
+    };
+
+    class RoomLockPopover final : public Component
+    {
+    public:
+        explicit RoomLockPopover(Component::SafePointer<RoomSurface> ownerIn) : owner(ownerIn)
+        {
+            titleLabel.setFont(roomFont(14.5f, Font::bold));
+            titleLabel.setColour(Label::textColourId, textPrimary);
+            titleLabel.setText(TRANS("Room Locked"), dontSendNotification);
+            addAndMakeVisible(titleLabel);
+
+            viewport.setViewedComponent(&content, false);
+            viewport.setScrollBarsShown(true, false);
+            viewport.setScrollBarThickness(6);
+            viewport.getVerticalScrollBar().setColour(ScrollBar::thumbColourId, Colour(0x33ffffff));
+            addAndMakeVisible(viewport);
+
+            unlockButton.setButtonText(TRANS("Unlock room"));
+            unlockButton.setTitle(TRANS("Unlock room"));
+            unlockButton.onClick = [safeOwner = owner, safeThis = Component::SafePointer<RoomLockPopover>(this)] {
+                if (safeOwner)
+                    safeOwner->unlockRoomFromPopover();
+                if (safeThis) {
+                    if (auto* box = safeThis->findParentComponentOfClass<CallOutBox>())
+                        box->dismiss();
+                }
+            };
+            addAndMakeVisible(unlockButton);
+
+            refresh();
+        }
+
+        void refresh()
+        {
+            rows.clear();
+            content.removeAllChildren();
+            if (!owner)
+                return;
+
+            const auto& pending = owner->pendingAdmissions.items();
+            const auto allowed = owner->processor.getRoomLockAllowedUsers();
+            const auto host = owner->processor.getRoomLockHost();
+
+            auto addSectionHeader = [&](const String& text) {
+                auto* lbl = new Label({}, text);
+                lbl->setFont(roomFont(11.5f, Font::bold));
+                lbl->setColour(Label::textColourId, textSecondary);
+                lbl->setJustificationType(Justification::centredLeft);
+                rows.add(lbl);
+                content.addAndMakeVisible(lbl);
+            };
+
+            addSectionHeader(pending.empty() ? TRANS("Waiting to join")
+                                             : TRANS("Waiting to join") + " (" + String((int)pending.size()) + ")");
+
+            if (pending.empty()) {
+                auto* emptyLbl = new Label({}, TRANS("No pending requests"));
+                emptyLbl->setFont(roomFont(12.5f));
+                emptyLbl->setColour(Label::textColourId, textMuted);
+                emptyLbl->setJustificationType(Justification::centredLeft);
+                rows.add(emptyLbl);
+                content.addAndMakeVisible(emptyLbl);
+            } else {
+                for (const auto& req : pending) {
+                    const String userName = String::fromUTF8(req.userName.c_str());
+                    auto* row = new PendingRow(userName, owner);
+                    rows.add(row);
+                    content.addAndMakeVisible(row);
+                }
+            }
+
+            addSectionHeader(TRANS("Allowed members") + " (" + String(allowed.size()) + ")");
+            if (allowed.isEmpty()) {
+                auto* noneLbl = new Label({}, TRANS("None"));
+                noneLbl->setFont(roomFont(12.5f));
+                noneLbl->setColour(Label::textColourId, textMuted);
+                noneLbl->setJustificationType(Justification::centredLeft);
+                rows.add(noneLbl);
+                content.addAndMakeVisible(noneLbl);
+            } else {
+                for (const auto& user : allowed) {
+                    String display = user;
+                    if (host.isNotEmpty() && user == host)
+                        display += " (" + TRANS("Host") + ")";
+                    auto* lbl = new Label({}, display);
+                    lbl->setFont(roomFont(13.0f));
+                    lbl->setColour(Label::textColourId, textPrimary);
+                    lbl->setJustificationType(Justification::centredLeft);
+                    rows.add(lbl);
+                    content.addAndMakeVisible(lbl);
+                }
+            }
+
+            int contentH = 4;
+            for (auto* item : rows) {
+                const bool isRow = dynamic_cast<PendingRow*>(item) != nullptr;
+                contentH += isRow ? 34 : 22;
+            }
+            contentH += 4;
+            const int desiredH = jlimit(180, 380, 44 + contentH + 46);
+            setSize(308, desiredH);
+            resized();
+            repaint();
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced(12, 10);
+            titleLabel.setBounds(r.removeFromTop(24));
+            r.removeFromTop(6);
+            unlockButton.setBounds(r.removeFromBottom(32));
+            r.removeFromBottom(10);
+            viewport.setBounds(r);
+
+            const int innerW = jmax(120, viewport.getMaximumVisibleWidth());
+            int y = 4;
+            for (auto* item : rows) {
+                const int h = dynamic_cast<PendingRow*>(item) != nullptr ? 32 : 20;
+                item->setBounds(0, y, innerW, h);
+                y += h + 2;
+            }
+            content.setSize(innerW, jmax(y + 4, viewport.getHeight()));
+        }
+
+        void paint(Graphics& g) override { g.fillAll(surface); }
+
+    private:
+        class PendingRow final : public Component
+        {
+        public:
+            PendingRow(const String& userNameIn, Component::SafePointer<RoomSurface> ownerIn)
+                : userName(userNameIn), owner(ownerIn)
+            {
+                nameLabel.setFont(roomFont(13.0f, Font::bold));
+                nameLabel.setColour(Label::textColourId, textPrimary);
+                nameLabel.setText(userName, dontSendNotification);
+                nameLabel.setJustificationType(Justification::centredLeft);
+                nameLabel.setMinimumHorizontalScale(0.85f);
+                addAndMakeVisible(nameLabel);
+
+                allowBtn.setButtonText(TRANS("Allow"));
+                allowBtn.setTitle(TRANS("Allow") + " " + userName);
+                allowBtn.onClick = [safeOwner = owner, user = userName] {
+                    if (safeOwner)
+                        safeOwner->admitPendingUser(user);
+                };
+                addAndMakeVisible(allowBtn);
+
+                removeBtn.setButtonText(TRANS("Remove"));
+                removeBtn.setTitle(TRANS("Remove") + " " + userName);
+                removeBtn.onClick = [safeOwner = owner, user = userName] {
+                    if (safeOwner)
+                        safeOwner->dismissPendingUser(user);
+                };
+                addAndMakeVisible(removeBtn);
+            }
+
+            void resized() override
+            {
+                auto r = getLocalBounds().reduced(4, 2);
+                removeBtn.setBounds(r.removeFromRight(62));
+                r.removeFromRight(4);
+                allowBtn.setBounds(r.removeFromRight(58));
+                r.removeFromRight(6);
+                nameLabel.setBounds(r);
+            }
+
+            void paint(Graphics& g) override
+            {
+                g.setColour(surfaceHigh);
+                g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 8.0f);
+            }
+
+        private:
+            String userName;
+            Component::SafePointer<RoomSurface> owner;
+            Label nameLabel;
+            RoomButton allowBtn{RoomButton::Style::primary};
+            RoomButton removeBtn{RoomButton::Style::ghost};
+        };
+
+        Component::SafePointer<RoomSurface> owner;
+        Label titleLabel;
+        Viewport viewport;
+        Component content;
+        OwnedArray<Component> rows;
+        RoomButton unlockButton{RoomButton::Style::danger};
+    };
+
+    void dismissRoomLockPopover()
+    {
+        if (lockPopover) {
+            if (auto* box = lockPopover->findParentComponentOfClass<CallOutBox>())
+                box->dismiss();
+            lockPopover = nullptr;
+        }
+    }
+
+    void openRoomLockPopover()
+    {
+        if (!inRoom || !processor.isRoomLocked() || !processor.canToggleRoomLock())
+            return;
+        if (lockPopover) {
+            dismissRoomLockPopover();
+            return;
+        }
+        auto panel = std::make_unique<RoomLockPopover>(Component::SafePointer<RoomSurface>(this));
+        lockPopover = panel.get();
+        CallOutBox::launchAsynchronously(std::move(panel), lockRoomButton.getScreenBounds(), nullptr);
+    }
+
+    void clearPendingAdmissions()
+    {
+        pendingAdmissions.clear();
+        knockBanner.setVisible(false);
+        dismissRoomLockPopover();
+        lockRoomButton.setBadgeCount(0);
+    }
+
+    void handleBlockedJoin(const String& userName)
+    {
+        const String trimmed = userName.trim();
+        const String display = trimmed.isNotEmpty() ? trimmed : TRANS("Unknown");
+        if (!inRoom || !processor.isRoomLocked() || !processor.canToggleRoomLock() || trimmed.isEmpty()) {
+            showChip(TRANS("Room locked — blocked ") + display);
+            return;
+        }
+
+        const double nowMs = Time::getMillisecondCounterHiRes();
+        if (!pendingAdmissions.recordBlockedJoin(trimmed.toStdString(), nowMs)) {
+            showChip(TRANS("Room locked — blocked ") + display);
+            return;
+        }
+
+        syncRoomLockButton(true);
+        if (!pipMode) {
+            knockBanner.setRequest(trimmed, static_cast<int>(pendingAdmissions.size()));
+            knockBanner.setVisible(true);
+            knockBannerSinceMs = nowMs;
+            layoutKnockBanner();
+            juce::AccessibilityHandler::postAnnouncement(
+                TRANS("%1 tried to join the locked room").replace("%1", trimmed),
+                juce::AccessibilityHandler::AnnouncementPriority::high);
+            repaint();
+        }
+        if (lockPopover)
+            lockPopover->refresh();
+    }
+
+    void admitPendingUser(const String& userName)
+    {
+        const String trimmed = userName.trim();
+        if (trimmed.isEmpty())
+            return;
+
+        const bool added = processor.allowUserIntoLockedRoom(trimmed);
+        pendingAdmissions.remove(trimmed.toStdString());
+        if (knockBanner.isVisible() && knockBanner.getUserName() == trimmed)
+            knockBanner.setVisible(false);
+        syncRoomLockButton(true);
+        if (lockPopover)
+            lockPopover->refresh();
+        if (added) {
+            showChip(TRANS("Allowed %1 — ask them to rejoin").replace("%1", trimmed));
+        } else if (processor.isRoomLocked() && processor.getRoomLockAllowedUsers().contains(trimmed)) {
+            showChip(TRANS("%1 is already allowed").replace("%1", trimmed));
+        } else {
+            showChip(TRANS("Unable to allow %1").replace("%1", trimmed));
+        }
+        repaint();
+    }
+
+    void dismissPendingUser(const String& userName)
+    {
+        const String trimmed = userName.trim();
+        if (trimmed.isEmpty())
+            return;
+
+        pendingAdmissions.remove(trimmed.toStdString());
+        if (knockBanner.isVisible() && knockBanner.getUserName() == trimmed)
+            knockBanner.setVisible(false);
+        syncRoomLockButton(true);
+        if (lockPopover)
+            lockPopover->refresh();
+        repaint();
+    }
+
+    void unlockRoomFromPopover()
+    {
+        if (!inRoom || !processor.canToggleRoomLock())
+            return;
+        if (processor.setRoomLocked(false)) {
+            clearPendingAdmissions();
+            syncRoomLockButton(true);
+            showChip(TRANS("Room unlocked"));
+        } else {
+            syncRoomLockButton(true);
+            const auto host = processor.getRoomLockHost();
+            showChip(host.isNotEmpty() ? TRANS("Room locked by ") + host : TRANS("Unable to change room lock"));
+        }
+    }
+
     void syncRoomLockButton(bool force = false)
     {
         const bool locked = processor.isRoomLocked();
         const bool canToggle = processor.canToggleRoomLock();
         const String host = processor.getRoomLockHost();
-        if (!force && locked == lastRoomLockState && canToggle == lastRoomLockCanToggle && host == lastRoomLockHost) {
+        if (!inRoom || !locked || !canToggle) {
+            if (!pendingAdmissions.empty() || knockBanner.isVisible() || lockPopover != nullptr)
+                clearPendingAdmissions();
+        } else if (!pendingAdmissions.empty()) {
+            const auto allowed = processor.getRoomLockAllowedUsers();
+            std::set<std::string> allowedSet;
+            for (const auto& u : allowed)
+                allowedSet.insert(u.toStdString());
+            pendingAdmissions.pruneAdmitted(allowedSet);
+            if (knockBanner.isVisible()) {
+                bool stillPending = false;
+                const std::string bannerUser = knockBanner.getUserName().toStdString();
+                for (const auto& item : pendingAdmissions.items()) {
+                    if (item.userName == bannerUser) {
+                        stillPending = true;
+                        break;
+                    }
+                }
+                if (!stillPending)
+                    knockBanner.setVisible(false);
+            }
+        }
+        const int pendingCount = (inRoom && locked && canToggle) ? static_cast<int>(pendingAdmissions.size()) : 0;
+        if (!force && locked == lastRoomLockState && canToggle == lastRoomLockCanToggle && host == lastRoomLockHost &&
+            pendingCount == lastRoomLockPendingCount) {
             return;
         }
         lastRoomLockState = locked;
         lastRoomLockCanToggle = canToggle;
         lastRoomLockHost = host;
+        lastRoomLockPendingCount = pendingCount;
         lockRoomButton.setIcon(locked ? RoomButton::Icon::lock : RoomButton::Icon::unlock);
         lockRoomButton.setActiveWarning(locked);
-        lockRoomButton.setEnabled(inRoom && canToggle);
+        lockRoomButton.setEnabled(inRoom);
+        lockRoomButton.setBadgeCount(pendingCount);
         String tip;
         if (!locked)
             tip = TRANS("Lock room (prevent new members from joining)");
+        else if (canToggle && pendingCount > 0)
+            tip = TRANS("Room locked — %1 pending").replace("%1", String(pendingCount));
         else if (canToggle)
-            tip = TRANS("Room locked — click to unlock");
+            tip = TRANS("Room locked — manage access");
         else
             tip = host.isNotEmpty() ? (TRANS("Room locked by ") + host) : TRANS("Room locked");
         lockRoomButton.setTitle(tip);
         lockRoomButton.setTooltip(tip);
+        if (lockPopover)
+            lockPopover->refresh();
     }
 
     RoomButton rebuildRoom { RoomButton::Style::pill };
     RoomButton lockRoomButton{RoomButton::Style::pill};
+    KnockBanner knockBanner;
+    double knockBannerSinceMs = 0.0;
+    roomlock::PendingAdmissionQueue pendingAdmissions;
+    Component::SafePointer<RoomLockPopover> lockPopover;
     bool lastRoomLockState = false;
     bool lastRoomLockCanToggle = true;
     String lastRoomLockHost;
+    int lastRoomLockPendingCount = 0;
     RoomButton pipButton { RoomButton::Style::pill };
     struct RecIndicatorButton final : public juce::Button {
         RecIndicatorButton() : juce::Button("recIndicator")
@@ -4069,8 +4560,29 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         }
     };
     roomHome->copy.onClick = [this] {
-        SystemClipboard::copyTextToClipboard(roomHome->shareableRoomLink);
-        roomHome->showChip(TRANS("Link copied."));
+        if (!roomHome || roomHome->shareableRoomLink.isEmpty())
+            return;
+        if (!roomHome->shareableRoomHasPassword) {
+            SystemClipboard::copyTextToClipboard(roomHome->shareableRoomLink);
+            roomHome->showChip(TRANS("Link copied."));
+            return;
+        }
+        PopupMenu menu;
+        menu.addItem(1, TRANS("Copy link (with password)"));
+        menu.addItem(2, TRANS("Copy link (without password)"));
+        Component::SafePointer<SonobusAudioProcessorEditor> safe(this);
+        menu.showMenuAsync(
+            PopupMenu::Options().withTargetComponent(&roomHome->copy).withMinimumWidth(200), [safe](int result) {
+                if (!safe || !safe->roomHome || result <= 0)
+                    return;
+                if (result == 1 && safe->roomHome->shareableRoomLink.isNotEmpty()) {
+                    SystemClipboard::copyTextToClipboard(safe->roomHome->shareableRoomLink);
+                    safe->roomHome->showChip(TRANS("Link copied."));
+                } else if (result == 2 && safe->roomHome->shareableRoomLinkWithoutPassword.isNotEmpty()) {
+                    SystemClipboard::copyTextToClipboard(safe->roomHome->shareableRoomLinkWithoutPassword);
+                    safe->roomHome->showChip(TRANS("Link copied (without password)."));
+                }
+            });
     };
     roomHome->copyCode.onClick = [this] {
         SystemClipboard::copyTextToClipboard(roomHome->shareableRoomCode);
@@ -4300,6 +4812,20 @@ void SonobusAudioProcessorEditor::notifyRoomLockStateChanged()
         roomHome->syncRoomLockButton(true);
 }
 
+void SonobusAudioProcessorEditor::notifyRoomLockBlockedJoin(const String& userName, bool isLocalBlocked)
+{
+    const String display = userName.isNotEmpty() ? userName : TRANS("Unknown");
+    if (isLocalBlocked) {
+        showRoomChip(TRANS("Room is locked by ") + display);
+        return;
+    }
+    if (roomHome && processor.isRoomLocked() && processor.canToggleRoomLock()) {
+        roomHome->handleBlockedJoin(userName);
+        return;
+    }
+    showRoomChip(TRANS("Room locked — blocked ") + display);
+}
+
 void SonobusAudioProcessorEditor::showSimpleRoom(bool show)
 {
     if (!show && pipActive)
@@ -4401,21 +4927,37 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
     roomHome->defaultRoomTitleText = joined ? TRANS("Room") + " " + activeGroup : TRANS("SonoRoom");
     roomHome->lastRoomTitleRevision = processor.getRoomTitleRevision();
     roomHome->updateDisplayedRoomTitle();
-    const auto code = RoomInvite::parseCode(activeGroup);
-    const bool shortInvite = code.isNotEmpty() && code == activeGroup && !activeInfo.groupIsPublic
-        && activeInfo.groupPassword.isEmpty();
-    const bool showInviteActions = joined && shortInvite && !pipActive;
-    const bool inviteVisibilityChanged = roomHome->copy.isVisible() != showInviteActions
-        || roomHome->copyCode.isVisible() != showInviteActions;
-    roomHome->copy.setVisible(showInviteActions);
-    roomHome->copyCode.setVisible(showInviteActions);
+    const auto server = RoomServerAddress::Address{activeInfo.serverHost, activeInfo.serverPort};
+    const auto shareState = RoomInvite::buildRoomShareState(joined ? activeGroup : String(), activeInfo.groupPassword,
+                                                            activeInfo.groupIsPublic, server);
+    const bool showCopyLink = joined && shareState.linkWithPassword.isNotEmpty() && !pipActive;
+    const bool showCopyCode = joined && shareState.shortInvite && !pipActive;
+    const bool inviteVisibilityChanged =
+        roomHome->copy.isVisible() != showCopyLink || roomHome->copyCode.isVisible() != showCopyCode;
+    roomHome->copy.setVisible(showCopyLink);
+    roomHome->copyCode.setVisible(showCopyCode);
     if (inviteVisibilityChanged)
         roomHome->resized();
-    const auto server = RoomServerAddress::Address { activeInfo.serverHost, activeInfo.serverPort };
-    roomHome->shareableRoomCode = shortInvite ? RoomInvite::shareableCode(code, server) : String();
-    roomHome->shareableRoomLink = shortInvite ? RoomInvite::link(code, server) : String();
-    roomHome->roomLink.setText(shortInvite ? roomHome->shareableRoomCode : TRANS("This room cannot be shared by code."),
-                               dontSendNotification);
+    roomHome->shareableRoomCode = shareState.shareableCode;
+    roomHome->shareableRoomLink = shareState.linkWithPassword;
+    roomHome->shareableRoomLinkWithoutPassword = shareState.linkWithoutPassword;
+    roomHome->shareableRoomHasPassword = shareState.hasPassword;
+    String subtitleText;
+    if (joined && activeGroup.isNotEmpty()) {
+        if (shareState.shortInvite) {
+            subtitleText = roomHome->shareableRoomCode;
+        } else {
+            subtitleText = activeGroup;
+            const String sep = " " + String::fromUTF8("\xC2\xB7") + " ";
+            if (shareState.isPublic)
+                subtitleText += sep + TRANS("Public");
+            if (shareState.hasPassword)
+                subtitleText += sep + TRANS("Password protected");
+            else if (!shareState.isPublic)
+                subtitleText += sep + TRANS("Private");
+        }
+    }
+    roomHome->roomLink.setText(subtitleText, dontSendNotification);
     const bool muted = processor.getValueTreeState().getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0;
     const auto muteText = muted ? TRANS("Unmute") : TRANS("Mute");
     roomHome->mute.setButtonText(muteText);
