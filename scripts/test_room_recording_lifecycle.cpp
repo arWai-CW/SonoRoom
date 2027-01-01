@@ -30,6 +30,12 @@ bool verifyValidAudioFilesInDirectory(const juce::File& dir, double expectedSamp
     formats.registerBasicFormats();
 
     const auto files = dir.findChildFiles(juce::File::findFiles, false, "*.wav;*.flac");
+    {
+        juce::String listing;
+        for (const auto& f : files)
+            listing << f.getFileName() << ":" << f.getSize() << " ";
+        std::cerr << "DIAG: files " << listing.toStdString() << '\n';
+    }
     if (files.isEmpty()) {
         std::cerr << "DIAG: no audio files in " << dir.getFullPathName().toStdString()
                   << " allChildren=" << dir.findChildFiles(juce::File::findFiles, false).size()
