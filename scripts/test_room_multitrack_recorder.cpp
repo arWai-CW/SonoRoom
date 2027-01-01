@@ -487,6 +487,93 @@ void testBlockGuardRaiiAndEarlyExit()
         assert(approxEq(peer.channels[0][i], -0.25f));
 }
 
+void testPushSilenceWraparoundAndPartialOverflow()
+{
+    roomrecorder::StemRingBuffer ring;
+    ring.prepare(2, 64);
+
+    // Fill 50 non-zero samples and pop 40 so writePos_ = 50, readPos_ = 40 (54 free, 14 until wrap).
+    std::vector<std::vector<float>> input(2);
+    fillRamp(input, 0, 50, 0.01f, 1.0f);
+    auto p = ptrs(input);
+    assert(ring.pushPlanar(p.data(), 2, 50) == 50);
+
+    std::vector<std::vector<float>> out(2, std::vector<float>(64, -1.0f));
+    float* outPtrs[2]{out[0].data(), out[1].data()};
+    assert(ring.popPlanar(outPtrs, 2, 40) == 40);
+
+    // Push 30 samples of silence across the wraparound boundary (14 tail + 16 head).
+    assert(ring.pushSilence(30) == 30);
+    assert(ring.getDroppedSamples() == 0);
+    assert(ring.availableToRead() == 40);
+
+    // Push 40 more samples of silence when only 24 free -> partial write of 24, 16 dropped.
+    assert(ring.pushSilence(40) == 24);
+    assert(ring.getDroppedSamples() == 16);
+    assert(ring.availableToRead() == 64);
+
+    // Pop all 64 samples: first 10 are non-zero tail from initial push, next 54 are exact zeros.
+    assert(ring.popPlanar(outPtrs, 2, 64) == 64);
+    for (int i = 0; i < 10; ++i) {
+        assert(approxEq(out[0][static_cast<std::size_t>(i)], 1.0f + 0.01f * static_cast<float>(40 + i)));
+        assert(approxEq(out[1][static_cast<std::size_t>(i)], 1.1f + 0.01f * static_cast<float>(40 + i)));
+    }
+    for (int i = 10; i < 64; ++i) {
+        assert(approxEq(out[0][static_cast<std::size_t>(i)], 0.0f));
+        assert(approxEq(out[1][static_cast<std::size_t>(i)], 0.0f));
+    }
+}
+
+void testMidSessionPendingPeerUnregisterAndSlotReset()
+{
+    roomrecorder::MultitrackRecorderEngine engine;
+    CaptureStem master(2), pendingPeer(1), reusedPeer(1);
+
+    assert(engine.registerBusStem(roomrecorder::BusStem::Master, master.makeConfig()));
+    assert(engine.beginSession(1));
+
+    // Advance one block of 128 samples.
+    std::vector<std::vector<float>> mBuf(2);
+    fillRamp(mBuf, 0, 128, 0.0f, 0.25f);
+    auto pm = ptrs(mBuf);
+    assert(engine.beginBlock());
+    assert(engine.writeBus(roomrecorder::BusStem::Master, pm.data(), 2, 128));
+    engine.commitBlock(128);
+
+    // Register a peer mid-session (PendingActivation) and immediately unregister before next beginBlock().
+    assert(engine.registerPeerStem(701, pendingPeer.makeConfig()));
+    assert(engine.hasPeerStem(701));
+    assert(engine.unregisterPeerStem(701));
+    assert(!engine.hasPeerStem(701));
+
+    // Wait for drain thread to close and reset the slot, then verify slot reuse with a new peer.
+    for (int attempt = 0; attempt < 200 && !pendingPeer.closed.load(std::memory_order_acquire); ++attempt)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    assert(pendingPeer.closed.load(std::memory_order_acquire));
+    assert(pendingPeer.sampleCount() == 128);
+    for (std::size_t i = 0; i < 128; ++i)
+        assert(approxEq(pendingPeer.channels[0][i], 0.0f));
+
+    assert(engine.registerPeerStem(702, reusedPeer.makeConfig()));
+    std::vector<std::vector<float>> pBuf(1);
+    fillRamp(mBuf, 128, 64, 0.0f, 0.5f);
+    fillRamp(pBuf, 128, 64, 0.0f, 0.75f);
+    pm = ptrs(mBuf);
+    auto pp = ptrs(pBuf);
+    assert(engine.beginBlock());
+    assert(engine.writeBus(roomrecorder::BusStem::Master, pm.data(), 2, 64));
+    assert(engine.writePeer(702, pp.data(), 1, 64));
+    engine.commitBlock(64);
+
+    engine.endSession();
+    assert(master.sampleCount() == 192 && master.closed.load());
+    assert(reusedPeer.sampleCount() == 192 && reusedPeer.closed.load());
+    for (std::size_t i = 0; i < 128; ++i)
+        assert(approxEq(reusedPeer.channels[0][i], 0.0f));
+    for (std::size_t i = 128; i < 192; ++i)
+        assert(approxEq(reusedPeer.channels[0][i], 0.75f));
+}
+
 } // namespace
 
 int main()
@@ -500,6 +587,8 @@ int main()
     testUnregisterBeforeBeginSessionFreesSlot();
     testEngineDetectsPartialWriteOverflow();
     testBlockGuardRaiiAndEarlyExit();
+    testPushSilenceWraparoundAndPartialOverflow();
+    testMidSessionPendingPeerUnregisterAndSlotReset();
     std::cout << "test_room_multitrack_recorder passed\n";
     return 0;
 }

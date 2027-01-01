@@ -3,6 +3,7 @@
 
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "RoomDrawerLayout.h"
 #include "RoomObsPluginInstaller.h"
 #include "RoomObsTransport.h"
 #include "RoomStreamBridge.h"
@@ -678,8 +679,7 @@ public:
         : stream (output), list (stream.destinations())
     {
         using namespace juce;
-        label.setText (TRANS ("Stream output"), dontSendNotification);
-        label.attachToComponent (&chooser, true);
+        label.setText(TRANS("Stream output"), dontSendNotification);
         chooser.setTitle (label.getText());
         chooser.setTooltip (TRANS ("Sends the first two main output channels to OBS Direct or a separate audio device."));
         chooser.addItem (TRANS ("Off"), 1);
@@ -764,14 +764,92 @@ public:
         startTimer (500);
     }
 
+    std::function<void()> onPreferredHeightChanged;
+
     int getNumRows() const { return getVbCable != nullptr ? 4 : 2; }
+
+    void setItemHeight(int height)
+    {
+        if (height > 0)
+            rowItemHeight = height;
+    }
+
+    bool hasVisibleActionRow() const
+    {
+        const bool obsMode = stream.isObsDirectSelected();
+        if (obsMode) {
+            if ((obsPluginBtn != nullptr && obsPluginBtn->isVisible()) ||
+                (obsPortableBtn != nullptr && obsPortableBtn->isVisible()))
+                return true;
+        } else if (getVbCable != nullptr && getVbCable->isVisible()) {
+            return true;
+        }
+        return reconnect.isVisible();
+    }
+
+    bool hasVisibleCableHint() const
+    {
+        return !stream.isObsDirectSelected() && getVbCable != nullptr && cableHint.isVisible();
+    }
+
+    int getPreferredHeight(int width, int itemHeight = 24) const
+    {
+        const int effectiveWidth = width > 0 ? width : 400;
+        const int effectiveItemH = itemHeight > 0 ? itemHeight : rowItemHeight;
+        return roomdrawer::streamControlsPreferredHeight(roomdrawer::StreamControlsHeightSpec{
+            effectiveWidth, effectiveItemH, hasVisibleActionRow(), hasVisibleCableHint()});
+    }
 
     void resized() override
     {
-        auto bounds = getLocalBounds().withTrimmedLeft (138).reduced (8, 0);
-        const auto rowHeight = bounds.getHeight() / getNumRows();
-        auto chooserRow = bounds.removeFromTop (rowHeight);
+        const int width = getWidth();
+        const int itemH = rowItemHeight > 0 ? rowItemHeight : 24;
+        const bool stacked = roomdrawer::shouldStackSettingsRows(width);
         const bool obsMode = stream.isObsDirectSelected();
+
+        if (stacked) {
+            label.setJustificationType(juce::Justification::centredLeft);
+            auto bounds = getLocalBounds().reduced(8, 0);
+            label.setBounds(bounds.removeFromTop(roomdrawer::settingsStackedLabelHeight(itemH)));
+            chooser.setBounds(bounds.removeFromTop(itemH));
+
+            std::array<juce::Component*, 3> actions{};
+            int actionCount = 0;
+            if (obsMode) {
+                if (obsPluginBtn != nullptr && obsPluginBtn->isVisible())
+                    actions[static_cast<size_t>(actionCount++)] = obsPluginBtn.get();
+                if (obsPortableBtn != nullptr && obsPortableBtn->isVisible())
+                    actions[static_cast<size_t>(actionCount++)] = obsPortableBtn.get();
+            } else if (getVbCable != nullptr && getVbCable->isVisible()) {
+                actions[static_cast<size_t>(actionCount++)] = getVbCable.get();
+            }
+            if (reconnect.isVisible() && actionCount < static_cast<int>(actions.size()))
+                actions[static_cast<size_t>(actionCount++)] = &reconnect;
+
+            if (actionCount > 0) {
+                auto actionRow = bounds.removeFromTop(itemH);
+                constexpr int gap = 4;
+                const int usableW = juce::jmax(0, actionRow.getWidth() - gap * (actionCount - 1));
+                for (int i = 0; i < actionCount; ++i) {
+                    const int slotW = (i + 1 == actionCount) ? actionRow.getWidth() : (usableW / actionCount);
+                    actions[static_cast<size_t>(i)]->setBounds(actionRow.removeFromLeft(slotW).reduced(0, 2));
+                    if (i + 1 < actionCount)
+                        actionRow.removeFromLeft(gap);
+                }
+            }
+
+            detail.setBounds(bounds.removeFromTop(itemH));
+            if (hasVisibleCableHint())
+                cableHint.setBounds(bounds.removeFromTop(3 * itemH));
+            return;
+        }
+
+        label.setJustificationType(juce::Justification::centredRight);
+        const int leftIndent = roomdrawer::settingsLeftIndent(width);
+        auto full = getLocalBounds();
+        auto chooserRow = full.removeFromTop(itemH);
+        label.setBounds(chooserRow.removeFromLeft(leftIndent).reduced(8, 0));
+        chooserRow = chooserRow.reduced(8, 0);
 
         if (obsMode)
         {
@@ -789,7 +867,7 @@ public:
 
         chooser.setBounds (chooserRow);
 
-        auto statusRow = bounds.removeFromTop (rowHeight);
+        auto statusRow = full.removeFromTop(itemH).withTrimmedLeft(leftIndent).reduced(8, 0);
         if (obsMode && obsPortableBtn != nullptr && obsPortableBtn->isVisible())
         {
             obsPortableBtn->setBounds (statusRow.removeFromRight (88).reduced (2));
@@ -800,8 +878,8 @@ public:
             statusRow.removeFromRight (96);
         detail.setBounds (statusRow);
 
-        if (! obsMode && getVbCable != nullptr && cableHint.isVisible())
-            cableHint.setBounds (bounds);
+        if (hasVisibleCableHint())
+            cableHint.setBounds(full.withTrimmedLeft(leftIndent).reduced(8, 0));
     }
 
 private:
@@ -814,6 +892,8 @@ private:
 
     void refreshObsUiState(const obs::InstallStatus& st)
     {
+        const bool hadActionRow = hasVisibleActionRow();
+        const bool hadCableHint = hasVisibleCableHint();
         const bool obsMode = stream.isObsDirectSelected();
         lastObsState = st.state;
 
@@ -843,6 +923,9 @@ private:
             getVbCable->setVisible (! obsMode);
             cableHint.setVisible (! obsMode);
         }
+        if ((hadActionRow != hasVisibleActionRow() || hadCableHint != hasVisibleCableHint()) &&
+            onPreferredHeightChanged)
+            onPreferredHeightChanged();
         resized();
     }
 
@@ -907,7 +990,10 @@ private:
     {
         if (reconnect.isVisible() != stream.canRetry())
         {
+            const bool hadActionRow = hasVisibleActionRow();
             reconnect.setVisible (stream.canRetry());
+            if (hadActionRow != hasVisibleActionRow() && onPreferredHeightChanged)
+                onPreferredHeightChanged();
             resized();
         }
 
@@ -939,6 +1025,7 @@ private:
     juce::String actionFeedback;
     obs::InstallState lastObsState = obs::InstallState::notInstalled;
     std::uint64_t lastObsGeneration = 0;
+    int rowItemHeight = 24;
 };
 #pragma pop_macro("Component")
 }

@@ -277,4 +277,86 @@ private:
     LockState state_;
 };
 
+struct PendingAdmissionRequest {
+    std::string userName;
+    double lastAttemptMs = 0.0;
+};
+
+class PendingAdmissionQueue
+{
+public:
+    static constexpr size_t kMaxPendingRequests = 64;
+
+    static std::string normalizeUserName(const std::string& raw)
+    {
+        std::string clean = sanitizeUserName(raw);
+        size_t first = 0;
+        while (first < clean.size() &&
+               (clean[first] == ' ' || clean[first] == '\t' || clean[first] == '\r' || clean[first] == '\n')) {
+            ++first;
+        }
+        size_t last = clean.size();
+        while (last > first && (clean[last - 1] == ' ' || clean[last - 1] == '\t' || clean[last - 1] == '\r' ||
+                                clean[last - 1] == '\n')) {
+            --last;
+        }
+        return clean.substr(first, last - first);
+    }
+
+    bool recordBlockedJoin(const std::string& userName, double timestampMs)
+    {
+        const std::string normalized = normalizeUserName(userName);
+        if (normalized.empty())
+            return false;
+
+        for (auto it = items_.begin(); it != items_.end(); ++it) {
+            if (it->userName == normalized) {
+                items_.erase(it);
+                items_.insert(items_.begin(), PendingAdmissionRequest{normalized, timestampMs});
+                return true;
+            }
+        }
+
+        if (items_.size() >= kMaxPendingRequests)
+            items_.pop_back();
+        items_.insert(items_.begin(), PendingAdmissionRequest{normalized, timestampMs});
+        return true;
+    }
+
+    bool remove(const std::string& userName)
+    {
+        const std::string normalized = normalizeUserName(userName);
+        if (normalized.empty())
+            return false;
+
+        for (auto it = items_.begin(); it != items_.end(); ++it) {
+            if (it->userName == normalized) {
+                items_.erase(it);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void pruneAdmitted(const std::set<std::string>& allowedUsers)
+    {
+        if (items_.empty() || allowedUsers.empty())
+            return;
+        for (auto it = items_.begin(); it != items_.end();) {
+            if (allowedUsers.count(it->userName) > 0)
+                it = items_.erase(it);
+            else
+                ++it;
+        }
+    }
+
+    void clear() noexcept { items_.clear(); }
+    bool empty() const noexcept { return items_.empty(); }
+    size_t size() const noexcept { return items_.size(); }
+    const std::vector<PendingAdmissionRequest>& items() const noexcept { return items_; }
+
+private:
+    std::vector<PendingAdmissionRequest> items_;
+};
+
 } // namespace roomlock
