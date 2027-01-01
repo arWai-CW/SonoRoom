@@ -10,13 +10,21 @@
 class SharedReverbWindow final : public juce::DocumentWindow
 {
 public:
-    explicit SharedReverbWindow(const juce::String& title)
-        : DocumentWindow(title, roomstyle::inkBg, closeButton)
+    explicit SharedReverbWindow(const juce::String& title, std::function<void()> onClosedIn = {})
+        : DocumentWindow(title, roomstyle::inkBg, closeButton), onClosed(std::move(onClosedIn))
     {
         setUsingNativeTitleBar(true);
     }
 
-    void closeButtonPressed() override { setVisible(false); }
+    void closeButtonPressed() override
+    {
+        setVisible(false);
+        if (onClosed)
+            onClosed();
+    }
+
+private:
+    std::function<void()> onClosed;
 };
 
 class SharedReverbView final : public juce::Component, private juce::Timer
@@ -471,13 +479,15 @@ private:
 
     void openEditor()
     {
-        processor.showSharedReverbPluginEditor([](auto& plugin) {
+        auto* proc = &processor;
+        processor.showSharedReverbPluginEditor([proc](auto& plugin) {
             auto* content = plugin.getActiveEditor();
             if (content == nullptr && plugin.hasEditor())
                 content = plugin.createEditorAndMakeActive();
             if (!content)
                 content = new juce::GenericAudioProcessorEditor(plugin);
-            auto editor = std::make_unique<SharedReverbWindow>(plugin.getName());
+            auto editor =
+                std::make_unique<SharedReverbWindow>(plugin.getName(), [proc] { proc->notifyPluginStateChanged(); });
             editor->setContentOwned(content, true);
             editor->centreWithSize(editor->getWidth(), editor->getHeight());
             return editor;

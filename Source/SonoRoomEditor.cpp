@@ -3,6 +3,7 @@
 #include "SonobusPluginProcessor.h"
 #include "SonobusPluginEditor.h"
 #include "CrossPlatformUtils.h"
+#include "RoomLobbyView.h"
 #include "RoomMicTest.h"
 #include "RoomMixerView.h"
 #include "SharedReverbView.h"
@@ -170,7 +171,7 @@ private:
 class ParticipantTile : public Component, public SettableTooltipClient
 {
 public:
-    static constexpr int minimumHeight = 260;
+    static constexpr int minimumHeight = 282;
 
     ParticipantTile(SonobusAudioProcessor& processor, int index,
                     roomrendercache::TileShadowCache* shadowCacheIn = nullptr)
@@ -235,6 +236,22 @@ public:
                     processor.setRemotePeerTransportMode(index, mode);
                 });
         };
+        networkStats.onJitterModeChanged = [this, &processor, index](SonobusAudioProcessor::AutoNetBufferMode mode) {
+            if (!representsPeer(processor, index))
+                return;
+            processor.setRemotePeerAutoresizeBufferMode(index, mode);
+            SonobusAudioProcessor::LatencyInfo latency;
+            processor.getRemotePeerLatencyInfo(index, latency);
+            networkStats.update(processor, index, latency, processor.getRemotePeerBufferTime(index));
+        };
+        networkStats.onJitterBufferMsChanged = [this, &processor, index](float bufferMs) {
+            if (!representsPeer(processor, index))
+                return;
+            processor.setRemotePeerBufferTime(index, bufferMs);
+            SonobusAudioProcessor::LatencyInfo latency;
+            processor.getRemotePeerLatencyInfo(index, latency);
+            networkStats.update(processor, index, latency, processor.getRemotePeerBufferTime(index));
+        };
         meter.setInterceptsMouseClicks(false, false);
         for (auto* child : std::initializer_list<Component*> { &name, &connectionBadge, &networkStats, &meter, &volume, &peerReconnect, &peerMute })
             addAndMakeVisible(child);
@@ -264,6 +281,7 @@ public:
         peerMute.setTooltip(action);
         peerReconnect.setTitle(TRANS("Reconnect peer"));
         peerReconnect.setTooltip(TRANS("Reconnect peer"));
+        networkStats.refreshLocalizedText();
     }
 
     void update(SonobusAudioProcessor& processor, int index)
@@ -1446,7 +1464,7 @@ public:
     // floating windows. Closing (or replacing the content) destroys the
     // hosted component, which e.g. stops the mic-test loopback.
     // ------------------------------------------------------------------
-    enum class DrawerKind { none, audioSettings, sharedReverb, micTest, peerInserts, serverHelp };
+    enum class DrawerKind { none, audioSettings, sharedReverb, micTest, peerInserts, lobby, serverHelp };
     enum class ServerNoticeKind { none, missingAddress, localServerFailed };
 
     class DrawerScrim final : public Component
@@ -1504,6 +1522,12 @@ public:
         void setDrawerTitle(const String& text)
         {
             titleLabel.setText(text, dontSendNotification);
+        }
+
+        void refreshLocalizedChrome()
+        {
+            closeButton.setTitle(TRANS("Close"));
+            closeButton.setTooltip(TRANS("Close"));
         }
 
         void setPreferredHeight(int newHeight)
@@ -1588,7 +1612,18 @@ public:
             return;
         }
         rememberDrawerTrigger();
-        drawer.setContent(std::make_unique<RoomMicTest>(processor), 150);
+        auto* adm = getAudioDeviceManagerFn ? getAudioDeviceManagerFn() : nullptr;
+        std::function<void()> openSettings;
+        if (adm != nullptr && audioSettings.onClick) {
+            Component::SafePointer<RoomSurface> safeSurface(this);
+            openSettings = [safeSurface] {
+                if (safeSurface && safeSurface->audioSettings.onClick)
+                    safeSurface->audioSettings.onClick();
+            };
+        }
+        auto micTestView = std::make_unique<RoomMicTest>(processor, adm, std::move(openSettings));
+        const int prefHeight = micTestView->getPreferredHeight();
+        drawer.setContent(std::move(micTestView), prefHeight);
         drawerKind = DrawerKind::micTest;
         drawer.setDrawerTitle(TRANS("Mic Test"));
         finishDrawerOpen();
@@ -1658,6 +1693,38 @@ public:
         drawerKind = DrawerKind::serverHelp;
         drawer.setDrawerTitle(TRANS("Server setup help"));
         finishDrawerOpen();
+    }
+
+    void openLobbyDrawer(std::unique_ptr<RoomLobbyView> view, bool toggleIfOpen)
+    {
+        if (drawerKind == DrawerKind::lobby) {
+            if (toggleIfOpen)
+                closeDrawer();
+            else
+                drawer.grabInitialFocus();
+            return;
+        }
+        if (!view)
+            return;
+        rememberDrawerTrigger();
+        view->onPreferredHeightChanged = [this](int newHeight) {
+            if (drawerKind == DrawerKind::lobby)
+                drawer.setPreferredHeight(newHeight);
+        };
+        const int prefHeight = view->getPreferredHeight();
+        drawer.setContent(std::move(view), prefHeight);
+        drawerKind = DrawerKind::lobby;
+        drawer.setDrawerTitle(TRANS("Lobby"));
+        finishDrawerOpen();
+        if (auto* lobbyView = dynamic_cast<RoomLobbyView*>(drawer.contentComponent()))
+            lobbyView->grabInitialFocus();
+    }
+
+    RoomLobbyView* getOpenLobbyView() const
+    {
+        if (drawerKind != DrawerKind::lobby)
+            return nullptr;
+        return dynamic_cast<RoomLobbyView*>(drawer.contentComponent());
     }
 
     static bool supportsBuiltInServerOnHome() noexcept
@@ -1885,11 +1952,14 @@ public:
     {
         if (drawerKind == DrawerKind::none)
             return;
+        const bool wasLobby = (drawerKind == DrawerKind::lobby);
         drawerKind = DrawerKind::none;
         drawerPeerName.clear();
         drawer.clearContent(); // destroys hosted component (stops mic-test loopback, etc.)
         drawer.setVisible(false);
         drawerScrim.setVisible(false);
+        if (wasLobby && !inRoom)
+            refreshRecentRooms();
         resized();
         if (drawerReturnFocus != nullptr && drawerReturnFocus->isShowing())
             drawerReturnFocus->grabKeyboardFocus();
@@ -4517,12 +4587,16 @@ public:
         refreshBuiltInServerState();
 
         // refresh the open drawer title and any localizable hosted content
+        drawer.refreshLocalizedChrome();
         switch (drawerKind) {
             case DrawerKind::micTest:       drawer.setDrawerTitle(TRANS("Mic Test")); break;
             case DrawerKind::audioSettings: drawer.setDrawerTitle(TRANS("Audio Settings")); break;
             case DrawerKind::sharedReverb:  drawer.setDrawerTitle(TRANS("Shared reverb")); break;
             case DrawerKind::serverHelp:
                 drawer.setDrawerTitle(TRANS("Server setup help"));
+                break;
+            case DrawerKind::lobby:
+                drawer.setDrawerTitle(TRANS("Lobby"));
                 break;
             case DrawerKind::peerInserts: {
                 if (auto* insertsView = dynamic_cast<roompeerreceive::View*>(drawer.contentComponent())) {
@@ -4544,6 +4618,8 @@ public:
             insertsView->refreshLocalizedText();
         else if (auto* helpView = dynamic_cast<ServerHelpView*>(drawer.contentComponent()))
             helpView->refreshLocalizedText();
+        else if (auto* lobbyView = dynamic_cast<RoomLobbyView*>(drawer.contentComponent()))
+            lobbyView->refreshLocalizedText();
 
         if (!inRoom)
             layoutHomeContent();
@@ -5533,14 +5609,7 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
             joinFromInvite(RoomInvite::createCode(), {}, true);
         }
     };
-    roomHome->lobby.onClick = [this] {
-        AooServerConnectionInfo info;
-        if (readSimpleRoomServer(info) && mConnectView) {
-            mConnectView->setUsernameFields(processor.getCurrentUsername());
-            mConnectView->showPublicGroupTab();
-            showConnectPopup(true);
-        }
-    };
+    roomHome->lobby.onClick = [this] { openLobbyDrawer(true); };
     roomHome->copy.onClick = [this] {
         if (!roomHome || roomHome->shareableRoomLink.isEmpty())
             return;
@@ -5666,12 +5735,19 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
     info.serverHost = shortInvite.server.host;
     info.serverPort = shortInvite.server.port;
     const URL url(invite);
-    if (info.groupName.isEmpty()
-        && (!mConnectView->handleSonobusURL(url, info)
-            || info.groupName.length() > AooServerConnectionInfo::maxRoomNameLength)) {
-        if (roomHome)
-            roomHome->showChip(TRANS("Enter a valid room code or invitation link."));
-        return;
+    if (info.groupName.isEmpty()) {
+        RoomInvite::ParameterInvite paramInvite;
+        if (!RoomInvite::parseParameterLink(url, paramInvite) ||
+            paramInvite.groupName.length() > AooServerConnectionInfo::maxRoomNameLength) {
+            if (roomHome)
+                roomHome->showChip(TRANS("Enter a valid room code or invitation link."));
+            return;
+        }
+        info.groupName = paramInvite.groupName;
+        info.groupPassword = paramInvite.groupPassword;
+        info.groupIsPublic = paramInvite.groupIsPublic;
+        info.serverHost = paramInvite.server.host;
+        info.serverPort = paramInvite.server.port;
     }
 
     if (roomHome)
@@ -5698,7 +5774,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
         roomHome->lobby.setEnabled(false);
         roomHome->setHomeRecentButtonsEnabled(false);
     }
-    mConnectView->connectWithInfo(info);
+    performConnectWithInfo(info, false, false, false);
 }
 
 bool SonobusAudioProcessorEditor::readSimpleRoomServer(AooServerConnectionInfo& info)
@@ -5733,18 +5809,24 @@ void SonobusAudioProcessorEditor::updateSimpleRoomServerField()
     }
 }
 
+void SonobusAudioProcessorEditor::updateSimpleRoomUsernameField()
+{
+    if (roomHome)
+        roomHome->name.setText(processor.getCurrentUsername(), false);
+}
+
 void SonobusAudioProcessorEditor::openRecentsFromHome()
 {
-    if (!mConnectView)
-        return;
-    mConnectView->setUsernameFields(processor.getCurrentUsername());
-    showConnectPopup(true);
-    mConnectView->showRecentsTab();
+    openLobbyDrawer(false);
+    if (auto* lobby = getOpenLobbyView()) {
+        lobby->updateRecents();
+        lobby->showTab(RoomLobbyView::Tab::recents);
+    }
 }
 
 void SonobusAudioProcessorEditor::connectRecentRoomFromHome(AooServerConnectionInfo info)
 {
-    if (roomJoinPending || processor.isRetryingServerConnection() || !mConnectView)
+    if (roomJoinPending || processor.isRetryingServerConnection())
         return;
     if (info.userName.trim().isEmpty()) {
         const auto fallbackName =
@@ -5759,6 +5841,8 @@ void SonobusAudioProcessorEditor::connectRecentRoomFromHome(AooServerConnectionI
         }
         info.userName = fallbackName;
     }
+    if (info.serverHost.isEmpty() && !readSimpleRoomServer(info))
+        return;
     if (roomHome) {
         roomJoinPending = true;
         pendingCreatedRoomTitle.clear();
@@ -5769,7 +5853,7 @@ void SonobusAudioProcessorEditor::connectRecentRoomFromHome(AooServerConnectionI
         roomHome->lobby.setEnabled(false);
         roomHome->setHomeRecentButtonsEnabled(false);
     }
-    mConnectView->connectWithInfo(info);
+    connectWithInfo(info);
 }
 
 void SonobusAudioProcessorEditor::refreshSimpleRoomHomeData()
@@ -5827,7 +5911,6 @@ void SonobusAudioProcessorEditor::fillBuiltInServerAddressFromHome()
         roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::none, false);
 }
 #endif
-
 void SonobusAudioProcessorEditor::finishInviteJoin(const String& status)
 {
     if (!roomJoinPending)
@@ -5918,11 +6001,10 @@ void SonobusAudioProcessorEditor::showSimpleRoom(bool show)
         if (show) {
             roomHome->name.setText(name, false);
             updateSimpleRoomServerField();
-        } else
-            mConnectView->setUsernameFields(name);
+        }
     }
     if (show)
-        showConnectPopup(false);
+        closeLobbyDrawer();
     roomHome->setVisible(show);
     updateSimpleRoom();
     if (menuBarModel)
@@ -6056,10 +6138,57 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
         resized();
 }
 
-void SonobusAudioProcessorEditor::setRoomHomeEnabled(bool enabled)
+void SonobusAudioProcessorEditor::openLobbyDrawer(bool toggleIfOpen)
 {
-    if (roomHome)
-        roomHome->setEnabled(enabled);
+    if (!roomHome)
+        return;
+
+    if (roomHome->drawerKind == RoomSurface::DrawerKind::lobby) {
+        if (toggleIfOpen) {
+            roomHome->closeDrawer();
+            return;
+        }
+        if (auto* existing = roomHome->getOpenLobbyView()) {
+            existing->updateState();
+            existing->grabInitialFocus();
+        }
+        return;
+    }
+
+    if (isSimpleRoomVisible()) {
+        const auto homeServer = roomHome->server.getText().trim();
+        if (homeServer.isNotEmpty())
+            processor.setRoomServerAddress(homeServer);
+        const auto homeName = roomHome->name.getText().trim();
+        if (homeName.isNotEmpty())
+            processor.setCurrentUsername(homeName);
+    }
+    currConnectionInfo.userName = processor.getCurrentUsername();
+
+    auto view = std::make_unique<RoomLobbyView>(processor, currConnectionInfo);
+    view->onConnectWithInfo = [this](const AooServerConnectionInfo& info, bool allowEmptyGroup,
+                                     bool isLobbyRoomRequest) {
+        cancelPendingRoomRebuild();
+        performConnectWithInfo(info, allowEmptyGroup, false, isLobbyRoomRequest);
+    };
+    view->onLobbyRoomRequestChanged = [this](bool isLobby) { lobbyRoomRequest = isLobby; };
+    view->onServerAddressChanged = [this](const String&) { updateSimpleRoomServerField(); };
+    view->onUsernameChanged = [this](const String&) { updateSimpleRoomUsernameField(); };
+    view->onRequestClose = [this] { closeLobbyDrawer(); };
+    view->setUsernameFields(processor.getCurrentUsername());
+    view->showTab(RoomLobbyView::Tab::publicLobby);
+    roomHome->openLobbyDrawer(std::move(view), false);
+}
+
+void SonobusAudioProcessorEditor::closeLobbyDrawer()
+{
+    if (roomHome && roomHome->drawerKind == RoomSurface::DrawerKind::lobby)
+        roomHome->closeDrawer();
+}
+
+RoomLobbyView* SonobusAudioProcessorEditor::getOpenLobbyView() const
+{
+    return roomHome ? roomHome->getOpenLobbyView() : nullptr;
 }
 
 void SonobusAudioProcessorEditor::openRoomAudioSettingsDrawer(std::unique_ptr<Component> selector)

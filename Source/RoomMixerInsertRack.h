@@ -214,6 +214,7 @@ public:
     void copyAToB();
     void copyBToA();
     std::function<void()> onABStateChanged;
+    std::function<void()> onPluginEditorClosed;
 
     // P4-1: FX Chain Presets (FxChainPresets/ XML files)
     void promptSaveFxChainPreset();

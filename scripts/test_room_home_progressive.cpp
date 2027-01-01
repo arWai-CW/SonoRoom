@@ -1,3 +1,4 @@
+#include "../Source/RoomLobbyView.h"
 #include "../Source/SonobusPluginEditor.h"
 #include "../Source/SonobusPluginProcessor.h"
 #include "../Source/SonobusTypes.h"
@@ -134,12 +135,26 @@ int countVisibleRecentRows(juce::Component* root)
     return count;
 }
 
-ConnectView* findConnectView(juce::Component* root)
+RoomLobbyView* findLobbyView(juce::Component* root)
 {
-    ConnectView* found = nullptr;
+    RoomLobbyView* found = nullptr;
     walkComponents(root, [&](juce::Component* c) {
         if (!found)
-            found = dynamic_cast<ConnectView*>(c);
+            found = dynamic_cast<RoomLobbyView*>(c);
+    });
+    return found;
+}
+
+juce::ListBox* findListBoxByName(juce::Component* root, const juce::String& name)
+{
+    juce::ListBox* found = nullptr;
+    walkComponents(root, [&](juce::Component* c) {
+        if (found)
+            return;
+        if (auto* lb = dynamic_cast<juce::ListBox*>(c)) {
+            if (lb->getName() == name)
+                found = lb;
+        }
     });
     return found;
 }
@@ -237,8 +252,15 @@ public:
         if (serverEditor)
             serverEditor->setText("", true);
         clickButton(lobbyBtn);
+        check(findLobbyView(editor.get()) != nullptr, "Lobby button opens RoomLobbyView drawer");
+        clickButton(lobbyBtn);
+        check(findLobbyView(editor.get()) == nullptr, "Lobby button toggles RoomLobbyView drawer closed");
+
+        // Re-trigger blank-server inline notice via Create room before starting local server
+        clickButton(createBtn);
         missingLabel = findLabelByText(editor.get(), expectedMissing);
-        check(missingLabel != nullptr && missingLabel->isVisible(), "persistent inline notice shown on blank Lobby");
+        check(missingLabel != nullptr && missingLabel->isVisible(),
+              "persistent inline notice re-shown on blank Create");
 
         // 3. On-demand built-in local server activation + top menu sync
         clickButton(localServerBtn);
@@ -290,7 +312,7 @@ public:
             udpBlocker.shutdown();
         }
 
-        // 5. Recent rooms shown (max 3) & View all opens ConnectView RECENTS with blank server
+        // 5. Recent rooms shown (max 3) & View all opens RoomLobbyView Recents tab with blank server
         if (serverEditor)
             serverEditor->setText("", true);
         for (int i = 1; i <= 4; ++i) {
@@ -301,18 +323,21 @@ public:
             recent.userName = "Alex";
             processor->addRecentServerConnectionInfo(recent);
         }
-        editor->connectionsChanged(nullptr);
+        editor->refreshSimpleRoomHomeData();
         check(countVisibleRecentRows(editor.get()) == 3, "Home displays at most 3 recent rooms");
         auto* viewAllBtn = findButtonByText(editor.get(), "View all");
         check(viewAllBtn != nullptr && viewAllBtn->isVisible(), "View all button visible when recents exist");
 
-        auto* connectView = findConnectView(editor.get());
-        check(connectView != nullptr, "ConnectView exists");
         clickButton(viewAllBtn);
-        check(connectView != nullptr && connectView->isVisible(),
-              "View all opens ConnectView even when Home server field is blank");
-        if (connectView)
-            connectView->setVisible(false);
+        auto* lobbyView = findLobbyView(editor.get());
+        check(lobbyView != nullptr && lobbyView->isVisible(),
+              "View all opens RoomLobbyView drawer even when Home server field is blank");
+        auto* recentsList = findListBoxByName(lobbyView, "recentslist");
+        check(recentsList != nullptr && recentsList->isVisible(),
+              "View all selects the Recents tab inside RoomLobbyView");
+        if (lobbyView && lobbyView->onRequestClose)
+            lobbyView->onRequestClose();
+        check(findLobbyView(editor.get()) == nullptr, "RoomLobbyView drawer closes cleanly");
 
         // 6. Switch to Traditional Chinese (zh-hant), start local server, capture screenshot
         editor->applyLanguageLive("zh-hant");
