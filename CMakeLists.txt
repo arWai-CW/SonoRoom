@@ -618,10 +618,18 @@ if((CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" OR CMAKE_CXX_COMPILER_ID STREQUA
    AND NOT (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"))
     set(SONOROOM_THREAD_SAFETY_FLAGS
         -Wthread-safety
-        -Wthread-safety-negative
         -Werror=thread-safety
-        -Werror=thread-safety-negative
     )
+    # AppleClang 21's negative-capability analysis started rejecting std::mutex /
+    # lock_guard patterns in vendored JUCE headers and in first-party headers that
+    # older AppleClang (and Linux Clang) accept. Keep the negative capability checks
+    # everywhere else and drop them on AppleClang >= 21.
+    if(NOT (CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 21))
+        list(APPEND SONOROOM_THREAD_SAFETY_FLAGS
+            -Wthread-safety-negative
+            -Werror=thread-safety-negative
+        )
+    endif()
 endif()
 
 # Primary Standalone target
