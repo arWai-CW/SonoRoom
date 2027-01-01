@@ -46,4 +46,65 @@ void routeSelf(bool muted, bool audition, AddStream&& addStream, AddMonitor&& ad
             addMonitor();
     }
 }
+
+// Pure, header-only, RT-safe dual-layer consumer demand gating for SelfStream & StreamMix.
+struct StreamDemandInputs {
+    bool streamMixBufferFits = false;
+    bool selfStreamBufferFits = false;
+    bool externalConsumerActive = false;
+    bool masterTargetIsStreamMix = false;
+    bool monitorStreamMixEnabled = false;
+    bool micTestLoopback = false;
+    bool selfStreamMuted = false;
+    bool selfStreamAudition = false;
+    bool sharedAux2WantsSelf = false;
+};
+
+struct StreamDemand {
+    bool needStreamMix = false;
+    bool needSelfStream = false;
+};
+
+constexpr StreamDemand evaluateStreamDemand(const StreamDemandInputs& in) noexcept
+{
+    const bool monitorStream = in.masterTargetIsStreamMix && in.monitorStreamMixEnabled && !in.micTestLoopback;
+    const bool needStreamMix = in.streamMixBufferFits && (in.externalConsumerActive || monitorStream);
+    const bool selfForStream = needStreamMix && !in.selfStreamMuted;
+    const bool selfForAudition = !in.selfStreamMuted && in.selfStreamAudition && !in.micTestLoopback;
+    const bool needSelfStream = in.selfStreamBufferFits && (selfForStream || selfForAudition || in.sharedAux2WantsSelf);
+    return {needStreamMix, needSelfStream};
+}
+
+struct StreamDemandTransitions {
+    bool selfStreamWokeUp = false;
+    bool streamMixWokeUp = false;
+};
+
+class StreamDemandTracker
+{
+public:
+    void reset() noexcept
+    {
+        prevNeedStreamMix_ = false;
+        prevNeedSelfStream_ = false;
+    }
+
+    StreamDemandTransitions update(const StreamDemand& current) noexcept
+    {
+        const StreamDemandTransitions transitions{
+            !prevNeedSelfStream_ && current.needSelfStream,
+            !prevNeedStreamMix_ && current.needStreamMix,
+        };
+        prevNeedSelfStream_ = current.needSelfStream;
+        prevNeedStreamMix_ = current.needStreamMix;
+        return transitions;
+    }
+
+    bool wasStreamMixActive() const noexcept { return prevNeedStreamMix_; }
+    bool wasSelfStreamActive() const noexcept { return prevNeedSelfStream_; }
+
+private:
+    bool prevNeedStreamMix_ = false;
+    bool prevNeedSelfStream_ = false;
+};
 }
