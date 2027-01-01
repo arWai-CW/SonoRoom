@@ -7,6 +7,7 @@
 #include "RoomMixerView.h"
 #include "SharedReverbView.h"
 
+#include "RoomDrawerLayout.h"
 #include "RoomInvite.h"
 #include "RoomPendingPeers.h"
 #include "RoomLocalization.h"
@@ -1103,6 +1104,8 @@ public:
 
         Component* contentComponent() const { return content.get(); }
 
+        int contentWidth() const { return viewport.getMaximumVisibleWidth(); }
+
         void setDrawerTitle(const String& text)
         {
             titleLabel.setText(text, dontSendNotification);
@@ -1205,7 +1208,15 @@ public:
         if (!selector)
             return;
         rememberDrawerTrigger();
-        drawer.setContent(std::move(selector), 548);
+        int prefHeight = 548;
+        if (auto* responsive = dynamic_cast<roomdrawer::ResponsiveDrawerContent*>(selector.get())) {
+            responsive->setPreferredDrawerHeightCallback([this](int newHeight) {
+                if (drawerKind == DrawerKind::audioSettings)
+                    drawer.setPreferredHeight(newHeight);
+            });
+            prefHeight = responsive->preferredDrawerHeightForWidth(drawer.contentWidth());
+        }
+        drawer.setContent(std::move(selector), prefHeight);
         drawerKind = DrawerKind::audioSettings;
         drawer.setDrawerTitle(TRANS("Audio Settings"));
         finishDrawerOpen();
@@ -1233,8 +1244,17 @@ public:
 
     void refreshAudioSettingsDrawer(std::unique_ptr<Component> selector)
     {
-        if (drawerKind == DrawerKind::audioSettings && selector)
-            drawer.setContent(std::move(selector), 548);
+        if (drawerKind == DrawerKind::audioSettings && selector) {
+            int prefHeight = 548;
+            if (auto* responsive = dynamic_cast<roomdrawer::ResponsiveDrawerContent*>(selector.get())) {
+                responsive->setPreferredDrawerHeightCallback([this](int newHeight) {
+                    if (drawerKind == DrawerKind::audioSettings)
+                        drawer.setPreferredHeight(newHeight);
+                });
+                prefHeight = responsive->preferredDrawerHeightForWidth(drawer.contentWidth());
+            }
+            drawer.setContent(std::move(selector), prefHeight);
+        }
     }
 
     void refreshLanguageSelector(const String& overrideCode)
@@ -1279,11 +1299,15 @@ public:
         drawerPeerName = peerName;
         const auto master = processor.getMasterInsert();
         const bool isMaster = !target.owner_before(master) && !master.owner_before(target);
-        drawer.setContent(std::make_unique<roompeerreceive::View>(
-                              std::move(target), peerName,
-                              isMaster ? roompeerreceive::View::masterScopeKey()
-                                       : roompeerreceive::View::defaultReceiveScopeKey()),
-                          roompeerreceive::View::preferredHeight);
+        auto view = std::make_unique<roompeerreceive::View>(std::move(target), peerName,
+                                                            isMaster ? roompeerreceive::View::masterScopeKey()
+                                                                     : roompeerreceive::View::defaultReceiveScopeKey());
+        view->onPreferredHeightChanged = [this](int newHeight) {
+            if (drawerKind == DrawerKind::peerInserts)
+                drawer.setPreferredHeight(newHeight);
+        };
+        const int prefHeight = roompeerreceive::View::preferredHeightForWidth(drawer.contentWidth());
+        drawer.setContent(std::move(view), prefHeight);
         drawerKind = DrawerKind::peerInserts;
         drawer.setDrawerTitle(TRANS("Inserts") + " " + String::fromUTF8("\xC2\xB7") + " " + peerName);
         finishDrawerOpen();

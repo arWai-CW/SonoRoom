@@ -197,38 +197,7 @@ public:
         return static_cast<int>(toWrite);
     }
 
-    int pushSilence(int numSamples) noexcept
-    {
-        if (numSamples <= 0 || numChannels_ <= 0 || capacity_ == 0)
-            return 0;
-
-        const uint64_t w = writePos_.load(std::memory_order_relaxed);
-        const uint64_t r = readPos_.load(std::memory_order_acquire);
-        const std::size_t used = static_cast<std::size_t>(w - r);
-        const std::size_t freeSpace = (used < capacity_) ? (capacity_ - used) : 0;
-        const std::size_t requested = static_cast<std::size_t>(numSamples);
-        const std::size_t toWrite = std::min(requested, freeSpace);
-
-        if (toWrite < requested)
-            droppedSamples_.fetch_add(static_cast<uint64_t>(requested - toWrite), std::memory_order_relaxed);
-
-        if (toWrite == 0)
-            return 0;
-
-        const std::size_t start = static_cast<std::size_t>(w % capacity_);
-        const std::size_t first = std::min(toWrite, capacity_ - start);
-        const std::size_t second = toWrite - first;
-
-        for (int ch = 0; ch < numChannels_; ++ch) {
-            float* dstBase = storage_.data() + static_cast<std::size_t>(ch) * capacity_;
-            std::memset(dstBase + start, 0, first * sizeof(float));
-            if (second > 0)
-                std::memset(dstBase, 0, second * sizeof(float));
-        }
-
-        writePos_.store(w + toWrite, std::memory_order_release);
-        return static_cast<int>(toWrite);
-    }
+    int pushSilence(int numSamples) noexcept { return pushPlanar(nullptr, 0, numSamples); }
 
     int popPlanar(float* const* destChannels, int numChannels, int maxSamples) noexcept
     {
@@ -400,21 +369,12 @@ public:
 
                 const SlotState st = slot.state.load(std::memory_order_acquire);
                 if (st == SlotState::Active) {
-                    slot.state.store(SlotState::Draining, std::memory_order_seq_cst);
-                    slot.drainAfterBlock.store(startedBlocks_.load(std::memory_order_seq_cst),
-                                               std::memory_order_release);
+                    beginDrain(slot);
                     return true;
                 }
                 if (st == SlotState::PendingActivation) {
                     if (!active_.load(std::memory_order_acquire)) {
-                        closedDroppedSamples_.fetch_add(slot.ring.getDroppedSamples(), std::memory_order_relaxed);
-                        slot.ring.reset();
-                        closeCbToRun = std::move(slot.closeCallback);
-                        slot.writeCallback = nullptr;
-                        slot.leadingSilenceInitialized = false;
-                        slot.leadingSilenceRemaining = 0;
-                        slot.peerKey.store(0, std::memory_order_relaxed);
-                        slot.state.store(SlotState::Inactive, std::memory_order_release);
+                        closeCbToRun = resetSlot(slot);
                         deactivated = true;
                         break;
                     }
@@ -429,9 +389,7 @@ public:
                         return true;
                     }
                     if (expected == SlotState::Active) {
-                        slot.state.store(SlotState::Draining, std::memory_order_seq_cst);
-                        slot.drainAfterBlock.store(startedBlocks_.load(std::memory_order_seq_cst),
-                                                   std::memory_order_release);
+                        beginDrain(slot);
                         return true;
                     }
                 }
@@ -625,13 +583,7 @@ public:
         auto& slot = slots_[idx];
         if (slot.state.load(std::memory_order_seq_cst) != SlotState::Active)
             return false;
-        const int written = slot.ring.pushPlanar(channels, numChannels, numSamples);
-        slot.writtenThisBlock = true;
-        if (written < numSamples) {
-            overflowEvents_.fetch_add(1, std::memory_order_relaxed);
-            return false;
-        }
-        return true;
+        return writeSlot(slot, channels, numChannels, numSamples);
     }
 
     bool writePeer(uint64_t peerKey, const float* const* channels, int numChannels, int numSamples) noexcept
@@ -642,13 +594,7 @@ public:
             auto& slot = slots_[i];
             if (slot.state.load(std::memory_order_seq_cst) == SlotState::Active &&
                 slot.peerKey.load(std::memory_order_relaxed) == peerKey) {
-                const int written = slot.ring.pushPlanar(channels, numChannels, numSamples);
-                slot.writtenThisBlock = true;
-                if (written < numSamples) {
-                    overflowEvents_.fetch_add(1, std::memory_order_relaxed);
-                    return false;
-                }
-                return true;
+                return writeSlot(slot, channels, numChannels, numSamples);
             }
         }
         return false;
@@ -701,6 +647,36 @@ private:
         slot.leadingSilenceInitialized = false;
         slot.leadingSilenceRemaining = 0;
         slot.state.store(SlotState::PendingActivation, std::memory_order_release);
+    }
+
+    bool writeSlot(Slot& slot, const float* const* channels, int numChannels, int numSamples) noexcept
+    {
+        const int written = slot.ring.pushPlanar(channels, numChannels, numSamples);
+        slot.writtenThisBlock = true;
+        if (written < numSamples) {
+            overflowEvents_.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+        return true;
+    }
+
+    void beginDrain(Slot& slot) noexcept
+    {
+        slot.state.store(SlotState::Draining, std::memory_order_seq_cst);
+        slot.drainAfterBlock.store(startedBlocks_.load(std::memory_order_seq_cst), std::memory_order_release);
+    }
+
+    CloseCallback resetSlot(Slot& slot)
+    {
+        closedDroppedSamples_.fetch_add(slot.ring.getDroppedSamples(), std::memory_order_relaxed);
+        slot.ring.reset();
+        auto closeCb = std::move(slot.closeCallback);
+        slot.writeCallback = nullptr;
+        slot.leadingSilenceInitialized = false;
+        slot.leadingSilenceRemaining = 0;
+        slot.peerKey.store(0, std::memory_order_relaxed);
+        slot.state.store(SlotState::Inactive, std::memory_order_release);
+        return closeCb;
     }
 
     void ensureScratchCapacity(int numChannels)
@@ -762,14 +738,7 @@ private:
             const uint64_t completedBlock = completedBlocks_.load(std::memory_order_acquire);
             const bool audioDone = completedBlock >= requiredBlock;
             if (audioDone && slot.leadingSilenceRemaining == 0 && slot.ring.availableToRead() == 0) {
-                closedDroppedSamples_.fetch_add(slot.ring.getDroppedSamples(), std::memory_order_relaxed);
-                slot.ring.reset();
-                auto closeCb = std::move(slot.closeCallback);
-                slot.writeCallback = nullptr;
-                slot.leadingSilenceInitialized = false;
-                slot.leadingSilenceRemaining = 0;
-                slot.peerKey.store(0, std::memory_order_relaxed);
-                slot.state.store(SlotState::Inactive, std::memory_order_release);
+                auto closeCb = resetSlot(slot);
                 if (closeCb)
                     closeCb();
             }

@@ -927,20 +927,54 @@ void source::update(){
     if (!encoder_){
         return;
     }
-    assert(encoder_->blocksize() > 0 && encoder_->samplerate() > 0);
+    const int32_t enc_blocksize = encoder_->blocksize();
+    const int32_t enc_samplerate = encoder_->samplerate();
+    const int32_t enc_nchannels = encoder_->nchannels();
+    if (enc_blocksize <= 0 || enc_samplerate <= 0 || enc_nchannels <= 0){
+        LOG_ERROR("aoo::source::update: invalid encoder format (blocksize="
+                  << enc_blocksize << ", samplerate=" << enc_samplerate
+                  << ", nchannels=" << enc_nchannels << ")");
+        return;
+    }
+    assert(enc_blocksize > 0 && enc_samplerate > 0);
 
     if (blocksize_ > 0){
+        if (samplerate_ <= 0 || nchannels_ <= 0){
+            LOG_ERROR("aoo::source::update: invalid source format (samplerate="
+                      << samplerate_ << ", nchannels=" << nchannels_ << ")");
+            return;
+        }
         assert(samplerate_ > 0 && nchannels_ > 0);
         // setup audio buffer
-        auto nsamples = encoder_->blocksize() * nchannels_;
-        double bufsize = (double)buffersize_ * encoder_->samplerate() * 0.001;
+        const int64_t nsamples64 = static_cast<int64_t>(enc_blocksize) * static_cast<int64_t>(nchannels_);
+        if (nsamples64 <= 0 || nsamples64 > INT32_MAX){
+            LOG_ERROR("aoo::source::update: audioqueue block size overflow");
+            return;
+        }
+        const int32_t nsamples = static_cast<int32_t>(nsamples64);
+        double bufsize = (double)buffersize_ * enc_samplerate * 0.001;
         bufsize = std::max(bufsize, (double)blocksize_); // needs to be at least one processing blocksize_ worth!
-        auto d = div(bufsize, encoder_->blocksize());
-        int32_t nbuffers = d.quot + (d.rem != 0); // round up
-        nbuffers = std::max<int32_t>(nbuffers, 1); // need at least 1 buffer!
-        audioqueue_.resize(nbuffers * nsamples, nsamples);
+        if (!std::isfinite(bufsize) || bufsize < 0.0){
+            bufsize = (double)blocksize_;
+        }
+        if (bufsize > (double)INT32_MAX){
+            bufsize = (double)INT32_MAX;
+        }
+        const int64_t bufsize_int = static_cast<int64_t>(bufsize);
+        const int64_t dquot = bufsize_int / enc_blocksize;
+        const int64_t drem = bufsize_int % enc_blocksize;
+        int64_t nbuffers64 = dquot + (drem != 0); // round up
+        nbuffers64 = std::max<int64_t>(nbuffers64, 1); // need at least 1 buffer!
+        constexpr int64_t kMaxAudioQueueSamples = 64LL * 1024LL * 1024LL; // 64M samples (~256 MB for float)
+        if (nbuffers64 > INT32_MAX || nbuffers64 > kMaxAudioQueueSamples / nsamples64){
+            LOG_ERROR("aoo::source::update: audioqueue size exceeds safe limit");
+            return;
+        }
+        const int32_t nbuffers = static_cast<int32_t>(nbuffers64);
+        const int32_t total_samples = static_cast<int32_t>(nbuffers64 * nsamples64);
+        audioqueue_.resize(total_samples, nsamples);
         srqueue_.resize(nbuffers, 1);
-        LOG_DEBUG("aoo::source::update: id: " << id_ << " nbuffers = " << nbuffers << " dquot: " << d.quot << " drem: " << d.rem <<  " bufsize: " << bufsize << " bs: " << encoder_->blocksize() << " reqbufms: " << buffersize_);
+        LOG_DEBUG("aoo::source::update: id: " << id_ << " nbuffers = " << nbuffers << " dquot: " << dquot << " drem: " << drem <<  " bufsize: " << bufsize << " bs: " << enc_blocksize << " reqbufms: " << buffersize_);
 
         // resampler
        // if (blocksize_ != encoder_->blocksize() || samplerate_ != encoder_->samplerate()){
@@ -982,9 +1016,22 @@ void source::update(){
 
 void source::update_historybuffer(){
     if (samplerate_ > 0 && encoder_){
+        const int32_t enc_blocksize = encoder_->blocksize();
+        if (enc_blocksize <= 0 || encoder_->samplerate() <= 0){
+            return;
+        }
         double bufsize = (double)resend_buffersize_ * 0.001 * samplerate_;
-        auto d = div(bufsize, encoder_->blocksize());
-        int32_t nbuffers = d.quot + (d.rem != 0); // round up
+        if (!std::isfinite(bufsize) || bufsize <= 0.0){
+            history_.resize(0);
+            return;
+        }
+        if (bufsize > (double)INT32_MAX){
+            bufsize = (double)INT32_MAX;
+        }
+        const int64_t bufsize_int = static_cast<int64_t>(bufsize);
+        const int64_t nbuffers64 = (bufsize_int / enc_blocksize) + (bufsize_int % enc_blocksize != 0); // round up
+        constexpr int64_t kMaxHistoryBlocks = 65536;
+        const int32_t nbuffers = static_cast<int32_t>(std::min<int64_t>(nbuffers64, kMaxHistoryBlocks));
         history_.resize(nbuffers);
     }
 }
@@ -1193,9 +1240,22 @@ bool source::send_data(){
         
         if (numsinks){
             // copy and convert audio samples to blob data
-            auto nchannels = encoder_->nchannels();
-            auto blocksize = encoder_->blocksize();
-            sendbuffer_.resize(sizeof(double) * nchannels * blocksize); // overallocate
+            const int32_t nchannels = encoder_->nchannels();
+            const int32_t blocksize = encoder_->blocksize();
+            constexpr uint64_t kMaxSendBufferBytes = 64ULL * 1024ULL * 1024ULL;
+            if (nchannels <= 0 || blocksize <= 0){
+                audioqueue_.read_commit();
+                return false;
+            }
+            const uint64_t req_bytes = static_cast<uint64_t>(sizeof(double))
+                * static_cast<uint64_t>(nchannels)
+                * static_cast<uint64_t>(blocksize);
+            if (req_bytes == 0 || req_bytes > kMaxSendBufferBytes || req_bytes > static_cast<uint64_t>(INT32_MAX)){
+                LOG_ERROR("aoo::source::send_data: sendbuffer size exceeds safe limit");
+                audioqueue_.read_commit();
+                return false;
+            }
+            sendbuffer_.resize(static_cast<size_t>(req_bytes)); // overallocate
 
             d.totalsize = encoder_->encode(audioqueue_.read_data(), audioqueue_.blocksize(),
                                            sendbuffer_.data(), (int32_t) sendbuffer_.size());
@@ -1470,14 +1530,11 @@ void source::handle_codec_change(void *endpoint, aoo_replyfn fn,
 
     // get requested codec and format options from arguments
     // use our existing format for the other params
-    aoo_format f;
+    aoo_format f{};
     auto chans = (it++)->AsInt32();
     auto srate = (it++)->AsInt32();
     auto bsize = (it++)->AsInt32();
     f.codec = (it++)->AsString();
-
-    f.nchannels = nchannels_; // use existing for now
-    f.samplerate = samplerate_; // use existing for now
     f.blocksize = bsize;
     const void *settings;
     osc::osc_bundle_element_size_t size;
@@ -1487,8 +1544,17 @@ void source::handle_codec_change(void *endpoint, aoo_replyfn fn,
         LOG_WARNING("bad ID for " << AOO_MSG_FORMAT << " message");
         return;
     }
-    
-   
+
+    if (bsize <= 0 || bsize > AOO_MAX_BLOCKSIZE){
+        LOG_WARNING("bad blocksize " << bsize << " for " << AOO_MSG_CODEC_CHANGE << " message");
+        return;
+    }
+
+    if (!f.codec || size < 0){
+        LOG_WARNING("bad codec or settings size for " << AOO_MSG_CODEC_CHANGE << " message");
+        return;
+    }
+
     // check if sink exists (not strictly necessary, but might help catch errors)
     shared_lock lock(sink_mutex_); // reader lock!
     auto sink = find_sink(endpoint, id);
@@ -1498,22 +1564,35 @@ void source::handle_codec_change(void *endpoint, aoo_replyfn fn,
         { // only if the requesting sink exists we will respect this request
             LOG_DEBUG("handle codec change");
             unique_lock lock(update_mutex_); // writer lock!
-            
-            if (!encoder_ || strcmp(encoder_->name(), f.codec)){
-                auto codec = aoo::find_codec(f.codec);
-                if (codec){
-                    encoder_ = codec->create_encoder();
-                } else {
-                    LOG_ERROR("codec '" << f.codec << "' not supported!");
-                    return;
-                }
-                if (!encoder_){
-                    LOG_ERROR("couldn't create encoder!");
-                    return;
-                }
+
+            f.nchannels = nchannels_; // use existing for now
+            f.samplerate = samplerate_; // use existing for now
+
+            auto codec = aoo::find_codec(f.codec);
+            if (!codec){
+                LOG_ERROR("codec '" << f.codec << "' not supported!");
+                return;
             }
-        
-            encoder_->read_format(f, (const char *)settings, size);
+
+            auto new_encoder = codec->create_encoder();
+            if (!new_encoder){
+                LOG_ERROR("couldn't create encoder!");
+                return;
+            }
+
+            auto res = new_encoder->read_format(f, (const char *)settings, size);
+            if (res <= 0
+                || new_encoder->blocksize() <= 0
+                || new_encoder->blocksize() > AOO_MAX_BLOCKSIZE
+                || new_encoder->samplerate() <= 0
+                || new_encoder->nchannels() <= 0)
+            {
+                LOG_WARNING("failed to read format for codec '" << f.codec
+                            << "' in " << AOO_MSG_CODEC_CHANGE << " message");
+                return;
+            }
+
+            encoder_ = std::move(new_encoder);
             update();
         }
                
