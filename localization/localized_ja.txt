@@ -1095,6 +1095,7 @@ countries: ja
 "Unable to change room lock" = "ルームのロックを変更できません"
 "Unknown" = "不明"
 "Room is locked by " = "ルームがロックされています（ホスト）: "
+"Host" = "ホスト"
 "Room locked — blocked " = "ルームはロック中 — ブロックしました: "
 "Room locked — manage access" = "ルームはロック中 — 参加許可を管理"
 "Room locked — %1 pending" = "ルームはロック中 — %1 件の待機中"

@@ -910,6 +910,7 @@ countries: zh
 "Unable to change room lock" = "无法更改房间锁定状态"
 "Unknown" = "未知"
 "Room is locked by " = "房间已被锁定，锁定者："
+"Host" = "主持人"
 "Room locked — blocked " = "房间已锁定 — 已阻止 "
 "Room locked — manage access" = "房间已锁定 — 管理准入成员"
 "Room locked — %1 pending" = "房间已锁定 — %1 位待放行"

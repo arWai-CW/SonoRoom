@@ -1278,6 +1278,7 @@ countries: tw hk mo
 "Room is locked by " = "房間已被鎖定，鎖定者："
 "Room locked — blocked " = "房間已鎖定 — 已封鎖 "
 "Room Locked" = "房間已鎖定"
+"Host" = "主持人"
 "Room locked — manage access" = "房間已鎖定 — 管理准入成員"
 "Room locked — %1 pending" = "房間已鎖定 — %1 位待放行"
 "Waiting to join" = "待放行請求"
