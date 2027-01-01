@@ -206,22 +206,33 @@ std::unique_ptr<decoder> codec::create_decoder() const {
 
 /*////////////////////////// block /////////////////////////////*/
 
-void block::set(int32_t seq, double sr, int32_t chn,
-             int32_t nbytes, int32_t nframes)
+bool block::set(int32_t seq, double sr, int32_t chn,
+                int32_t nbytes, int32_t nframes)
 {
+    if (nbytes <= 0 || nframes <= 0 || nframes > MAX_FRAMES){
+        sequence = -1;
+        samplerate = 0;
+        channel = 0;
+        numframes_ = 0;
+        framesize_ = 0;
+        last_frame_size_ = 0;
+        frames_ = 0;
+        buffer_.clear();
+        return false;
+    }
     sequence = seq;
     samplerate = sr;
     channel = chn;
     numframes_ = nframes;
     framesize_ = 0;
-    assert(nbytes > 0);
-    buffer_.resize(nbytes);
+    last_frame_size_ = 0;
+    buffer_.resize(static_cast<size_t>(nbytes));
     // set missing frame bits to 1
-    frames_ = 0;
-    for (int i = 0; i < nframes; ++i){
-        frames_ |= ((uint64_t)1 << i);
-    }
+    frames_ = (nframes == MAX_FRAMES)
+        ? ~uint64_t{0}
+        : ((uint64_t{1} << static_cast<uint32_t>(nframes)) - 1);
     // LOG_DEBUG("initial frames: " << (unsigned)frames);
+    return true;
 }
 
 void block::set(int32_t seq, double sr, int32_t chn,
@@ -233,32 +244,76 @@ void block::set(int32_t seq, double sr, int32_t chn,
     channel = chn;
     numframes_ = nframes;
     framesize_ = framesize;
+    last_frame_size_ = 0;
     frames_ = 0; // no frames missing
-    buffer_.assign(data, data + nbytes);
+    if (data && nbytes > 0){
+        buffer_.assign(data, data + static_cast<size_t>(nbytes));
+    } else {
+        buffer_.clear();
+    }
 }
 
 bool block::complete() const {
-    if (buffer_.data() == nullptr){
-        LOG_ERROR("buffer is 0!");
+    if (buffer_.empty() || numframes_ <= 0){
+        return false;
     }
-    assert(buffer_.data() != nullptr);
-    assert(sequence >= 0);
     return frames_ == 0;
 }
 
-void block::add_frame(int32_t which, const char *data, int32_t n){
-    assert(data != nullptr);
-    assert(buffer_.data() != nullptr);
+bool block::add_frame(int32_t which, const char *data, int32_t n){
+    if (!data || buffer_.empty() || numframes_ <= 0 || numframes_ > MAX_FRAMES
+        || which < 0 || which >= numframes_ || which >= MAX_FRAMES || n <= 0)
+    {
+        return false;
+    }
+
+    const uint64_t bufsize = buffer_.size();
+    const uint64_t usize = static_cast<uint64_t>(n);
+
     if (which == numframes_ - 1){
+        if (usize > bufsize){
+            return false;
+        }
+        if (numframes_ == 1){
+            if (usize != bufsize){
+                return false;
+            }
+        } else {
+            if (bufsize - usize < static_cast<uint64_t>(numframes_ - 1)){
+                return false;
+            }
+            if (framesize_ > 0){
+                const uint64_t prefix = static_cast<uint64_t>(numframes_ - 1)
+                    * static_cast<uint64_t>(framesize_);
+                if (prefix >= bufsize || prefix + usize != bufsize){
+                    return false;
+                }
+            }
+        }
         LOG_DEBUG("copy last frame with " << n << " bytes");
-        std::copy(data, data + n, buffer_.end() - n);
+        std::copy(data, data + usize, buffer_.end() - static_cast<std::ptrdiff_t>(usize));
+        last_frame_size_ = n;
     } else {
+        if (framesize_ > 0 && n != framesize_){
+            return false;
+        }
+        const uint64_t prefix = static_cast<uint64_t>(numframes_ - 1) * usize;
+        const uint64_t offset = static_cast<uint64_t>(which) * usize;
+        if (prefix >= bufsize || offset + usize > bufsize){
+            return false;
+        }
+        if (last_frame_size_ > 0
+            && prefix + static_cast<uint64_t>(last_frame_size_) != bufsize)
+        {
+            return false;
+        }
         LOG_DEBUG("copy frame " << which << " with " << n << " bytes");
-        std::copy(data, data + n, buffer_.begin() + which * n);
+        std::copy(data, data + usize, buffer_.begin() + static_cast<std::ptrdiff_t>(offset));
         framesize_ = n; // LATER allow varying framesizes
     }
-    frames_ &= ~((uint64_t)1 << which);
+    frames_ &= ~(uint64_t{1} << static_cast<uint32_t>(which));
     // LOG_DEBUG("frames: " << frames_);
+    return true;
 }
 
 int32_t block::get_frame(int32_t which, char *data, int32_t n){
@@ -295,8 +350,10 @@ int32_t block::frame_size(int32_t which) const {
 }
 
 bool block::has_frame(int32_t which) const {
-    assert(which < numframes_);
-    return ((frames_ >> which) & 1) == 0;
+    if (which < 0 || which >= numframes_ || which >= MAX_FRAMES){
+        return false;
+    }
+    return ((frames_ >> static_cast<uint32_t>(which)) & 1) == 0;
 }
 
 /*////////////////////////// block_ack /////////////////////////////*/
@@ -711,7 +768,9 @@ int32_t block_queue::capacity() const {
 
 block* block_queue::insert(int32_t seq, double sr, int32_t chn,
               int32_t nbytes, int32_t nframes){
-    assert(capacity() > 0);
+    if (capacity() <= 0 || nbytes <= 0 || nframes <= 0 || nframes > block::MAX_FRAMES){
+        return nullptr;
+    }
     // find pos to insert
     block * it;
     // first try the end, as it is the most likely position

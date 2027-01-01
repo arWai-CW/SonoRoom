@@ -151,12 +151,15 @@ static void configureInsertRackHeader(Owner& owner, SonobusAudioProcessor& proce
     addButton.onClick = [&insertRack, &addButton] { insertRack.openAddPicker(addButton); };
     owner.addAndMakeVisible(addButton);
     insertRack.onOpenPanel = openInsertWindow;
-    insertRack.onStateChanged = [&bypassAll, &addButton, &abButton, &insertRack](int occupied, bool anyActive) {
+    insertRack.onStateChanged = [&bypassAll, &addButton, &abButton, &insertRack, &processor](int occupied,
+                                                                                             bool anyActive) {
         bypassAll.setEnabled(occupied > 0);
         bypassAll.setToggleState(anyActive, juce::dontSendNotification);
         addButton.setEnabled(occupied < roompeerreceive::Insert::capacity);
         syncAbButton(abButton, insertRack);
+        processor.notifyPluginStateChanged();
     };
+    insertRack.onPluginEditorClosed = [&processor] { processor.notifyPluginStateChanged(); };
     insertRack.onABStateChanged = [&abButton, &insertRack] { syncAbButton(abButton, insertRack); };
     abButton.setClickingTogglesState(false);
     abButton.onClick = [&insertRack] { insertRack.toggleAB(); };
@@ -330,7 +333,7 @@ void wireInsertRackUndo(InsertRack& rack, SonobusAudioProcessor& processor,
         applyInsertChainSnapshots(target, slots, [proc, onRestored] {
             if (onRestored)
                 onRestored();
-            proc->notifyPersistentStateChanged();
+            proc->notifyPluginStateChanged();
         });
     });
 }
@@ -1870,8 +1873,8 @@ void SharedReverbStrip::refreshLocalizedText()
     repaint();
 }
 
-SharedReverbStrip::ReverbEditorWindow::ReverbEditorWindow(const juce::String& title)
-    : juce::DocumentWindow(title, roomstyle::inkBg, closeButton)
+SharedReverbStrip::ReverbEditorWindow::ReverbEditorWindow(const juce::String& title, std::function<void()> onClosedIn)
+    : juce::DocumentWindow(title, roomstyle::inkBg, closeButton), onClosed(std::move(onClosedIn))
 {
     setUsingNativeTitleBar(true);
     setAlwaysOnTop(true);
@@ -1885,17 +1888,21 @@ SharedReverbStrip::ReverbEditorWindow::~ReverbEditorWindow()
 void SharedReverbStrip::ReverbEditorWindow::closeButtonPressed()
 {
     setVisible(false);
+    if (onClosed)
+        onClosed();
 }
 
 void SharedReverbStrip::openSharedReverbPluginEditor()
 {
-    processor.showSharedReverbPluginEditor([](auto& plugin) {
+    auto* proc = &processor;
+    processor.showSharedReverbPluginEditor([proc](auto& plugin) {
         auto* content = plugin.getActiveEditor();
         if (content == nullptr && plugin.hasEditor())
             content = plugin.createEditorAndMakeActive();
         if (!content)
             content = new juce::GenericAudioProcessorEditor(plugin);
-        auto editor = std::make_unique<ReverbEditorWindow>(plugin.getName());
+        auto editor =
+            std::make_unique<ReverbEditorWindow>(plugin.getName(), [proc] { proc->notifyPluginStateChanged(); });
         editor->setResizable(content->isResizable(), false);
         editor->setContentOwned(content, true);
         editor->centreWithSize(editor->getWidth(), editor->getHeight());
@@ -2214,7 +2221,9 @@ SharedAux2Strip::SharedAux2Strip(
     insertRack.onStateChanged = [this](int occupied, bool) {
         addButton.setEnabled(occupied < roompeerreceive::Insert::capacity);
         detail::syncAbButton(abButton, insertRack);
+        processor.notifyPluginStateChanged();
     };
+    insertRack.onPluginEditorClosed = [this] { processor.notifyPluginStateChanged(); };
     insertRack.onABStateChanged = [this] { detail::syncAbButton(abButton, insertRack); };
     detail::wireInsertRackUndo(insertRack, processor, processor.getSharedAux2Insert());
     addAndMakeVisible(insertRack);
@@ -2936,6 +2945,8 @@ MasterStrip::MasterStrip(
         postAddButton.setEnabled(occupied < roompeerreceive::Insert::capacity);
         processor.notifyMasterInsertStateChanged();
     };
+    preRack.onPluginEditorClosed = [this] { processor.notifyPluginStateChanged(); };
+    postRack.onPluginEditorClosed = [this] { processor.notifyPluginStateChanged(); };
     detail::wireInsertRackUndo(preRack, processor, preTarget, [safe = juce::Component::SafePointer<MasterStrip>(this)] {
         if (safe) {
             safe->processor.notifyMasterInsertStateChanged();
