@@ -1327,7 +1327,8 @@ private:
     void loadGlobalState();
     bool storeGlobalState();
 
-    static constexpr int kMaxLatInfoTotalEntries = 1024;
+    // Cover the full latency mesh at the peer cap: (MAX_PEERS + 1) sources x MAX_PEERS destinations.
+    static constexpr int kMaxLatInfoTotalEntries = (MAX_PEERS + 1) * MAX_PEERS;
     static constexpr int kMaxLatInfoEntriesPerMessage = 256;
 
     void handleLatInfo(const juce::var& obj, const String& expectedDestName);
