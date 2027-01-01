@@ -2,9 +2,21 @@ name: Sanitizers (ASan/UBSan & TSan)
 
 on:
   pull_request:
+    paths:
+      - 'Source/**'
+      - 'scripts/**'
+      - 'deps/aoo/**'
+      - 'formal/**'
+      - '.github/workflows/sanitizers.yml'
   push:
     branches:
       - main
+    paths:
+      - 'Source/**'
+      - 'scripts/**'
+      - 'deps/aoo/**'
+      - 'formal/**'
+      - '.github/workflows/sanitizers.yml'
   workflow_dispatch:
 
 concurrency:
@@ -31,111 +43,81 @@ env:
 jobs:
   asan-ubsan:
     name: ASan + UBSan
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang
+          if ! command -v clang++ >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang
+          fi
+          clang++ --version
       - name: Compile and run all standalone header, PBT, and AOO sink tests under ASan+UBSan
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:strict_string_checks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
           set -euo pipefail
+          JOBS="$(nproc)"
+
+          CXX=clang++ \
+          SONOROOM_NO_CACHE=1 \
+          SONOROOM_TEST_JOBS="$JOBS" \
+          SONOROOM_EXTRA_CXXFLAGS="-g -fsanitize=address,undefined -fno-omit-frame-pointer" \
+            bash scripts/run_room_tests.sh
+
           BIN_DIR="$(mktemp -d)"
           trap 'rm -rf "$BIN_DIR"' EXIT
-          BASE_FLAGS=(-O1 -g -std=c++17 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer)
-          FLAGS=("${BASE_FLAGS[@]}" -Wall -Wextra -Werror)
-
-          TESTS=(
-            test_room_audio_gate
-            test_room_peer_roster
-            test_room_shared_reverb_host
-            test_room_shared_reverb_send
-            test_room_shared_reverb_sync
-            test_room_peer_dispatch_index
-            test_room_device_buffer
-            test_room_jitter_tuning
-            test_room_session_mode
-            test_room_title
-            test_room_safety_guard
-            test_room_audio_watchdog
-            test_room_codec_policy
-            test_room_net_qos
-            test_room_stream_bridge
-            test_room_stream_demand
-            test_room_obs_transport
-            test_room_obs_installer
-            test_room_peer_transfer_rate
-            test_room_peer_network_history
-            test_room_peer_receive_audio
-            test_room_mixer_pan
-            test_room_input_mute
-            test_room_input_gain
-            test_room_loudness_meter
-            test_room_reconnect_state
-            test_room_xml_helpers
-            test_room_fx_chain_preset
-            test_room_vca_group
-            test_room_shared_aux_bus
-            test_room_multitrack_recorder
-            test_room_lock_state
-            test_room_mix_snapshot
-            test_room_pbt_audio
-            test_room_pbt_stateful
-            test_room_pbt_parsers
-            test_room_plugin_scan_manifest
-            test_room_endpoint_table
-          )
-
-          for t in "${TESTS[@]}"; do
-            echo "[asan+ubsan] building & running $t"
-            clang++ "${FLAGS[@]}" "scripts/${t}.cpp" -o "$BIN_DIR/$t"
-            "$BIN_DIR/$t"
-          done
-
           AOO_OBJ_DIR="$BIN_DIR/aoo_objs"
           mkdir -p "$AOO_OBJ_DIR"
-          AOO_OBJS=()
-          for src in $AOO_SOURCES; do
+
+          export BIN_DIR AOO_OBJ_DIR
+          export BASE_FLAGS="-O1 -g -std=c++17 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer"
+          export FLAGS="$BASE_FLAGS -Wall -Wextra -Werror"
+
+          read -r -a AOO_SRC_LIST <<< "$AOO_SOURCES"
+          printf '%s\0' "${AOO_SRC_LIST[@]}" | xargs -0 -n 1 -P "$JOBS" bash -c '
+            set -euo pipefail
+            src="$1"
             obj="$AOO_OBJ_DIR/${src//\//_}.o"
             # shellcheck disable=SC2086
-            clang++ "${BASE_FLAGS[@]}" -w $AOO_FLAGS -c "$src" -o "$obj"
-            AOO_OBJS+=("$obj")
-          done
+            clang++ $BASE_FLAGS -w $AOO_FLAGS -c "$src" -o "$obj"
+          ' _
 
-          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change; do
+          printf '%s\0' test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change test_aoo_packet_bounds | xargs -0 -n 1 -P "$JOBS" bash -c '
+            set -euo pipefail
+            t="$1"
             echo "[asan+ubsan] building & running $t"
             # shellcheck disable=SC2086
-            clang++ "${FLAGS[@]}" -ISource $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
-            clang++ "${BASE_FLAGS[@]}" "$BIN_DIR/${t}.o" "${AOO_OBJS[@]}" -o "$BIN_DIR/$t"
+            clang++ $FLAGS -ISource $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
+            # shellcheck disable=SC2086
+            clang++ $BASE_FLAGS "$BIN_DIR/${t}.o" "$AOO_OBJ_DIR"/*.o -o "$BIN_DIR/$t"
             "$BIN_DIR/$t"
-          done
+          ' _
 
   tsan:
     name: TSan
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang
+          if ! command -v clang++ >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang
+          fi
+          clang++ --version
       - name: Compile and run concurrency-critical, PBT, and AOO sink tests under TSan
         env:
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
         run: |
           set -euo pipefail
-          BIN_DIR="$(mktemp -d)"
-          trap 'rm -rf "$BIN_DIR"' EXIT
-          BASE_FLAGS=(-O1 -g -std=c++17 -pthread -fsanitize=thread -fno-omit-frame-pointer)
-          FLAGS=("${BASE_FLAGS[@]}" -Wall -Wextra -Werror)
+          JOBS="$(nproc)"
 
-          TESTS=(
+          TSAN_TESTS=(
             test_room_audio_gate
             test_room_peer_roster
             test_room_shared_reverb_host
@@ -147,62 +129,84 @@ jobs:
             test_room_lock_state
             test_room_pbt_audio
             test_room_pbt_stateful
+            test_room_persistent_state
             test_room_endpoint_table
           )
 
-          for t in "${TESTS[@]}"; do
-            echo "[tsan] building & running $t"
-            clang++ "${FLAGS[@]}" "scripts/${t}.cpp" -o "$BIN_DIR/$t"
-            "$BIN_DIR/$t"
-          done
+          CXX=clang++ \
+          SONOROOM_NO_CACHE=1 \
+          SONOROOM_TEST_JOBS="$JOBS" \
+          SONOROOM_EXTRA_CXXFLAGS="-g -fsanitize=thread -fno-omit-frame-pointer" \
+          SONOROOM_TEST_FILTER="${TSAN_TESTS[*]}" \
+            bash scripts/run_room_tests.sh
 
+          BIN_DIR="$(mktemp -d)"
+          trap 'rm -rf "$BIN_DIR"' EXIT
           AOO_OBJ_DIR="$BIN_DIR/aoo_objs"
           mkdir -p "$AOO_OBJ_DIR"
-          AOO_OBJS=()
-          for src in $AOO_SOURCES; do
+
+          export BIN_DIR AOO_OBJ_DIR
+          export BASE_FLAGS="-O1 -g -std=c++17 -pthread -fsanitize=thread -fno-omit-frame-pointer"
+          export FLAGS="$BASE_FLAGS -Wall -Wextra -Werror"
+
+          read -r -a AOO_SRC_LIST <<< "$AOO_SOURCES"
+          printf '%s\0' "${AOO_SRC_LIST[@]}" | xargs -0 -n 1 -P "$JOBS" bash -c '
+            set -euo pipefail
+            src="$1"
             obj="$AOO_OBJ_DIR/${src//\//_}.o"
             # shellcheck disable=SC2086
-            clang++ "${BASE_FLAGS[@]}" -w $AOO_FLAGS -c "$src" -o "$obj"
-            AOO_OBJS+=("$obj")
-          done
+            clang++ $BASE_FLAGS -w $AOO_FLAGS -c "$src" -o "$obj"
+          ' _
 
-          for t in test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change; do
+          printf '%s\0' test_aoo_sink_detach test_aoo_sink_needs_send test_aoo_sink_limits test_aoo_sink_channel_bounds test_aoo_codec_change test_aoo_packet_bounds | xargs -0 -n 1 -P "$JOBS" bash -c '
+            set -euo pipefail
+            t="$1"
             echo "[tsan] building & running $t"
             # shellcheck disable=SC2086
-            clang++ "${FLAGS[@]}" -ISource $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
-            clang++ "${BASE_FLAGS[@]}" "$BIN_DIR/${t}.o" "${AOO_OBJS[@]}" -o "$BIN_DIR/$t"
+            clang++ $FLAGS -ISource $AOO_FLAGS -c "scripts/${t}.cpp" -o "$BIN_DIR/${t}.o"
+            # shellcheck disable=SC2086
+            clang++ $BASE_FLAGS "$BIN_DIR/${t}.o" "$AOO_OBJ_DIR"/*.o -o "$BIN_DIR/$t"
             "$BIN_DIR/$t"
-          done
+          ' _
 
   thread-safety-and-formal:
     name: Thread Safety & Formal Harnesses
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Clang
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang
+          if ! command -v clang++ >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang
+          fi
+          clang++ --version
       - name: Compile with -Wthread-safety -Wthread-safety-negative -Werror
         run: |
           set -euo pipefail
           BIN_DIR="$(mktemp -d)"
           trap 'rm -rf "$BIN_DIR"' EXIT
-          FLAGS=(-O1 -std=c++17 -pthread -Wall -Wextra -Werror -Wthread-safety -Wthread-safety-negative -ISource)
+          export BIN_DIR
+          export FLAGS="-O1 -std=c++17 -pthread -Wall -Wextra -Werror -Wthread-safety -Wthread-safety-negative -ISource"
 
-          for t in \
+          printf '%s\0' \
             scripts/test_room_shared_reverb_host.cpp \
             scripts/test_room_multitrack_recorder.cpp \
             scripts/test_room_obs_transport.cpp \
             formal/cbmc_invariants.cpp \
-            formal/genmc_lockfree.cpp; do
+            formal/genmc_lockfree.cpp \
+          | xargs -0 -n 1 -P "$(nproc)" bash -c '
+            set -euo pipefail
+            t="$1"
             echo "[thread-safety] compiling $t"
-            clang++ "${FLAGS[@]}" "$t" -o "$BIN_DIR/$(basename "${t%.cpp}")"
-          done
+            # shellcheck disable=SC2086
+            clang++ $FLAGS "$t" -o "$BIN_DIR/$(basename "${t%.cpp}")"
+          ' _
 
           echo "[thread-safety] syntax-checking scripts/test_room_effect_presets.cpp (covers Source/RoomPeerReceiveInsert.h)"
-          clang++ -fsyntax-only "${FLAGS[@]}" \
+          # shellcheck disable=SC2086
+          clang++ -fsyntax-only $FLAGS \
             -Ideps/juce/modules \
             -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 \
             -DJUCE_STANDALONE_APPLICATION=1 \
