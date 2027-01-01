@@ -940,7 +940,8 @@ private:
                 if (stacked)
                     checkForUpdatesButton.setBounds(r.removeFromTop(itemHeight).reduced(8, 0));
                 else
-                    checkForUpdatesButton.setBounds(r.removeFromTop(itemHeight).withTrimmedLeft(leftIndent).reduced(8, 0));
+                    checkForUpdatesButton.setBounds(
+                        r.removeFromTop(itemHeight).withTrimmedLeft(leftIndent).reduced(8, 0));
             }
 #endif
 
