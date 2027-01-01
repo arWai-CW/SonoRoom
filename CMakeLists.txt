@@ -704,6 +704,7 @@ if(SONOROOM_BUILD_TESTS)
         room_peer_roster
         room_peer_dispatch_index
         room_direct_invite_policy
+        room_status_policy
         room_mic_test_latency
         room_persistent_state
         room_drawer_layout
@@ -979,6 +980,12 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_stream_idle_gating_test PRIVATE SonoBus)
     add_test(NAME room_stream_idle_gating COMMAND room_stream_idle_gating_test)
 
+    add_executable(room_status_banner_test scripts/test_room_status_banner.cpp)
+    target_compile_features(room_status_banner_test PRIVATE cxx_std_17)
+    target_include_directories(room_status_banner_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
+    target_link_libraries(room_status_banner_test PRIVATE SonoBus)
+    add_test(NAME room_status_banner COMMAND room_status_banner_test)
+
     add_executable(room_mic_test_and_peer_jitter_test scripts/test_room_mic_test_and_peer_jitter.cpp)
     target_compile_features(room_mic_test_and_peer_jitter_test PRIVATE cxx_std_17)
     target_include_directories(room_mic_test_and_peer_jitter_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
@@ -1009,6 +1016,7 @@ if(SONOROOM_BUILD_TESTS)
             room_stream_output_test
             room_local_input_chain_test
             room_stream_idle_gating_test
+            room_status_banner_test
             room_mic_test_and_peer_jitter_test
             room_osc_auth_test
         )
