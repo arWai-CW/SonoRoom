@@ -1225,7 +1225,8 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
     const bool backingSendToRoom = mBackingTrackSendToRoom.get();
     const bool backingSendToStream = mBackingTrackSendToStream.get();
     const float backingLocalGain = backingMuted ? 0.0f : jlimit(0.0f, 1.0f, mBackingTrackGain.get());
-    const float backingSendGain = backingSendToRoom ? jlimit(0.0f, 1.0f, mBackingTrackSendGain.get()) : 0.0f;
+    const float backingSendGain =
+        (!backingMuted && backingSendToRoom) ? jlimit(0.0f, 1.0f, mBackingTrackSendGain.get()) : 0.0f;
     const bool hasBackingBuf = fits(backingTrackBuffer, 2);
     const bool backingActive = hasBackingBuf && mBackingTrackPlayer.processBlock(backingTrackBuffer, numSamples);
 
@@ -1240,37 +1241,6 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         }
         float prevR = mBackingTrackPeakR.load(std::memory_order_relaxed);
         while (peakR > prevR && !mBackingTrackPeakR.compare_exchange_weak(prevR, peakR, std::memory_order_relaxed)) {
-        }
-
-        // Room broadcast: mix into first 2 channels of sendWorkBuffer after voice metering
-        // so all remote peers receive backing audio via the existing AOO send pipeline.
-        if ((backingSendGain > 0.0f || mLastBackingTrackSendGain > 0.0f) && sendWorkBuffer.getNumChannels() >= 1) {
-            const int targetSendCh = jmin(2, sendWorkBuffer.getNumChannels());
-            if (targetSendCh >= 2 && sendPanChannels >= 2) {
-                for (int ch = 0; ch < 2; ++ch) {
-                    if (backingSendGain != mLastBackingTrackSendGain) {
-                        sendWorkBuffer.addFromWithRamp(ch, 0, backingTrackBuffer.getReadPointer(ch), numSamples,
-                                                       mLastBackingTrackSendGain, backingSendGain);
-                    } else {
-                        sendWorkBuffer.addFrom(ch, 0, backingTrackBuffer, ch, 0, numSamples, backingSendGain);
-                    }
-                }
-                float* sendPtrs[2] = {sendWorkBuffer.getWritePointer(0), sendWorkBuffer.getWritePointer(1)};
-                RoomSafetyGuard::sanitizeBlock(sendPtrs, 2, numSamples);
-            } else {
-                // Mono send: sum stereo backing track L+R at -6 dB into channel 0.
-                if (backingSendGain != mLastBackingTrackSendGain) {
-                    sendWorkBuffer.addFromWithRamp(0, 0, backingTrackBuffer.getReadPointer(0), numSamples,
-                                                   0.5f * mLastBackingTrackSendGain, 0.5f * backingSendGain);
-                    sendWorkBuffer.addFromWithRamp(0, 0, backingTrackBuffer.getReadPointer(1), numSamples,
-                                                   0.5f * mLastBackingTrackSendGain, 0.5f * backingSendGain);
-                } else {
-                    sendWorkBuffer.addFrom(0, 0, backingTrackBuffer, 0, 0, numSamples, 0.5f * backingSendGain);
-                    sendWorkBuffer.addFrom(0, 0, backingTrackBuffer, 1, 0, numSamples, 0.5f * backingSendGain);
-                }
-                float* sendPtr0 = sendWorkBuffer.getWritePointer(0);
-                RoomSafetyGuard::sanitizeBlock(&sendPtr0, 1, numSamples);
-            }
         }
     } else {
         mBackingTrackPeakL.store(0.0f, std::memory_order_relaxed);
@@ -1499,18 +1469,62 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                     });
             }
 
-            // send out final outputs (pass sendWorkBuffer directly when channel count fits to avoid per-peer copy)
+            // send out final outputs.
+            // Mix backing track into a dedicated peer-send copy (backingSendWorkBuffer) so
+            // sendWorkBuffer stays purely user voice and never leaks into SelfStream,
+            // selfStreamInsert, shared reverb, or Aux 2.
+            const bool mixBackingToPeers =
+                !audioPeers.empty() && backingActive && (backingSendGain > 0.0f || mLastBackingTrackSendGain > 0.0f) &&
+                sendWorkBuffer.getNumChannels() >= 1 &&
+                roomaudio::fits(backingSendWorkBuffer, sendWorkBuffer.getNumChannels(), numSamples);
+            if (mixBackingToPeers) {
+                const int sendBufChans = sendWorkBuffer.getNumChannels();
+                for (int ch = 0; ch < sendBufChans; ++ch)
+                    backingSendWorkBuffer.copyFrom(ch, 0, sendWorkBuffer, ch, 0, numSamples);
+                const int targetSendCh = jmin(2, sendBufChans);
+                if (targetSendCh >= 2 && sendPanChannels >= 2) {
+                    for (int ch = 0; ch < 2; ++ch) {
+                        if (backingSendGain != mLastBackingTrackSendGain) {
+                            backingSendWorkBuffer.addFromWithRamp(ch, 0, backingTrackBuffer.getReadPointer(ch),
+                                                                  numSamples, mLastBackingTrackSendGain,
+                                                                  backingSendGain);
+                        } else {
+                            backingSendWorkBuffer.addFrom(ch, 0, backingTrackBuffer, ch, 0, numSamples,
+                                                          backingSendGain);
+                        }
+                    }
+                    float* sendPtrs[2] = {backingSendWorkBuffer.getWritePointer(0),
+                                          backingSendWorkBuffer.getWritePointer(1)};
+                    RoomSafetyGuard::sanitizeBlock(sendPtrs, 2, numSamples);
+                } else {
+                    // Mono send: sum stereo backing track L+R at -6 dB into channel 0.
+                    if (backingSendGain != mLastBackingTrackSendGain) {
+                        backingSendWorkBuffer.addFromWithRamp(0, 0, backingTrackBuffer.getReadPointer(0), numSamples,
+                                                              0.5f * mLastBackingTrackSendGain, 0.5f * backingSendGain);
+                        backingSendWorkBuffer.addFromWithRamp(0, 0, backingTrackBuffer.getReadPointer(1), numSamples,
+                                                              0.5f * mLastBackingTrackSendGain, 0.5f * backingSendGain);
+                    } else {
+                        backingSendWorkBuffer.addFrom(0, 0, backingTrackBuffer, 0, 0, numSamples,
+                                                      0.5f * backingSendGain);
+                        backingSendWorkBuffer.addFrom(0, 0, backingTrackBuffer, 1, 0, numSamples,
+                                                      0.5f * backingSendGain);
+                    }
+                    float* sendPtr0 = backingSendWorkBuffer.getWritePointer(0);
+                    RoomSafetyGuard::sanitizeBlock(&sendPtr0, 1, numSamples);
+                }
+            }
+            const auto& peerSendSrc = mixBackingToPeers ? backingSendWorkBuffer : sendWorkBuffer;
             for (auto* remote : audioPeers) {
                 if (!remote->oursource)
                     continue;
                 const int reqChans = jmax(1, remote->sendChannels);
-                if (roomaudio::fits(sendWorkBuffer, reqChans, numSamples)) {
-                    remote->oursource->process(const_cast<const float**>(sendWorkBuffer.getArrayOfReadPointers()),
+                if (roomaudio::fits(peerSendSrc, reqChans, numSamples)) {
+                    remote->oursource->process(const_cast<const float**>(peerSendSrc.getArrayOfReadPointers()),
                                                numSamples, t);
                 } else if (fits(workBuffer, reqChans)) {
-                    const int copyChans = jmin(reqChans, sendWorkBuffer.getNumChannels());
+                    const int copyChans = jmin(reqChans, peerSendSrc.getNumChannels());
                     for (int channel = 0; channel < copyChans; ++channel)
-                        workBuffer.copyFrom(channel, 0, sendWorkBuffer, channel, 0, numSamples);
+                        workBuffer.copyFrom(channel, 0, peerSendSrc, channel, 0, numSamples);
                     for (int channel = copyChans; channel < reqChans; ++channel)
                         workBuffer.clear(channel, 0, numSamples);
                     remote->oursource->process(const_cast<const float**>(workBuffer.getArrayOfReadPointers()),
@@ -1908,17 +1922,21 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
             if (metChannels == 1)
                 streamMixBuffer.addFrom(1, 0, metOutBuffer, 0, 0, numSamples);
         }
-        if (backingActive && backingSendToStream && (backingLocalGain > 0.0f || mLastBackingTrackLocalGain > 0.0f)) {
+        const float backingStreamGain = (backingActive && backingSendToStream) ? backingLocalGain : 0.0f;
+        if (backingActive && (backingStreamGain > 0.0f || mLastBackingTrackStreamGain > 0.0f)) {
             for (int ch = 0; ch < 2; ++ch) {
-                if (backingLocalGain != mLastBackingTrackLocalGain) {
+                if (backingStreamGain != mLastBackingTrackStreamGain) {
                     streamMixBuffer.addFromWithRamp(ch, 0, backingTrackBuffer.getReadPointer(ch), numSamples,
-                                                    mLastBackingTrackLocalGain, backingLocalGain);
+                                                    mLastBackingTrackStreamGain, backingStreamGain);
                 } else {
-                    streamMixBuffer.addFrom(ch, 0, backingTrackBuffer, ch, 0, numSamples, backingLocalGain);
+                    streamMixBuffer.addFrom(ch, 0, backingTrackBuffer, ch, 0, numSamples, backingStreamGain);
                 }
             }
         }
+        mLastBackingTrackStreamGain = backingStreamGain;
         applyOutputGain(streamMixBuffer, 2);
+    } else {
+        mLastBackingTrackStreamGain = 0.0f;
     }
 
     for (int channel = 0; channel < totalOutputChannels; ++channel) {
@@ -1940,29 +1958,30 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         for (int ch = 0; ch < totalOutputChannels; ++ch)
             buffer.addFrom(ch, 0, metOutBuffer, ch, 0, numSamples);
     }
-    if (backingActive && !micTestLoopback && (backingLocalGain > 0.0f || mLastBackingTrackLocalGain > 0.0f)) {
+    const float backingMonitorGain = (backingActive && !micTestLoopback) ? backingLocalGain : 0.0f;
+    if (backingActive && !micTestLoopback && (backingMonitorGain > 0.0f || mLastBackingTrackMonitorGain > 0.0f)) {
         if (totalOutputChannels >= 2) {
             for (int ch = 0; ch < 2; ++ch) {
-                if (backingLocalGain != mLastBackingTrackLocalGain) {
+                if (backingMonitorGain != mLastBackingTrackMonitorGain) {
                     buffer.addFromWithRamp(ch, 0, backingTrackBuffer.getReadPointer(ch), numSamples,
-                                           mLastBackingTrackLocalGain, backingLocalGain);
+                                           mLastBackingTrackMonitorGain, backingMonitorGain);
                 } else {
-                    buffer.addFrom(ch, 0, backingTrackBuffer, ch, 0, numSamples, backingLocalGain);
+                    buffer.addFrom(ch, 0, backingTrackBuffer, ch, 0, numSamples, backingMonitorGain);
                 }
             }
         } else if (totalOutputChannels == 1) {
-            if (backingLocalGain != mLastBackingTrackLocalGain) {
+            if (backingMonitorGain != mLastBackingTrackMonitorGain) {
                 buffer.addFromWithRamp(0, 0, backingTrackBuffer.getReadPointer(0), numSamples,
-                                       0.5f * mLastBackingTrackLocalGain, 0.5f * backingLocalGain);
+                                       0.5f * mLastBackingTrackMonitorGain, 0.5f * backingMonitorGain);
                 buffer.addFromWithRamp(0, 0, backingTrackBuffer.getReadPointer(1), numSamples,
-                                       0.5f * mLastBackingTrackLocalGain, 0.5f * backingLocalGain);
+                                       0.5f * mLastBackingTrackMonitorGain, 0.5f * backingMonitorGain);
             } else {
-                buffer.addFrom(0, 0, backingTrackBuffer, 0, 0, numSamples, 0.5f * backingLocalGain);
-                buffer.addFrom(0, 0, backingTrackBuffer, 1, 0, numSamples, 0.5f * backingLocalGain);
+                buffer.addFrom(0, 0, backingTrackBuffer, 0, 0, numSamples, 0.5f * backingMonitorGain);
+                buffer.addFrom(0, 0, backingTrackBuffer, 1, 0, numSamples, 0.5f * backingMonitorGain);
             }
         }
     }
-    mLastBackingTrackLocalGain = backingActive ? backingLocalGain : 0.0f;
+    mLastBackingTrackMonitorGain = backingMonitorGain;
     mLastBackingTrackSendGain = backingActive ? backingSendGain : 0.0f;
     applyOutputGain(buffer, mainBusOutputChannels);
 
@@ -2032,6 +2051,31 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                 mRecMetChannelGroup.processMonitor(metMixBuffer, 0, workBuffer, dstch, dstcnt, numSamples, fgain);
             }
 
+            // Include backing track in both MixMinus and Master recording stems (scaled by local gain * wetnow).
+            const float backingRecEndGain = backingActive ? (backingLocalGain * wetnow) : 0.0f;
+            if (backingActive && (mLastBackingTrackRecGain > 0.0f || backingRecEndGain > 0.0f)) {
+                if (totalRecordingChannels >= 2) {
+                    for (int ch = 0; ch < 2; ++ch) {
+                        if (backingRecEndGain != mLastBackingTrackRecGain) {
+                            workBuffer.addFromWithRamp(ch, 0, backingTrackBuffer.getReadPointer(ch), numSamples,
+                                                       mLastBackingTrackRecGain, backingRecEndGain);
+                        } else {
+                            workBuffer.addFrom(ch, 0, backingTrackBuffer, ch, 0, numSamples, backingRecEndGain);
+                        }
+                    }
+                } else if (totalRecordingChannels == 1) {
+                    if (backingRecEndGain != mLastBackingTrackRecGain) {
+                        workBuffer.addFromWithRamp(0, 0, backingTrackBuffer.getReadPointer(0), numSamples,
+                                                   0.5f * mLastBackingTrackRecGain, 0.5f * backingRecEndGain);
+                        workBuffer.addFromWithRamp(0, 0, backingTrackBuffer.getReadPointer(1), numSamples,
+                                                   0.5f * mLastBackingTrackRecGain, 0.5f * backingRecEndGain);
+                    } else {
+                        workBuffer.addFrom(0, 0, backingTrackBuffer, 0, 0, numSamples, 0.5f * backingRecEndGain);
+                        workBuffer.addFrom(0, 0, backingTrackBuffer, 1, 0, numSamples, 0.5f * backingRecEndGain);
+                    }
+                }
+            }
+
             if (recMixMinus) {
                 mRecorderEngine.writeBus(roomrecorder::BusStem::MixMinus, workBuffer.getArrayOfReadPointers(),
                                          totalRecordingChannels, numSamples);
@@ -2072,6 +2116,7 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
         // Advance every active stem by exactly numSamples (auto-pads silence for any skipped slot).
         mRecorderEngine.commitBlock(numSamples);
     }
+    mLastBackingTrackRecGain = (recordingBlock && backingActive) ? (backingLocalGain * wetnow) : 0.0f;
 
     if (micTestLoopback) {
         for (int channel = 0; channel < totalOutputChannels; ++channel) {

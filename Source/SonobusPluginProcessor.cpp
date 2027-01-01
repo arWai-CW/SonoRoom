@@ -846,8 +846,10 @@ void SonobusAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     mLastSharedReverbLevel = 0.0f;
     mLastSharedAux2ReturnGain = 0.0f;
     mLastMetGain = 0.0f;
-    mLastBackingTrackLocalGain = 0.0f;
+    mLastBackingTrackMonitorGain = 0.0f;
+    mLastBackingTrackStreamGain = 0.0f;
     mLastBackingTrackSendGain = 0.0f;
+    mLastBackingTrackRecGain = 0.0f;
 
     mMetronome->setSampleRate(sampleRate);
     mBackingTrackPlayer.prepare(sampleRate, samplesPerBlock);
@@ -1154,6 +1156,10 @@ void SonobusAudioProcessor::ensureBuffers(int numSamples)
     }
     if (sendWorkBuffer.getNumSamples() < numSamples || sendWorkBuffer.getNumChannels() != maxworkbufchans) {
         sendWorkBuffer.setSize(maxworkbufchans, numSamples, false, false, true);
+    }
+    if (backingSendWorkBuffer.getNumSamples() < numSamples ||
+        backingSendWorkBuffer.getNumChannels() != maxworkbufchans) {
+        backingSendWorkBuffer.setSize(maxworkbufchans, numSamples, false, false, true);
     }
     if (!roomaudio::fits(inputPostBuffer, sendCapacity, numSamples)) {
         const int channels = jmax(sendCapacity, inputPostBuffer.getNumChannels());

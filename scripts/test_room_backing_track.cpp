@@ -90,6 +90,37 @@ private:
     int64_t len_;
 };
 
+class ConstantDecodeSource final : public roombacking::IDecodeSource
+{
+public:
+    ConstantDecodeSource(double sr, int64_t lenFrames, float valL, float valR)
+        : sr_(sr), len_(lenFrames), valL_(valL), valR_(valR)
+    {
+    }
+
+    double sampleRate() const noexcept override { return sr_; }
+    int numChannels() const noexcept override { return 2; }
+    int64_t totalLengthFrames() const noexcept override { return len_; }
+
+    int readPlanar(float* outL, float* outR, int64_t startFrame, int numFrames) override
+    {
+        if (startFrame < 0 || startFrame >= len_ || numFrames <= 0)
+            return 0;
+        const int n = static_cast<int>(std::min<int64_t>(numFrames, len_ - startFrame));
+        for (int i = 0; i < n; ++i) {
+            outL[i] = valL_;
+            outR[i] = valR_;
+        }
+        return n;
+    }
+
+private:
+    double sr_;
+    int64_t len_;
+    float valL_;
+    float valR_;
+};
+
 void waitForGeneration(const roombacking::BackingTrackEngine& engine, uint64_t targetGen, int timeoutMs = 1000)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
@@ -274,6 +305,127 @@ void testEnginePlaybackSeekLoopAndEof()
     check(!activeAfterFade, "processBlock returns false after pause fade-out completes");
 }
 
+void testDeclickRampsOnSeekTrackChangeAndEof()
+{
+    constexpr double kSr = 48000.0;
+    constexpr int kBlock = 256;
+    // 5 ms ramp at 48 kHz = 240 samples -> max single-sample step for 0.8 amplitude is ~0.00333.
+    constexpr float kMaxAllowedStep = 0.02f;
+
+    auto checkSmoothStream = [&](const std::vector<float>& samples, const char* label) {
+        float maxStep = 0.0f;
+        for (std::size_t i = 1; i < samples.size(); ++i)
+            maxStep = std::max(maxStep, std::abs(samples[i] - samples[i - 1]));
+        check(maxStep < kMaxAllowedStep, label);
+    };
+
+    // 1. Seek while playing steady +0.8/-0.8 DC -> crossfade should have no hard cut
+    {
+        roombacking::BackingTrackEngine engine;
+        engine.prepare(kSr, kBlock);
+        auto src = std::make_shared<ConstantDecodeSource>(kSr, 48000, 0.8f, -0.8f);
+        check(engine.setSource(src), "declick seek: source loaded");
+        waitForGeneration(engine, engine.requestedGeneration());
+        waitForBuffered(engine, 8192);
+        engine.play();
+
+        std::vector<float> l(kBlock), r(kBlock), streamL, streamR;
+        for (int b = 0; b < 4; ++b) {
+            engine.processBlock(l.data(), r.data(), kBlock);
+            streamL.insert(streamL.end(), l.begin(), l.end());
+            streamR.insert(streamR.end(), r.begin(), r.end());
+        }
+        check(std::abs(streamL.back() - 0.8f) < 1e-3f, "declick seek: reached steady 0.8 before seek");
+
+        engine.seekToSeconds(0.5);
+        waitForGeneration(engine, engine.requestedGeneration());
+        waitForBuffered(engine, 4096);
+
+        for (int b = 0; b < 4; ++b) {
+            engine.processBlock(l.data(), r.data(), kBlock);
+            streamL.insert(streamL.end(), l.begin(), l.end());
+            streamR.insert(streamR.end(), r.begin(), r.end());
+        }
+        checkSmoothStream(streamL, "declick seek: L channel has no hard cut");
+        checkSmoothStream(streamR, "declick seek: R channel has no hard cut");
+    }
+
+    // 2. Track change (setSource) while playing -> smooth fade-out to 0 with no hard cut
+    {
+        roombacking::BackingTrackEngine engine;
+        engine.prepare(kSr, kBlock);
+        auto src1 = std::make_shared<ConstantDecodeSource>(kSr, 48000, 0.8f, -0.8f);
+        check(engine.setSource(src1), "declick track change: src1 loaded");
+        waitForGeneration(engine, engine.requestedGeneration());
+        waitForBuffered(engine, 8192);
+        engine.play();
+
+        std::vector<float> l(kBlock), r(kBlock), streamL, streamR;
+        for (int b = 0; b < 4; ++b) {
+            engine.processBlock(l.data(), r.data(), kBlock);
+            streamL.insert(streamL.end(), l.begin(), l.end());
+            streamR.insert(streamR.end(), r.begin(), r.end());
+        }
+
+        auto src2 = std::make_shared<ConstantDecodeSource>(kSr, 48000, -0.5f, 0.5f);
+        check(engine.setSource(src2), "declick track change: src2 loaded");
+        waitForGeneration(engine, engine.requestedGeneration());
+
+        bool activeAfter = false;
+        for (int b = 0; b < 4; ++b) {
+            activeAfter = engine.processBlock(l.data(), r.data(), kBlock);
+            streamL.insert(streamL.end(), l.begin(), l.end());
+            streamR.insert(streamR.end(), r.begin(), r.end());
+        }
+        checkSmoothStream(streamL, "declick track change: L channel has no hard cut");
+        checkSmoothStream(streamR, "declick track change: R channel has no hard cut");
+        check(!activeAfter && std::abs(streamL.back()) < 1e-6f, "declick track change: fades cleanly to silence");
+    }
+
+    // 3. Mid-block EOF (len = 256 * 4 + 100) -> smooth fade-out to 0 with no hard cut
+    {
+        roombacking::BackingTrackEngine engine;
+        engine.prepare(kSr, kBlock);
+        auto src = std::make_shared<ConstantDecodeSource>(kSr, kBlock * 4 + 100, 0.8f, -0.8f);
+        check(engine.setSource(src), "declick mid-block EOF: source loaded");
+        waitForGeneration(engine, engine.requestedGeneration());
+        waitForBuffered(engine, static_cast<std::size_t>(kBlock * 4 + 100));
+        engine.play();
+
+        std::vector<float> l(kBlock), r(kBlock), streamL, streamR;
+        for (int b = 0; b < 10; ++b) {
+            engine.processBlock(l.data(), r.data(), kBlock);
+            streamL.insert(streamL.end(), l.begin(), l.end());
+            streamR.insert(streamR.end(), r.begin(), r.end());
+        }
+        checkSmoothStream(streamL, "declick mid-block EOF: L channel has no hard cut");
+        checkSmoothStream(streamR, "declick mid-block EOF: R channel has no hard cut");
+        check(!engine.isPlaying() && std::abs(streamL.back()) < 1e-6f, "declick mid-block EOF: stops and reaches 0");
+    }
+
+    // 4. Exact block-boundary EOF (len = 256 * 4) -> smooth fade-out to 0 with no hard cut
+    {
+        roombacking::BackingTrackEngine engine;
+        engine.prepare(kSr, kBlock);
+        auto src = std::make_shared<ConstantDecodeSource>(kSr, kBlock * 4, 0.8f, -0.8f);
+        check(engine.setSource(src), "declick block-boundary EOF: source loaded");
+        waitForGeneration(engine, engine.requestedGeneration());
+        waitForBuffered(engine, static_cast<std::size_t>(kBlock * 4));
+        engine.play();
+
+        std::vector<float> l(kBlock), r(kBlock), streamL, streamR;
+        for (int b = 0; b < 10; ++b) {
+            engine.processBlock(l.data(), r.data(), kBlock);
+            streamL.insert(streamL.end(), l.begin(), l.end());
+            streamR.insert(streamR.end(), r.begin(), r.end());
+        }
+        checkSmoothStream(streamL, "declick block-boundary EOF: L channel has no hard cut");
+        checkSmoothStream(streamR, "declick block-boundary EOF: R channel has no hard cut");
+        check(!engine.isPlaying() && std::abs(streamL.back()) < 1e-6f,
+              "declick block-boundary EOF: stops and reaches 0");
+    }
+}
+
 void testConcurrentSeekStressTSan()
 {
     // Exercise concurrent UI seeks/play/pause/rate changes against a live audio consumer thread
@@ -323,6 +475,7 @@ int main()
     testRingBufferWrapAroundAndDiscard();
     testResamplerAccuracy();
     testEnginePlaybackSeekLoopAndEof();
+    testDeclickRampsOnSeekTrackChangeAndEof();
     testConcurrentSeekStressTSan();
 
     if (gFailures > 0) {

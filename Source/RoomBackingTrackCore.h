@@ -480,22 +480,57 @@ public:
         if (outL == nullptr || outR == nullptr || numSamples <= 0)
             return false;
 
+        const float sr = static_cast<float>(outputSampleRate_.load(std::memory_order_relaxed));
+        const int fadeSamples = std::max(1, static_cast<int>(std::lround(sr * kFadeRampSeconds)));
+        const float rampStep = 1.0f / static_cast<float>(fadeSamples);
+
+        auto armDeclick = [&](float fromL, float fromR) noexcept {
+            if (std::abs(fromL) > 1e-6f || std::abs(fromR) > 1e-6f) {
+                declickL_ = fromL;
+                declickR_ = fromR;
+                declickTotal_ = fadeSamples;
+                declickRemaining_ = fadeSamples;
+            }
+        };
+
+        auto applyDeclickRange = [&](int startIdx, int count) noexcept {
+            if (declickRemaining_ <= 0 || count <= 0)
+                return;
+            const int n = std::min(count, declickRemaining_);
+            const float invTotal = 1.0f / static_cast<float>(std::max(1, declickTotal_));
+            for (int i = 0; i < n; ++i) {
+                --declickRemaining_;
+                const float w = static_cast<float>(declickRemaining_) * invTotal;
+                outL[startIdx + i] += declickL_ * w;
+                outR[startIdx + i] += declickR_ * w;
+            }
+        };
+
         int64_t newStartFrame = 0;
         const bool discarded = ring_.syncConsumerDiscard(newStartFrame);
         if (discarded) {
             audioOutputFrame_ = newStartFrame;
             currentOutputFrame_.store(audioOutputFrame_, std::memory_order_release);
-            // Reset ramp to 0 so new seek/track fades in smoothly without clicks.
+            // Smoothly ramp out the previous sample before fading in the new seek/track position.
+            armDeclick(lastSampleL_, lastSampleR_);
             rampGain_ = 0.0f;
         }
 
         const bool wantPlay = playing_.load(std::memory_order_acquire) && hasTrack_.load(std::memory_order_acquire);
-        const float sr = static_cast<float>(outputSampleRate_.load(std::memory_order_relaxed));
-        const float rampStep = 1.0f / std::max(1.0f, sr * kFadeRampSeconds);
 
         if (!wantPlay && rampGain_ <= 0.0f) {
             std::memset(outL, 0, static_cast<std::size_t>(numSamples) * sizeof(float));
             std::memset(outR, 0, static_cast<std::size_t>(numSamples) * sizeof(float));
+            if (declickRemaining_ > 0) {
+                applyDeclickRange(0, numSamples);
+                lastSampleL_ = outL[numSamples - 1];
+                lastSampleR_ = outR[numSamples - 1];
+                float* ptrs[2] = {outL, outR};
+                RoomSafetyGuard::sanitizeBlock(ptrs, 2, numSamples);
+                return true;
+            }
+            lastSampleL_ = 0.0f;
+            lastSampleR_ = 0.0f;
             return false;
         }
 
@@ -514,21 +549,39 @@ public:
             currentOutputFrame_.store(audioOutputFrame_, std::memory_order_release);
         }
 
-        // Apply 5 ms anti-click linear fade-in / fade-out envelope.
+        // Apply 5 ms anti-click linear fade-in / fade-out envelope to decoded samples [0, got).
         if (wantPlay) {
             if (rampGain_ < 1.0f) {
-                for (int i = 0; i < numSamples; ++i) {
+                for (int i = 0; i < got; ++i) {
                     outL[i] *= rampGain_;
                     outR[i] *= rampGain_;
                     rampGain_ = std::min(1.0f, rampGain_ + rampStep);
                 }
             }
         } else {
-            for (int i = 0; i < numSamples; ++i) {
+            for (int i = 0; i < got; ++i) {
                 outL[i] *= rampGain_;
                 outR[i] *= rampGain_;
                 rampGain_ = std::max(0.0f, rampGain_ - rampStep);
             }
+        }
+
+        // Mix any active seek/track-change de-click tail across [0, got).
+        applyDeclickRange(0, got);
+
+        if (got > 0) {
+            lastSampleL_ = outL[got - 1];
+            lastSampleR_ = outR[got - 1];
+        }
+
+        // Handle EOF or underrun tail [got, numSamples): ramp out from lastSample to zero without a hard cut.
+        if (got < numSamples) {
+            if (declickRemaining_ <= 0)
+                armDeclick(lastSampleL_, lastSampleR_);
+            applyDeclickRange(got, numSamples - got);
+            rampGain_ = 0.0f;
+            lastSampleL_ = outL[numSamples - 1];
+            lastSampleR_ = outR[numSamples - 1];
         }
 
         // Check end-of-stream once buffered tail is drained.
@@ -540,7 +593,8 @@ public:
 
         float* ptrs[2] = {outL, outR};
         RoomSafetyGuard::sanitizeBlock(ptrs, 2, numSamples);
-        return (got > 0) || (rampGain_ > 0.0f);
+        return (got > 0) || (rampGain_ > 0.0f) || (declickRemaining_ > 0) || (std::abs(lastSampleL_) > 1e-6f) ||
+               (std::abs(lastSampleR_) > 1e-6f);
     }
 
     void shutdown() ROOM_REQUIRES(!stateMutex_)
@@ -731,6 +785,12 @@ private:
     // Audio-thread-only state (never touched by UI or decode thread).
     int64_t audioOutputFrame_ = 0;
     float rampGain_ = 0.0f;
+    float lastSampleL_ = 0.0f;
+    float lastSampleR_ = 0.0f;
+    float declickL_ = 0.0f;
+    float declickR_ = 0.0f;
+    int declickRemaining_ = 0;
+    int declickTotal_ = 1;
 };
 
 } // namespace roombacking

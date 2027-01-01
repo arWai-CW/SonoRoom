@@ -1437,6 +1437,7 @@ private:
     AudioSampleBuffer metMixBuffer;
     AudioSampleBuffer metOutBuffer;
     AudioSampleBuffer backingTrackBuffer;
+    AudioSampleBuffer backingSendWorkBuffer;
     roombacking::RoomBackingTrackPlayer mBackingTrackPlayer;
     mutable std::atomic<float> mBackingTrackPeakL{0.0f};
     mutable std::atomic<float> mBackingTrackPeakR{0.0f};
@@ -1593,8 +1594,10 @@ private:
     float mLastSelfStreamPanR = 1.0f;
     float mLastSharedReverbLevel = 0.0f;
     float mLastMetGain = 0.0f;
-    float mLastBackingTrackLocalGain = 0.0f;
+    float mLastBackingTrackMonitorGain = 0.0f;
+    float mLastBackingTrackStreamGain = 0.0f;
     float mLastBackingTrackSendGain = 0.0f;
+    float mLastBackingTrackRecGain = 0.0f;
     float mLastInMonMonoPan = 0.0f;
     float mLastInMonPan1 = -1.0f;
     float mLastInMonPan2 = 1.0f;

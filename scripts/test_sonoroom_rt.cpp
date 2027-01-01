@@ -181,19 +181,78 @@ int main()
             return 1;
         }
         auto& vts = processor.getValueTreeState();
-        vts.getParameter(SonobusAudioProcessor::paramBackingTrackSendToRoom)->setValueNotifyingHost(1.0f);
-        vts.getParameter(SonobusAudioProcessor::paramBackingTrackSendToStream)->setValueNotifyingHost(1.0f);
+        auto* sendToRoomParam = vts.getParameter(SonobusAudioProcessor::paramBackingTrackSendToRoom);
+        auto* sendToStreamParam = vts.getParameter(SonobusAudioProcessor::paramBackingTrackSendToStream);
+        auto* mutedParam = vts.getParameter(SonobusAudioProcessor::paramBackingTrackMuted);
+        processor.beginStreamOutputBlock(true);
+        processor.setSelfStreamMuted(false);
+        sendToRoomParam->setValueNotifyingHost(1.0f);
+        sendToStreamParam->setValueNotifyingHost(0.0f);
+        mutedParam->setValueNotifyingHost(0.0f);
         processor.setBackingTrackLooping(true);
         processor.playBackingTrack();
         juce::Thread::sleep(25);
-        run(128, 0.0f);
+        // With Send to Room ON and Send to Stream OFF, streamMix must NOT receive backing track audio.
         run(256, 0.0f);
+        run(256, 0.0f);
+        float streamPeakOff = 0.0f;
+        processor.consumeStreamMix(256, [&](const float* const* chans) {
+            for (int i = 0; i < 256; ++i)
+                streamPeakOff = juce::jmax(streamPeakOff, std::abs(chans[0][i]), std::abs(chans[1][i]));
+        });
+        if (streamPeakOff > 1e-4f) {
+            std::cerr << "Backing track leaked into streamMix with Send to Stream OFF (peak=" << streamPeakOff << ")\n";
+            wavFile.deleteFile();
+            return 1;
+        }
+        // Output stereo meter must reflect the backing track on the monitor bus.
+        if (processor.getOutputMeterSource().getMaxLevel(0) <= 1e-4f) {
+            std::cerr << "Output stereo meter did not reflect active backing track\n";
+            wavFile.deleteFile();
+            return 1;
+        }
+        // Toggle Send to Stream ON mid-play: streamMix peak should match local monitor (not doubled / +6 dB).
+        sendToStreamParam->setValueNotifyingHost(1.0f);
+        run(256, 0.0f);
+        run(256, 0.0f);
+        const float monitorPeak = audio.getMagnitude(0, 0, 256);
+        float streamPeakOn = 0.0f;
+        processor.consumeStreamMix(256, [&](const float* const* chans) {
+            for (int i = 0; i < 256; ++i)
+                streamPeakOn = juce::jmax(streamPeakOn, std::abs(chans[0][i]), std::abs(chans[1][i]));
+        });
+        if (streamPeakOn <= 1e-4f || streamPeakOn > monitorPeak * 1.25f) {
+            std::cerr << "Backing track streamMix level unexpected with Send to Stream ON (stream=" << streamPeakOn
+                      << ", monitor=" << monitorPeak << ")\n";
+            wavFile.deleteFile();
+            return 1;
+        }
+        // Toggle micTestLoopback ON and OFF mid-play, and toggle mute ON and OFF.
+        processor.setMicTestLoopback(true);
+        run(128, 0.0f);
+        processor.setMicTestLoopback(false);
+        run(128, 0.0f);
+        mutedParam->setValueNotifyingHost(1.0f);
+        run(256, 0.0f);
+        run(256, 0.0f);
+        float streamPeakMuted = 0.0f;
+        processor.consumeStreamMix(256, [&](const float* const* chans) {
+            for (int i = 0; i < 256; ++i)
+                streamPeakMuted = juce::jmax(streamPeakMuted, std::abs(chans[0][i]), std::abs(chans[1][i]));
+        });
+        if (streamPeakMuted > 1e-4f || audio.getMagnitude(0, 0, 256) > 1e-4f) {
+            std::cerr << "Backing track mute did not silence monitor/stream outputs\n";
+            wavFile.deleteFile();
+            return 1;
+        }
+        mutedParam->setValueNotifyingHost(0.0f);
         processor.seekBackingTrackNormalized(0.5);
         juce::Thread::sleep(15);
         run(128, 0.0f);
         processor.stopBackingTrack();
         run(128, 0.0f);
         processor.clearBackingTrack();
+        processor.beginStreamOutputBlock(false);
         wavFile.deleteFile();
     }
 
