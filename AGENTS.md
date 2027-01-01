@@ -37,7 +37,7 @@ pre-commit run python-syntax-check --all-files
 
 ## Quick Standalone Header Unit Tests
 
-Run the 33 standalone C++17 header tests in parallel with content-hash binary caching (compiled with `-O1 -std=c++17 -pthread -Wall -Wextra -Werror`):
+Run the 43 standalone C++17 header tests in parallel with content-hash binary caching (compiled with `-O1 -std=c++17 -pthread -Wall -Wextra -Werror`):
 
 ```bash
 bash scripts/run_room_tests.sh
@@ -69,7 +69,7 @@ python3 scripts/test_room_plugin_scan.py build/SonoBus_artefacts/Release/Standal
 
 ## Full CTest Suite (`SONOROOM_BUILD_TESTS=ON`)
 
-All 33 header tests plus JUCE, AOO, and Opus CTest targets are registered in `CMakeLists.txt` behind `-DSONOROOM_BUILD_TESTS=ON` (46 targets on macOS/Linux including `aoo_transport_mode`, and 45 cross-platform targets on Windows).
+All 43 header tests plus JUCE, AOO, and Opus CTest targets are registered in `CMakeLists.txt` behind `-DSONOROOM_BUILD_TESTS=ON` (63 targets on macOS/Linux including `aoo_transport_mode`, and 62 cross-platform targets on Windows).
 
 ### macOS
 

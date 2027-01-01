@@ -13,12 +13,3 @@ void disableAppNap();
 void configureMacFloatingOverlayWindow(void* nativeViewHandle);
 
 #endif
-
-#if JUCE_IOS
-bool urlBookmarkToBinaryData(void * bookmark, const void * & retdata, size_t & retsize);
-
-void *binaryDataToUrlBookmark(const void * data, size_t size);
-
-juce::URL generateUpdatedURL (juce::URL& urlToUse);
-
-#endif

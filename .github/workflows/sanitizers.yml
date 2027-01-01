@@ -123,6 +123,7 @@ jobs:
             test_room_shared_reverb_host
             test_room_shared_reverb_sync
             test_room_obs_transport
+            test_room_peer_dispatch_index
             test_room_multitrack_recorder
             test_room_stream_bridge
             test_room_lock_state
