@@ -178,6 +178,18 @@ inline constexpr const char* sharedAux2ToMonitorKey = "sharedAux2ToMonitor";
 inline constexpr const char* sharedAux2ToStreamKey = "sharedAux2ToStream";
 inline constexpr const char* sharedAux2SelfSendGainKey = "sharedAux2SelfSendGain";
 inline constexpr const char* sharedAux2RackKey = "sharedAux2Rack";
+inline constexpr const char* inputChannelGainsKey = "inputChannelGains";
+inline constexpr const char* inputDynGateEnabledKey = "inputDynGateEnabled";
+inline constexpr const char* inputDynGateThreshDbKey = "inputDynGateThreshDb";
+inline constexpr const char* inputDynGateRatioKey = "inputDynGateRatio";
+inline constexpr const char* inputDynGateAttackMsKey = "inputDynGateAttackMs";
+inline constexpr const char* inputDynGateReleaseMsKey = "inputDynGateReleaseMs";
+inline constexpr const char* inputDynCompEnabledKey = "inputDynCompEnabled";
+inline constexpr const char* inputDynCompThreshDbKey = "inputDynCompThreshDb";
+inline constexpr const char* inputDynCompRatioKey = "inputDynCompRatio";
+inline constexpr const char* inputDynCompAttackMsKey = "inputDynCompAttackMs";
+inline constexpr const char* inputDynCompReleaseMsKey = "inputDynCompReleaseMs";
+inline constexpr const char* inputDynCompMakeupDbKey = "inputDynCompMakeupDb";
 
 inline constexpr const char* blockedAddressesKey = "BlockedAddresses";
 inline constexpr const char* addressKey = "Address";
@@ -742,8 +754,4 @@ public:
 
 enum { OutMixBusIndex = 0, OutSelfBusIndex, OutUserBaseBusIndex, OutUserLastBusIndex = 9 };
 
-#if JUCE_IOS
-#define ALTBUS_ACTIVE true
-#else
 #define ALTBUS_ACTIVE false
-#endif
