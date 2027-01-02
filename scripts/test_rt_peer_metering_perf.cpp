@@ -251,9 +251,8 @@ void testEightPeerStereoPerf()
     const double silentP50 = percentile(silentNs, 0.50);
     const double silentP95 = percentile(silentNs, 0.95);
 
-    std::cout << "8-peer stereo 48 kHz / 128-sample block metering: "
-              << "active p50=" << activeP50 << " ns p95=" << activeP95 << " ns; "
-              << "silent p50=" << silentP50 << " ns p95=" << silentP95 << " ns\n";
+    std::cout << "8-peer stereo 48 kHz / 128-sample block metering: " << "active p50=" << activeP50
+              << " ns p95=" << activeP95 << " ns; " << "silent p50=" << silentP50 << " ns p95=" << silentP95 << " ns\n";
 
     check(peers[0]->mixerPeak.load() > 0.0f, "active 8-peer block updates meter peaks");
     check(silentP50 > 0.0 && activeP50 > 0.0, "perf timings are positive");
