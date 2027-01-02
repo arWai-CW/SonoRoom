@@ -2011,6 +2011,12 @@ public:
 
     ~RoomSurface() override
     {
+        if (avatarShuttingDown)
+            avatarShuttingDown->store(true, std::memory_order_release);
+        if (avatarLoadThread.joinable())
+            avatarLoadThread.join();
+        if (avatarImportThread.joinable())
+            avatarImportThread.join();
         meterTimer.stop();
         stopTimer();
         dismissRoomLockPopover();
@@ -7083,10 +7089,17 @@ public:
         const String supportDir = selfAvatarSupportDir();
         if (supportDir.isEmpty())
             return;
+        if (!File(supportDir).getChildFile("avatars").getChildFile("self.jpg").existsAsFile())
+            return;
+        if (avatarLoadThread.joinable())
+            avatarLoadThread.join();
         Component::SafePointer<RoomSurface> safeThis(this);
-        std::thread([safeThis, supportDir] {
+        auto shuttingDown = avatarShuttingDown;
+        avatarLoadThread = std::thread([safeThis, shuttingDown, supportDir] {
             roomavatar::ImageBuffer loaded;
             if (!roomavatar::loadAvatarImage(supportDir.toStdString(), loaded))
+                return;
+            if (shuttingDown && shuttingDown->load(std::memory_order_acquire))
                 return;
             MessageManager::callAsync([safeThis, loaded]() mutable {
                 if (!safeThis)
@@ -7098,7 +7111,7 @@ public:
                 safeThis->selfAvatarCustom = true;
                 safeThis->refreshAvatarViews();
             });
-        }).detach();
+        });
     }
 
     void openAvatarPopover(Component* anchor)
@@ -7145,10 +7158,13 @@ public:
         }
         if (avatarPopover)
             avatarPopover->clearError();
+        if (avatarImportThread.joinable())
+            avatarImportThread.join();
         selfAvatarImporting = true;
         const String path = file.getFullPathName();
         Component::SafePointer<RoomSurface> safeThis(this);
-        std::thread([safeThis, path, supportDir] {
+        auto shuttingDown = avatarShuttingDown;
+        avatarImportThread = std::thread([safeThis, shuttingDown, path, supportDir] {
             auto result = std::make_shared<AvatarImportResult>();
             roomavatar::ImageBuffer source;
             if (!decodeAvatarSourceFileToBuffer(path, source)) {
@@ -7160,11 +7176,13 @@ public:
                 else
                     result->error = AvatarImportResult::Error::saveFailed;
             }
+            if (shuttingDown && shuttingDown->load(std::memory_order_acquire))
+                return;
             MessageManager::callAsync([safeThis, result] {
                 if (safeThis)
                     safeThis->finishAvatarImport(result);
             });
-        }).detach();
+        });
     }
 
     void finishAvatarImport(const std::shared_ptr<AvatarImportResult>& result)
@@ -7634,6 +7652,9 @@ public:
     bool selfAvatarImporting = false;
     OwnPeerTile ownPeerTile;
     std::unique_ptr<FileChooser> avatarFileChooser;
+    std::shared_ptr<std::atomic<bool>> avatarShuttingDown = std::make_shared<std::atomic<bool>>(false);
+    std::thread avatarLoadThread;
+    std::thread avatarImportThread;
     bool inRoom = false;
     int formWidth = 0;
     int controlBarHeight = 0;
