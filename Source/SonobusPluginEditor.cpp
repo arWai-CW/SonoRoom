@@ -11,6 +11,7 @@
 #include "SharedReverbView.h"
 #include "RoomLobbyView.h"
 #include "RoomStyle.h"
+#include "RoomLiveMode.h"
 
 enum {
     PeriodicUpdateTimerId = 0,
@@ -588,9 +589,11 @@ void SonobusAudioProcessorEditor::parameterChanged(const String& parameterID, fl
 
 void SonobusAudioProcessorEditor::updateServerStatusLabel(const String& mesg, bool mainonly)
 {
+    const String safeMesg =
+        processor.isLiveModeEnabled() ? String::fromUTF8(roomlivemode::sanitizeText(mesg.toStdString()).c_str()) : mesg;
     if (!mainonly) {
         if (auto* lobby = getOpenLobbyView())
-            lobby->updateServerStatusLabel(mesg, false);
+            lobby->updateServerStatusLabel(safeMesg, false);
     }
 }
 
@@ -1323,12 +1326,15 @@ void SonobusAudioProcessorEditor::getCommandInfo(CommandID cmdID, ApplicationCom
             info.setActive(currConnected && !currGroup.isEmpty());
             info.addDefaultKeypress('c', ModifierKeys::commandModifier | ModifierKeys::altModifier);
             break;
-        case SonobusCommands::ToggleBuiltInServer:
-            info.setInfo(TRANS("Enable Built-In Server (Port 10999)"),
-                         TRANS("Start or stop the local built-in AOO connection server"), TRANS("Room"), 0);
+        case SonobusCommands::ToggleBuiltInServer: {
+            String title = TRANS("Enable Built-In Server (Port 10999)");
+            if (processor.isLiveModeEnabled())
+                title = String::fromUTF8(roomlivemode::sanitizeText(title.toStdString()).c_str());
+            info.setInfo(title, TRANS("Start or stop the local built-in AOO connection server"), TRANS("Room"), 0);
             info.setActive(JUCEApplicationBase::isStandaloneApp());
             info.setTicked(processor.isAooServerRunning());
             break;
+        }
         default:
             break;
         }
@@ -1437,7 +1443,7 @@ bool SonobusAudioProcessorEditor::perform (const InvocationInfo& info) {
             const auto text = roomShareText();
             if (text.isNotEmpty()) {
                 SystemClipboard::copyTextToClipboard(text);
-                showRoomChip(TRANS("Link copied."));
+                showRoomChip(TRANS("Invite link copied"));
             }
             break;
         }

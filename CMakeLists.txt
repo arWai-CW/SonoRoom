@@ -964,6 +964,11 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(room_mixer_polling_test PRIVATE SonoBus)
     add_test(NAME room_mixer_polling COMMAND room_mixer_polling_test)
 
+    add_executable(room_live_mode_test scripts/test_room_live_mode.cpp)
+    target_compile_features(room_live_mode_test PRIVATE cxx_std_17)
+    target_include_directories(room_live_mode_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+    add_test(NAME room_live_mode COMMAND room_live_mode_test)
+
     add_executable(room_persistent_state_integration_test scripts/test_room_persistent_state_integration.cpp)
     target_compile_features(room_persistent_state_integration_test PRIVATE cxx_std_17)
     target_include_directories(room_persistent_state_integration_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
@@ -1036,6 +1041,7 @@ if(SONOROOM_BUILD_TESTS)
             room_input_dynamics_test
             channel_group_bounds_test
             room_mixer_polling_test
+            room_live_mode_test
             room_persistent_state_integration_test
             room_stream_output_test
             room_local_input_chain_test

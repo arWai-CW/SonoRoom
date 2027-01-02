@@ -2,6 +2,7 @@
 // Copyright (C) 2020 Jesse Chappell
 
 #include "SonobusPluginProcessorInternal.h"
+#include "RoomLiveMode.h"
 
 using namespace SonoAudio;
 
@@ -407,7 +408,9 @@ String SonobusAudioProcessor::getRemotePeerDisplayName(int index) const
         const ScopedLock lock(peer->advertisedNicknameLock);
         if (peer->advertisedNickname.isNotEmpty())
             return peer->advertisedNickname;
-        return peer->endpoint->ipaddr + ":" + String(peer->endpoint->port);
+        return String::fromUTF8(roomlivemode::formatPeerAddressForDisplay(
+                                    isLiveModeEnabled(), peer->endpoint->ipaddr.toStdString(), peer->endpoint->port)
+                                    .c_str());
     }
     return {};
 }

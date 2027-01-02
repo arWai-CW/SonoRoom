@@ -85,6 +85,10 @@ void testSettingsPreferredHeight()
 
         spec.streamHasCableHint = true;
         assert(roomdrawer::settingsPreferredHeight(spec) == h + 72);
+
+        spec.streamHasCableHint = false;
+        spec.showPrivacyToggle = true;
+        assert(roomdrawer::settingsPreferredHeight(spec) == h + 44);
     }
 }
 

@@ -988,6 +988,16 @@ public:
         notifyPersistentStateChanged();
     }
     int getMixerLiveSmoothDurationMs() const { return mixerLiveSmoothDurationMs; }
+
+    // SonoRoom: persistent privacy/Live mode preference (persisted in ExtraState).
+    bool isLiveModeEnabled() const { return liveModeEnabled.load(std::memory_order_relaxed); }
+    void setLiveModeEnabled(bool enabled)
+    {
+        if (enabled == liveModeEnabled.load(std::memory_order_relaxed))
+            return;
+        liveModeEnabled.store(enabled, std::memory_order_relaxed);
+        notifyPersistentStateChanged();
+    }
     void setMixerLiveSmoothDurationMs(int ms)
     {
         ms = juce::jlimit(250, 5000, ms);
@@ -1907,6 +1917,7 @@ private:
     int mixerInputBayWidth = 138;
     bool mixerLiveSmoothEnabled = false;
     int mixerLiveSmoothDurationMs = 1500;
+    std::atomic<bool> liveModeEnabled{false};
     VideoLinkInfo mVideoLinkInfo;
 
     File mSupportDir;

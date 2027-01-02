@@ -1,3 +1,4 @@
+#include "../Source/RoomLiveMode.h"
 #include "../Source/RoomLobbyView.h"
 #include "../Source/SonobusPluginEditor.h"
 #include "../Source/SonobusPluginProcessor.h"
@@ -586,6 +587,167 @@ public:
             auto* hiddenHeader = findLabelByText(editor.get(), "Recent rooms");
             check(hiddenHeader != nullptr && !hiddenHeader->isVisible(),
                   "Recent rooms header hidden after Clear all empties list");
+        }
+
+        // 12. Persistent Live mode: top-bar toggle, fixed-width masking,
+        //     hold-to-peek, recent-row masking, and no destructive refresh.
+        {
+            processor->setLiveModeEnabled(false);
+            editor->refreshSimpleRoomHomeData();
+            auto* liveBtn = findButtonByText(editor.get(), "Live mode");
+            check(liveBtn != nullptr && liveBtn->isVisible(), "Live mode button visible in Home top bar");
+
+            const juce::String rawCode = "roomABCD1234";
+            const juce::String rawCodeDigits = "ABCD1234";
+            const juce::String maskedCode = juce::String::fromUTF8(roomlivemode::maskedRoomCode().c_str());
+            const juce::String rawServer = "rehearsal.example.com:10998";
+            const juce::String maskedServer = juce::String::fromUTF8(roomlivemode::maskedServerAddress().c_str());
+
+            auto* codeEditorLive = findTextEditorByTitle(editor.get(), "Room code or invite link");
+            check(codeEditorLive != nullptr && codeEditorLive->isVisible(), "Home code editor visible");
+            if (codeEditorLive) {
+                codeEditorLive->setText(rawCode, true);
+                if (codeEditorLive->onTextChange)
+                    codeEditorLive->onTextChange();
+            }
+
+            if (auto* createToggle = findButtonByText(editor.get(), "+ Create a room"))
+                clickButton(createToggle);
+            auto* serverEditorLive = findTextEditorByTitle(editor.get(), "Server address");
+            if (!serverEditorLive || !serverEditorLive->isVisible()) {
+                if (auto* useAnother = findVisibleButtonByText(editor.get(), "Use another server"))
+                    clickButton(useAnother);
+                serverEditorLive = findTextEditorByTitle(editor.get(), "Server address");
+            }
+            check(serverEditorLive != nullptr && serverEditorLive->isVisible(), "Home server editor visible");
+            if (serverEditorLive) {
+                serverEditorLive->setText(rawServer, true);
+                if (serverEditorLive->onTextChange)
+                    serverEditorLive->onTextChange();
+            }
+
+            AooServerConnectionInfo liveRecent{};
+            liveRecent.groupName = "RECENTX1";
+            liveRecent.roomTitle = "Live Band";
+            liveRecent.serverHost = "recent.example.com";
+            liveRecent.serverPort = 10998;
+            liveRecent.userName = "Bob";
+            liveRecent.timestamp = juce::Time::currentTimeMillis() - 60000;
+            processor->addRecentServerConnectionInfo(liveRecent);
+            editor->refreshSimpleRoomHomeData();
+
+            if (liveBtn)
+                clickButton(liveBtn);
+            check(processor->isLiveModeEnabled(), "Live mode button toggles persistent processor state");
+            if (codeEditorLive) {
+                check(codeEditorLive->isReadOnly(), "Live mode makes Home code field read-only");
+                check(codeEditorLive->getText() == maskedCode, "Live mode masks Home code to fixed-width bullets");
+            }
+            if (serverEditorLive) {
+                check(serverEditorLive->isReadOnly(), "Live mode makes Home server field read-only");
+                check(serverEditorLive->getText() == maskedServer, "Live mode masks Home server address");
+            }
+
+            bool summaryMasked = false;
+            bool recentMasked = false;
+            bool homeLeak = false;
+            walkComponents(editor.get(), [&](juce::Component* c) {
+                if (auto* l = dynamic_cast<juce::Label*>(c)) {
+                    if (l->getText().contains(maskedServer) && l->getText().contains("Hidden"))
+                        summaryMasked = true;
+                    if (!l->isVisible())
+                        return;
+                    if (l->getText().contains(rawServer) || l->getText().contains(rawCode) ||
+                        l->getText().contains(rawCodeDigits) || l->getText().contains("RECENTX1") ||
+                        l->getText().contains("recent.example.com"))
+                        homeLeak = true;
+                    return;
+                }
+                if (!c->isVisible())
+                    return;
+                if (auto* b = dynamic_cast<juce::Button*>(c)) {
+                    const juce::String combined = b->getButtonText() + " " + b->getTitle() + " " + b->getTooltip();
+                    if (b->getName() == "recentRoomRow") {
+                        if (b->getTitle().contains(maskedCode) && !combined.contains(rawCode) &&
+                            !combined.contains(rawCodeDigits) && !combined.contains("RECENTX1") &&
+                            !combined.contains("recent.example.com") && !combined.contains("10998"))
+                            recentMasked = true;
+                    }
+                    if (combined.contains(rawServer) || combined.contains(rawCode) ||
+                        combined.contains(rawCodeDigits) || combined.contains("RECENTX1") ||
+                        combined.contains("recent.example.com"))
+                        homeLeak = true;
+                } else if (auto* te = dynamic_cast<juce::TextEditor*>(c)) {
+                    const juce::String combined = te->getText() + " " + te->getTitle();
+                    if (combined.contains(rawServer) || combined.contains(rawCode) ||
+                        combined.contains(rawCodeDigits) || combined.contains("RECENTX1") ||
+                        combined.contains("recent.example.com"))
+                        homeLeak = true;
+                }
+            });
+            check(summaryMasked, "Home server summary shows mask with Hidden badge");
+            check(recentMasked, "Home recent row masks room code and hides server host/port");
+            check(!homeLeak, "No visible Home label, button, tooltip, or editor exposes raw values in Live mode");
+
+            juce::Array<roomstyle::RoomPeekButton*> visiblePeeks;
+            walkComponents(editor.get(), [&](juce::Component* c) {
+                if (auto* p = dynamic_cast<roomstyle::RoomPeekButton*>(c)) {
+                    if (p->isVisible())
+                        visiblePeeks.add(p);
+                }
+            });
+            check(visiblePeeks.size() >= 2, "Live mode shows hold-to-peek eyes for server and code");
+            bool codeHoldReveals = false;
+            bool codeHoldRemasks = false;
+            bool serverHoldReveals = false;
+            bool serverHoldRemasks = false;
+            roomstyle::RoomPeekButton* codePeek = nullptr;
+            for (auto* peek : visiblePeeks) {
+                peek->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey));
+                if (codeEditorLive && codeEditorLive->getText() == rawCode) {
+                    codeHoldReveals = peek->isRevealing() && !codeEditorLive->isReadOnly();
+                    codePeek = peek;
+                }
+                if (serverEditorLive && serverEditorLive->getText() == rawServer)
+                    serverHoldReveals = peek->isRevealing() && !serverEditorLive->isReadOnly();
+                peek->keyStateChanged(false);
+                if (codeEditorLive && codeEditorLive->getText() == maskedCode)
+                    codeHoldRemasks = true;
+                if (serverEditorLive && serverEditorLive->getText() == maskedServer)
+                    serverHoldRemasks = true;
+                peek->focusLost(juce::Component::focusChangedByMouseClick);
+            }
+            check(codeHoldReveals, "Holding peek on room code reveals raw code only while held");
+            check(serverHoldReveals, "Holding peek on server reveals raw server only while held");
+            check(codeHoldRemasks && serverHoldRemasks, "Releasing peek immediately re-masks fields");
+            if (codePeek && codeEditorLive) {
+                codePeek->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey));
+                check(codeEditorLive->getText() == rawCode, "Peek reveals code before focus loss");
+                codePeek->focusLost(juce::Component::focusChangedByMouseClick);
+                check(codeEditorLive->getText() == maskedCode && !codePeek->isRevealing(),
+                      "Focus loss immediately re-masks held peek");
+            }
+
+            if (liveBtn)
+                clickButton(liveBtn);
+            check(!processor->isLiveModeEnabled(), "Live mode button toggles back off");
+            if (codeEditorLive) {
+                check(!codeEditorLive->isReadOnly() && codeEditorLive->getText() == rawCode,
+                      "Turning Live mode off restores raw code for in-progress entry");
+            }
+            if (serverEditorLive) {
+                check(serverEditorLive->getText() == rawServer, "Turning Live mode off restores raw server");
+            }
+
+            editor->refreshSimpleRoomHomeData();
+            if (codeEditorLive) {
+                check(codeEditorLive->getText() == rawCode, "Non-transition Home refresh keeps in-progress room code");
+                codeEditorLive->setText("", true);
+            }
+            if (serverEditorLive)
+                serverEditorLive->setText("", true);
+            processor->clearRecentServerConnectionInfos();
+            editor->refreshSimpleRoomHomeData();
         }
 
         processor->setAooServerEnabled(false);

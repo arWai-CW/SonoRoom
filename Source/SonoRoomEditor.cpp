@@ -4,6 +4,7 @@
 #include "SonobusPluginEditor.h"
 #include "CrossPlatformUtils.h"
 #include "RoomLobbyView.h"
+#include "RoomLiveMode.h"
 #include "RoomMicTest.h"
 #include "RoomMixerView.h"
 #include "SharedReverbView.h"
@@ -791,6 +792,15 @@ public:
         setMouseClickGrabsKeyboardFocus(false);
     }
 
+    void setLiveModeEnabled(bool enabled)
+    {
+        if (liveModeEnabled == enabled)
+            return;
+        liveModeEnabled = enabled;
+        refreshLocalizedText();
+        repaint();
+    }
+
     void setConnectionInfo(const AooServerConnectionInfo& infoIn)
     {
         info = infoIn;
@@ -821,20 +831,31 @@ public:
         return TRANS("%1 days ago").replace("%1", String((int)std::min<int64>(days, 999)));
     }
 
+    String displayNameText() const
+    {
+        if (liveModeEnabled && roomDisplayName.isNotEmpty())
+            return String::fromUTF8(roomlivemode::maskedRoomCode().c_str());
+        return roomDisplayName;
+    }
+
     String secondaryText() const
     {
         const String relative = relativeTimeText();
-        if (roomTitleText.isNotEmpty() && relative.isNotEmpty())
-            return roomTitleText + " \xC2\xB7 " + relative;
-        return roomTitleText.isNotEmpty() ? roomTitleText : relative;
+        const String title = liveModeEnabled
+                                 ? String::fromUTF8(roomlivemode::sanitizeText(roomTitleText.toStdString()).c_str())
+                                 : roomTitleText;
+        if (title.isNotEmpty() && relative.isNotEmpty())
+            return title + " \xC2\xB7 " + relative;
+        return title.isNotEmpty() ? title : relative;
     }
 
     void refreshLocalizedText()
     {
         const String secondary = secondaryText();
+        const String displayName = displayNameText();
         String titleText = TRANS("Rejoin");
-        if (roomDisplayName.isNotEmpty())
-            titleText += " " + roomDisplayName;
+        if (displayName.isNotEmpty())
+            titleText += " " + displayName;
         if (secondary.isNotEmpty())
             titleText += " \xC2\xB7 " + secondary;
         setTitle(titleText);
@@ -871,7 +892,7 @@ public:
         auto topLine = content.removeFromTop(22);
         g.setColour(isEnabled() ? textPrimary : textMuted);
         g.setFont(Font(FontOptions(Font::getDefaultMonospacedFontName(), 14.5f, Font::bold)));
-        g.drawFittedText(roomDisplayName, topLine, Justification::centredLeft, 1, 0.85f);
+        g.drawFittedText(displayNameText(), topLine, Justification::centredLeft, 1, 0.85f);
 
         g.setColour(textSecondary);
         g.setFont(roomFont(12.0f));
@@ -887,6 +908,7 @@ private:
     AooServerConnectionInfo info{};
     String roomDisplayName;
     String roomTitleText;
+    bool liveModeEnabled = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -942,6 +964,13 @@ public:
 #endif
     }
 
+    String displayText(const String& text) const
+    {
+        if (!processor.isLiveModeEnabled() || text.isEmpty())
+            return text;
+        return String::fromUTF8(roomlivemode::sanitizeText(text.toStdString()).c_str());
+    }
+
     void syncServerState(bool running, const String& errorText)
     {
         serverRunning = running;
@@ -951,16 +980,16 @@ public:
         localStatusLabel.setVisible(showLocalControls);
         localToggleButton.setVisible(showLocalControls);
         localErrorLabel.setVisible(showLocalControls && errorText.isNotEmpty());
-        localErrorLabel.setText(errorText, dontSendNotification);
+        localErrorLabel.setText(displayText(errorText), dontSendNotification);
 
         if (showLocalControls) {
-            localStatusLabel.setText(running
-                                         ? TRANS("Local server running (127.0.0.1:10999)")
-                                         : TRANS("Local server is off. Start it to test locally or host on your LAN."),
-                                     dontSendNotification);
+            localStatusLabel.setText(
+                displayText(running ? TRANS("Local server running (127.0.0.1:10999)")
+                                    : TRANS("Local server is off. Start it to test locally or host on your LAN.")),
+                dontSendNotification);
             localStatusLabel.setColour(Label::textColourId, running ? greenSpeak : textSecondary);
             const String btnText =
-                running ? TRANS("Stop local server") : TRANS("Enable local server (127.0.0.1:10999)");
+                displayText(running ? TRANS("Stop local server") : TRANS("Enable local server (127.0.0.1:10999)"));
             localToggleButton.setButtonText(btnText);
             localToggleButton.setTitle(btnText);
             localToggleButton.setTooltip(btnText);
@@ -971,20 +1000,24 @@ public:
     void refreshLocalizedText()
     {
         introLabel.setText(
-            TRANS("SonoRoom does not ship with a default public cloud server. The default connection port is 10998."),
+            displayText(TRANS(
+                "SonoRoom does not ship with a default public cloud server. The default connection port is 10998.")),
             dontSendNotification);
         opt1Title.setText(TRANS("1. Join with an invite code or link"), dontSendNotification);
-        opt1Body.setText(TRANS("Paste room:CODE@host[:port] or a sonoroom://join/... link at the top of Home. Invite "
-                               "codes already include the server address."),
-                         dontSendNotification);
-        opt2Title.setText(TRANS("2. Built-in local server (port 10999)"), dontSendNotification);
-        opt2Body.setText(TRANS("On desktop standalone, enable the built-in AOO server on demand and connect to "
-                               "127.0.0.1:10999 (or your LAN IP:10999)."),
-                         dontSendNotification);
+        opt1Body.setText(
+            displayText(TRANS("Paste room:CODE@host[:port] or a sonoroom://join/... link at the top of Home. Invite "
+                              "codes already include the server address.")),
+            dontSendNotification);
+        opt2Title.setText(displayText(TRANS("2. Built-in local server (port 10999)")), dontSendNotification);
+        opt2Body.setText(
+            displayText(TRANS("On desktop standalone, enable the built-in AOO server on demand and connect to "
+                              "127.0.0.1:10999 (or your LAN IP:10999).")),
+            dontSendNotification);
         opt3Title.setText(TRANS("3. Self-host aooserver for remote rehearsal"), dontSendNotification);
-        opt3Body.setText(TRANS("Run aooserver on a reachable machine or VPS (default port 10998), then enter "
-                               "host[:port] in Server address."),
-                         dontSendNotification);
+        opt3Body.setText(
+            displayText(TRANS("Run aooserver on a reachable machine or VPS (default port 10998), then enter "
+                              "host[:port] in Server address.")),
+            dontSendNotification);
         localSectionTitle.setText(TRANS("Built-in local server"), dontSendNotification);
         syncServerState(serverRunning, serverErrorText);
     }
@@ -1113,6 +1146,44 @@ private:
     int lastPreferredHeight = 0;
 };
 
+// Active Live mode indicator shown in the in-room Stage top bar.
+class LiveModePill final : public Component, public SettableTooltipClient
+{
+public:
+    LiveModePill() { setInterceptsMouseClicks(false, false); }
+
+    void refreshLocalizedText()
+    {
+        text = TRANS("Live mode");
+        setTitle(text);
+        setTooltip(text);
+        repaint();
+    }
+
+    int preferredWidth() const
+    {
+        const int textW = GlyphArrangement::getStringWidthInt(roomFont(12.5f, Font::bold), text);
+        return 16 + 16 + 2 + textW + 14;
+    }
+
+    void paint(Graphics& g) override
+    {
+        auto bounds = getLocalBounds().toFloat().reduced(1.0f);
+        g.setColour(latencyWarn.withAlpha(0.20f));
+        g.fillRoundedRectangle(bounds, bounds.getHeight() * 0.5f);
+        g.setColour(latencyWarn.withAlpha(0.78f));
+        g.drawRoundedRectangle(bounds, bounds.getHeight() * 0.5f, 1.0f);
+        const auto iconArea = juce::Rectangle<float>(bounds.getX() + 8.0f, bounds.getCentreY() - 5.0f, 12.0f, 10.0f);
+        RoomButton::drawIcon(g, RoomButton::Icon::eyeSlash, iconArea, latencyWarn.brighter(0.25f));
+        g.setColour(latencyWarn.brighter(0.25f));
+        g.setFont(roomFont(12.5f, Font::bold));
+        g.drawText(text, getLocalBounds().withTrimmedLeft(38), Justification::centredLeft, false);
+    }
+
+private:
+    String text = TRANS("Live mode");
+};
+
 } // namespace
 
 class SonobusAudioProcessorEditor::RoomSurface : public Component, private Timer
@@ -1201,6 +1272,34 @@ public:
         name.onReturnKey = [this] { commitNameEdit(); };
         name.onEscapeKey = [this] { cancelNameEdit(); };
         name.onFocusLost = [this] { commitNameEdit(); };
+        server.onTextChange = [this] {
+            if (homeUpdatingLiveFields)
+                return;
+            if (!liveModeActive() || serverPeek.isRevealing())
+                homeServerRaw = server.getText();
+        };
+        code.onTextChange = [this] {
+            if (homeUpdatingLiveFields)
+                return;
+            if (!liveModeActive() || codePeek.isRevealing())
+                homeCodeRaw = code.getText();
+        };
+        serverPeek.setTitle(TRANS("Hold to reveal"));
+        serverPeek.setTooltip(TRANS("Hold to reveal"));
+        codePeek.setTitle(TRANS("Hold to reveal"));
+        codePeek.setTooltip(TRANS("Hold to reveal"));
+        roomLinkPeek.setTitle(TRANS("Hold to reveal"));
+        roomLinkPeek.setTooltip(TRANS("Hold to reveal"));
+        serverPeek.onRevealChanged = [this](bool) { refreshHomeLiveFields(false); };
+        codePeek.onRevealChanged = [this](bool) { refreshHomeLiveFields(false); };
+        roomLinkPeek.onRevealChanged = [this](bool) { refreshRoomLinkDisplay(); };
+        liveModeButton.setIcon(RoomButton::Icon::eye);
+        liveModeButton.setTitle(TRANS("Live mode"));
+        liveModeButton.setTooltip(TRANS("Hide server addresses, IPs, ports and room codes"));
+        liveModeButton.onClick = [this] {
+            processor.setLiveModeEnabled(!processor.isLiveModeEnabled());
+            updateLiveModeState();
+        };
         changeNameButton.onClick = [this] { beginNameEdit(); };
         createRoomToggle.onClick = [this] { setCreateRoomExpanded(!createRoomExpanded); };
         useCustomServerToggle.onClick = [this] { setUseCustomServerExpanded(!useCustomServer); };
@@ -1364,7 +1463,9 @@ public:
                                                             &roomNameInput,
                                                             &create,
                                                             &lobby,
-                                                            &micTest})
+                                                            &micTest,
+                                                            &serverPeek,
+                                                            &codePeek})
             homeContent.addAndMakeVisible(item);
         homeContent.addMouseListener(this, true);
 
@@ -1401,10 +1502,12 @@ public:
                 onUseLocalServerAddress();
         };
 
-        for (auto* item : std::initializer_list<Component*>{
-                 &roomLink, &waiting, &copy, &copyCode, &sessionModeToggle, &metTopBarButton, &lockRoomButton,
-                 &rebuildRoom, &pipButton, &peers, &controls, &language, &uiScale, &mixer, &chatButton})
+        for (auto* item : std::initializer_list<Component*>{&roomLink, &roomLinkPeek, &waiting, &copy, &copyCode,
+                                                            &sessionModeToggle, &metTopBarButton, &lockRoomButton,
+                                                            &rebuildRoom, &pipButton, &liveModeButton, &peers,
+                                                            &controls, &language, &uiScale, &mixer, &chatButton})
             addAndMakeVisible(item);
+        addChildComponent(liveModePill);
 
         chatButton.setVisible(false);
         addChildComponent(chatBubble);
@@ -1842,7 +1945,7 @@ public:
 
     void setServerInlineNotice(ServerNoticeKind kind, bool announce = true)
     {
-        const auto text = serverNoticeTextForKind(kind);
+        const auto text = liveSanitized(serverNoticeTextForKind(kind));
         const bool changed = (serverNoticeKind != kind) || (serverInlineNotice.getText() != text);
         serverNoticeKind = kind;
         serverInlineNotice.setText(text, dontSendNotification);
@@ -1859,11 +1962,89 @@ public:
         }
     }
 
+    bool liveModeActive() const { return processor.isLiveModeEnabled(); }
+
+    String liveSanitized(const String& text) const
+    {
+        if (!liveModeActive() || text.isEmpty())
+            return text;
+        return String::fromUTF8(roomlivemode::sanitizeText(text.toStdString()).c_str());
+    }
+
+    String maskedServerForShow(const String& raw, bool reveal) const
+    {
+        if (!liveModeActive() || reveal || raw.isEmpty())
+            return raw;
+        return String::fromUTF8(roomlivemode::maskedServerAddress().c_str());
+    }
+
+    String maskedCodeForShow(const String& raw, bool reveal) const
+    {
+        if (!liveModeActive() || reveal || raw.isEmpty())
+            return raw;
+        return String::fromUTF8(roomlivemode::maskedRoomCode().c_str());
+    }
+
+    String getHomeServerInputValue() const { return homeServerRaw; }
+    String getHomeCodeInputValue() const { return homeCodeRaw; }
+
+    void setHomeServerInputValue(const String& raw)
+    {
+        homeServerRaw = raw;
+        refreshHomeLiveFields(false);
+    }
+
+    void setHomeCodeInputValue(const String& raw)
+    {
+        homeCodeRaw = raw;
+        refreshHomeLiveFields(false);
+    }
+
+    void clearHomeCodeInput()
+    {
+        homeCodeRaw.clear();
+        refreshHomeLiveFields(false);
+    }
+
+    void refreshHomeLiveFields(bool syncRawFromEditors = true)
+    {
+        if (homeUpdatingLiveFields)
+            return;
+        const bool live = liveModeActive();
+        if (syncRawFromEditors && (!live || serverPeek.isRevealing()))
+            homeServerRaw = server.getText();
+        if (syncRawFromEditors && (!live || codePeek.isRevealing()))
+            homeCodeRaw = code.getText();
+        serverPeek.setLiveModeEnabled(live);
+        codePeek.setLiveModeEnabled(live);
+        const bool serverReveal = serverPeek.isRevealing();
+        const bool codeReveal = codePeek.isRevealing();
+        homeUpdatingLiveFields = true;
+        const String serverDisplay = maskedServerForShow(homeServerRaw, serverReveal);
+        if (server.getText() != serverDisplay)
+            server.setText(serverDisplay, false);
+        server.setReadOnly(live && !serverReveal);
+        const String codeDisplay = maskedCodeForShow(homeCodeRaw, codeReveal);
+        if (code.getText() != codeDisplay)
+            code.setText(codeDisplay, false);
+        code.setReadOnly(live && !codeReveal);
+        homeUpdatingLiveFields = false;
+        updateServerSummaryLabel();
+        if (!inRoom) {
+            applyHomeVisibility();
+            layoutHomeContent();
+        }
+        repaint();
+    }
+
     void updateServerSummaryLabel()
     {
-        const auto text = server.getText().trim();
-        const bool hasValue = text.isNotEmpty();
-        serverSummaryLabel.setText(hasValue ? text : TRANS("host[:port]"), dontSendNotification);
+        const auto raw = homeServerRaw.trim();
+        const bool hasValue = raw.isNotEmpty();
+        String shown = hasValue ? maskedServerForShow(raw, serverPeek.isRevealing()) : TRANS("host[:port]");
+        if (hasValue && liveModeActive() && !serverPeek.isRevealing())
+            shown += " " + String::fromUTF8("\xC2\xB7") + " " + TRANS("Hidden");
+        serverSummaryLabel.setText(shown, dontSendNotification);
         serverSummaryLabel.setColour(Label::textColourId, hasValue ? textPrimary : textMuted);
     }
 
@@ -1876,19 +2057,19 @@ public:
 
         if (showLocal) {
             localServerStatusLabel.setText(
-                running ? TRANS("Local server running (127.0.0.1:10999)")
-                        : TRANS("No default public server. Start the local server for testing or LAN."),
+                liveSanitized(running ? TRANS("Local server running (127.0.0.1:10999)")
+                                      : TRANS("No default public server. Start the local server for testing or LAN.")),
                 dontSendNotification);
             localServerStatusLabel.setColour(Label::textColourId, running ? greenSpeak : textSecondary);
             const String btnText =
-                running ? TRANS("Stop local server") : TRANS("Enable local server (127.0.0.1:10999)");
+                liveSanitized(running ? TRANS("Stop local server") : TRANS("Enable local server (127.0.0.1:10999)"));
             localServerButton.setButtonText(btnText);
             localServerButton.setTitle(btnText);
             localServerButton.setTooltip(btnText);
-            const String useText = TRANS("Use local server (127.0.0.1:10999)");
+            const String useText = liveSanitized(TRANS("Use local server (127.0.0.1:10999)"));
             useLocalServerButton.setButtonText(useText);
             useLocalServerButton.setTitle(useText);
-            useLocalServerButton.setTooltip(TRANS("Use local server"));
+            useLocalServerButton.setTooltip(liveSanitized(TRANS("Use local server")));
         }
 
         if (auto* helpView = dynamic_cast<ServerHelpView*>(drawer.contentComponent()))
@@ -1912,6 +2093,7 @@ public:
             homeRecentClearConfirmUntilMs = 0.0;
         }
         for (int i = 0; i < maxHomeRecents; ++i) {
+            recentRows[i].setLiveModeEnabled(liveModeActive());
             if (i < count) {
                 recentRows[i].setConnectionInfo(recents.getReference(i));
                 recentRows[i].setVisible(true);
@@ -1963,7 +2145,9 @@ public:
         roomNameInput.setVisible(home && expanded);
         serverLabel.setVisible(home && expanded);
         server.setVisible(home && expanded && useCustomServer);
+        serverPeek.setVisible(home && expanded && liveModeActive());
         serverSummaryLabel.setVisible(home && expanded && !useCustomServer);
+        codePeek.setVisible(home && liveModeActive());
         useCustomServerToggle.setVisible(home && expanded);
         create.setVisible(home && expanded);
 
@@ -1973,7 +2157,7 @@ public:
         localServerStatusLabel.setVisible(showLocalServer);
         localServerButton.setVisible(showLocalServer);
         const bool running = showLocalServer && processor.isAooServerRunning();
-        useLocalServerButton.setVisible(showLocalServer && running && server.getText().trim() != "127.0.0.1:10999");
+        useLocalServerButton.setVisible(showLocalServer && running && homeServerRaw.trim() != "127.0.0.1:10999");
         serverHelpButton.setVisible(home && expanded && useCustomServer);
     }
 
@@ -2445,10 +2629,13 @@ public:
         language.setVisible(true);
         uiScale.setVisible(true);
         pipButton.setVisible(true);
+        liveModeButton.setVisible(true);
         for (auto* item : std::initializer_list<Component*>{&roomLink, &controls, &sessionModeToggle, &metTopBarButton,
                                                             &lockRoomButton, &rebuildRoom})
             item->setVisible(inRoom);
         applyHomeVisibility();
+        refreshRoomLinkDisplay();
+        updateLiveModeButton();
         syncRoomLockButton(true);
         syncMetTopBarButton(true);
         recIndicatorButton.setVisible(inRoom && !pipMode && processor.isRecordingToFile());
@@ -2463,10 +2650,56 @@ public:
         statusBanner.setHiddenForPiP(pipMode);
     }
 
+    void refreshRoomLinkDisplay()
+    {
+        const bool live = liveModeActive();
+        roomLinkPeek.setLiveModeEnabled(live);
+        const String shown = (live && !roomLinkPeek.isRevealing()) ? roomLinkMaskedText : roomLinkRawText;
+        if (roomLink.getText() != shown)
+            roomLink.setText(shown, dontSendNotification);
+        roomLinkPeek.setVisible(inRoom && live && roomLinkRawText.isNotEmpty() && !pipMode);
+    }
+
+    void updateLiveModeButton()
+    {
+        const bool live = liveModeActive();
+        liveModeButton.setIcon(live ? RoomButton::Icon::eyeSlash : RoomButton::Icon::eye);
+        liveModeButton.setActiveWarning(live);
+        liveModeButton.setButtonText(TRANS("Live mode"));
+        liveModeButton.setTitle(TRANS("Live mode"));
+        liveModeButton.setTooltip(live ? TRANS("Live mode")
+                                       : TRANS("Hide server addresses, IPs, ports and room codes"));
+        liveModePill.refreshLocalizedText();
+        liveModePill.setVisible(inRoom && live && !pipMode);
+    }
+
+    void toggleLiveMode()
+    {
+        processor.setLiveModeEnabled(!processor.isLiveModeEnabled());
+        updateLiveModeState();
+    }
+
+    void updateLiveModeState()
+    {
+        lastLiveModeState = liveModeActive();
+        refreshHomeLiveFields(false);
+        refreshRecentRooms();
+        refreshBuiltInServerState();
+        refreshRoomLinkDisplay();
+        updateLiveModeButton();
+        mixerHeader.refreshLocalizedText();
+        if (liveModeActive() && statusBanner.text().isNotEmpty())
+            statusBanner.clear();
+        resized();
+        repaint();
+    }
+
     void setRoom(bool joined)
     {
         const bool wasInRoom = inRoom;
         inRoom = joined;
+        if (roomlivemode::shouldClearHomeCodeOnRoomTransition(joined, wasInRoom))
+            clearHomeCodeInput();
         if (!joined) {
             cancelRenameRoom();
             mixerExpanded = false;
@@ -2494,13 +2727,14 @@ public:
     void showChip(const String& text, roomstatus::Severity severity = roomstatus::Severity::Info,
                   roomstatus::Action action = {}, bool preserveAcrossRoomExit = false)
     {
-        preserveChipOnRoomExit = preserveAcrossRoomExit && text.isNotEmpty();
-        if (text.isEmpty()) {
+        const String shownText = liveSanitized(text);
+        preserveChipOnRoomExit = preserveAcrossRoomExit && shownText.isNotEmpty();
+        if (shownText.isEmpty()) {
             statusBanner.clear();
             repaint();
             return;
         }
-        statusBanner.show({text, severity, std::move(action)}, Time::getMillisecondCounterHiRes(), pipMode,
+        statusBanner.show({shownText, severity, std::move(action)}, Time::getMillisecondCounterHiRes(), pipMode,
                           preserveAcrossRoomExit);
         layoutStatusBanner();
         repaint();
@@ -2525,6 +2759,8 @@ public:
 
     void timerCallback() override
     {
+        if (liveModeActive() != lastLiveModeState)
+            updateLiveModeState();
         const double nowMs = Time::getMillisecondCounterHiRes();
         if (homeRecentClearConfirmPending && nowMs >= homeRecentClearConfirmUntilMs) {
             homeRecentClearConfirmPending = false;
@@ -2693,14 +2929,27 @@ public:
         }
 
         // Single unified top header row: 40px tall, 16px top margin, 24px
-        // side padding. Right side hosts [PiP] [uiScale] [language].
+        // side padding. Right side hosts [Live mode] [PiP] [uiScale] [language].
         area.removeFromTop(16);
         auto topBar = area.removeFromTop(40).reduced(24, 0);
+        const bool compactLiveButton = topBar.getWidth() < 900;
+        updateLiveModeButton();
         language.setBounds(topBar.removeFromRight(112).reduced(0, 6));
         topBar.removeFromRight(6);
         uiScale.setBounds(topBar.removeFromRight(76).reduced(0, 6));
         topBar.removeFromRight(6);
         pipButton.setBounds(topBar.removeFromRight(34).reduced(0, 6));
+        topBar.removeFromRight(6);
+        liveModeButton.setIconOnly(compactLiveButton);
+        const int liveModeW = compactLiveButton ? 34 : 118;
+        liveModeButton.setBounds(topBar.removeFromRight(liveModeW).reduced(0, 6));
+        if (liveModePill.isVisible()) {
+            topBar.removeFromRight(6);
+            const int pillW = jmin(topBar.getWidth(), liveModePill.preferredWidth());
+            liveModePill.setBounds(topBar.removeFromRight(pillW).reduced(0, 7));
+        } else {
+            liveModePill.setBounds({});
+        }
 
         rebuildRoom.setVisible(inRoom);
         lockRoomButton.setVisible(inRoom && !pipMode);
@@ -2758,7 +3007,15 @@ public:
             }
             // roomLink sits neatly directly below the title, left-aligned.
             auto linkRow = area.removeFromTop(20).reduced(24, 0);
-            roomLink.setBounds(linkRow.removeFromTop(18));
+            if (liveModeActive() && roomLinkPeek.isVisible()) {
+                auto linkSlot = linkRow.removeFromTop(18);
+                roomLinkPeek.setBounds(linkSlot.removeFromRight(30).reduced(0, 1));
+                linkSlot.removeFromRight(6);
+                roomLink.setBounds(linkSlot);
+            } else {
+                roomLinkPeek.setBounds({});
+                roomLink.setBounds(linkRow.removeFromTop(18));
+            }
             area.removeFromTop(12);
 
             // Unified floating bottom dock: one continuous rounded surface
@@ -2838,6 +3095,7 @@ public:
             peers.setBounds({});
             waiting.setBounds({});
             roomLink.setBounds({});
+            roomLinkPeek.setBounds({});
             copy.setBounds({});
             copyCode.setBounds({});
             sessionModeToggle.setBounds({});
@@ -2927,12 +3185,19 @@ public:
                 y += 21 + 44 + 14;
             }
 
+            const bool showCodePeek = liveModeActive();
+            const int peekW = showCodePeek ? 38 : 0;
+            const int peekGap = showCodePeek ? 6 : 0;
             const int joinW = jmin(92, jmax(76, w / 3));
-            const int codeW = w - joinW - 8;
+            const int codeW = w - joinW - 8 - peekW - peekGap;
             if (applyBounds) {
                 codeLabel.setBounds(x, y, w, 16);
                 code.setBounds(x, y + 21, codeW, 44);
-                join.setBounds(x + codeW + 8, y + 21, joinW, 44);
+                if (showCodePeek)
+                    codePeek.setBounds(x + codeW + peekGap, y + 25, 36, 36);
+                else
+                    codePeek.setBounds({});
+                join.setBounds(x + codeW + peekGap + peekW + 8, y + 21, joinW, 44);
             }
             y += 21 + 44 + 6;
 
@@ -3019,17 +3284,30 @@ public:
                     serverLabel.setBounds(x, y, w, 16);
                 y += 20;
 
+                const bool showServerPeek = liveModeActive();
                 if (useCustomServer) {
                     if (applyBounds) {
-                        server.setBounds(x, y, w, 40);
+                        if (showServerPeek) {
+                            server.setBounds(x, y, w - 44, 40);
+                            serverPeek.setBounds(x + w - 38, y + 2, 36, 36);
+                        } else {
+                            server.setBounds(x, y, w, 40);
+                            serverPeek.setBounds({});
+                        }
                         serverSummaryLabel.setBounds({});
                         homeContent.serverSummaryBounds = {};
                     }
                     y += 40 + 6;
                 } else {
                     if (applyBounds) {
-                        serverSummaryLabel.setBounds(x, y, w, 40);
-                        homeContent.serverSummaryBounds = {x, y, w, 40};
+                        if (showServerPeek) {
+                            serverSummaryLabel.setBounds(x, y, w - 44, 40);
+                            serverPeek.setBounds(x + w - 38, y + 2, 36, 36);
+                        } else {
+                            serverSummaryLabel.setBounds(x, y, w, 40);
+                            serverPeek.setBounds({});
+                        }
+                        homeContent.serverSummaryBounds = {x, y, w - (showServerPeek ? 44 : 0), 40};
                         server.setBounds({});
                     }
                     y += 40 + 6;
@@ -3271,6 +3549,13 @@ public:
             title.setInterceptsMouseClicks(false, false);
             title.setText(TRANS("Mixer"), dontSendNotification);
             addAndMakeVisible(title);
+            liveModeButton.setIconOnly(true);
+            liveModeButton.setIcon(RoomButton::Icon::eye);
+            liveModeButton.setTitle(TRANS("Live mode"));
+            liveModeButton.setTooltip(TRANS("Live mode"));
+            liveModeButton.setMouseCursor(MouseCursor::NormalCursor);
+            liveModeButton.onClick = [this] { owner.toggleLiveMode(); };
+            addAndMakeVisible(liveModeButton);
             collapse.setIcon(RoomButton::Icon::chevronDown);
             collapse.setIconOnly(true);
             collapse.setTitle(TRANS("Hide Mixer"));
@@ -3300,6 +3585,17 @@ public:
             stepUp.setMouseClickGrabsKeyboardFocus(false);
             stepUp.onClick = [this] { stepHeight(24); };
             addAndMakeVisible(stepUp);
+            updateLiveModeButton();
+        }
+
+        void updateLiveModeButton()
+        {
+            const bool live = owner.liveModeActive();
+            liveModeButton.setIcon(live ? RoomButton::Icon::eyeSlash : RoomButton::Icon::eye);
+            liveModeButton.setActiveWarning(live);
+            liveModeButton.setTitle(TRANS("Live mode"));
+            liveModeButton.setTooltip(live ? TRANS("Live mode")
+                                           : TRANS("Hide server addresses, IPs, ports and room codes"));
         }
 
         void refreshLocalizedText()
@@ -3312,6 +3608,7 @@ public:
             stepDown.setTooltip(TRANS("Decrease mixer height"));
             stepUp.setTitle(TRANS("Increase mixer height"));
             stepUp.setTooltip(TRANS("Increase mixer height"));
+            updateLiveModeButton();
         }
 
         void stepHeight(int delta)
@@ -3354,6 +3651,7 @@ public:
             collapse.setBounds(area.removeFromRight(32).withSizeKeepingCentre(26, 24));
             stepUp.setBounds(area.removeFromRight(28).withSizeKeepingCentre(24, 24));
             stepDown.setBounds(area.removeFromRight(28).withSizeKeepingCentre(24, 24));
+            liveModeButton.setBounds(area.removeFromRight(30).withSizeKeepingCentre(26, 24));
             title.setBounds(area.reduced(20, 0));
         }
 
@@ -3393,6 +3691,7 @@ public:
         RoomButton collapse { RoomButton::Style::ghost };
         TextButton stepDown;
         TextButton stepUp;
+        RoomButton liveModeButton{RoomButton::Style::ghost};
         bool hovered = false;
         bool dragging = false;
         int dragStartScreenY = 0;
@@ -4984,9 +5283,9 @@ public:
         join.setButtonText(TRANS("Join"));
         create.setButtonText(TRANS("Create room"));
         lobby.setButtonText(TRANS("Lobby"));
-        copy.setButtonText(TRANS("Copy link"));
-        copy.setTitle(TRANS("Copy link"));
-        copy.setTooltip(TRANS("Copy link"));
+        copy.setButtonText(TRANS("Copy invite link"));
+        copy.setTitle(TRANS("Copy invite link"));
+        copy.setTooltip(TRANS("Copy invite link"));
         copyCode.setButtonText(TRANS("Copy code"));
         copyCode.setTitle(TRANS("Copy code"));
         copyCode.setTooltip(TRANS("Copy code"));
@@ -5196,6 +5495,11 @@ public:
     RoomButton serverHelpButton{RoomButton::Style::ghost};
     RoomButton localServerButton{RoomButton::Style::pill};
     RoomButton useLocalServerButton{RoomButton::Style::ghost};
+    RoomPeekButton serverPeek;
+    RoomPeekButton codePeek;
+    String homeServerRaw;
+    String homeCodeRaw;
+    bool homeUpdatingLiveFields = false;
     RecentRoomRow recentRows[maxHomeRecents];
     int activeRecentCount = 0;
     bool identityEditing = false;
@@ -5209,6 +5513,12 @@ public:
     ServerNoticeKind serverNoticeKind = ServerNoticeKind::none;
     RoomButton copy { RoomButton::Style::pill };
     RoomButton copyCode { RoomButton::Style::pill };
+    RoomButton liveModeButton{RoomButton::Style::pill};
+    RoomPeekButton roomLinkPeek;
+    LiveModePill liveModePill;
+    String roomLinkRawText;
+    String roomLinkMaskedText;
+    bool liveModeUpdating = false;
     RoomButton leave { RoomButton::Style::danger };
     RoomButton mute { RoomButton::Style::pill };
     class KnockBanner final : public Component
@@ -5900,6 +6210,7 @@ public:
     bool mixerExpanded = false;
     bool chatBubbleOpen = false;
     bool pipMode = false;
+    bool lastLiveModeState = false;
     bool editingRoomTitle = false;
     uint32_t lastRoomTitleRevision = 0;
     int lastSeenChatEventCount = 0;
@@ -5987,9 +6298,9 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->join.setButtonText(TRANS("Join"));
     roomHome->create.setButtonText(TRANS("Create room"));
     roomHome->lobby.setButtonText(TRANS("Lobby"));
-    roomHome->copy.setButtonText(TRANS("Copy link"));
-    roomHome->copy.setTitle(TRANS("Copy link"));
-    roomHome->copy.setTooltip(TRANS("Copy link"));
+    roomHome->copy.setButtonText(TRANS("Copy invite link"));
+    roomHome->copy.setTitle(TRANS("Copy invite link"));
+    roomHome->copy.setTooltip(TRANS("Copy invite link"));
     roomHome->copyCode.setButtonText(TRANS("Copy code"));
     roomHome->copyCode.setTitle(TRANS("Copy code"));
     roomHome->copyCode.setTooltip(TRANS("Copy code"));
@@ -6066,10 +6377,11 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         if (name.isNotEmpty())
             processor.setCurrentUsername(name);
     };
-    roomHome->code.onReturnKey = [this] { joinFromInvite(roomHome->code.getText()); };
-    roomHome->server.setText(processor.getRoomServerAddress(), false);
+    roomHome->code.onReturnKey = [this] { joinFromInvite(roomHome->getHomeCodeInputValue()); };
+    roomHome->setHomeServerInputValue(processor.getRoomServerAddress());
     roomHome->server.onTextChange = [this] {
-        const auto text = roomHome->server.getText().trim();
+        roomHome->refreshHomeLiveFields(true);
+        const auto text = roomHome->getHomeServerInputValue().trim();
         processor.setRoomServerAddress(text);
         if (RoomServerAddress::parse(text))
             roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::none, false);
@@ -6091,8 +6403,8 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     };
 #endif
     roomHome->server.onReturnKey = [this] {
-        if (roomHome->code.getText().isNotEmpty())
-            joinFromInvite(roomHome->code.getText());
+        if (roomHome->getHomeCodeInputValue().isNotEmpty())
+            joinFromInvite(roomHome->getHomeCodeInputValue());
     };
     roomHome->roomNameInput.onReturnKey = [this] {
         if (roomHome->create.isEnabled() && roomHome->create.onClick)
@@ -6117,7 +6429,7 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
             return;
         if (!roomHome->shareableRoomHasPassword) {
             SystemClipboard::copyTextToClipboard(roomHome->shareableRoomLink);
-            roomHome->showChip(TRANS("Link copied."));
+            roomHome->showChip(TRANS("Invite link copied"));
             return;
         }
         PopupMenu menu;
@@ -6130,10 +6442,10 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
                     return;
                 if (result == 1 && safe->roomHome->shareableRoomLink.isNotEmpty()) {
                     SystemClipboard::copyTextToClipboard(safe->roomHome->shareableRoomLink);
-                    safe->roomHome->showChip(TRANS("Link copied."));
+                    safe->roomHome->showChip(TRANS("Invite link copied"));
                 } else if (result == 2 && safe->roomHome->shareableRoomLinkWithoutPassword.isNotEmpty()) {
                     SystemClipboard::copyTextToClipboard(safe->roomHome->shareableRoomLinkWithoutPassword);
-                    safe->roomHome->showChip(TRANS("Link copied (without password)."));
+                    safe->roomHome->showChip(TRANS("Invite link copied"));
                 }
             });
     };
@@ -6240,7 +6552,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
         ? roomHome->name.getText().trim() : processor.getCurrentUsername();
     if (name.isEmpty()) {
         if (roomHome) {
-            roomHome->code.setText(text, false);
+            roomHome->setHomeCodeInputValue(text);
             roomHome->showChip(TRANS("Please enter your name"), roomstatus::Severity::Warning);
             if (roomHome->name.isShowing())
                 roomHome->name.grabKeyboardFocus();
@@ -6279,7 +6591,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
     }
 
     if (roomHome)
-        roomHome->code.setText(invite, false);
+        roomHome->setHomeCodeInputValue(invite);
     if (info.serverHost.isNotEmpty()) {
         processor.setRoomServerAddress(RoomServerAddress::Address { info.serverHost, info.serverPort }.toString());
         updateSimpleRoomServerField();
@@ -6347,7 +6659,7 @@ void SonobusAudioProcessorEditor::cancelPendingInviteJoin()
 bool SonobusAudioProcessorEditor::readSimpleRoomServer(AooServerConnectionInfo& info)
 {
     const auto rawAddress =
-        (isSimpleRoomVisible() ? roomHome->server.getText() : processor.getRoomServerAddress()).trim();
+        (isSimpleRoomVisible() ? roomHome->getHomeServerInputValue() : processor.getRoomServerAddress()).trim();
     const auto address = RoomServerAddress::parse(rawAddress);
     if (!address) {
         const auto message = TRANS("Enter a server address (host[:port]).");
@@ -6376,7 +6688,7 @@ bool SonobusAudioProcessorEditor::readSimpleRoomServer(AooServerConnectionInfo& 
 void SonobusAudioProcessorEditor::updateSimpleRoomServerField()
 {
     if (roomHome) {
-        roomHome->server.setText(processor.getRoomServerAddress(), false);
+        roomHome->setHomeServerInputValue(processor.getRoomServerAddress());
         roomHome->refreshBuiltInServerState();
     }
 }
@@ -6496,11 +6808,17 @@ void SonobusAudioProcessorEditor::finishInviteJoin(const String& status, roomsta
     auto effectiveSeverity = severity;
     auto effectiveAction = std::move(action);
     if (copyStatus.isEmpty() && roomCodeToCopy.isNotEmpty()) {
-        SystemClipboard::copyTextToClipboard(roomCodeToCopy);
-        copyStatus = TRANS("Room created. Code copied.");
+        if (roomlivemode::shouldAutoCopyInviteOnRoomCreated(processor.isLiveModeEnabled())) {
+            SystemClipboard::copyTextToClipboard(roomCodeToCopy);
+            copyStatus = TRANS("Room created. Code copied.");
+        } else {
+            copyStatus = TRANS("Room created. Invite hidden in Live mode.");
+        }
         effectiveSeverity = roomstatus::Severity::Info;
         effectiveAction = {};
     }
+    if (roomHome && copyStatus.isEmpty())
+        roomHome->clearHomeCodeInput();
     roomCodeToCopy.clear();
     pendingCreatedRoomTitle.clear();
     lastJoinRequest = {};
@@ -6706,21 +7024,28 @@ void SonobusAudioProcessorEditor::updateSimpleRoom()
     roomHome->shareableRoomLinkWithoutPassword = shareState.linkWithoutPassword;
     roomHome->shareableRoomHasPassword = shareState.hasPassword;
     String subtitleText;
+    String maskedSubtitleText;
     if (joined && activeGroup.isNotEmpty()) {
         if (shareState.shortInvite) {
             subtitleText = roomHome->shareableRoomCode;
+            maskedSubtitleText = String::fromUTF8(roomlivemode::maskedRoomCode().c_str());
         } else {
             subtitleText = activeGroup;
             const String sep = " " + String::fromUTF8("\xC2\xB7") + " ";
+            String privacySuffix;
             if (shareState.isPublic)
-                subtitleText += sep + TRANS("Public");
+                privacySuffix += sep + TRANS("Public");
             if (shareState.hasPassword)
-                subtitleText += sep + TRANS("Password protected");
+                privacySuffix += sep + TRANS("Password protected");
             else if (!shareState.isPublic)
-                subtitleText += sep + TRANS("Private");
+                privacySuffix += sep + TRANS("Private");
+            subtitleText += privacySuffix;
+            maskedSubtitleText = String::fromUTF8(roomlivemode::maskedRoomCode().c_str()) + privacySuffix;
         }
     }
-    roomHome->roomLink.setText(subtitleText, dontSendNotification);
+    roomHome->roomLinkRawText = subtitleText;
+    roomHome->roomLinkMaskedText = maskedSubtitleText;
+    roomHome->refreshRoomLinkDisplay();
     const bool muted = processor.getValueTreeState().getRawParameterValue(SonobusAudioProcessor::paramMainSendMute)->load() > 0;
     const auto muteText = muted ? TRANS("Unmute") : TRANS("Mute");
     roomHome->mute.setButtonText(muteText);
@@ -6752,7 +7077,7 @@ void SonobusAudioProcessorEditor::openLobbyDrawer(bool toggleIfOpen)
     }
 
     if (isSimpleRoomVisible()) {
-        const auto homeServer = roomHome->server.getText().trim();
+        const auto homeServer = roomHome->getHomeServerInputValue().trim();
         if (homeServer.isNotEmpty())
             processor.setRoomServerAddress(homeServer);
         const auto homeName = roomHome->name.getText().trim();

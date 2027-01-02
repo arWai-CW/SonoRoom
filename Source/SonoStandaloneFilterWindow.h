@@ -843,7 +843,7 @@ private:
     CallbackMaxSizeEnforcer maxSizeEnforcer { *this };
 
     //==============================================================================
-    class SettingsComponent : public Component, public roomdrawer::ResponsiveDrawerContent
+    class SettingsComponent : public Component, public roomdrawer::ResponsiveDrawerContent, private Timer
     {
     public:
         SettingsComponent (StandalonePluginHolder& pluginHolder,
@@ -890,6 +890,20 @@ private:
                 owner.updateSafeLatencyCodec();
             };
             addAndMakeVisible(automaticLatencyButton);
+
+            privacyHeaderLabel.setText(TRANS("Privacy"), dontSendNotification);
+            addAndMakeVisible(privacyHeaderLabel);
+            liveModeButton.setButtonText(TRANS("Live mode"));
+            liveModeButton.setTitle(TRANS("Live mode"));
+            liveModeButton.setTooltip(TRANS("Hide server addresses, IPs, ports and room codes"));
+            if (auto* sono = dynamic_cast<SonobusAudioProcessor*>(owner.processor.get()))
+                liveModeButton.setToggleState(sono->isLiveModeEnabled(), dontSendNotification);
+            liveModeButton.onClick = [this] {
+                if (auto* sono = dynamic_cast<SonobusAudioProcessor*>(owner.processor.get()))
+                    sono->setLiveModeEnabled(liveModeButton.getToggleState());
+            };
+            addAndMakeVisible(liveModeButton);
+            startTimerHz(4);
 
 #if (JUCE_WINDOWS || JUCE_MAC)
             checkForUpdatesButton.setButtonText(TRANS("Automatically check for updates"));
@@ -978,6 +992,7 @@ private:
             spec.showStreamControls = false;
 #endif
             spec.showFeedbackLoopMute = owner.getProcessorHasPotentialFeedbackLoop();
+            spec.showPrivacyToggle = liveModeButton.isVisible();
             return roomdrawer::settingsPreferredHeight(spec);
         }
 
@@ -989,6 +1004,15 @@ private:
         void paint (Graphics& g) override
         {
             g.fillAll (getLookAndFeel().findColour (ResizableWindow::backgroundColourId));
+        }
+
+        void timerCallback() override
+        {
+            if (auto* sono = dynamic_cast<SonobusAudioProcessor*>(owner.processor.get())) {
+                const bool live = sono->isLiveModeEnabled();
+                if (liveModeButton.getToggleState() != live)
+                    liveModeButton.setToggleState(live, dontSendNotification);
+            }
         }
 
         void resized() override
@@ -1004,6 +1028,20 @@ private:
                 automaticLatencyButton.setBounds(r.removeFromTop(itemHeight).reduced(8, 0));
             else
                 automaticLatencyButton.setBounds(r.removeFromTop(itemHeight).withTrimmedLeft(leftIndent).reduced(8, 0));
+
+            if (liveModeButton.isVisible()) {
+                if (stacked) {
+                    privacyHeaderLabel.setJustificationType(Justification::centredLeft);
+                    privacyHeaderLabel.setBounds(r.removeFromTop(labelHeight).reduced(8, 0));
+                    liveModeButton.setBounds(r.removeFromTop(itemHeight).reduced(8, 0));
+                } else {
+                    auto privacyRow = r.removeFromTop(itemHeight);
+                    privacyHeaderLabel.setJustificationType(Justification::centredRight);
+                    privacyHeaderLabel.setBounds(privacyRow.removeFromLeft(leftIndent).reduced(8, 0));
+                    liveModeButton.setBounds(privacyRow.reduced(8, 0));
+                    r.removeFromTop(itemHeight >> 1);
+                }
+            }
 
 #if (JUCE_WINDOWS || JUCE_MAC)
             if (checkForUpdatesButton.isVisible()) {
@@ -1066,6 +1104,7 @@ private:
 
         ~SettingsComponent() override
         {
+            stopTimer();
             setLookAndFeel(nullptr);
         }
 
@@ -1089,6 +1128,8 @@ private:
         ComboBox sendFormat;
         Label sendChannelsLabel;
         ComboBox sendChannels;
+        Label privacyHeaderLabel;
+        ToggleButton liveModeButton;
         std::function<void(int)> onPreferredHeightChanged;
         int lastReportedPreferredHeight = 0;
 

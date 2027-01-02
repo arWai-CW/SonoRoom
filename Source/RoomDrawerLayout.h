@@ -76,6 +76,7 @@ struct SettingsHeightSpec {
     bool streamHasActionRow = false;
     bool streamHasCableHint = false;
     bool showFeedbackLoopMute = false;
+    bool showPrivacyToggle = false;
     bool showUpdateToggle = false;
     int deviceSelectorMinHeight = kBaseDeviceSelectorHeight;
 };
@@ -98,6 +99,12 @@ inline constexpr int settingsPreferredHeight(const SettingsHeightSpec& spec) noe
             StreamControlsHeightSpec{spec.width, itemH, spec.streamHasActionRow, spec.streamHasCableHint});
     }
     if (spec.showFeedbackLoopMute) {
+        if (stacked)
+            height += labelH + itemH;
+        else
+            height += itemH + (itemH >> 1);
+    }
+    if (spec.showPrivacyToggle) {
         if (stacked)
             height += labelH + itemH;
         else
