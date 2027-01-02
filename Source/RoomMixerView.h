@@ -717,8 +717,7 @@ public:
     enum class MixerModule { metronome, backing, sharedReverb, aux2 };
     static constexpr int kNumMixerModules = 4;
     static constexpr int embeddedMinWidth =
-        LocalInputsStrip::collapsedWidth + 6 + (12 + MasterStrip::width) + 4 + 5 +
-        SelfStreamStrip::width + 5;
+        LocalInputsStrip::collapsedWidth + 6 + (12 + MasterStrip::width) + 4 + 5 + SelfStreamStrip::width + 5;
     int getBusBayWidth() const noexcept;
     bool isModuleVisible(MixerModule module) const noexcept;
     void setModuleVisible(MixerModule module, bool visible);

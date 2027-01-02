@@ -4327,10 +4327,14 @@ int View::getBusBayWidth() const noexcept
 bool View::isModuleVisible(MixerModule module) const noexcept
 {
     switch (module) {
-    case MixerModule::metronome: return processor.isMixerMetronomeModuleVisible();
-    case MixerModule::backing: return processor.isMixerBackingModuleVisible();
-    case MixerModule::sharedReverb: return processor.isMixerSharedReverbModuleVisible();
-    case MixerModule::aux2: return processor.isMixerAux2ModuleVisible();
+    case MixerModule::metronome:
+        return processor.isMixerMetronomeModuleVisible();
+    case MixerModule::backing:
+        return processor.isMixerBackingModuleVisible();
+    case MixerModule::sharedReverb:
+        return processor.isMixerSharedReverbModuleVisible();
+    case MixerModule::aux2:
+        return processor.isMixerAux2ModuleVisible();
     }
     return false;
 }
@@ -4338,9 +4342,12 @@ bool View::isModuleVisible(MixerModule module) const noexcept
 bool View::isModuleActive(MixerModule module) const
 {
     switch (module) {
-    case MixerModule::metronome: return processor.isMetronomeActiveForUser() || processor.hasRemoteMetronome();
-    case MixerModule::backing: return processor.hasBackingTrack() || processor.isBackingTrackPlaying();
-    case MixerModule::sharedReverb: return processor.isSharedReverbActive();
+    case MixerModule::metronome:
+        return processor.isMetronomeActiveForUser() || processor.hasRemoteMetronome();
+    case MixerModule::backing:
+        return processor.hasBackingTrack() || processor.isBackingTrackPlaying();
+    case MixerModule::sharedReverb:
+        return processor.isSharedReverbActive();
     case MixerModule::aux2: {
         if (processor.getSelfSharedAux2SendGain() > 0.0001f)
             return true;
@@ -4356,7 +4363,8 @@ bool View::isModuleActive(MixerModule module) const
 int View::getVisibleModuleCount() const noexcept
 {
     int count = 0;
-    for (const auto module : {MixerModule::metronome, MixerModule::backing, MixerModule::sharedReverb, MixerModule::aux2})
+    for (const auto module :
+         {MixerModule::metronome, MixerModule::backing, MixerModule::sharedReverb, MixerModule::aux2})
         if (isModuleVisible(module))
             ++count;
     return count;
@@ -4366,10 +4374,18 @@ void View::setModuleVisible(MixerModule module, bool visible)
 {
     const bool wasVisible = isModuleVisible(module);
     switch (module) {
-    case MixerModule::metronome: processor.setMixerMetronomeModuleVisible(visible); break;
-    case MixerModule::backing: processor.setMixerBackingModuleVisible(visible); break;
-    case MixerModule::sharedReverb: processor.setMixerSharedReverbModuleVisible(visible); break;
-    case MixerModule::aux2: processor.setMixerAux2ModuleVisible(visible); break;
+    case MixerModule::metronome:
+        processor.setMixerMetronomeModuleVisible(visible);
+        break;
+    case MixerModule::backing:
+        processor.setMixerBackingModuleVisible(visible);
+        break;
+    case MixerModule::sharedReverb:
+        processor.setMixerSharedReverbModuleVisible(visible);
+        break;
+    case MixerModule::aux2:
+        processor.setMixerAux2ModuleVisible(visible);
+        break;
     }
     if (applyModuleVisibility() && wasVisible != visible)
         syncAllStrips();
@@ -4381,10 +4397,10 @@ bool View::applyModuleVisibility(bool force, bool triggerLayout)
     auto apply = [this, force, &changed](MixerModule module, StripBase* strip) {
         if (!strip)
             return;
-        const int index = module == MixerModule::metronome ? 0
-                          : module == MixerModule::backing ? 1
+        const int index = module == MixerModule::metronome      ? 0
+                          : module == MixerModule::backing      ? 1
                           : module == MixerModule::sharedReverb ? 2
-                                                               : 3;
+                                                                : 3;
         const bool visible = isModuleVisible(module);
         if (!force && lastModuleVisible[index] == visible && strip->isVisible() == visible)
             return;

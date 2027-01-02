@@ -1130,10 +1130,8 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
                 (bool)extraTree.getProperty(mixerSharedReverbModuleVisibleKey, mixerSharedReverbModuleVisible);
             mixerSharedReverbModuleExplicit =
                 (bool)extraTree.getProperty(mixerSharedReverbModuleExplicitKey, mixerSharedReverbModuleExplicit);
-            setMixerAux2ModuleVisible(
-                (bool)extraTree.getProperty(mixerAux2ModuleVisibleKey, mixerAux2ModuleVisible));
-            setMixerModulesCoachSeen(
-                (bool)extraTree.getProperty(mixerModulesCoachSeenKey, mixerModulesCoachSeen));
+            setMixerAux2ModuleVisible((bool)extraTree.getProperty(mixerAux2ModuleVisibleKey, mixerAux2ModuleVisible));
+            setMixerModulesCoachSeen((bool)extraTree.getProperty(mixerModulesCoachSeenKey, mixerModulesCoachSeen));
             if (extraTree.hasProperty(vcaGroupGainsKey))
                 vcaBank.deserializeGains(extraTree.getProperty(vcaGroupGainsKey).toString().toStdString());
             if (extraTree.hasProperty(vcaGroupMutesKey))

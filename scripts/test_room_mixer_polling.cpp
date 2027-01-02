@@ -329,7 +329,8 @@ int main()
         auto moduleProc = std::make_unique<SonobusAudioProcessor>();
         ok &= check(!moduleProc->isMixerMetronomeModuleVisible(), "module defaults: metronome hidden");
         ok &= check(!moduleProc->isMixerBackingModuleVisible(), "module defaults: backing hidden");
-        ok &= check(!moduleProc->isMixerSharedReverbModuleVisible(), "module defaults: shared reverb hidden unless active");
+        ok &= check(!moduleProc->isMixerSharedReverbModuleVisible(),
+                    "module defaults: shared reverb hidden unless active");
         ok &= check(!moduleProc->isMixerAux2ModuleVisible(), "module defaults: aux2 hidden");
         ok &= check(!moduleProc->isMixerModulesCoachSeen(), "module defaults: coach mark not seen");
 
@@ -347,16 +348,15 @@ int main()
                         baselineWidth + roommixer::MetronomeStrip::width + 5 + roommixer::BackingTrackStrip::width + 5,
                     "module view: backing expands bus bay width");
         moduleView.setModuleVisible(roommixer::View::MixerModule::sharedReverb, true);
-        ok &= check(moduleView.getBusBayWidth() ==
-                        baselineWidth + roommixer::MetronomeStrip::width + 5 +
-                            roommixer::BackingTrackStrip::width + 5 + roommixer::SharedReverbStrip::width + 5,
+        ok &= check(moduleView.getBusBayWidth() == baselineWidth + roommixer::MetronomeStrip::width + 5 +
+                                                       roommixer::BackingTrackStrip::width + 5 +
+                                                       roommixer::SharedReverbStrip::width + 5,
                     "module view: shared reverb expands bus bay width");
         moduleView.setModuleVisible(roommixer::View::MixerModule::aux2, true);
         ok &= check(moduleView.getVisibleModuleCount() == 4, "module view: all four modules visible");
         ok &= check(moduleView.getBusBayWidth() ==
-                        baselineWidth + roommixer::MetronomeStrip::width + 5 +
-                            roommixer::BackingTrackStrip::width + 5 + roommixer::SharedReverbStrip::width + 5 +
-                            roommixer::SharedAux2Strip::width + 5,
+                        baselineWidth + roommixer::MetronomeStrip::width + 5 + roommixer::BackingTrackStrip::width + 5 +
+                            roommixer::SharedReverbStrip::width + 5 + roommixer::SharedAux2Strip::width + 5,
                     "module view: aux2 expands bus bay width");
 
         // Hiding a strip only changes layout; playback state stays active.
@@ -370,14 +370,14 @@ int main()
             moduleView.setModuleVisible(roommixer::View::MixerModule::metronome, false);
             ok &= check(!moduleView.isModuleVisible(roommixer::View::MixerModule::metronome),
                         "module view: metronome hidden after toggle");
-            ok &= check(moduleProc->isMetronomeEnabled(),
-                        "module view: hiding metronome strip does not stop metronome");
+            ok &=
+                check(moduleProc->isMetronomeEnabled(), "module view: hiding metronome strip does not stop metronome");
             ok &= check(moduleView.isModuleActive(roommixer::View::MixerModule::metronome),
                         "module view: metronome still reports active while hidden");
             ok &= check(moduleView.getVisibleModuleCount() == 3, "module view: visible count drops after hide");
-            ok &= check(moduleView.getBusBayWidth() ==
-                            baselineWidth + roommixer::BackingTrackStrip::width + 5 +
-                                roommixer::SharedReverbStrip::width + 5 + roommixer::SharedAux2Strip::width + 5,
+            ok &= check(moduleView.getBusBayWidth() == baselineWidth + roommixer::BackingTrackStrip::width + 5 +
+                                                           roommixer::SharedReverbStrip::width + 5 +
+                                                           roommixer::SharedAux2Strip::width + 5,
                         "module view: hidden metronome collapses bus bay width cleanly");
             metParam->setValueNotifyingHost(0.0f);
         }

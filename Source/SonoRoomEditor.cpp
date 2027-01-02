@@ -1720,8 +1720,8 @@ public:
         // Unified bottom dock owns the in-room call controls plus the
         // shared-reverb strip tier. The Mixer (bottom-left) and Chat
         // (bottom-right) toggles sit outside the dock so they never overlap.
-        for (auto* item : std::initializer_list<Component*> { &inputLabel, &meter, &mute, &leave, &audioSettings,
-                                                                  &toolsButton, &mixer })
+        for (auto* item : std::initializer_list<Component*>{&inputLabel, &meter, &mute, &leave, &audioSettings,
+                                                            &toolsButton, &mixer})
             controls.addAndMakeVisible(item);
         toolsButton.setWantsKeyboardFocus(true);
         toolsButton.setMouseClickGrabsKeyboardFocus(false);
@@ -2847,8 +2847,8 @@ public:
 
     bool dismissOpenPopovers()
     {
-        const bool hadOpen = toolsPopover.getComponent() != nullptr || modulesPopover.getComponent() != nullptr
-            || modulesCoachMark.getComponent() != nullptr;
+        const bool hadOpen = toolsPopover.getComponent() != nullptr || modulesPopover.getComponent() != nullptr ||
+                             modulesCoachMark.getComponent() != nullptr;
         dismissToolsPopover();
         dismissModulesPopover();
         dismissModulesCoachMark();
@@ -2933,10 +2933,7 @@ public:
         return processor.isMetronomeActiveForUser() || processor.hasRemoteMetronome();
     }
 
-    bool isBackingActiveFromStage() const
-    {
-        return processor.hasBackingTrack() || processor.isBackingTrackPlaying();
-    }
+    bool isBackingActiveFromStage() const { return processor.hasBackingTrack() || processor.isBackingTrackPlaying(); }
 
     void toggleMetronomeFromStage()
     {
@@ -2987,10 +2984,14 @@ public:
         if (embeddedMixer)
             return embeddedMixer->isModuleVisible(module);
         switch (module) {
-        case roommixer::View::MixerModule::metronome: return processor.isMixerMetronomeModuleVisible();
-        case roommixer::View::MixerModule::backing: return processor.isMixerBackingModuleVisible();
-        case roommixer::View::MixerModule::sharedReverb: return processor.isMixerSharedReverbModuleVisible();
-        case roommixer::View::MixerModule::aux2: return processor.isMixerAux2ModuleVisible();
+        case roommixer::View::MixerModule::metronome:
+            return processor.isMixerMetronomeModuleVisible();
+        case roommixer::View::MixerModule::backing:
+            return processor.isMixerBackingModuleVisible();
+        case roommixer::View::MixerModule::sharedReverb:
+            return processor.isMixerSharedReverbModuleVisible();
+        case roommixer::View::MixerModule::aux2:
+            return processor.isMixerAux2ModuleVisible();
         }
         return false;
     }
@@ -3006,12 +3007,18 @@ public:
             embeddedMixer->setModuleVisible(module, visible);
         } else {
             switch (module) {
-            case roommixer::View::MixerModule::metronome: processor.setMixerMetronomeModuleVisible(visible); break;
-            case roommixer::View::MixerModule::backing: processor.setMixerBackingModuleVisible(visible); break;
+            case roommixer::View::MixerModule::metronome:
+                processor.setMixerMetronomeModuleVisible(visible);
+                break;
+            case roommixer::View::MixerModule::backing:
+                processor.setMixerBackingModuleVisible(visible);
+                break;
             case roommixer::View::MixerModule::sharedReverb:
                 processor.setMixerSharedReverbModuleVisible(visible);
                 break;
-            case roommixer::View::MixerModule::aux2: processor.setMixerAux2ModuleVisible(visible); break;
+            case roommixer::View::MixerModule::aux2:
+                processor.setMixerAux2ModuleVisible(visible);
+                break;
             }
         }
         mixerHeader.syncFromProcessor();
@@ -4231,8 +4238,8 @@ public:
         void syncFromProcessor()
         {
             int visibleCount = 0;
-            for (auto module : { roommixer::View::MixerModule::metronome, roommixer::View::MixerModule::backing,
-                     roommixer::View::MixerModule::sharedReverb, roommixer::View::MixerModule::aux2 }) {
+            for (auto module : {roommixer::View::MixerModule::metronome, roommixer::View::MixerModule::backing,
+                                roommixer::View::MixerModule::sharedReverb, roommixer::View::MixerModule::aux2}) {
                 if (owner.isMixerModuleVisibleLocal(module))
                     ++visibleCount;
             }
@@ -4321,9 +4328,11 @@ public:
             area.removeFromRight(8);
             modulesButton.setBounds(area.removeFromRight(rightW).reduced(0, 10));
             area.removeFromRight(10);
-            title.setBounds(area.removeFromLeft(jmin(54, area.getWidth())).withSizeKeepingCentre(jmin(54, area.getWidth()), 24));
+            title.setBounds(
+                area.removeFromLeft(jmin(54, area.getWidth())).withSizeKeepingCentre(jmin(54, area.getWidth()), 24));
             area.removeFromLeft(8);
-            badge.setBounds(area.removeFromLeft(jmin(64, area.getWidth())).withSizeKeepingCentre(jmin(64, area.getWidth()), 20));
+            badge.setBounds(
+                area.removeFromLeft(jmin(64, area.getWidth())).withSizeKeepingCentre(jmin(64, area.getWidth()), 20));
         }
 
         void mouseEnter(const MouseEvent&) override { hovered = true; repaint(); }
@@ -4360,8 +4369,8 @@ public:
         RoomSurface& owner;
         Label title;
         Label badge;
-        RoomButton modulesButton { RoomButton::Style::ghost };
-        RoomButton backButton { RoomButton::Style::ghost };
+        RoomButton modulesButton{RoomButton::Style::ghost};
+        RoomButton backButton{RoomButton::Style::ghost};
         TextButton stepDown;
         TextButton stepUp;
         RoomButton liveModeButton{RoomButton::Style::ghost};
@@ -5281,15 +5290,17 @@ public:
                 g.setColour(focusRing);
                 g.drawRoundedRectangle(b.reduced(1.0f), jmax(2.0f, radius - 1.0f), 1.8f);
             }
-            roomstyle::drawSoftShadow(g, b, radius, 5.0f, { 0.0f, 2.0f }, Colour(0x44000000));
-            g.setColour(active ? violetAccent.withAlpha(pressed ? 0.45f : hovered ? 0.40f : 0.30f)
+            roomstyle::drawSoftShadow(g, b, radius, 5.0f, {0.0f, 2.0f}, Colour(0x44000000));
+            g.setColour(active ? violetAccent.withAlpha(pressed   ? 0.45f
+                                                        : hovered ? 0.40f
+                                                                  : 0.30f)
                                : Colour(0xf21c1827).interpolatedWith(surfaceHigh, hovered || pressed ? 0.5f : 0.0f));
             g.fillRoundedRectangle(b, radius);
             g.setColour(active ? violetAccent.withAlpha(0.85f) : Colour(0x22ffffff));
             g.drawRoundedRectangle(b, radius, active ? 1.5f : 1.0f);
 
-            const Colour contentColour = active ? textPrimary
-                : textSecondary.interpolatedWith(textPrimary, hovered ? 1.0f : 0.0f);
+            const Colour contentColour =
+                active ? textPrimary : textSecondary.interpolatedWith(textPrimary, hovered ? 1.0f : 0.0f);
             const auto label = getButtonText().isNotEmpty() ? getButtonText() : TRANS("Mixer");
             const auto font = roomFont(12.0f, Font::bold);
             const float textW = GlyphArrangement::getStringWidth(font, label);
@@ -5303,7 +5314,7 @@ public:
             const float cx = startX + iconW * 0.5f;
             constexpr float half = 7.0f;
             constexpr float spacing = 5.4f;
-            static const float knobOffsets[] = { -2.8f, 2.6f, -0.8f };
+            static const float knobOffsets[] = {-2.8f, 2.6f, -0.8f};
             for (int i = 0; i < 3; ++i) {
                 const float x = cx + (float)(i - 1) * spacing;
                 Path track;
@@ -5738,7 +5749,9 @@ public:
             // right zone first: [Tools pill] [gear icon] [leave icon]
             constexpr int iconBtnW = 40;
             const int toolsW = jlimit(
-                78, 128, GlyphArrangement::getStringWidthInt(roomFont(12.0f, Font::bold), owner.toolsButton.getButtonText()) + 28);
+                78, 128,
+                GlyphArrangement::getStringWidthInt(roomFont(12.0f, Font::bold), owner.toolsButton.getButtonText()) +
+                    28);
             constexpr int gap = 8;
             const int desiredRightW = toolsW + iconBtnW * 2 + gap * 2;
             const int rightW = jmin(desiredRightW, bounds.getWidth());
@@ -5756,8 +5769,8 @@ public:
             // Mixer button sits right before the right zone.
             const auto mixerLabel =
                 owner.mixer.getButtonText().isNotEmpty() ? owner.mixer.getButtonText() : TRANS("Mixer");
-            const int mixerBtnW = jlimit(
-                78, 136, GlyphArrangement::getStringWidthInt(roomFont(12.0f, Font::bold), mixerLabel) + 42);
+            const int mixerBtnW =
+                jlimit(78, 136, GlyphArrangement::getStringWidthInt(roomFont(12.0f, Font::bold), mixerLabel) + 42);
             owner.mixer.setBounds(bounds.removeFromRight(jmin(mixerBtnW, bounds.getWidth())).reduced(0, 9));
             bounds.removeFromRight(8);
             divider1X = bounds.getRight() + 1;
@@ -5934,7 +5947,6 @@ public:
         int divider1X = 0, divider2X = 0;
     };
 
-
     class ToolsPopover final : public Component, private Timer
     {
     public:
@@ -6054,7 +6066,7 @@ public:
             }
 
             String text;
-            Colour activeColour { Colour(0xffe08b3e) };
+            Colour activeColour{Colour(0xffe08b3e)};
             bool showDot = false;
             bool active = false;
         };
@@ -6137,9 +6149,9 @@ public:
         {
             auto area = getLocalBounds().reduced(10, 0);
             int y = padTop;
-            titleRect = { area.getX(), y, area.getWidth(), titleH };
+            titleRect = {area.getX(), y, area.getWidth(), titleH};
             y += titleH + 4;
-            subtitleRect = { area.getX(), y, area.getWidth(), subtitleH };
+            subtitleRect = {area.getX(), y, area.getWidth(), subtitleH};
             y += subtitleH + 8;
             for (auto& row : rows) {
                 row.setBounds(area.getX(), y, area.getWidth(), rowH);
@@ -6160,7 +6172,7 @@ public:
             ModuleRow() : Button("moduleRow") { setMouseCursor(MouseCursor::PointingHandCursor); }
 
             roommixer::View::MixerModule module = roommixer::View::MixerModule::metronome;
-            Colour dotColour { Colour(0xffe08b3e) };
+            Colour dotColour{Colour(0xffe08b3e)};
 
             void setState(bool visibleIn, bool activeIn, const String& nameIn, const String& inUseIn)
             {
@@ -6233,10 +6245,14 @@ public:
         String moduleLabel(roommixer::View::MixerModule module) const
         {
             switch (module) {
-            case roommixer::View::MixerModule::metronome: return TRANS("Metronome");
-            case roommixer::View::MixerModule::backing: return TRANS("Backing");
-            case roommixer::View::MixerModule::sharedReverb: return TRANS("Shared reverb");
-            case roommixer::View::MixerModule::aux2: return TRANS("AUX 2");
+            case roommixer::View::MixerModule::metronome:
+                return TRANS("Metronome");
+            case roommixer::View::MixerModule::backing:
+                return TRANS("Backing");
+            case roommixer::View::MixerModule::sharedReverb:
+                return TRANS("Shared reverb");
+            case roommixer::View::MixerModule::aux2:
+                return TRANS("AUX 2");
             }
             return {};
         }
@@ -6300,8 +6316,8 @@ public:
             area.removeFromBottom(34);
             g.setColour(textPrimary);
             g.setFont(roomFont(12.0f));
-            g.drawFittedText(TRANS("Use Modules to choose what shows here. Hiding a strip never stops playback."),
-                             area, Justification::topLeft, 4);
+            g.drawFittedText(TRANS("Use Modules to choose what shows here. Hiding a strip never stops playback."), area,
+                             Justification::topLeft, 4);
         }
 
         void resized() override
@@ -6311,7 +6327,7 @@ public:
         }
 
     private:
-        RoomButton gotIt { RoomButton::Style::primary };
+        RoomButton gotIt{RoomButton::Style::primary};
     };
 
     // Re-applies every static localized string on the surface. Dynamic,
@@ -6740,7 +6756,7 @@ public:
     bool liveModeUpdating = false;
     RoomButton leave { RoomButton::Style::danger };
     RoomButton mute { RoomButton::Style::pill };
-    RoomButton toolsButton { RoomButton::Style::ghost };
+    RoomButton toolsButton{RoomButton::Style::ghost};
     class KnockBanner final : public Component
     {
     public:
