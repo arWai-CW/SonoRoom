@@ -151,7 +151,9 @@ public:
         none,
         wrong_password,
         permission_denied,
-        access_denied
+        access_denied,
+        name_too_long,
+        password_too_long
     };
 
     static std::string error_to_string(error e);
@@ -183,6 +185,13 @@ public:
 #endif
     static constexpr int32_t default_login_timeout_ms = 10000;
     static constexpr int32_t default_poll_timeout_ms = 1000;
+
+    // Hard upper limits for client-supplied strings. They are far below
+    // AOO_MAXPACKETSIZE so that outbound OSC notifications (which echo user,
+    // group and address strings) always fit into the 4096 byte packet buffers.
+    static constexpr size_t max_name_length = 256;
+    static constexpr size_t max_password_length = 256;
+    static constexpr size_t max_host_length = 64;
 
     void set_max_clients(size_t max_clients);
     size_t get_max_clients() const { return max_clients_.load(std::memory_order_acquire); }
@@ -253,6 +262,10 @@ private:
             events_.write(std::move(e));
         }
     }
+    // deferred server::update() request (set from handlers that can prune
+    // empty public groups while clients_/users_/groups_ are being iterated)
+    bool update_pending_{false};
+
     // signal
     std::atomic<bool> quit_{false};
 #ifdef _WIN32

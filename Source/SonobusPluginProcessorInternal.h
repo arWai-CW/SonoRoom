@@ -31,6 +31,7 @@
 #include "oscpack/osc/OscReceivedElements.h"
 
 #include <algorithm>
+#include <exception>
 
 #include "Metronome.h"
 
@@ -729,9 +730,16 @@ public:
 
     void run() override
     {
-
-        if (_processor.mAooServer) {
-            _processor.mAooServer->run();
+        try {
+            if (_processor.mAooServer) {
+                _processor.mAooServer->run();
+            }
+        } catch (const std::exception& e) {
+            // Never let a peer-triggered error in the embedded AOO server
+            // terminate the host process.
+            DBG("Server thread exception: " << e.what());
+        } catch (...) {
+            DBG("Server thread unknown exception");
         }
 
         DBG("Server thread finishing");

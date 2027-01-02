@@ -210,7 +210,11 @@ int32_t aoonet_server_run(aoonet_server *server){
 int32_t aoo::net::server::run(){
     while (!quit_.load()){
         // wait for networking or other events
-        wait_for_event();
+        try {
+            wait_for_event();
+        } catch (const std::exception& e){
+            LOG_ERROR("aoo_server: exception in wait_for_event: " << e.what());
+        }
 
         if (quit_.load()) {
             break;
@@ -311,6 +315,10 @@ std::string server::error_to_string(error e){
         return "permission denied";
     case server::error::wrong_password:
         return "wrong password";
+    case server::error::name_too_long:
+        return "name too long";
+    case server::error::password_too_long:
+        return "password too long";
     default:
         return "unknown error";
     }
@@ -319,6 +327,14 @@ std::string server::error_to_string(error e){
 std::shared_ptr<user> server::get_user(const std::string& name,
                                        const std::string& pwd, error& e)
 {
+    if (name.size() > max_name_length){
+        e = error::name_too_long;
+        return nullptr;
+    }
+    if (pwd.size() > max_password_length){
+        e = error::password_too_long;
+        return nullptr;
+    }
     auto usr = find_user(name);
     if (usr){
         // check if someone is already logged in
@@ -363,6 +379,14 @@ std::shared_ptr<group> server::get_group(const std::string& name,
                                          bool is_public,
                                          error& e)
 {
+    if (name.size() > max_name_length){
+        e = error::name_too_long;
+        return nullptr;
+    }
+    if (pwd.size() > max_password_length){
+        e = error::password_too_long;
+        return nullptr;
+    }
     auto grp = find_group(name);
     if (grp){
         // check password for existing group
@@ -428,31 +452,42 @@ void server::on_user_joined_group(user& usr, group& grp){
     // 2) send existing group members to the new member
     for (auto& peer : grp.users()){
         if (peer.get() != &usr){
-            char buf[AOO_MAXPACKETSIZE];
+            if (!peer->is_active() || !usr.is_active()){
+                // peer disconnected in this poll cycle, before server::update()
+                continue;
+            }
 
-            auto notify = [&](client_endpoint* dest, user& u){
-                auto e = u.endpoint;
+            try {
+                char buf[AOO_MAXPACKETSIZE];
 
-                osc::OutboundPacketStream msg(buf, sizeof(buf));
-                msg << osc::BeginMessage(AOONET_MSG_CLIENT_PEER_JOIN)
-                    << grp.name.c_str() << u.name.c_str()
-                    << e->public_address.name().c_str() << e->public_address.port()
-                    << e->local_address.name().c_str() << e->local_address.port()
-                    << e->token;
-                if (dest->relay_id_ && e->relay_id_){
-                    msg << e->relay_id_;
-                }
-                msg << osc::EndMessage;
+                auto notify = [&](client_endpoint* dest, user& u){
+                    auto e = u.endpoint;
+                    if (!dest || !dest->is_active() || !e || !e->is_active()){
+                        return;
+                    }
 
-                dest->send_message(msg.Data(), (int32_t) msg.Size());
-            };
+                    osc::OutboundPacketStream msg(buf, sizeof(buf));
+                    msg << osc::BeginMessage(AOONET_MSG_CLIENT_PEER_JOIN)
+                        << grp.name.c_str() << u.name.c_str()
+                        << e->public_address.name().c_str() << e->public_address.port()
+                        << e->local_address.name().c_str() << e->local_address.port()
+                        << e->token;
+                    if (dest->relay_id_ && e->relay_id_){
+                        msg << e->relay_id_;
+                    }
+                    msg << osc::EndMessage;
 
-            // notify new member
-            notify(usr.endpoint, *peer);
+                    dest->send_message(msg.Data(), (int32_t) msg.Size());
+                };
 
-            // notify existing member
-            notify(peer->endpoint, usr);
+                // notify new member
+                notify(usr.endpoint, *peer);
 
+                // notify existing member
+                notify(peer->endpoint, usr);
+            } catch (const osc::Exception& e){
+                LOG_ERROR("aoo_server: exception in on_user_joined_group: " << e.what());
+            }
         }
     }
 
@@ -466,27 +501,34 @@ void server::on_user_joined_group(user& usr, group& grp){
 }
 
 void server::on_user_left_group(user& usr, group& grp){
-    if (grp.reverb_host == usr.name){
-        grp.reverb_host.clear();
-        send_group_reverb(grp);
-    }
-    // notify group members
-    for (auto& peer : grp.users()){
-        if (peer.get() != &usr){
-            char buf[AOO_MAXPACKETSIZE];
-            osc::OutboundPacketStream msg(buf, sizeof(buf));
-            msg << osc::BeginMessage(AOONET_MSG_CLIENT_PEER_LEAVE)
-                  << grp.name.c_str() << usr.name.c_str()
-                  << osc::EndMessage;
-
-            peer->endpoint->send_message(msg.Data(), (int32_t) msg.Size());
+    try {
+        if (grp.reverb_host == usr.name){
+            grp.reverb_host.clear();
+            send_group_reverb(grp);
         }
+        // notify group members
+        for (auto& peer : grp.users()){
+            if (peer.get() != &usr && peer->is_active()){
+                char buf[AOO_MAXPACKETSIZE];
+                osc::OutboundPacketStream msg(buf, sizeof(buf));
+                msg << osc::BeginMessage(AOONET_MSG_CLIENT_PEER_LEAVE)
+                      << grp.name.c_str() << usr.name.c_str()
+                      << osc::EndMessage;
+
+                peer->endpoint->send_message(msg.Data(), (int32_t) msg.Size());
+            }
+        }
+    } catch (const osc::Exception& e){
+        LOG_ERROR("aoo_server: exception in on_user_left_group: " << e.what());
     }
 
     if (grp.is_public) {
         on_public_group_modified(grp);
 
-        update(); // possibly prune empty
+        // possibly prune empty, but defer to the end of the poll cycle:
+        // calling update() here erases from clients_/users_/groups_ while the
+        // poll loop is still iterating over them with stale indices.
+        update_pending_ = true;
     }
 
     auto e = std::make_unique<group_event>(AOONET_SERVER_GROUP_LEAVE_EVENT,
@@ -495,66 +537,87 @@ void server::on_user_left_group(user& usr, group& grp){
 }
 
 void server::send_group_reverb(group& grp, user* recipient){
-    char buf[AOO_MAXPACKETSIZE];
-    osc::OutboundPacketStream msg(buf, sizeof(buf));
-    msg << osc::BeginMessage("/aoo/client/group/reverb")
-        << grp.name.c_str() << grp.reverb_host.c_str() << osc::EndMessage;
-    for (auto& peer : grp.users()){
-        if (peer->watch_reverb && peer->is_active() && (!recipient || peer.get() == recipient))
-            peer->endpoint->send_message(msg.Data(), (int32_t)msg.Size());
+    try {
+        char buf[AOO_MAXPACKETSIZE];
+        osc::OutboundPacketStream msg(buf, sizeof(buf));
+        msg << osc::BeginMessage("/aoo/client/group/reverb")
+            << grp.name.c_str() << grp.reverb_host.c_str() << osc::EndMessage;
+        for (auto& peer : grp.users()){
+            if (peer->watch_reverb && peer->is_active() && (!recipient || peer.get() == recipient))
+                peer->endpoint->send_message(msg.Data(), (int32_t)msg.Size());
+        }
+    } catch (const osc::Exception& e){
+        LOG_ERROR("aoo_server: exception in send_group_reverb: " << e.what());
     }
 }
 
 void server::on_user_wants_public_groups(user& usr){
+    if (!usr.is_active()){
+        return;
+    }
     // 1) send all existing public groups to the user
     for (auto& grp : groups_){
         if (!grp->is_public) continue;
 
-        char buf[AOO_MAXPACKETSIZE];
+        try {
+            char buf[AOO_MAXPACKETSIZE];
 
-        osc::OutboundPacketStream msg(buf, sizeof(buf));
-        msg << osc::BeginMessage(AOONET_MSG_CLIENT_GROUP_PUBLIC_ADD)
-        << grp->name.c_str()
-        << (int32_t) grp->users().size()
-        << osc::EndMessage;
+            osc::OutboundPacketStream msg(buf, sizeof(buf));
+            msg << osc::BeginMessage(AOONET_MSG_CLIENT_GROUP_PUBLIC_ADD)
+            << grp->name.c_str()
+            << (int32_t) grp->users().size()
+            << osc::EndMessage;
 
-        usr.endpoint->send_message(msg.Data(), (int32_t) msg.Size());
+            usr.endpoint->send_message(msg.Data(), (int32_t) msg.Size());
+        } catch (const osc::Exception& e){
+            LOG_ERROR("aoo_server: exception in on_user_wants_public_groups: " << e.what());
+        }
     }
 }
 
 void server::on_public_group_modified(group& grp)
 {
-    char buf[AOO_MAXPACKETSIZE];
+    try {
+        char buf[AOO_MAXPACKETSIZE];
 
-    osc::OutboundPacketStream msg(buf, sizeof(buf));
-    msg << osc::BeginMessage(AOONET_MSG_CLIENT_GROUP_PUBLIC_ADD)
-    << grp.name.c_str()
-    << (int32_t) grp.users().size()
-    << osc::EndMessage;
+        osc::OutboundPacketStream msg(buf, sizeof(buf));
+        msg << osc::BeginMessage(AOONET_MSG_CLIENT_GROUP_PUBLIC_ADD)
+        << grp.name.c_str()
+        << (int32_t) grp.users().size()
+        << osc::EndMessage;
 
-    // notify all users who care
-    for (auto & peer : users_) {
-        if (peer->watch_public_groups) {
-            peer->endpoint->send_message(msg.Data(), (int32_t) msg.Size());
+        // notify all users who care; skip users whose endpoint was already
+        // closed in this poll cycle but not yet purged by server::update()
+        for (auto & peer : users_) {
+            if (peer->watch_public_groups && peer->is_active()) {
+                peer->endpoint->send_message(msg.Data(), (int32_t) msg.Size());
+            }
         }
+    } catch (const osc::Exception& e){
+        LOG_ERROR("aoo_server: exception in on_public_group_modified: " << e.what());
     }
 }
 
 void server::on_public_group_removed(group& grp)
 {
     // notify all users who care
-    char buf[AOO_MAXPACKETSIZE];
+    try {
+        char buf[AOO_MAXPACKETSIZE];
 
-    osc::OutboundPacketStream msg(buf, sizeof(buf));
-    msg << osc::BeginMessage(AOONET_MSG_CLIENT_GROUP_PUBLIC_DEL)
-    << grp.name.c_str()
-    << osc::EndMessage;
+        osc::OutboundPacketStream msg(buf, sizeof(buf));
+        msg << osc::BeginMessage(AOONET_MSG_CLIENT_GROUP_PUBLIC_DEL)
+        << grp.name.c_str()
+        << osc::EndMessage;
 
-    // notify all users who care
-    for (auto & peer : users_) {
-        if (peer->watch_public_groups) {
-            peer->endpoint->send_message(msg.Data(), (int32_t) msg.Size());
+        // notify all users who care; skip users whose endpoint was already
+        // closed in this poll cycle but not yet purged by server::update()
+        for (auto & peer : users_) {
+            if (peer->watch_public_groups && peer->is_active()) {
+                peer->endpoint->send_message(msg.Data(), (int32_t) msg.Size());
+            }
         }
+    } catch (const osc::Exception& e){
+        LOG_ERROR("aoo_server: exception in on_public_group_removed: " << e.what());
     }
 }
 
@@ -650,21 +713,26 @@ void server::wait_for_event(){
                 }
                 WSAEnumNetworkEvents(clients_[i]->socket, clients_[i]->event, &ne);
 
-                if (ne.lNetworkEvents & FD_READ){
-                    // receive data from client
-                    if (!clients_[i]->receive_data()){
+                try {
+                    if (ne.lNetworkEvents & FD_READ){
+                        // receive data from client
+                        if (!clients_[i]->receive_data()){
+                            clients_[i]->close();
+                            didclose = true;
+                        }
+                    } else if (ne.lNetworkEvents & FD_CLOSE){
+                        // connection was closed
+                        int err = ne.iErrorCode[FD_CLOSE_BIT];
+                        LOG_VERBOSE("aoo_server: client connection was closed (" << err << ")");
+
                         clients_[i]->close();
                         didclose = true;
+                    } else {
+                        // ignore FD_WRITE
                     }
-                } else if (ne.lNetworkEvents & FD_CLOSE){
-                    // connection was closed
-                    int err = ne.iErrorCode[FD_CLOSE_BIT];
-                    LOG_VERBOSE("aoo_server: client connection was closed (" << err << ")");
-
-                    clients_[i]->close();
+                } catch (const std::exception& e){
+                    LOG_ERROR("aoo_server: exception while handling client: " << e.what());
                     didclose = true;
-                } else {
-                    // ignore FD_WRITE
                 }
             }
         }
@@ -742,26 +810,37 @@ void server::wait_for_event(){
         }
 
         for (int i = 0; i < numclients; ++i){
-            if (poll_fds_[i].revents & (POLLIN | POLLHUP | POLLERR)){
-                // receive data from client
-                if (!clients_[i]->receive_data()){
+            try {
+                if (poll_fds_[i].revents & (POLLIN | POLLHUP | POLLERR)){
+                    // receive data from client
+                    if (!clients_[i]->receive_data()){
+                        clients_[i]->close();
+                        didclose = true;
+                    }
+                } else if (poll_fds_[i].revents & POLLNVAL){
                     clients_[i]->close();
                     didclose = true;
                 }
-            } else if (poll_fds_[i].revents & POLLNVAL){
-                clients_[i]->close();
+            } catch (const std::exception& e){
+                LOG_ERROR("aoo_server: exception while handling client: " << e.what());
                 didclose = true;
             }
         }
     }
 #endif
 
-    if (expire_unauthenticated_clients()){
-        didclose = true;
-    }
+    try {
+        if (expire_unauthenticated_clients()){
+            didclose = true;
+        }
 
-    if (didclose){
-        update();
+        if (didclose || update_pending_){
+            update_pending_ = false;
+            update();
+        }
+    } catch (const std::exception& e){
+        update_pending_ = false;
+        LOG_ERROR("aoo_server: exception while updating server state: " << e.what());
     }
 }
 
@@ -1044,6 +1123,11 @@ void server::signal(){
 /*////////////////////////// user ///////////////////////////*/
 
 void user::on_close(server& s){
+    // stop delivering notifications to a dead endpoint (defense in depth for
+    // broadcasts that happen before server::update() purges this user)
+    watch_public_groups = false;
+    watch_reverb = false;
+
     // disconnect user from groups
     for (auto& grp : groups_){
         grp->remove_user(*this);
@@ -1228,6 +1312,10 @@ void client_endpoint::close(bool notify){
 }
 
 void client_endpoint::send_message(const char *msg, int32_t size){
+    if (socket < 0){
+        // endpoint was already closed
+        return;
+    }
     ensure_send_buffer();
     if (sendbuffer_.write_packet((const uint8_t *)msg, size)){
         while (true){
@@ -1429,28 +1517,37 @@ void client_endpoint::handle_login(const osc::ReceivedMessage& msg)
     
     server::error err;
     if (!user_){
-        user_ = server_->get_user(username, password, err);
-        if (user_){
-            // success
-            public_address = ip_address(public_ip, public_port);
-            local_address = ip_address(local_ip, local_port);
-            user_->endpoint = this;
-            if (wants_relay){
-                relay_id_ = relay_nonce();
-                relay_key_1_ = relay_nonce();
-                relay_key_2_ = relay_nonce();
-            }
-
-            LOG_VERBOSE("aoo_server: login: "
-                        << "username: " << username << ", password: " << password
-                        << ", public IP: " << public_ip << ", public port: " << public_port
-                        << ", local IP: " << local_ip << ", local port: " << local_port << ", token: " << token);
-
-            result = 1;
-
-            server_->on_user_joined(*user_);
+        if (username.size() > server::max_name_length){
+            errmsg = server::error_to_string(server::error::name_too_long);
+        } else if (password.size() > server::max_password_length){
+            errmsg = server::error_to_string(server::error::password_too_long);
+        } else if (public_ip.size() > server::max_host_length
+                   || local_ip.size() > server::max_host_length){
+            errmsg = "invalid address";
         } else {
-            errmsg = server::error_to_string(err);
+            user_ = server_->get_user(username, password, err);
+            if (user_){
+                // success
+                public_address = ip_address(public_ip, public_port);
+                local_address = ip_address(local_ip, local_port);
+                user_->endpoint = this;
+                if (wants_relay){
+                    relay_id_ = relay_nonce();
+                    relay_key_1_ = relay_nonce();
+                    relay_key_2_ = relay_nonce();
+                }
+
+                LOG_VERBOSE("aoo_server: login: "
+                            << "username: " << username << ", password: " << password
+                            << ", public IP: " << public_ip << ", public port: " << public_port
+                            << ", local IP: " << local_ip << ", local port: " << local_port << ", token: " << token);
+
+                result = 1;
+
+                server_->on_user_joined(*user_);
+            } else {
+                errmsg = server::error_to_string(err);
+            }
         }
     } else {
         errmsg = "already logged in"; // shouldn't happen
@@ -1501,11 +1598,14 @@ void client_endpoint::handle_group_join(const osc::ReceivedMessage& msg)
         errmsg = "not logged in";
     }
 
-    // send reply
+    // send reply; never echo a client-supplied name long enough to overflow
+    // the outbound packet buffer
+    const std::string reply_name =
+        name.size() > server::max_name_length ? name.substr(0, server::max_name_length) : name;
     char buf[AOO_MAXPACKETSIZE];
     osc::OutboundPacketStream reply(buf, sizeof(buf));
     reply << osc::BeginMessage(AOONET_MSG_CLIENT_GROUP_JOIN)
-          << name.c_str() << result << errmsg.c_str() << osc::EndMessage;
+          << reply_name.c_str() << result << errmsg.c_str() << osc::EndMessage;
 
     send_message(reply.Data(), (int32_t)reply.Size());
 }
@@ -1517,7 +1617,9 @@ void client_endpoint::handle_group_leave(const osc::ReceivedMessage& msg){
     auto it = msg.ArgumentsBegin();
     std::string name = (it++)->AsString();
 
-    if (user_){
+    if (name.size() > server::max_name_length){
+        errmsg = server::error_to_string(server::error::name_too_long);
+    } else if (user_){
         auto grp = server_->find_group(name);
         if (grp){
             if (user_->remove_group(*grp)){
@@ -1534,11 +1636,14 @@ void client_endpoint::handle_group_leave(const osc::ReceivedMessage& msg){
         errmsg = "not logged in";
     }
 
-    // send reply
+    // send reply; never echo a client-supplied name long enough to overflow
+    // the outbound packet buffer
+    const std::string reply_name =
+        name.size() > server::max_name_length ? name.substr(0, server::max_name_length) : name;
     char buf[AOO_MAXPACKETSIZE];
     osc::OutboundPacketStream reply(buf, sizeof(buf));
     reply << osc::BeginMessage(AOONET_MSG_CLIENT_GROUP_LEAVE)
-          << name.c_str() << result << errmsg.c_str() << osc::EndMessage;
+          << reply_name.c_str() << result << errmsg.c_str() << osc::EndMessage;
 
     send_message(reply.Data(), (int32_t)reply.Size());
 }
@@ -1547,7 +1652,7 @@ void client_endpoint::handle_group_reverb(const osc::ReceivedMessage& msg){
     auto it = msg.ArgumentsBegin();
     const std::string name = (it++)->AsString();
     const auto operation = (it++)->AsInt32();
-    if (!user_)
+    if (!user_ || name.size() > server::max_name_length)
         return;
     auto grp = server_->find_group(name);
     if (!grp || std::find(user_->groups().begin(), user_->groups().end(), grp) == user_->groups().end())
