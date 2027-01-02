@@ -172,7 +172,7 @@ private:
 // ---------------------------------------------------------------------------
 // Shared local-only avatar rendering and controls (PR5 #127).
 // ---------------------------------------------------------------------------
-inline const Colour avatarDarkBorder { 0xff0b0814 };
+inline const Colour avatarDarkBorder{0xff0b0814};
 
 inline void paintAvatarPencilBadge(Graphics& g, Rectangle<float> badge)
 {
@@ -190,9 +190,8 @@ inline void paintAvatarPencilBadge(Graphics& g, Rectangle<float> badge)
     g.fillEllipse(cx - r - 1.0f, cy + r - 1.0f, 2.6f, 2.6f);
 }
 
-inline void paintCircularAvatar(Graphics& g, Rectangle<float> bounds, const Image* photo,
-                                const String& displayName, bool muted, bool plusBadge, bool showEdit,
-                                bool hovered, bool pressed)
+inline void paintCircularAvatar(Graphics& g, Rectangle<float> bounds, const Image* photo, const String& displayName,
+                                bool muted, bool plusBadge, bool showEdit, bool hovered, bool pressed)
 {
     if (bounds.getWidth() <= 0.0f || bounds.getHeight() <= 0.0f)
         return;
@@ -215,7 +214,7 @@ inline void paintCircularAvatar(Graphics& g, Rectangle<float> bounds, const Imag
             uint32 h = 5381;
             for (const auto c : displayName)
                 h = h * 33 + (uint32)c;
-            static const float hues[] = { 0.74f, 0.55f, 0.94f, 0.45f, 0.63f, 0.85f, 0.36f, 0.70f, 0.50f, 0.90f };
+            static const float hues[] = {0.74f, 0.55f, 0.94f, 0.45f, 0.63f, 0.85f, 0.36f, 0.70f, 0.50f, 0.90f};
             const Colour fill = Colour::fromHSV(hues[h % 10], 0.48f, 0.38f, 1.0f);
             const String initial = trimmedName.isNotEmpty() ? trimmedName.substring(0, 1).toUpperCase() : String("?");
             g.setColour(fill.withMultipliedAlpha(muted ? 0.55f : 1.0f));
@@ -241,11 +240,9 @@ inline void paintCircularAvatar(Graphics& g, Rectangle<float> bounds, const Imag
         const float cx = bounds.getCentreX();
         const float cy = bounds.getCentreY();
         g.setColour(avatarDarkBorder.withAlpha(0.92f));
-        g.drawLine(cx - r * 0.68f, cy + r * 0.68f, cx + r * 0.68f, cy - r * 0.68f,
-                   jmax(3.2f, side * 0.085f));
+        g.drawLine(cx - r * 0.68f, cy + r * 0.68f, cx + r * 0.68f, cy - r * 0.68f, jmax(3.2f, side * 0.085f));
         g.setColour(Colour(0xffff7a86));
-        g.drawLine(cx - r * 0.68f, cy + r * 0.68f, cx + r * 0.68f, cy - r * 0.68f,
-                   jmax(1.7f, side * 0.055f));
+        g.drawLine(cx - r * 0.68f, cy + r * 0.68f, cx + r * 0.68f, cy - r * 0.68f, jmax(1.7f, side * 0.055f));
     }
 
     if (hovered || pressed) {
@@ -255,8 +252,8 @@ inline void paintCircularAvatar(Graphics& g, Rectangle<float> bounds, const Imag
 
     if (plusBadge) {
         const float badgeSide = jlimit(12.0f, 16.0f, side * 0.45f);
-        Rectangle<float> badge(bounds.getRight() - badgeSide + 1.5f,
-                               bounds.getBottom() - badgeSide + 1.5f, badgeSide, badgeSide);
+        Rectangle<float> badge(bounds.getRight() - badgeSide + 1.5f, bounds.getBottom() - badgeSide + 1.5f, badgeSide,
+                               badgeSide);
         g.setColour(avatarDarkBorder);
         g.fillEllipse(badge.expanded(1.0f));
         g.setColour(violetAccent);
@@ -268,8 +265,8 @@ inline void paintCircularAvatar(Graphics& g, Rectangle<float> bounds, const Imag
 
     if (showEdit) {
         const float badgeSide = jlimit(15.0f, 22.0f, side * 0.30f);
-        Rectangle<float> badge(bounds.getRight() - badgeSide + 1.0f,
-                               bounds.getBottom() - badgeSide + 1.0f, badgeSide, badgeSide);
+        Rectangle<float> badge(bounds.getRight() - badgeSide + 1.0f, bounds.getBottom() - badgeSide + 1.0f, badgeSide,
+                               badgeSide);
         paintAvatarPencilBadge(g, badge);
     }
 }
@@ -306,8 +303,8 @@ public:
         const String displayName = getName ? getName() : String();
         const bool muted = getMuted ? getMuted() : false;
         const bool showEdit = hoverEdit && (hovered || pressed || forceHover || hasKeyboardFocus(false));
-        paintCircularAvatar(g, getLocalBounds().toFloat(), photo, displayName, muted, plusBadge, showEdit,
-                            hovered, pressed);
+        paintCircularAvatar(g, getLocalBounds().toFloat(), photo, displayName, muted, plusBadge, showEdit, hovered,
+                            pressed);
     }
 
 private:
@@ -363,7 +360,7 @@ public:
 
 private:
     Label coachLabel;
-    RoomButton gotItButton { RoomButton::Style::ghost };
+    RoomButton gotItButton{RoomButton::Style::ghost};
 };
 
 class OwnPeerTile : public Component
@@ -407,7 +404,7 @@ public:
     void paint(Graphics& g) override
     {
         auto bounds = getLocalBounds().toFloat().reduced(1.5f);
-        roomstyle::drawSoftShadow(g, bounds, 14.0f, 5.0f, { 0.0f, 4.0f }, Colour(0x59000000));
+        roomstyle::drawSoftShadow(g, bounds, 14.0f, 5.0f, {0.0f, 4.0f}, Colour(0x59000000));
         g.setColour(surface);
         g.fillRoundedRectangle(bounds, 14.0f);
         g.setColour(hovered ? violetAccent.withAlpha(0.75f) : edge);
@@ -1510,8 +1507,7 @@ private:
 
 class SonobusAudioProcessorEditor::RoomSurface : public Component, private Timer
 {
-    struct AvatarImportResult
-    {
+    struct AvatarImportResult {
         enum class Error { none, readFailed, saveFailed };
         Error error = Error::none;
         roomavatar::ImageBuffer image;
@@ -3544,14 +3540,13 @@ public:
                 const int coachH = homeContent.avatarCoachMark.isVisible() ? 38 : 0;
                 if (applyBounds) {
                     homeContent.avatarCoachMark.setBounds(coachH > 0 ? Rectangle<int>(x, y, jmin(w, 286), coachH)
-                                                                      : Rectangle<int>());
+                                                                     : Rectangle<int>());
                 }
                 if (coachH > 0)
                     y += coachH + 8;
                 if (applyBounds) {
                     auto row = Rectangle<int>(x, y, w, 40);
-                    homeContent.avatarEntryButton.setBounds(
-                        row.removeFromLeft(32).withSizeKeepingCentre(32, 32));
+                    homeContent.avatarEntryButton.setBounds(row.removeFromLeft(32).withSizeKeepingCentre(32, 32));
                     row.removeFromLeft(10);
                     auto changeCell = row.removeFromRight(changeW);
                     changeNameButton.setBounds(changeCell);
@@ -3888,8 +3883,8 @@ public:
     {
         if (selfAvatarBounds.getWidth() <= 0.0f)
             return;
-        paintCircularAvatar(g, selfAvatarBounds, getAvatarImagePtr(), currentSelfDisplayName(),
-                            mute.getToggleState(), false, false, false, false);
+        paintCircularAvatar(g, selfAvatarBounds, getAvatarImagePtr(), currentSelfDisplayName(), mute.getToggleState(),
+                            false, false, false, false);
     }
 
     void updateSelfIdentity(const String& userName)
@@ -5888,8 +5883,8 @@ public:
     private:
         Component::SafePointer<RoomSurface> owner;
         Label titleLabel, errorLabel, noteLabel;
-        RoomButton chooseButton { RoomButton::Style::primary };
-        RoomButton removeButton { RoomButton::Style::ghost };
+        RoomButton chooseButton{RoomButton::Style::primary};
+        RoomButton removeButton{RoomButton::Style::ghost};
         Rectangle<float> previewBounds;
     };
 
@@ -6316,10 +6311,7 @@ public:
         return selfAvatarCustom && selfAvatarImage.isValid() ? &selfAvatarImage : nullptr;
     }
 
-    bool hasCustomAvatar() const noexcept
-    {
-        return selfAvatarCustom && selfAvatarImage.isValid();
-    }
+    bool hasCustomAvatar() const noexcept { return selfAvatarCustom && selfAvatarImage.isValid(); }
 
     String currentSelfDisplayName() const
     {
@@ -6331,10 +6323,7 @@ public:
         return current;
     }
 
-    String selfAvatarSupportDir() const
-    {
-        return processor.getSupportDir().getFullPathName();
-    }
+    String selfAvatarSupportDir() const { return processor.getSupportDir().getFullPathName(); }
 
     void refreshAvatarViews()
     {
@@ -6397,18 +6386,18 @@ public:
     {
         if (avatarPopover)
             avatarPopover->clearError();
-        avatarFileChooser = std::make_unique<FileChooser>(TRANS("Choose image"), File{},
-                                                          "*.jpg;*.jpeg;*.png;*.gif;*.bmp");
+        avatarFileChooser =
+            std::make_unique<FileChooser>(TRANS("Choose image"), File{}, "*.jpg;*.jpeg;*.png;*.gif;*.bmp");
         Component::SafePointer<RoomSurface> safeThis(this);
         avatarFileChooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
-            [safeThis](const FileChooser& chooser) {
-                if (!safeThis)
-                    return;
-                const auto file = chooser.getResult();
-                if (!file.existsAsFile())
-                    return;
-                safeThis->importAvatarFile(file);
-            });
+                                       [safeThis](const FileChooser& chooser) {
+                                           if (!safeThis)
+                                               return;
+                                           const auto file = chooser.getResult();
+                                           if (!file.existsAsFile())
+                                               return;
+                                           safeThis->importAvatarFile(file);
+                                       });
     }
 
     void importAvatarFile(const File& file)
@@ -6465,8 +6454,8 @@ public:
             return;
         }
         const String message = result->error == AvatarImportResult::Error::readFailed
-            ? TRANS("Couldn't read that image — try another file.")
-            : TRANS("Couldn't save your icon.");
+                                   ? TRANS("Couldn't read that image — try another file.")
+                                   : TRANS("Couldn't save your icon.");
         if (avatarPopover)
             avatarPopover->setError(message);
     }

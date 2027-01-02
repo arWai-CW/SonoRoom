@@ -16,20 +16,19 @@ namespace
 {
 int failures = 0;
 
-#define CHECK(cond)                                                                              \
-    do                                                                                           \
-    {                                                                                            \
-        if (!(cond))                                                                             \
-        {                                                                                        \
-            std::cerr << "FAIL: " << __FILE__ << ":" << __LINE__ << ": " #cond << std::endl;     \
-            ++failures;                                                                          \
-        }                                                                                        \
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            std::cerr << "FAIL: " << __FILE__ << ":" << __LINE__ << ": " #cond << std::endl;                           \
+            ++failures;                                                                                                \
+        }                                                                                                              \
     } while (false)
 
 std::string makeTempSupportDir(const std::string& name)
 {
-    const auto base = std::filesystem::temp_directory_path()
-        / ("sonoroom_avatar_test_" + name + "_" + std::to_string((long long) std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto base = std::filesystem::temp_directory_path() /
+                      ("sonoroom_avatar_test_" + name + "_" +
+                       std::to_string((long long)std::chrono::steady_clock::now().time_since_epoch().count()));
     std::error_code ec;
     std::filesystem::create_directories(base, ec);
     return std::string(base.u8string());
@@ -102,8 +101,7 @@ void testSaveReloadRoundTripAndStrippedBaselineJpeg()
 
     // 300x100 with only the center 100x100 green: crop must discard red/blue sides.
     ImageBuffer src = makeSolidImage(300, 100, 255, 0, 0);
-    for (int y = 0; y < 100; ++y)
-    {
+    for (int y = 0; y < 100; ++y) {
         for (int x = 100; x < 200; ++x)
             src.setPixel(x, y, 30, 200, 60);
         for (int x = 200; x < 300; ++x)
@@ -181,21 +179,17 @@ void testCorruptFallbackAndRemove()
 void testExifOrientation()
 {
     // Minimal JPEG prefix with an APP1 Exif IFD0 Orientation=6 entry (little endian).
-    std::vector<uint8_t> bytes = { 0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x22 };
+    std::vector<uint8_t> bytes = {0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x22};
     const char exif[] = "Exif\0\0";
     bytes.insert(bytes.end(), exif, exif + 6);
     // TIFF: II, 0x2A00, offset 8, 1 IFD entry, tag 0x0112, type SHORT, count 1, value 6, next 0.
-    const uint8_t tiff[] = {
-        'I', 'I', 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00,
-        0x01, 0x00,
-        0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00
-    };
+    const uint8_t tiff[] = {'I',  'I',  0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x12, 0x01, 0x03,
+                            0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
     bytes.insert(bytes.end(), tiff, tiff + sizeof(tiff));
     bytes.push_back(0xFF);
     bytes.push_back(0xD9);
     CHECK(readExifOrientation(bytes) == 6);
-    CHECK(readExifOrientation(std::vector<uint8_t> { 0xFF, 0xD8, 0xFF, 0xD9 }) == 1);
+    CHECK(readExifOrientation(std::vector<uint8_t>{0xFF, 0xD8, 0xFF, 0xD9}) == 1);
 
     ImageBuffer src = makeSolidImage(4, 2, 0, 0, 0);
     src.setPixel(0, 0, 255, 0, 0);
@@ -240,8 +234,7 @@ int main()
     testCorruptFallbackAndRemove();
     testExifOrientation();
     testCoachMarkPersistence();
-    if (failures != 0)
-    {
+    if (failures != 0) {
         std::cerr << failures << " check(s) failed" << std::endl;
         return 1;
     }
