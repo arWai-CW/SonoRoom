@@ -123,6 +123,11 @@ int main()
         juce::Viewport mixerViewport;
         mixerViewport.setBounds(0, 0, 960, 660);
         auto view = std::make_unique<roommixer::View>(*processor);
+        // Enable all optional bus modules for the 6-strip polling cadence checks below.
+        view->setModuleVisible(roommixer::View::MixerModule::metronome, true);
+        view->setModuleVisible(roommixer::View::MixerModule::backing, true);
+        view->setModuleVisible(roommixer::View::MixerModule::sharedReverb, true);
+        view->setModuleVisible(roommixer::View::MixerModule::aux2, true);
         view->setBounds(0, 0, 960, 660);
         mixerViewport.setViewedComponent(view.get(), false);
         topWindow.addChildComponent(mixerViewport); // starts hidden
