@@ -298,7 +298,8 @@ public:
               "optional Room name input visible when Create Room expands");
         check(createBtn != nullptr && createBtn->isVisible(), "Create room button visible when expanded");
         check(serverEditor != nullptr && !serverEditor->isVisible(), "server editor hidden until Use another server");
-        check(serverHelpBtn != nullptr && !serverHelpBtn->isVisible(), "Server setup help hidden until Use another server");
+        check(serverHelpBtn != nullptr && !serverHelpBtn->isVisible(),
+              "Server setup help hidden until Use another server");
         auto* useAnotherBtn = findButtonByText(editor.get(), "Use another server");
         check(useAnotherBtn != nullptr && useAnotherBtn->isVisible(), "Use another server sub-toggle visible");
         clickButton(useAnotherBtn);
@@ -433,7 +434,8 @@ public:
         processor->clearRecentServerConnectionInfos();
         {
             juce::Array<AooServerConnectionInfo> cleared;
-            check(processor->getRecentServerConnectionInfos(cleared) == 0, "clearRecentServerConnectionInfos empties list");
+            check(processor->getRecentServerConnectionInfos(cleared) == 0,
+                  "clearRecentServerConnectionInfos empties list");
         }
         for (int i = 1; i <= 4; ++i) {
             AooServerConnectionInfo recent{};
@@ -499,8 +501,7 @@ public:
                 clickButton(lobbyCancelBtn);
             check(lobbyConfirmLabel != nullptr && !lobbyConfirmLabel->isVisible(),
                   "Lobby Cancel dismisses inline confirmation");
-            check(findVisibleButtonByText(lobbyView, "Clear all") != nullptr,
-                  "Lobby Clear all restored after cancel");
+            check(findVisibleButtonByText(lobbyView, "Clear all") != nullptr, "Lobby Clear all restored after cancel");
         }
         if (lobbyView && lobbyView->onRequestClose)
             lobbyView->onRequestClose();

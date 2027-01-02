@@ -553,10 +553,9 @@ RoomLobbyView::RoomLobbyView(SonobusAudioProcessor& proc, AooServerConnectionInf
         label->setInterceptsMouseClicks(false, false);
     }
 
-    for (auto* c : std::initializer_list<juce::Component*>{&recentsListBox, &recentsEmptyLabel, &clearRecentsButton,
-                                                           &recentsConfirmLabel, &clearRecentsConfirmButton,
-                                                           &clearRecentsCancelButton, &recentsAutoClearNoteLabel,
-                                                           &recentsRejoinNoteLabel})
+    for (auto* c : std::initializer_list<juce::Component*>{
+             &recentsListBox, &recentsEmptyLabel, &clearRecentsButton, &recentsConfirmLabel, &clearRecentsConfirmButton,
+             &clearRecentsCancelButton, &recentsAutoClearNoteLabel, &recentsRejoinNoteLabel})
         addChildComponent(c);
     addMouseListener(this, true);
 
@@ -835,7 +834,7 @@ void RoomLobbyView::refreshLocalizedText()
     clearRecentsConfirmButton.setButtonText(TRANS("Clear"));
     clearRecentsCancelButton.setButtonText(TRANS("Cancel"));
     recentsAutoClearNoteLabel.setText(TRANS("Rooms unused for 7 days are removed automatically."),
-                                       juce::dontSendNotification);
+                                      juce::dontSendNotification);
     recentsRejoinNoteLabel.setText(TRANS("You can still rejoin with the room code after clearing."),
                                    juce::dontSendNotification);
 

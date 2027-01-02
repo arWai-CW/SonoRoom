@@ -806,7 +806,7 @@ public:
     {
         const int64 nowMs = Time::currentTimeMillis();
         const int64 timestamp = info.timestamp > 0 ? info.timestamp : nowMs;
-        const int64 ageMs = jmax<int64>(0, nowMs - timestamp);
+        const int64 ageMs = std::max<int64>(0, nowMs - timestamp);
         const int64 minutes = ageMs / 60000;
         if (minutes < 1)
             return TRANS("Just now");
@@ -818,7 +818,7 @@ public:
         const int64 days = hours / 24;
         if (days <= 1)
             return TRANS("Yesterday");
-        return TRANS("%1 days ago").replace("%1", String((int)jmin<int64>(days, 999)));
+        return TRANS("%1 days ago").replace("%1", String((int)std::min<int64>(days, 999)));
     }
 
     String secondaryText() const
@@ -1529,7 +1529,14 @@ public:
     // hosted component, which e.g. stops the mic-test loopback.
     // ------------------------------------------------------------------
     enum class DrawerKind { none, audioSettings, sharedReverb, micTest, peerInserts, lobby, serverHelp };
-    enum class ServerNoticeKind { none, missingAddress, invalidAddress, createFailed, connectionFailed, localServerFailed };
+    enum class ServerNoticeKind {
+        none,
+        missingAddress,
+        invalidAddress,
+        createFailed,
+        connectionFailed,
+        localServerFailed
+    };
 
     class DrawerScrim final : public Component
     {
@@ -1827,7 +1834,8 @@ public:
 
     String currentServerHelpErrorText() const
     {
-        if (serverNoticeKind == ServerNoticeKind::localServerFailed || serverNoticeKind == ServerNoticeKind::invalidAddress)
+        if (serverNoticeKind == ServerNoticeKind::localServerFailed ||
+            serverNoticeKind == ServerNoticeKind::invalidAddress)
             return serverNoticeTextForKind(serverNoticeKind);
         return String();
     }
@@ -1928,8 +1936,8 @@ public:
         const bool expanded = createRoomExpanded;
 
         title.setVisible(home);
-        for (auto* item : std::initializer_list<Component*>{&intro, &subtitle, &joinHintLabel, &codeLabel, &code,
-                                                            &join, &lobby, &micTest, &audioSettings})
+        for (auto* item : std::initializer_list<Component*>{&intro, &subtitle, &joinHintLabel, &codeLabel, &code, &join,
+                                                            &lobby, &micTest, &audioSettings})
             item->setVisible(home);
 
         nameLabel.setVisible(home && !showIdentityChip);
@@ -2113,7 +2121,8 @@ public:
                 name.grabKeyboardFocus();
             return;
         }
-        const bool hasSavedName = name.getText().trim().isNotEmpty() || processor.getCurrentUsername().trim().isNotEmpty();
+        const bool hasSavedName =
+            name.getText().trim().isNotEmpty() || processor.getCurrentUsername().trim().isNotEmpty();
         if (!hasSavedName) {
             if (name.isShowing())
                 name.grabKeyboardFocus();
@@ -2963,9 +2972,9 @@ public:
                         clearAllRecentsButton.setBounds({});
                         recentsAutoPruneNote.setBounds({});
                     } else {
-                        const int clearTextW =
-                            GlyphArrangement::getStringWidthInt(roomFont(13.5f), clearAllRecentsButton.getButtonText()) +
-                            20;
+                        const int clearTextW = GlyphArrangement::getStringWidthInt(
+                                                   roomFont(13.5f), clearAllRecentsButton.getButtonText()) +
+                                               20;
                         const int clearW = jlimit(80, 120, clearTextW);
                         clearAllRecentsButton.setBounds(x, y, clearW, bottomH);
                         recentsAutoPruneNote.setBounds(x + clearW + 8, y, w - clearW - 8, bottomH);
@@ -2985,9 +2994,8 @@ public:
 
             // Create a Room: collapsed by default behind a ghost toggle.
             const int toggleH = 30;
-            const auto toggleText = createRoomToggle.getButtonText().isNotEmpty()
-                                        ? createRoomToggle.getButtonText()
-                                        : TRANS("+ Create a room");
+            const auto toggleText = createRoomToggle.getButtonText().isNotEmpty() ? createRoomToggle.getButtonText()
+                                                                                  : TRANS("+ Create a room");
             const int toggleTextW = GlyphArrangement::getStringWidthInt(roomFont(13.5f, Font::bold), toggleText) + 28;
             const int toggleW = jlimit(150, w, toggleTextW);
             if (applyBounds) {
@@ -5089,10 +5097,8 @@ public:
                 const float edgeL = (float)separatorX;
                 const float edgeR = (float)(separatorX + separatorW);
                 const float lineY = (float)separatorY - 0.5f;
-                const float gapL = separatorGapBounds.isEmpty() ? edgeR
-                                                                 : (float)separatorGapBounds.getX();
-                const float gapR = separatorGapBounds.isEmpty() ? edgeR
-                                                                 : (float)separatorGapBounds.getRight();
+                const float gapL = separatorGapBounds.isEmpty() ? edgeR : (float)separatorGapBounds.getX();
+                const float gapR = separatorGapBounds.isEmpty() ? edgeR : (float)separatorGapBounds.getRight();
                 g.setColour(Colour(0x14ffffff));
                 if (gapL > edgeL)
                     g.fillRect(edgeL, lineY, gapL - edgeL, 1.0f);
@@ -6350,7 +6356,7 @@ bool SonobusAudioProcessorEditor::readSimpleRoomServer(AooServerConnectionInfo& 
             roomHome->setCreateRoomExpanded(true);
             roomHome->setUseCustomServerExpanded(true);
             roomHome->setServerInlineNotice(rawAddress.isEmpty() ? RoomSurface::ServerNoticeKind::missingAddress
-                                                                  : RoomSurface::ServerNoticeKind::invalidAddress,
+                                                                 : RoomSurface::ServerNoticeKind::invalidAddress,
                                             true);
             if (roomHome->server.isShowing())
                 roomHome->server.grabKeyboardFocus();
