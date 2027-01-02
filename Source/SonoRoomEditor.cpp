@@ -5319,8 +5319,6 @@ public:
             stepUp.onClick = [this] { stepHeight(24); };
             stepUp.setVisible(false);
             addAndMakeVisible(stepUp);
-            updateLiveModeButton();
-            syncFromProcessor();
         }
 
         void updateLiveModeButton()
@@ -8724,11 +8722,14 @@ public:
     Viewport peers;
     std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> muteAttachment;
 
+    // Embedded console mixer must be constructed before `controls` and
+    // `mixerHeader`: both take `*this` and query it during construction.
+    std::unique_ptr<roommixer::View> embeddedMixer;
+    Viewport mixerViewport;
+
     // Unified floating bottom dock (shared-reverb strip tier + main controls).
     BottomDock controls { *this };
     MixerHeader mixerHeader { *this };
-    std::unique_ptr<roommixer::View> embeddedMixer;
-    Viewport mixerViewport;
     bool mixerExpanded = false;
     bool chatBubbleOpen = false;
     bool pipMode = false;
