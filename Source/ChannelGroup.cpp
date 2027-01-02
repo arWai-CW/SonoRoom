@@ -136,20 +136,31 @@ void ChannelGroup::processBlock(AudioBuffer<float>& frombuffer, AudioBuffer<floa
 
     if (numSamples > 0 && chstart >= 0 && chstart < frombufNumChan && numchan > 0) {
         const int maxSrcCount = jmin(numchan, frombufNumChan - chstart);
+        const bool steadyZeroGain = procstate.lastlevel == 0.0f && dogain == 0.0f;
         if (&frombuffer == &tobuffer) {
             // inplace, just apply gain, ignore destchans
-            for (int offset = 0; offset < maxSrcCount; ++offset) {
-                const int i = chstart + offset;
-                tobuffer.applyGainRamp(i, 0, numSamples, procstate.lastlevel, dogain);
+            if (steadyZeroGain) {
+                // Already at zero gain: clear instead of a per-sample gain ramp.
+                for (int offset = 0; offset < maxSrcCount; ++offset) {
+                    const int i = chstart + offset;
+                    tobuffer.clear(i, 0, numSamples);
+                }
+            } else {
+                for (int offset = 0; offset < maxSrcCount; ++offset) {
+                    const int i = chstart + offset;
+                    tobuffer.applyGainRamp(i, 0, numSamples, procstate.lastlevel, dogain);
+                }
             }
         } else if (destStartChan >= 0 && destStartChan < tobufNumChan && destNumChans > 0) {
             const int maxDestCount = jmin(destNumChans, tobufNumChan - destStartChan);
             const int count = jmin(maxSrcCount, maxDestCount);
-            for (int offset = 0; offset < count; ++offset) {
-                const int i = chstart + offset;
-                const int desti = destStartChan + offset;
-                tobuffer.addFromWithRamp(desti, 0, frombuffer.getReadPointer(i), numSamples, procstate.lastlevel,
-                                         dogain);
+            if (!steadyZeroGain) {
+                for (int offset = 0; offset < count; ++offset) {
+                    const int i = chstart + offset;
+                    const int desti = destStartChan + offset;
+                    tobuffer.addFromWithRamp(desti, 0, frombuffer.getReadPointer(i), numSamples, procstate.lastlevel,
+                                             dogain);
+                }
             }
         }
     }

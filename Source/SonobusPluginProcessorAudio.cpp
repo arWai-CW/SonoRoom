@@ -1399,6 +1399,21 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
                     }
                 }
 
+                if (wasSilent) {
+                    // Steady-state muted / solo-excluded peer: skip the gain ramp, meter scan and peak fold.
+                    // workBufferReady is cleared because skipping the in-place ChannelGroup pass no longer
+                    // zeroes workBuffer for solo-muted peers whose receive sink is still active; post-fader
+                    // shared reverb and Aux 2 must never mix that raw audio.
+                    remote->workBufferReady.store(false, std::memory_order_relaxed);
+                    remote->_lastgain = 0.0f;
+                    for (auto cgi = 0; cgi < remoteGroupCount; ++cgi)
+                        remote->chanGroups[cgi].mainProcState.lastlevel = 0.0f;
+                    remote->recvMeterSource.measureSilence();
+                    remote->mixerLoudnessMeter.processSilence(numSamples);
+                    ++rindex;
+                    continue;
+                }
+
                 bool anysubsolo = false;
                 for (auto cgi = 0; cgi < remoteGroupCount; ++cgi) {
                     if (remote->chanGroups[cgi].params.soloed) {
@@ -1415,21 +1430,26 @@ void SonobusAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer&
 
                 remote->_lastgain = usegain;
 
-                remote->recvMeterSource.measureBlock(remote->workBuffer, 0, numSamples);
                 const int workChans = remote->workBuffer.getNumChannels();
                 const int activeChans = remote->recvChannels > 0 ? jmin(remote->recvChannels, workChans) : workChans;
+                float channelPeaks[MAX_CHANNELS] = {0.0f};
+                remote->recvMeterSource.measureBlock(remote->workBuffer, 0, numSamples, activeChans, channelPeaks,
+                                                     MAX_CHANNELS);
+                // Peaks are only supplied by measureBlock() for its configured, non-suspended channels;
+                // fall back to a direct scan for any remaining active channels.
+                const int measuredPeakChannels =
+                    remote->recvMeterSource.isSuspended()
+                        ? 0
+                        : jmin(jmin(MAX_CHANNELS, activeChans), remote->recvMeterSource.getNumChannels());
                 float peakL = 0.0f;
                 float peakR = 0.0f;
-                if (activeChans >= 2) {
-                    for (int ch = 0; ch < activeChans; ++ch) {
-                        const float chPeak = remote->workBuffer.getMagnitude(ch, 0, numSamples);
-                        if ((ch & 1) == 0)
-                            peakL = jmax(peakL, chPeak);
-                        else
-                            peakR = jmax(peakR, chPeak);
-                    }
-                } else if (activeChans == 1) {
-                    peakL = remote->workBuffer.getMagnitude(0, 0, numSamples);
+                for (int ch = 0; ch < activeChans; ++ch) {
+                    const float chPeak = ch < measuredPeakChannels ? channelPeaks[ch]
+                                                                   : remote->workBuffer.getMagnitude(ch, 0, numSamples);
+                    if ((ch & 1) == 0)
+                        peakL = jmax(peakL, chPeak);
+                    else
+                        peakR = jmax(peakR, chPeak);
                 }
                 const auto storeMaxPeak = [](std::atomic<float>& target, float value) noexcept {
                     auto pending = target.load(std::memory_order_relaxed);

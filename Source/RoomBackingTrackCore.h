@@ -105,6 +105,10 @@ public:
         eosWritePos_.store(w, std::memory_order_release);
     }
 
+    // Producer-only: clear a previously published EOS marker (e.g. when looping
+    // resumes decoding from frame 0 after EOF).
+    void clearEos() noexcept { eosWritePos_.store(kNoEos, std::memory_order_release); }
+
     // Producer-only: push stereo planar frames.
     int pushPlanar(const float* srcL, const float* srcR, int numSamples) noexcept
     {
@@ -322,8 +326,9 @@ class BackingTrackEngine
 public:
     BackingTrackEngine()
     {
+        // The decode thread is started lazily by setSource() so an engine without a
+        // loaded backing track allocates no thread or decode staging buffers.
         ring_.prepare(kDefaultRingCapacity);
-        startThread();
     }
 
     ~BackingTrackEngine() { shutdown(); }
@@ -359,73 +364,89 @@ public:
         if (!source || source->sampleRate() <= 0.0 || source->numChannels() <= 0 || source->totalLengthFrames() <= 0)
             return false;
 
+        // Lazily start the background decode thread only once a source is actually loaded.
+        startThread();
+
         const double dur = static_cast<double>(source->totalLengthFrames()) / source->sampleRate();
-        // Swap the active source under stateMutex_, but keep ownership of the previous
-        // source locally so its reader / file handle is closed AFTER the lock is released.
+        // Swap the active source and publish all wakeup-relevant state under stateMutex_,
+        // but keep ownership of the previous source locally so its reader / file handle is
+        // closed AFTER the lock is released.
         std::shared_ptr<IDecodeSource> retiredSource;
         {
             roomts::LockGuard lock(stateMutex_);
             retiredSource = std::move(activeSource_);
             activeSource_ = std::move(source);
+            playing_.store(false, std::memory_order_release);
+            atEnd_.store(false, std::memory_order_release);
+            durationSeconds_.store(dur, std::memory_order_release);
+            hasTrack_.store(true, std::memory_order_release);
+            seekTargetSeconds_.store(0.0, std::memory_order_release);
+            currentOutputFrame_.store(0, std::memory_order_release);
+            requestedGen_.fetch_add(1, std::memory_order_acq_rel);
         }
         retiredSource.reset();
-
-        playing_.store(false, std::memory_order_release);
-        atEnd_.store(false, std::memory_order_release);
-        durationSeconds_.store(dur, std::memory_order_release);
-        hasTrack_.store(true, std::memory_order_release);
-        seekTargetSeconds_.store(0.0, std::memory_order_release);
-        currentOutputFrame_.store(0, std::memory_order_release);
-        requestedGen_.fetch_add(1, std::memory_order_acq_rel);
         wakeCv_.notify_one();
         return true;
     }
 
     void clearSource() ROOM_REQUIRES(!stateMutex_)
     {
-        playing_.store(false, std::memory_order_release);
-        hasTrack_.store(false, std::memory_order_release);
-        atEnd_.store(false, std::memory_order_release);
-        durationSeconds_.store(0.0, std::memory_order_release);
-        currentOutputFrame_.store(0, std::memory_order_release);
         std::shared_ptr<IDecodeSource> retiredSource;
+        bool wasRunning = false;
         {
             roomts::LockGuard lock(stateMutex_);
+            playing_.store(false, std::memory_order_release);
+            hasTrack_.store(false, std::memory_order_release);
+            atEnd_.store(false, std::memory_order_release);
+            durationSeconds_.store(0.0, std::memory_order_release);
+            currentOutputFrame_.store(0, std::memory_order_release);
             retiredSource = std::move(activeSource_);
+            wasRunning = threadRunning_;
+            if (wasRunning)
+                requestedGen_.fetch_add(1, std::memory_order_acq_rel);
         }
         retiredSource.reset();
-        requestedGen_.fetch_add(1, std::memory_order_acq_rel);
-        wakeCv_.notify_one();
+        if (wasRunning)
+            wakeCv_.notify_one();
     }
 
-    void play() noexcept
+    void play() ROOM_REQUIRES(!stateMutex_)
     {
         if (!hasTrack_.load(std::memory_order_acquire))
             return;
-        if (atEnd_.exchange(false, std::memory_order_acq_rel)) {
-            seekTargetSeconds_.store(0.0, std::memory_order_release);
-            currentOutputFrame_.store(0, std::memory_order_release);
-            requestedGen_.fetch_add(1, std::memory_order_acq_rel);
-            wakeCv_.notify_one();
+        {
+            roomts::LockGuard lock(stateMutex_);
+            if (atEnd_.exchange(false, std::memory_order_acq_rel)) {
+                seekTargetSeconds_.store(0.0, std::memory_order_release);
+                currentOutputFrame_.store(0, std::memory_order_release);
+                requestedGen_.fetch_add(1, std::memory_order_acq_rel);
+            }
+            playing_.store(true, std::memory_order_release);
         }
-        playing_.store(true, std::memory_order_release);
+        wakeCv_.notify_one();
     }
 
     void pause() noexcept { playing_.store(false, std::memory_order_release); }
 
-    void stop() noexcept
+    void stop() ROOM_REQUIRES(!stateMutex_)
     {
-        playing_.store(false, std::memory_order_release);
-        atEnd_.store(false, std::memory_order_release);
-        if (!hasTrack_.load(std::memory_order_acquire))
-            return;
-        seekTargetSeconds_.store(0.0, std::memory_order_release);
-        currentOutputFrame_.store(0, std::memory_order_release);
-        requestedGen_.fetch_add(1, std::memory_order_acq_rel);
-        wakeCv_.notify_one();
+        bool hadTrack = false;
+        {
+            roomts::LockGuard lock(stateMutex_);
+            hadTrack = hasTrack_.load(std::memory_order_acquire);
+            playing_.store(false, std::memory_order_release);
+            atEnd_.store(false, std::memory_order_release);
+            if (hadTrack) {
+                seekTargetSeconds_.store(0.0, std::memory_order_release);
+                currentOutputFrame_.store(0, std::memory_order_release);
+                requestedGen_.fetch_add(1, std::memory_order_acq_rel);
+            }
+        }
+        if (hadTrack)
+            wakeCv_.notify_one();
     }
 
-    void togglePlayPause() noexcept
+    void togglePlayPause() ROOM_REQUIRES(!stateMutex_)
     {
         if (isPlaying())
             pause();
@@ -433,29 +454,35 @@ public:
             play();
     }
 
-    void seekToSeconds(double seconds) noexcept
+    void seekToSeconds(double seconds) ROOM_REQUIRES(!stateMutex_)
     {
         if (!hasTrack_.load(std::memory_order_acquire))
             return;
         const double dur = durationSeconds_.load(std::memory_order_acquire);
         const double clamped = std::clamp(seconds, 0.0, std::max(0.0, dur));
-        atEnd_.store(false, std::memory_order_release);
-        seekTargetSeconds_.store(clamped, std::memory_order_release);
         const double outSr = outputSampleRate_.load(std::memory_order_acquire);
-        currentOutputFrame_.store(static_cast<int64_t>(std::llround(clamped * outSr)), std::memory_order_release);
-        requestedGen_.fetch_add(1, std::memory_order_acq_rel);
+        {
+            roomts::LockGuard lock(stateMutex_);
+            atEnd_.store(false, std::memory_order_release);
+            seekTargetSeconds_.store(clamped, std::memory_order_release);
+            currentOutputFrame_.store(static_cast<int64_t>(std::llround(clamped * outSr)), std::memory_order_release);
+            requestedGen_.fetch_add(1, std::memory_order_acq_rel);
+        }
         wakeCv_.notify_one();
     }
 
-    void seekToNormalized(double norm) noexcept
+    void seekToNormalized(double norm) ROOM_REQUIRES(!stateMutex_)
     {
         const double dur = durationSeconds_.load(std::memory_order_acquire);
         seekToSeconds(std::clamp(norm, 0.0, 1.0) * dur);
     }
 
-    void setLooping(bool loop) noexcept
+    void setLooping(bool loop) ROOM_REQUIRES(!stateMutex_)
     {
-        looping_.store(loop, std::memory_order_release);
+        {
+            roomts::LockGuard lock(stateMutex_);
+            looping_.store(loop, std::memory_order_release);
+        }
         wakeCv_.notify_one();
     }
 
@@ -640,10 +667,10 @@ public:
 
     void shutdown() ROOM_REQUIRES(!stateMutex_)
     {
-        playing_.store(false, std::memory_order_release);
         std::shared_ptr<IDecodeSource> retiredSource;
         {
             roomts::LockGuard lock(stateMutex_);
+            playing_.store(false, std::memory_order_release);
             if (!threadRunning_)
                 return;
             stopRequested_.store(true, std::memory_order_release);
@@ -727,18 +754,32 @@ private:
                 srcReadFrame = 0;
                 srcBuffered = 0;
                 reachedEof = false;
+                ring_.clearEos();
                 resampler.reset(localSource->sampleRate(), outputSampleRate_.load(std::memory_order_acquire));
             }
 
             // Sleep if no source, EOF reached, or ring buffer already well-stocked.
+            const bool hasSource = localSource != nullptr;
+            const bool playingNow = playing_.load(std::memory_order_acquire);
             const std::size_t free = ring_.freeSpace();
-            const bool needMore = localSource && !reachedEof && free >= static_cast<std::size_t>(kDecodeChunkFrames);
+            const bool needMore = hasSource && !reachedEof && free >= static_cast<std::size_t>(kDecodeChunkFrames);
             if (!needMore) {
                 roomts::UniqueLock lock(stateMutex_);
-                wakeCv_.wait_for(lock, std::chrono::milliseconds(kDecodeIdleSleepMs), [this, currentGen]() {
+                const auto canWake = [this, currentGen, hasSource, reachedEof]() {
                     return stopRequested_.load(std::memory_order_acquire) ||
-                           requestedGen_.load(std::memory_order_acquire) != currentGen;
-                });
+                           requestedGen_.load(std::memory_order_acquire) != currentGen ||
+                           (hasSource && reachedEof && looping_.load(std::memory_order_acquire)) ||
+                           (hasSource && !reachedEof && playing_.load(std::memory_order_acquire));
+                };
+                if (hasSource && !reachedEof && playingNow) {
+                    // Playing while the ring is full: the lock-free RT consumer cannot notify,
+                    // so keep a short bounded wait until it frees space.
+                    wakeCv_.wait_for(lock, std::chrono::milliseconds(kDecodeIdleSleepMs), canWake);
+                } else {
+                    // Idle (no source, EOF, or full ring while paused): block until a
+                    // control-thread event arrives instead of polling every 5 ms.
+                    wakeCv_.wait(lock, canWake);
+                }
                 continue;
             }
 

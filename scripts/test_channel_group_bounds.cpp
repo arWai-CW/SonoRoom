@@ -273,6 +273,50 @@ int main()
         ok &= check(std::fabs(outBuf.getSample(1, 8) - 0.5f) < 1e-5f, "valid stereo processMonitor R output");
     }
 
+    // 9. Regression test: zero-gain steady-state short-circuit in processBlock
+    {
+        auto cg = std::make_unique<SonoAudio::ChannelGroup>();
+        cg->init(48000.0);
+        cg->params.chanStartIndex = 0;
+        cg->params.numChannels = 2;
+        cg->params.gain = 0.0f;
+        cg->mainProcState.lastlevel = 0.0f;
+
+        juce::AudioBuffer<float> workBuffer(2, 16);
+        fillBuffer(workBuffer, 0.75f);
+        cg->processBlock(workBuffer, workBuffer, 0, 2, 16, 1.0f);
+        ok &= check(bufferIsSilent(workBuffer), "zero-gain in-place processBlock clears stale samples");
+
+        juce::AudioBuffer<float> inBuf(2, 16);
+        fillBuffer(inBuf, 0.75f);
+        juce::AudioBuffer<float> outBuf(2, 16);
+        fillBuffer(outBuf, 0.25f);
+        cg->mainProcState.lastlevel = 0.0f;
+        cg->processBlock(inBuf, outBuf, 0, 2, 16, 1.0f);
+        ok &= check(std::fabs(outBuf.getSample(0, 8) - 0.25f) < 1e-6f &&
+                        std::fabs(outBuf.getSample(1, 8) - 0.25f) < 1e-6f,
+                    "zero-gain out-of-place processBlock leaves destination untouched");
+        ok &= check(std::fabs(inBuf.getSample(0, 8) - 0.75f) < 1e-6f,
+                    "zero-gain out-of-place processBlock leaves source untouched");
+
+        // Muted subgroup with nonzero params.gain: steady zero gain must still clear in-place.
+        cg->params.gain = 0.8f;
+        cg->params.muted = true;
+        cg->mainProcState.lastlevel = 0.0f;
+        fillBuffer(workBuffer, -0.6f);
+        cg->processBlock(workBuffer, workBuffer, 0, 2, 16, 1.0f);
+        ok &= check(bufferIsSilent(workBuffer), "muted subgroup zero-gain in-place path still clears");
+
+        // A ramp from a nonzero lastlevel down to zero gain must keep its gradual ramp.
+        cg->params.muted = false;
+        cg->params.gain = 1.0f;
+        cg->mainProcState.lastlevel = 1.0f;
+        fillBuffer(workBuffer, 1.0f);
+        cg->processBlock(workBuffer, workBuffer, 0, 2, 16, 0.0f);
+        ok &= check(workBuffer.getSample(0, 0) > 0.5f && workBuffer.getSample(0, 15) < workBuffer.getSample(0, 0),
+                    "non-steady ramp to zero gain still ramps instead of clearing abruptly");
+    }
+
     if (!ok) {
         std::cerr << "channel_group_bounds_test FAILED\n";
         return 1;
