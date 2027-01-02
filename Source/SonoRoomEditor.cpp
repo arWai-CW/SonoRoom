@@ -1693,6 +1693,8 @@ public:
             const bool nextOn = !processor.isMetronomeEnabled();
             if (auto* p = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramMetEnabled))
                 p->setValueNotifyingHost(nextOn ? 1.0f : 0.0f);
+            if (nextOn)
+                setMixerModuleVisibleLocal(roommixer::View::MixerModule::metronome, true);
             syncMetTopBarButton(true);
             lastMetStripActive = processor.isMetronomeActiveForUser();
             resized();
@@ -1718,8 +1720,11 @@ public:
         // Unified bottom dock owns the in-room call controls plus the
         // shared-reverb strip tier. The Mixer (bottom-left) and Chat
         // (bottom-right) toggles sit outside the dock so they never overlap.
-        for (auto* item : std::initializer_list<Component*> { &inputLabel, &meter, &mute, &leave, &audioSettings })
+        for (auto* item : std::initializer_list<Component*>{&inputLabel, &meter, &mute, &leave, &audioSettings,
+                                                            &toolsButton, &mixer})
             controls.addAndMakeVisible(item);
+        toolsButton.setWantsKeyboardFocus(true);
+        toolsButton.setMouseClickGrabsKeyboardFocus(false);
         controls.attachControls(meter, inputLabel);
         sessionModeToggle.onToggle = [this](bool chatMode) {
             processor.setSessionMode(chatMode ? RoomSessionMode::Mode::Chat : RoomSessionMode::Mode::LowLatency, true);
@@ -1922,6 +1927,11 @@ public:
                 return {};
             });
         embeddedMixer->onRecordingMessage = [this](const String& msg) { showChip(msg); };
+        toolsButton.setButtonText(TRANS("Tools") + " " + String::fromUTF8("\xE2\x96\xBE"));
+        toolsButton.setTitle(TRANS("Tools"));
+        toolsButton.setTooltip(TRANS("Tools"));
+        toolsButton.onClick = [this] { toggleToolsPopover(); };
+        toolsButton.setVisible(true);
         mixer.setVisible(false);
         mixerViewport.setViewedComponent(embeddedMixer.get(), false);
         mixerViewport.setScrollBarsShown(true, true);
@@ -1930,6 +1940,8 @@ public:
         addAndMakeVisible(mixerHeader);
         mixerHeader.setVisible(false);
 
+        lastBackingPlaying = processor.isBackingTrackPlaying();
+        lastSharedReverbHosting = processor.isSharedReverbHosting();
         startTimerHz(10);
         meterTimer.start([this](double) {
             if (!isShowing() || !inRoom)
@@ -1951,13 +1963,38 @@ public:
         refreshLocalizedText();
     }
 
+    bool handleEscapeKey()
+    {
+        if (dismissOpenPopovers())
+            return true;
+        if (dismissStatusOnEscape())
+            return true;
+        if (mixerExpanded) {
+            collapseMixerToStage();
+            return true;
+        }
+        return false;
+    }
+
+    bool isMixerExpanded() const { return mixerExpanded; }
+
+    void setMixerExpandedForTest(bool expanded)
+    {
+        if (mixerExpanded == expanded)
+            return;
+        if (expanded)
+            toggleMixerExpanded();
+        else
+            collapseMixerToStage();
+    }
+
     bool keyPressed(const KeyPress& key) override
     {
         if (key.isKeyCode(KeyPress::escapeKey) && homeRecentClearConfirmPending) {
             cancelHomeClearAllConfirmation();
             return true;
         }
-        if (key.isKeyCode(KeyPress::escapeKey) && dismissStatusOnEscape())
+        if (key.isKeyCode(KeyPress::escapeKey) && handleEscapeKey())
             return true;
         if (inRoom && !editingRoomTitle && !key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() &&
             !key.getModifiers().isAltDown() && (key.getTextCharacter() == 't' || key.getTextCharacter() == 'T') &&
@@ -1974,9 +2011,18 @@ public:
 
     ~RoomSurface() override
     {
+        if (avatarShuttingDown)
+            avatarShuttingDown->store(true, std::memory_order_release);
+        if (avatarLoadThread.joinable())
+            avatarLoadThread.join();
+        if (avatarImportThread.joinable())
+            avatarImportThread.join();
         meterTimer.stop();
         stopTimer();
         dismissRoomLockPopover();
+        dismissToolsPopover();
+        dismissModulesPopover();
+        dismissModulesCoachMark();
         pipOverlay.dismiss();
         setLookAndFeel(nullptr);
     }
@@ -2779,11 +2825,209 @@ public:
         finishDrawerOpen();
     }
 
-    void toggleMixerExpanded()
+    static void dismissCallOutContent(Component* content)
     {
-        mixerExpanded = !mixerExpanded;
+        if (content != nullptr) {
+            if (auto* box = content->findParentComponentOfClass<CallOutBox>())
+                box->dismiss();
+        }
+    }
+
+    void dismissToolsPopover()
+    {
+        dismissCallOutContent(toolsPopover.getComponent());
+        toolsPopover = nullptr;
+    }
+
+    void dismissModulesPopover()
+    {
+        dismissCallOutContent(modulesPopover.getComponent());
+        modulesPopover = nullptr;
+    }
+
+    void dismissModulesCoachMark()
+    {
+        dismissCallOutContent(modulesCoachMark.getComponent());
+        modulesCoachMark = nullptr;
+    }
+
+    bool dismissOpenPopovers()
+    {
+        const bool hadOpen = toolsPopover.getComponent() != nullptr || modulesPopover.getComponent() != nullptr ||
+                             modulesCoachMark.getComponent() != nullptr;
+        dismissToolsPopover();
+        dismissModulesPopover();
+        dismissModulesCoachMark();
+        return hadOpen;
+    }
+
+    void toggleToolsPopover()
+    {
+        if (toolsPopover.getComponent() != nullptr) {
+            dismissToolsPopover();
+            return;
+        }
+        dismissModulesPopover();
+        dismissModulesCoachMark();
+        dismissRoomLockPopover();
+        auto popup = std::make_unique<ToolsPopover>(*this);
+        toolsPopover = popup.get();
+        auto anchor = toolsButton.getScreenBounds();
+        if (anchor.isEmpty())
+            anchor = Rectangle<int>(0, 0, 240, 40);
+        CallOutBox::launchAsynchronously(std::move(popup), anchor, nullptr);
+    }
+
+    void toggleModulesPopover()
+    {
+        if (modulesPopover.getComponent() != nullptr) {
+            dismissModulesPopover();
+            return;
+        }
+        dismissToolsPopover();
+        dismissModulesCoachMark();
+        auto popup = std::make_unique<ModulesPopover>(*this);
+        modulesPopover = popup.get();
+        auto anchor = mixerHeader.getModulesButtonScreenBounds();
+        if (anchor.isEmpty())
+            anchor = Rectangle<int>(0, 0, 160, 30);
+        CallOutBox::launchAsynchronously(std::move(popup), anchor, nullptr);
+    }
+
+    void maybeShowModulesCoachMark()
+    {
+        if (processor.isMixerModulesCoachSeen())
+            return;
+        if (modulesCoachMark.getComponent() != nullptr)
+            return;
+        if (!mixerHeader.isShowing() || mixerHeader.getWidth() <= 0)
+            return;
+        auto mark = std::make_unique<ModulesCoachMark>(*this);
+        modulesCoachMark = mark.get();
+        processor.setMixerModulesCoachSeen(true);
+        CallOutBox::launchAsynchronously(std::move(mark), mixerHeader.getModulesButtonScreenBounds(), nullptr);
+    }
+
+    void collapseMixerToStage()
+    {
+        dismissToolsPopover();
+        dismissModulesPopover();
+        dismissModulesCoachMark();
+        if (!mixerExpanded)
+            return;
+        mixerExpanded = false;
         resized();
         repaint();
+    }
+
+    void toggleMixerExpanded()
+    {
+        if (mixerExpanded) {
+            collapseMixerToStage();
+            return;
+        }
+        dismissToolsPopover();
+        dismissModulesPopover();
+        mixerExpanded = true;
+        resized();
+        repaint();
+        maybeShowModulesCoachMark();
+    }
+
+    bool isMetronomeActiveFromStage() const
+    {
+        return processor.isMetronomeActiveForUser() || processor.hasRemoteMetronome();
+    }
+
+    bool isBackingActiveFromStage() const { return processor.hasBackingTrack() || processor.isBackingTrackPlaying(); }
+
+    void toggleMetronomeFromStage()
+    {
+        processor.getUndoManager().beginNewTransaction(TRANS("Metronome Enabled"));
+        const bool nextOn = !processor.isMetronomeEnabled();
+        if (auto* p = processor.getValueTreeState().getParameter(SonobusAudioProcessor::paramMetEnabled))
+            p->setValueNotifyingHost(nextOn ? 1.0f : 0.0f);
+        if (nextOn)
+            setMixerModuleVisibleLocal(roommixer::View::MixerModule::metronome, true);
+        syncMetTopBarButton(true);
+        lastMetStripActive = processor.isMetronomeActiveForUser();
+        resized();
+        repaint();
+    }
+
+    void openBackingDrawerOrRevealStrip()
+    {
+        dismissToolsPopover();
+        if (onOpenBackingDrawer) {
+            onOpenBackingDrawer();
+            return;
+        }
+        setMixerModuleVisibleLocal(roommixer::View::MixerModule::backing, true);
+        if (!mixerExpanded) {
+            mixerExpanded = true;
+            resized();
+            repaint();
+            maybeShowModulesCoachMark();
+        }
+    }
+
+    void openAudioSettingsFromStage()
+    {
+        dismissToolsPopover();
+        if (audioSettings.onClick)
+            audioSettings.onClick();
+    }
+
+    void leaveRoomFromStage()
+    {
+        dismissToolsPopover();
+        if (leave.onClick)
+            leave.onClick();
+    }
+
+    bool isMixerModuleVisibleLocal(roommixer::View::MixerModule module) const
+    {
+        if (embeddedMixer)
+            return embeddedMixer->isModuleVisible(module);
+        switch (module) {
+        case roommixer::View::MixerModule::metronome:
+            return processor.isMixerMetronomeModuleVisible();
+        case roommixer::View::MixerModule::backing:
+            return processor.isMixerBackingModuleVisible();
+        case roommixer::View::MixerModule::sharedReverb:
+            return processor.isMixerSharedReverbModuleVisible();
+        case roommixer::View::MixerModule::aux2:
+            return processor.isMixerAux2ModuleVisible();
+        }
+        return false;
+    }
+
+    bool isMixerModuleActiveLocal(roommixer::View::MixerModule module) const
+    {
+        return embeddedMixer ? embeddedMixer->isModuleActive(module) : false;
+    }
+
+    void setMixerModuleVisibleLocal(roommixer::View::MixerModule module, bool visible)
+    {
+        if (embeddedMixer) {
+            embeddedMixer->setModuleVisible(module, visible);
+        } else {
+            switch (module) {
+            case roommixer::View::MixerModule::metronome:
+                processor.setMixerMetronomeModuleVisible(visible);
+                break;
+            case roommixer::View::MixerModule::backing:
+                processor.setMixerBackingModuleVisible(visible);
+                break;
+            case roommixer::View::MixerModule::sharedReverb:
+                processor.setMixerSharedReverbModuleVisible(visible);
+                break;
+            case roommixer::View::MixerModule::aux2:
+                processor.setMixerAux2ModuleVisible(visible);
+                break;
+            }
+        }
+        mixerHeader.syncFromProcessor();
     }
 
     void setCustomMixerHeight(int newHeight)
@@ -3143,6 +3387,16 @@ public:
                 lastMetStripActive = metActive;
                 resized();
             }
+            const bool backingPlaying = processor.isBackingTrackPlaying();
+            if (backingPlaying && !lastBackingPlaying && mixerExpanded)
+                setMixerModuleVisibleLocal(roommixer::View::MixerModule::backing, true);
+            lastBackingPlaying = backingPlaying;
+            const bool hostingReverb = processor.isSharedReverbHosting();
+            if (hostingReverb && !lastSharedReverbHosting && mixerExpanded)
+                setMixerModuleVisibleLocal(roommixer::View::MixerModule::sharedReverb, true);
+            lastSharedReverbHosting = hostingReverb;
+            if (mixerHeader.isVisible())
+                mixerHeader.syncFromProcessor();
             controls.syncFromProcessor();
             const bool chatMode = processor.getSessionMode() == RoomSessionMode::Mode::Chat;
             if (chatMode != sessionModeToggle.isChatMode())
@@ -3394,7 +3648,7 @@ public:
             constexpr int lowerTierH = 56;
             constexpr int upperTierH = 38;
             constexpr int dockBottomMargin = 16;
-            constexpr int headerH = 28;
+            constexpr int headerH = 52;
             constexpr int minMixerH = 180;
             constexpr int minPeersH = 120;
             const int maxMixerH = area.getHeight() - lowerTierH - dockBottomMargin - 6 - headerH - 4 - minPeersH;
@@ -3405,17 +3659,17 @@ public:
             const int dockH = lowerTierH + (stripVisible ? upperTierH : 0) + (metStripVisible ? BottomDock::metTierH : 0);
             controlBarHeight = dockH;
             auto bottomBand = area.removeFromBottom(dockH + dockBottomMargin);
-            // Mixer circle (56x56) sits bottom-left and Chat circle (56x56)
-            // sits bottom-right; BottomDock stays centred between them.
-            const int leftEdge = bottomBand.getX() + 16 + cornerBtnSize + 12;
+            // The stage controls live inside the BottomDock: self avatar + level,
+            // Mic/Monitor, Mixer, Tools, Settings and Leave left-to-right.
+            // Chat remains a separate circle at bottom-right.
+            const int leftEdge = bottomBand.getX() + 16;
             const int rightEdge = bottomBand.getRight() - 16 - cornerBtnSize - 12;
             const int availDockW = jmax(180, rightEdge - leftEdge);
-            const int dockW = jmin(availDockW, 560);
+            const int dockW = jmin(availDockW, 700);
             const int dockX = leftEdge + jmax(0, (availDockW - dockW) / 2);
             controls.setBounds(dockX, bottomBand.getY(), dockW, dockH);
             controls.setStripVisible(stripVisible, metStripVisible);
             controls.syncFromProcessor();
-            mixer.setBounds(bottomBand.getX() + 16, bottomBand.getY() + dockH - cornerBtnSize, cornerBtnSize, cornerBtnSize);
             chatButton.setBounds(bottomBand.getRight() - 16 - cornerBtnSize,
                                  bottomBand.getY() + dockH - cornerBtnSize, cornerBtnSize, cornerBtnSize);
 
@@ -3441,6 +3695,8 @@ public:
                 area.removeFromBottom(4);
                 mixerViewport.setVisible(true);
                 mixerHeader.setVisible(true);
+                mixerHeader.syncFromProcessor();
+                maybeShowModulesCoachMark();
             } else {
                 mixerViewport.setVisible(false);
                 mixerHeader.setVisible(false);
@@ -3906,12 +4162,30 @@ public:
     public:
         explicit MixerHeader(RoomSurface& ownerIn) : owner(ownerIn)
         {
+            setOpaque(false);
             setMouseCursor(MouseCursor::UpDownResizeCursor);
-            title.setFont(roomFont(13.0f, Font::bold));
-            title.setColour(Label::textColourId, textSecondary);
+            title.setFont(roomFont(15.0f, Font::bold));
+            title.setColour(Label::textColourId, textPrimary);
+            title.setJustificationType(Justification::centredLeft);
             title.setInterceptsMouseClicks(false, false);
             title.setText(TRANS("Mixer"), dontSendNotification);
             addAndMakeVisible(title);
+            badge.setFont(roomFont(10.0f, Font::bold));
+            badge.setColour(Label::textColourId, violetAccent.interpolatedWith(Colours::white, 0.3f));
+            badge.setJustificationType(Justification::centred);
+            badge.setInterceptsMouseClicks(false, false);
+            badge.setText(TRANS("Advanced"), dontSendNotification);
+            addAndMakeVisible(badge);
+
+            modulesButton.setButtonText(TRANS("Modules") + " (0/4)");
+            modulesButton.setTitle(TRANS("Modules"));
+            modulesButton.setTooltip(TRANS("Choose which mixer modules are shown"));
+            modulesButton.setWantsKeyboardFocus(true);
+            modulesButton.setMouseClickGrabsKeyboardFocus(false);
+            modulesButton.setMouseCursor(MouseCursor::NormalCursor);
+            modulesButton.onClick = [this] { owner.toggleModulesPopover(); };
+            addAndMakeVisible(modulesButton);
+
             liveModeButton.setIconOnly(true);
             liveModeButton.setIcon(RoomButton::Icon::eye);
             liveModeButton.setTitle(TRANS("Live mode"));
@@ -3919,17 +4193,20 @@ public:
             liveModeButton.setMouseCursor(MouseCursor::NormalCursor);
             liveModeButton.onClick = [this] { owner.toggleLiveMode(); };
             addAndMakeVisible(liveModeButton);
-            collapse.setIcon(RoomButton::Icon::chevronDown);
-            collapse.setIconOnly(true);
-            collapse.setTitle(TRANS("Hide Mixer"));
-            collapse.setTooltip(TRANS("Hide Mixer"));
-            collapse.setMouseCursor(MouseCursor::NormalCursor);
-            collapse.onClick = [this] { owner.toggleMixerExpanded(); };
-            addAndMakeVisible(collapse);
+
+            backButton.setButtonText(TRANS("Back to stage"));
+            backButton.setIcon(RoomButton::Icon::chevronDown);
+            backButton.setTitle(TRANS("Back to stage"));
+            backButton.setTooltip(TRANS("Back to stage (Esc)"));
+            backButton.setWantsKeyboardFocus(true);
+            backButton.setMouseClickGrabsKeyboardFocus(false);
+            backButton.setMouseCursor(MouseCursor::NormalCursor);
+            backButton.onClick = [this] { owner.collapseMixerToStage(); };
+            addAndMakeVisible(backButton);
 
             setWantsKeyboardFocus(true);
             setMouseClickGrabsKeyboardFocus(false);
-            setTitle(TRANS("Mixer height"));
+            setTitle(TRANS("Mixer"));
             stepDown.setColour(TextButton::buttonColourId, Colour(0x00000000));
             stepDown.setColour(TextButton::textColourOffId, textPrimary);
             stepDown.setButtonText(juce::String::fromUTF8("\xE2\x88\x92"));
@@ -3938,6 +4215,7 @@ public:
             stepDown.setWantsKeyboardFocus(true);
             stepDown.setMouseClickGrabsKeyboardFocus(false);
             stepDown.onClick = [this] { stepHeight(-24); };
+            stepDown.setVisible(false);
             addAndMakeVisible(stepDown);
             stepUp.setColour(TextButton::buttonColourId, Colour(0x00000000));
             stepUp.setColour(TextButton::textColourOffId, textPrimary);
@@ -3947,8 +4225,10 @@ public:
             stepUp.setWantsKeyboardFocus(true);
             stepUp.setMouseClickGrabsKeyboardFocus(false);
             stepUp.onClick = [this] { stepHeight(24); };
+            stepUp.setVisible(false);
             addAndMakeVisible(stepUp);
             updateLiveModeButton();
+            syncFromProcessor();
         }
 
         void updateLiveModeButton()
@@ -3961,17 +4241,39 @@ public:
                                            : TRANS("Hide server addresses, IPs, ports and room codes"));
         }
 
+        void syncFromProcessor()
+        {
+            int visibleCount = 0;
+            for (auto module : {roommixer::View::MixerModule::metronome, roommixer::View::MixerModule::backing,
+                                roommixer::View::MixerModule::sharedReverb, roommixer::View::MixerModule::aux2}) {
+                if (owner.isMixerModuleVisibleLocal(module))
+                    ++visibleCount;
+            }
+            const auto text = TRANS("Modules") + " (" + String(visibleCount) + "/4)";
+            if (modulesButton.getButtonText() != text) {
+                modulesButton.setButtonText(text);
+                modulesButton.setTitle(text);
+            }
+            repaint();
+        }
+
+        Rectangle<int> getModulesButtonScreenBounds() const { return modulesButton.getScreenBounds(); }
+
         void refreshLocalizedText()
         {
             title.setText(TRANS("Mixer"), dontSendNotification);
-            collapse.setTitle(TRANS("Hide Mixer"));
-            collapse.setTooltip(TRANS("Hide Mixer"));
-            setTitle(TRANS("Mixer height"));
+            badge.setText(TRANS("Advanced"), dontSendNotification);
+            modulesButton.setTooltip(TRANS("Choose which mixer modules are shown"));
+            backButton.setButtonText(TRANS("Back to stage"));
+            backButton.setTitle(TRANS("Back to stage"));
+            backButton.setTooltip(TRANS("Back to stage (Esc)"));
+            setTitle(TRANS("Mixer"));
             stepDown.setTitle(TRANS("Decrease mixer height"));
             stepDown.setTooltip(TRANS("Decrease mixer height"));
             stepUp.setTitle(TRANS("Increase mixer height"));
             stepUp.setTooltip(TRANS("Increase mixer height"));
             updateLiveModeButton();
+            syncFromProcessor();
         }
 
         void stepHeight(int delta)
@@ -3985,37 +4287,58 @@ public:
         {
             if (key == KeyPress::upKey) { stepHeight(24); return true; }
             if (key == KeyPress::downKey) { stepHeight(-24); return true; }
+            if (key.isKeyCode(KeyPress::escapeKey))
+                return owner.handleEscapeKey();
             return false;
         }
 
         void paint(Graphics& g) override
         {
-            g.setColour(dragging ? violetAccent.withAlpha(0.65f) : Colour(0x2affffff));
-            g.fillRect(16, 0, getWidth() - 32, 1);
+            // Distinct dark console bar with a bottom divider separating it
+            // from the mixer strips below.
+            g.setColour(Colour(0xff15111d));
+            g.fillRect(getLocalBounds());
+            g.setColour(Colour(0x33ffffff));
+            g.fillRect(0, getHeight() - 1, getWidth(), 1);
+            if (dragging) {
+                g.setColour(violetAccent.withAlpha(0.75f));
+                g.fillRect(0, 0, getWidth(), 2);
+            }
+            if (badge.getWidth() > 0) {
+                auto badgeRect = badge.getBounds().toFloat();
+                g.setColour(violetAccent.withAlpha(0.20f));
+                g.fillRoundedRectangle(badgeRect, badgeRect.getHeight() * 0.5f);
+                g.setColour(violetAccent.withAlpha(0.55f));
+                g.drawRoundedRectangle(badgeRect, badgeRect.getHeight() * 0.5f, 1.0f);
+            }
             if (shouldDrawFocusRing(*this)) {
                 g.setColour(focusRing);
                 g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.5f), 4.0f, 2.0f);
             }
-
-            // Subtle centred grab handle signalling vertical resize
-            const float handleW = 36.0f;
-            const float handleH = 3.0f;
+            // Small centred grab handle hints at vertical resize without
+            // competing with the title/actions.
+            const float handleW = 28.0f;
+            const float handleH = 2.0f;
             const float hx = (getWidth() - handleW) * 0.5f;
-            const float hy = (getHeight() - handleH) * 0.5f;
-            g.setColour(dragging ? violetAccent
-                        : hovered ? textSecondary.withAlpha(0.85f)
-                                  : Colour(0x3affffff));
-            g.fillRoundedRectangle(hx, hy, handleW, handleH, handleH * 0.5f);
+            g.setColour(dragging ? violetAccent : hovered ? textSecondary.withAlpha(0.8f) : Colour(0x3affffff));
+            g.fillRoundedRectangle(hx, 4.0f, handleW, handleH, handleH * 0.5f);
         }
 
         void resized() override
         {
-            auto area = getLocalBounds();
-            collapse.setBounds(area.removeFromRight(32).withSizeKeepingCentre(26, 24));
-            stepUp.setBounds(area.removeFromRight(28).withSizeKeepingCentre(24, 24));
-            stepDown.setBounds(area.removeFromRight(28).withSizeKeepingCentre(24, 24));
-            liveModeButton.setBounds(area.removeFromRight(30).withSizeKeepingCentre(26, 24));
-            title.setBounds(area.reduced(20, 0));
+            auto area = getLocalBounds().reduced(14, 0);
+            const int rightW = jmin(124, jmax(72, area.getWidth() / 3));
+            backButton.setBounds(area.removeFromRight(rightW).reduced(0, 10));
+            area.removeFromRight(8);
+            liveModeButton.setBounds(area.removeFromRight(30).withSizeKeepingCentre(26, 26));
+            area.removeFromRight(8);
+            modulesButton.setBounds(area.removeFromRight(rightW).reduced(0, 10));
+            area.removeFromRight(10);
+            title.setBounds(
+                area.removeFromLeft(jmin(54, area.getWidth())).withSizeKeepingCentre(jmin(54, area.getWidth()), 24));
+            area.removeFromLeft(8);
+            badge.setBounds(
+                area.removeFromLeft(jmin(64, area.getWidth())).withSizeKeepingCentre(jmin(64, area.getWidth()), 20));
         }
 
         void mouseEnter(const MouseEvent&) override { hovered = true; repaint(); }
@@ -4051,7 +4374,9 @@ public:
     private:
         RoomSurface& owner;
         Label title;
-        RoomButton collapse { RoomButton::Style::ghost };
+        Label badge;
+        RoomButton modulesButton{RoomButton::Style::ghost};
+        RoomButton backButton{RoomButton::Style::ghost};
         TextButton stepDown;
         TextButton stepUp;
         RoomButton liveModeButton{RoomButton::Style::ghost};
@@ -4952,6 +5277,8 @@ public:
     public:
         explicit MixerToggleButton(RoomSurface& ownerIn) : owner(ownerIn)
         {
+            setButtonText(TRANS("Mixer"));
+            setTitle(TRANS("Mixer"));
             setTooltip(TRANS("Mixer"));
             setWantsKeyboardFocus(true);
             setMouseClickGrabsKeyboardFocus(false);
@@ -4961,45 +5288,51 @@ public:
 
         void paintButton(Graphics& g, bool hovered, bool pressed) override
         {
-            ignoreUnused(pressed);
-            auto b = getLocalBounds().toFloat().reduced(1.5f);
+            auto b = getLocalBounds().toFloat().reduced(1.0f);
             const bool active = owner.mixerViewport.isVisible();
+            const float radius = b.getHeight() * 0.5f;
             setToggleState(active, dontSendNotification);
             if (shouldDrawFocusRing(*this)) {
                 g.setColour(focusRing);
-                g.drawEllipse(b.reduced(1.0f), 2.0f);
+                g.drawRoundedRectangle(b.reduced(1.0f), jmax(2.0f, radius - 1.0f), 1.8f);
             }
-            // floating circular surface matching the control bar pill style
-            roomstyle::drawSoftShadow(g, b, b.getHeight() * 0.5f, 6.0f, {0.0f, 3.0f}, Colour(0x66000000));
-            g.setColour(active ? violetAccent.withAlpha(hovered ? 0.42f : 0.30f)
-                               : Colour(0xf21c1827).interpolatedWith(surfaceHigh, hovered ? 0.4f : 0.0f));
-            g.fillEllipse(b);
-            if (active) {
-                // active violet highlight ring while the console is expanded
-                g.setColour(violetAccent.withAlpha(0.85f));
-                g.drawEllipse(b.reduced(0.5f), 1.6f);
-            } else {
-                g.setColour(Colour(0x1effffff));
-                g.drawEllipse(b.reduced(0.5f), 1.0f);
-            }
-            // crisp custom mixer-faders icon matched to the 16px mute mic icon scale
-            const Colour iconColour = active ? textPrimary
-                : textSecondary.interpolatedWith(textPrimary, hovered ? 1.0f : 0.0f);
-            g.setColour(iconColour);
-            const float cx = b.getCentreX(), cy = b.getCentreY();
-            // 15-16px bounding box matched to the 16px mute mic icon scale
-            constexpr float half = 7.2f;
-            constexpr float spacing = 6.6f;
-            static const float knobOffsets[] = { -3.0f, 2.8f, -0.8f };
+            roomstyle::drawSoftShadow(g, b, radius, 5.0f, {0.0f, 2.0f}, Colour(0x44000000));
+            g.setColour(active ? violetAccent.withAlpha(pressed   ? 0.45f
+                                                        : hovered ? 0.40f
+                                                                  : 0.30f)
+                               : Colour(0xf21c1827).interpolatedWith(surfaceHigh, hovered || pressed ? 0.5f : 0.0f));
+            g.fillRoundedRectangle(b, radius);
+            g.setColour(active ? violetAccent.withAlpha(0.85f) : Colour(0x22ffffff));
+            g.drawRoundedRectangle(b, radius, active ? 1.5f : 1.0f);
+
+            const Colour contentColour =
+                active ? textPrimary : textSecondary.interpolatedWith(textPrimary, hovered ? 1.0f : 0.0f);
+            const auto label = getButtonText().isNotEmpty() ? getButtonText() : TRANS("Mixer");
+            const auto font = roomFont(12.0f, Font::bold);
+            const float textW = GlyphArrangement::getStringWidth(font, label);
+            constexpr float iconW = 17.0f;
+            constexpr float gap = 6.0f;
+            const float groupW = iconW + gap + textW;
+            const float startX = b.getCentreX() - groupW * 0.5f;
+            const float cy = b.getCentreY();
+
+            g.setColour(contentColour);
+            const float cx = startX + iconW * 0.5f;
+            constexpr float half = 7.0f;
+            constexpr float spacing = 5.4f;
+            static const float knobOffsets[] = {-2.8f, 2.6f, -0.8f};
             for (int i = 0; i < 3; ++i) {
                 const float x = cx + (float)(i - 1) * spacing;
                 Path track;
                 track.startNewSubPath(x, cy - half);
                 track.lineTo(x, cy + half);
-                g.strokePath(track, PathStrokeType(1.5f, PathStrokeType::curved, PathStrokeType::rounded));
+                g.strokePath(track, PathStrokeType(1.4f, PathStrokeType::curved, PathStrokeType::rounded));
                 const float ky = cy + knobOffsets[i];
-                g.fillEllipse(x - 2.0f, ky - 2.0f, 4.0f, 4.0f);
+                g.fillEllipse(x - 1.8f, ky - 1.8f, 3.6f, 3.6f);
             }
+            g.setFont(font);
+            g.drawText(label, Rectangle<int>((int)(startX + iconW + gap), 0, (int)textW + 2, getHeight()),
+                       Justification::centredLeft, false);
         }
 
     private:
@@ -5419,10 +5752,14 @@ public:
             // ---- lower tier: main controls --------------------------------
             auto bounds = Rectangle<int>(0, lowerY, getWidth(), lowerTierH).reduced(12, 0);
 
-            // right zone first: [gear icon] [leave icon]
+            // right zone first: [Tools pill] [gear icon] [leave icon]
             constexpr int iconBtnW = 40;
+            const int toolsW = jlimit(
+                78, 128,
+                GlyphArrangement::getStringWidthInt(roomFont(12.0f, Font::bold), owner.toolsButton.getButtonText()) +
+                    28);
             constexpr int gap = 8;
-            const int desiredRightW = iconBtnW * 2 + gap;
+            const int desiredRightW = toolsW + iconBtnW * 2 + gap * 2;
             const int rightW = jmin(desiredRightW, bounds.getWidth());
             auto rightZone = bounds.removeFromRight(rightW);
             divider2X = 0;
@@ -5430,18 +5767,28 @@ public:
             if (!rightZone.isEmpty())
                 rightZone.removeFromRight(gap);
             owner.audioSettings.setBounds(rightZone.removeFromRight(jmin(iconBtnW, rightZone.getWidth())).reduced(0, 11));
+            if (!rightZone.isEmpty())
+                rightZone.removeFromRight(gap);
+            owner.toolsButton.setBounds(rightZone.removeFromRight(jmin(toolsW, rightZone.getWidth())).reduced(0, 11));
 
             bounds.removeFromRight(12); // divider gap
+            // Mixer button sits right before the right zone.
+            const auto mixerLabel =
+                owner.mixer.getButtonText().isNotEmpty() ? owner.mixer.getButtonText() : TRANS("Mixer");
+            const int mixerBtnW =
+                jlimit(78, 136, GlyphArrangement::getStringWidthInt(roomFont(12.0f, Font::bold), mixerLabel) + 42);
+            owner.mixer.setBounds(bounds.removeFromRight(jmin(mixerBtnW, bounds.getWidth())).reduced(0, 9));
+            bounds.removeFromRight(8);
             divider1X = bounds.getRight() + 1;
 
-            // left zone fills the remainder: [Mute icon] [avatar] [meter]
+            // left zone fills the remainder: [avatar] [meter] | [Mute/Mic icon]
             auto leftZone = bounds;
-            owner.mute.setBounds(leftZone.removeFromLeft(jmin(44, leftZone.getWidth() / 2)).reduced(0, 11));
-            leftZone.removeFromLeft(8);
             // own local avatar entry: the user's presence in the room
             selfAvatarButton.setBounds(leftZone.removeFromLeft(32).withSizeKeepingCentre(32, 32));
-            leftZone.removeFromLeft(8);
             owner.selfAvatarBounds = selfAvatarButton.getBounds().toFloat();
+            leftZone.removeFromLeft(8);
+            owner.mute.setBounds(leftZone.removeFromRight(jmin(44, leftZone.getWidth() / 2)).reduced(0, 11));
+            leftZone.removeFromRight(8);
             // input level strip sits vertically centred next to the avatar;
             // the device-buffer detail moved into the meter's tooltip
             // meterHost/inputLabelHost are attached after construction
@@ -5606,6 +5953,388 @@ public:
         int divider1X = 0, divider2X = 0;
     };
 
+    class ToolsPopover final : public Component, private Timer
+    {
+    public:
+        explicit ToolsPopover(RoomSurface& ownerIn) : owner(&ownerIn)
+        {
+            setOpaque(true);
+            setSize(240, 8 + rowHeight * 4 + 8);
+            Component::SafePointer<RoomSurface> safeOwner = &ownerIn;
+
+            auto setupRow = [this](ToolRow& row, const String& label, bool showDot) {
+                row.setText(label);
+                row.showDot = showDot;
+                row.setWantsKeyboardFocus(true);
+                row.setMouseClickGrabsKeyboardFocus(false);
+                addAndMakeVisible(row);
+            };
+            setupRow(metronomeRow, TRANS("Metronome"), true);
+            setupRow(backingRow, TRANS("Backing"), true);
+            setupRow(settingsRow, TRANS("Settings"), false);
+            setupRow(leaveRow, TRANS("Leave"), false);
+
+            metronomeRow.onClick = [safeOwner] {
+                if (safeOwner)
+                    safeOwner->toggleMetronomeFromStage();
+            };
+            backingRow.onClick = [safeOwner] {
+                if (safeOwner)
+                    safeOwner->openBackingDrawerOrRevealStrip();
+            };
+            settingsRow.onClick = [safeOwner] {
+                if (safeOwner)
+                    safeOwner->openAudioSettingsFromStage();
+            };
+            leaveRow.onClick = [safeOwner] {
+                if (safeOwner)
+                    safeOwner->leaveRoomFromStage();
+            };
+
+            updateStates();
+            startTimerHz(10);
+        }
+
+        ~ToolsPopover() override { stopTimer(); }
+
+        void refreshLocalizedText()
+        {
+            metronomeRow.setText(TRANS("Metronome"));
+            backingRow.setText(TRANS("Backing"));
+            settingsRow.setText(TRANS("Settings"));
+            leaveRow.setText(TRANS("Leave"));
+            repaint();
+        }
+
+        void paint(Graphics& g) override { g.fillAll(Colour(0xf21c1827)); }
+
+        void resized() override
+        {
+            auto area = getLocalBounds().reduced(8, 8);
+            metronomeRow.setBounds(area.removeFromTop(rowHeight));
+            backingRow.setBounds(area.removeFromTop(rowHeight));
+            settingsRow.setBounds(area.removeFromTop(rowHeight));
+            leaveRow.setBounds(area.removeFromTop(rowHeight));
+        }
+
+    private:
+        static constexpr int rowHeight = 40;
+
+        class ToolRow final : public Button
+        {
+        public:
+            ToolRow() : Button("toolRow") { setMouseCursor(MouseCursor::PointingHandCursor); }
+
+            void setText(const String& newText)
+            {
+                text = newText;
+                setTitle(text);
+                setTooltip(text);
+                repaint();
+            }
+
+            void setActiveState(bool newActive)
+            {
+                if (active != newActive) {
+                    active = newActive;
+                    repaint();
+                }
+            }
+
+            void paintButton(Graphics& g, bool hovered, bool pressed) override
+            {
+                auto b = getLocalBounds().toFloat();
+                if (shouldDrawFocusRing(*this)) {
+                    g.setColour(focusRing);
+                    g.drawRoundedRectangle(b.reduced(1.0f), 8.0f, 1.6f);
+                }
+                if (hovered || pressed) {
+                    g.setColour(Colour(pressed ? 0x22ffffff : 0x14ffffff));
+                    g.fillRoundedRectangle(b.reduced(1.0f), 8.0f);
+                }
+                auto r = getLocalBounds().reduced(12, 0);
+                if (showDot) {
+                    auto dotSlot = r.removeFromLeft(18);
+                    const float dotSize = active ? 8.0f : 7.0f;
+                    const float cx = (float)dotSlot.getX() + dotSize * 0.5f + 2.0f;
+                    const float cy = (float)dotSlot.getCentreY();
+                    g.setColour(active ? activeColour : Colour(0x33ffffff));
+                    if (active)
+                        g.fillEllipse(cx - dotSize * 0.5f, cy - dotSize * 0.5f, dotSize, dotSize);
+                    else
+                        g.drawEllipse(cx - dotSize * 0.5f, cy - dotSize * 0.5f, dotSize, dotSize, 1.2f);
+                } else {
+                    r.removeFromLeft(18);
+                }
+                g.setColour(active || hovered ? textPrimary : textSecondary);
+                g.setFont(roomFont(12.5f, Font::bold));
+                g.drawFittedText(text, r, Justification::centredLeft, 1);
+            }
+
+            String text;
+            Colour activeColour{Colour(0xffe08b3e)};
+            bool showDot = false;
+            bool active = false;
+        };
+
+        void updateStates()
+        {
+            if (!owner) {
+                stopTimer();
+                return;
+            }
+            metronomeRow.setActiveState(owner->isMetronomeActiveFromStage());
+            backingRow.activeColour = Colour(0xff34b3c8);
+            backingRow.setActiveState(owner->isBackingActiveFromStage());
+        }
+
+        void timerCallback() override { updateStates(); }
+
+        Component::SafePointer<RoomSurface> owner;
+        ToolRow metronomeRow;
+        ToolRow backingRow;
+        ToolRow settingsRow;
+        ToolRow leaveRow;
+    };
+
+    class ModulesPopover final : public Component, private Timer
+    {
+    public:
+        explicit ModulesPopover(RoomSurface& ownerIn) : owner(&ownerIn)
+        {
+            setOpaque(true);
+            setSize(300, padTop + titleH + 4 + subtitleH + 8 + rowH * 4 + padBottom);
+            rows[0].module = roommixer::View::MixerModule::metronome;
+            rows[0].dotColour = Colour(0xffe08b3e);
+            rows[1].module = roommixer::View::MixerModule::backing;
+            rows[1].dotColour = Colour(0xff34b3c8);
+            rows[2].module = roommixer::View::MixerModule::sharedReverb;
+            rows[2].dotColour = Colour(0xff39b5b0);
+            rows[3].module = roommixer::View::MixerModule::aux2;
+            rows[3].dotColour = Colour(0xff9b6bff);
+
+            Component::SafePointer<RoomSurface> safeOwner = &ownerIn;
+            for (auto& row : rows) {
+                row.setWantsKeyboardFocus(true);
+                row.setMouseClickGrabsKeyboardFocus(false);
+                const auto module = row.module;
+                row.onClick = [safeOwner, module] {
+                    if (safeOwner)
+                        safeOwner->setMixerModuleVisibleLocal(module, !safeOwner->isMixerModuleVisibleLocal(module));
+                };
+                addAndMakeVisible(row);
+            }
+            refreshLocalizedText();
+            startTimerHz(10);
+        }
+
+        ~ModulesPopover() override { stopTimer(); }
+
+        void refreshLocalizedText()
+        {
+            refreshRows();
+            repaint();
+        }
+
+        void paint(Graphics& g) override
+        {
+            g.fillAll(Colour(0xf21c1827));
+            g.setColour(textPrimary);
+            g.setFont(roomFont(14.0f, Font::bold));
+            g.drawFittedText(TRANS("Mixer modules"), titleRect, Justification::centredLeft, 1);
+            g.setColour(textSecondary);
+            g.setFont(roomFont(11.0f));
+            g.drawFittedText(TRANS("Changes what's shown only — playback and routing stay as they are"), subtitleRect,
+                             Justification::topLeft, 2);
+            g.setColour(Colour(0x14ffffff));
+            for (int i = 1; i < 4; ++i)
+                g.fillRect(10, rows[i].getY(), getWidth() - 20, 1);
+        }
+
+        void resized() override
+        {
+            auto area = getLocalBounds().reduced(10, 0);
+            int y = padTop;
+            titleRect = {area.getX(), y, area.getWidth(), titleH};
+            y += titleH + 4;
+            subtitleRect = {area.getX(), y, area.getWidth(), subtitleH};
+            y += subtitleH + 8;
+            for (auto& row : rows) {
+                row.setBounds(area.getX(), y, area.getWidth(), rowH);
+                y += rowH;
+            }
+        }
+
+    private:
+        static constexpr int padTop = 10;
+        static constexpr int padBottom = 10;
+        static constexpr int titleH = 20;
+        static constexpr int subtitleH = 34;
+        static constexpr int rowH = 44;
+
+        class ModuleRow final : public Button
+        {
+        public:
+            ModuleRow() : Button("moduleRow") { setMouseCursor(MouseCursor::PointingHandCursor); }
+
+            roommixer::View::MixerModule module = roommixer::View::MixerModule::metronome;
+            Colour dotColour{Colour(0xffe08b3e)};
+
+            void setState(bool visibleIn, bool activeIn, const String& nameIn, const String& inUseIn)
+            {
+                if (visible == visibleIn && active == activeIn && name == nameIn && inUseText == inUseIn)
+                    return;
+                visible = visibleIn;
+                active = activeIn;
+                name = nameIn;
+                inUseText = inUseIn;
+                setTitle(name);
+                setTooltip(name);
+                repaint();
+            }
+
+            void paintButton(Graphics& g, bool hovered, bool pressed) override
+            {
+                auto b = getLocalBounds().toFloat();
+                if (shouldDrawFocusRing(*this)) {
+                    g.setColour(focusRing);
+                    g.drawRoundedRectangle(b.reduced(1.0f), 8.0f, 1.6f);
+                }
+                if (hovered || pressed) {
+                    g.setColour(Colour(pressed ? 0x22ffffff : 0x14ffffff));
+                    g.fillRoundedRectangle(b.reduced(1.0f), 8.0f);
+                }
+                auto r = getLocalBounds().reduced(10, 0);
+
+                auto toggleArea = r.removeFromRight(42);
+                auto track = toggleArea.withSizeKeepingCentre(36, 20).toFloat();
+                g.setColour(visible ? dotColour.withAlpha(0.92f) : Colour(0x33ffffff));
+                g.fillRoundedRectangle(track, 10.0f);
+                g.setColour(visible ? dotColour : Colour(0x44ffffff));
+                g.drawRoundedRectangle(track, 10.0f, 1.0f);
+                const float knobX = visible ? track.getRight() - 18.0f : track.getX() + 2.0f;
+                g.setColour(visible ? Colours::white : Colour(0xffb6adc8));
+                g.fillEllipse(knobX, track.getCentreY() - 8.0f, 16.0f, 16.0f);
+
+                auto dotSlot = r.removeFromLeft(18);
+                const float cx = (float)dotSlot.getCentreX();
+                const float cy = (float)dotSlot.getCentreY();
+                g.setColour(dotColour.withAlpha(visible ? 1.0f : 0.62f));
+                g.fillEllipse(cx - 4.0f, cy - 4.0f, 8.0f, 8.0f);
+
+                auto badge = active ? r.removeFromRight(56) : Rectangle<int>();
+                const auto nameFont = roomFont(12.5f, Font::bold);
+                g.setFont(nameFont);
+                g.setColour(visible ? textPrimary : textSecondary);
+                g.drawFittedText(name, r, Justification::centredLeft, 1);
+
+                if (active && !badge.isEmpty()) {
+                    const auto badgeFont = roomFont(9.5f, Font::bold);
+                    const int badgeW = GlyphArrangement::getStringWidthInt(badgeFont, inUseText) + 14;
+                    auto badgeRect = badge.withSizeKeepingCentre(jmin(badgeW, badge.getWidth()), 18);
+                    g.setColour(dotColour.withAlpha(0.22f));
+                    g.fillRoundedRectangle(badgeRect.toFloat(), 9.0f);
+                    g.setColour(dotColour.withAlpha(0.65f));
+                    g.drawRoundedRectangle(badgeRect.toFloat(), 9.0f, 1.0f);
+                    g.setColour(dotColour.interpolatedWith(Colours::white, 0.35f));
+                    g.setFont(badgeFont);
+                    g.drawFittedText(inUseText, badgeRect, Justification::centred, 1);
+                }
+            }
+
+            bool visible = false;
+            bool active = false;
+            String name;
+            String inUseText;
+        };
+
+        String moduleLabel(roommixer::View::MixerModule module) const
+        {
+            switch (module) {
+            case roommixer::View::MixerModule::metronome:
+                return TRANS("Metronome");
+            case roommixer::View::MixerModule::backing:
+                return TRANS("Backing");
+            case roommixer::View::MixerModule::sharedReverb:
+                return TRANS("Shared reverb");
+            case roommixer::View::MixerModule::aux2:
+                return TRANS("AUX 2");
+            }
+            return {};
+        }
+
+        void refreshRows()
+        {
+            if (!owner)
+                return;
+            const auto inUse = TRANS("In use");
+            for (auto& row : rows)
+                row.setState(owner->isMixerModuleVisibleLocal(row.module), owner->isMixerModuleActiveLocal(row.module),
+                             moduleLabel(row.module), inUse);
+        }
+
+        void timerCallback() override
+        {
+            if (!owner) {
+                stopTimer();
+                return;
+            }
+            refreshRows();
+        }
+
+        Component::SafePointer<RoomSurface> owner;
+        ModuleRow rows[4];
+        Rectangle<int> titleRect;
+        Rectangle<int> subtitleRect;
+    };
+
+    class ModulesCoachMark final : public Component
+    {
+    public:
+        explicit ModulesCoachMark(RoomSurface&)
+        {
+            setOpaque(true);
+            setSize(296, 122);
+            gotIt.setButtonText(TRANS("Got it"));
+            gotIt.setTitle(TRANS("Got it"));
+            gotIt.setTooltip(TRANS("Got it"));
+            gotIt.setWantsKeyboardFocus(true);
+            gotIt.setMouseClickGrabsKeyboardFocus(false);
+            gotIt.onClick = [this] {
+                if (auto* box = findParentComponentOfClass<CallOutBox>())
+                    box->dismiss();
+            };
+            addAndMakeVisible(gotIt);
+        }
+
+        void refreshLocalizedText()
+        {
+            gotIt.setButtonText(TRANS("Got it"));
+            gotIt.setTitle(TRANS("Got it"));
+            gotIt.setTooltip(TRANS("Got it"));
+            repaint();
+        }
+
+        void paint(Graphics& g) override
+        {
+            g.fillAll(Colour(0xf21c1827));
+            auto area = getLocalBounds().reduced(14, 10);
+            area.removeFromBottom(34);
+            g.setColour(textPrimary);
+            g.setFont(roomFont(12.0f));
+            g.drawFittedText(TRANS("Use Modules to choose what shows here. Hiding a strip never stops playback."), area,
+                             Justification::topLeft, 4);
+        }
+
+        void resized() override
+        {
+            auto area = getLocalBounds().reduced(14, 10);
+            gotIt.setBounds(area.removeFromBottom(28).removeFromRight(88));
+        }
+
+    private:
+        RoomButton gotIt{RoomButton::Style::primary};
+    };
 
     // Re-applies every static localized string on the surface. Dynamic,
     // state-dependent strings (room title, mute label, copy buttons,
@@ -5704,6 +6433,15 @@ public:
         meter.setTooltip(TRANS("Your input"));
         mixerHeader.refreshLocalizedText();
         controls.refreshLocalizedText();
+        toolsButton.setButtonText(TRANS("Tools") + " " + String::fromUTF8("\xE2\x96\xBE"));
+        toolsButton.setTitle(TRANS("Tools"));
+        toolsButton.setTooltip(TRANS("Tools"));
+        if (auto* popup = toolsPopover.getComponent())
+            popup->refreshLocalizedText();
+        if (auto* popup = modulesPopover.getComponent())
+            popup->refreshLocalizedText();
+        if (auto* mark = modulesCoachMark.getComponent())
+            mark->refreshLocalizedText();
         if (embeddedMixer)
             embeddedMixer->refreshLocalizedText();
 
@@ -6024,6 +6762,7 @@ public:
     bool liveModeUpdating = false;
     RoomButton leave { RoomButton::Style::danger };
     RoomButton mute { RoomButton::Style::pill };
+    RoomButton toolsButton{RoomButton::Style::ghost};
     class KnockBanner final : public Component
     {
     public:
@@ -6350,10 +7089,17 @@ public:
         const String supportDir = selfAvatarSupportDir();
         if (supportDir.isEmpty())
             return;
+        if (!File(supportDir).getChildFile("avatars").getChildFile("self.jpg").existsAsFile())
+            return;
+        if (avatarLoadThread.joinable())
+            avatarLoadThread.join();
         Component::SafePointer<RoomSurface> safeThis(this);
-        std::thread([safeThis, supportDir] {
+        auto shuttingDown = avatarShuttingDown;
+        avatarLoadThread = std::thread([safeThis, shuttingDown, supportDir] {
             roomavatar::ImageBuffer loaded;
             if (!roomavatar::loadAvatarImage(supportDir.toStdString(), loaded))
+                return;
+            if (shuttingDown && shuttingDown->load(std::memory_order_acquire))
                 return;
             MessageManager::callAsync([safeThis, loaded]() mutable {
                 if (!safeThis)
@@ -6365,7 +7111,7 @@ public:
                 safeThis->selfAvatarCustom = true;
                 safeThis->refreshAvatarViews();
             });
-        }).detach();
+        });
     }
 
     void openAvatarPopover(Component* anchor)
@@ -6412,10 +7158,13 @@ public:
         }
         if (avatarPopover)
             avatarPopover->clearError();
+        if (avatarImportThread.joinable())
+            avatarImportThread.join();
         selfAvatarImporting = true;
         const String path = file.getFullPathName();
         Component::SafePointer<RoomSurface> safeThis(this);
-        std::thread([safeThis, path, supportDir] {
+        auto shuttingDown = avatarShuttingDown;
+        avatarImportThread = std::thread([safeThis, shuttingDown, path, supportDir] {
             auto result = std::make_shared<AvatarImportResult>();
             roomavatar::ImageBuffer source;
             if (!decodeAvatarSourceFileToBuffer(path, source)) {
@@ -6427,11 +7176,13 @@ public:
                 else
                     result->error = AvatarImportResult::Error::saveFailed;
             }
+            if (shuttingDown && shuttingDown->load(std::memory_order_acquire))
+                return;
             MessageManager::callAsync([safeThis, result] {
                 if (safeThis)
                     safeThis->finishAvatarImport(result);
             });
-        }).detach();
+        });
     }
 
     void finishAvatarImport(const std::shared_ptr<AvatarImportResult>& result)
@@ -6859,6 +7610,7 @@ public:
     std::function<void(bool)> onTogglePiP;
     std::function<void(const String&)> onSendChatMessage;
     std::function<void()> onOpenRecents;
+    std::function<void()> onOpenBackingDrawer;
     std::function<void(const AooServerConnectionInfo&)> onReconnectRecent;
     std::function<void()> onToggleLocalServer;
     std::function<void()> onUseLocalServerAddress;
@@ -6887,6 +7639,11 @@ public:
     int lastSeenChatEventCount = 0;
     int chatUnreadCount = 0;
     bool lastMetStripActive = false;
+    bool lastBackingPlaying = false;
+    bool lastSharedReverbHosting = false;
+    Component::SafePointer<ToolsPopover> toolsPopover;
+    Component::SafePointer<ModulesPopover> modulesPopover;
+    Component::SafePointer<ModulesCoachMark> modulesCoachMark;
     int customMixerHeight = -1;
     String selfName, selfInitial;
     Rectangle<float> selfAvatarBounds;
@@ -6895,6 +7652,9 @@ public:
     bool selfAvatarImporting = false;
     OwnPeerTile ownPeerTile;
     std::unique_ptr<FileChooser> avatarFileChooser;
+    std::shared_ptr<std::atomic<bool>> avatarShuttingDown = std::make_shared<std::atomic<bool>>(false);
+    std::thread avatarLoadThread;
+    std::thread avatarImportThread;
     bool inRoom = false;
     int formWidth = 0;
     int controlBarHeight = 0;
@@ -6914,6 +7674,24 @@ public:
 void SonobusAudioProcessorEditor::RoomSurfaceDeleter::operator()(RoomSurface* surface) const
 {
     delete surface;
+}
+
+bool SonobusAudioProcessorEditor::isRoomMixerExpandedForTest() const
+{
+    return roomHome && roomHome->isMixerExpanded();
+}
+
+bool SonobusAudioProcessorEditor::setRoomMixerExpandedForTest(bool expanded)
+{
+    if (!roomHome)
+        return false;
+    roomHome->setMixerExpandedForTest(expanded);
+    return roomHome->isMixerExpanded() == expanded;
+}
+
+bool SonobusAudioProcessorEditor::handleRoomEscapeForTest()
+{
+    return roomHome && roomHome->handleEscapeKey();
 }
 
 void SonobusAudioProcessorEditor::applyLanguageLive(const String & langCode)

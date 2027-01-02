@@ -117,6 +117,11 @@ public:
     void updateUseKeybindings();
     void refreshSimpleRoomHomeData();
 
+    // Test hooks for the stage-first / advanced mixer state machine.
+    bool isRoomMixerExpandedForTest() const;
+    bool setRoomMixerExpandedForTest(bool expanded);
+    bool handleRoomEscapeForTest();
+
 private:
     SonobusAudioProcessor& processor;
 

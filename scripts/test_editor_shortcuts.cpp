@@ -103,6 +103,15 @@ int main()
             ok &= check(chatInfo.defaultKeypresses.contains(chatShiftC),
                         "loading legacy DisableKeyShortcuts=true still keeps shortcuts active");
         }
+
+        // PR3: Esc collapses an expanded Advanced Mixer back to the Stage.
+        ok &= check(!editor.isRoomMixerExpandedForTest(), "room mixer starts collapsed to Stage");
+        ok &= check(editor.setRoomMixerExpandedForTest(true), "room mixer expands via Mixer toggle");
+        ok &= check(editor.isRoomMixerExpandedForTest(), "room mixer reports expanded");
+        ok &= check(editor.handleRoomEscapeForTest(), "Esc is consumed while mixer is expanded");
+        ok &= check(!editor.isRoomMixerExpandedForTest(), "Esc collapses mixer back to Stage");
+        ok &= check(editor.setRoomMixerExpandedForTest(true), "room mixer can re-expand after Esc collapse");
+        ok &= check(editor.setRoomMixerExpandedForTest(false), "room mixer can be collapsed explicitly");
     }
 
     if (!ok)

@@ -714,12 +714,15 @@ class View final : public juce::Component, public juce::DragAndDropContainer, pr
 public:
     static constexpr int toolbarHeight = 32;
     static constexpr int defaultInputBayWidth = 116;
+    enum class MixerModule { metronome, backing, sharedReverb, aux2 };
+    static constexpr int kNumMixerModules = 4;
     static constexpr int embeddedMinWidth =
-        LocalInputsStrip::collapsedWidth + 6 +
-        (12 + MetronomeStrip::width + 5 + BackingTrackStrip::width + 5 + SharedReverbStrip::width + 5 +
-         SharedAux2Strip::width + 5 + MasterStrip::width) +
-        4 + 5 + SelfStreamStrip::width + 5;
+        LocalInputsStrip::collapsedWidth + 6 + (12 + MasterStrip::width) + 4 + 5 + SelfStreamStrip::width + 5;
     int getBusBayWidth() const noexcept;
+    bool isModuleVisible(MixerModule module) const noexcept;
+    void setModuleVisible(MixerModule module, bool visible);
+    bool isModuleActive(MixerModule module) const;
+    int getVisibleModuleCount() const noexcept;
     static constexpr int kMeterTimerId = 1;
     static constexpr int kControlTimerId = 2;
     static constexpr int kMeterTimerHz = 60;
@@ -839,6 +842,8 @@ private:
 
     void layoutBusBay();
 
+    bool applyModuleVisibility(bool force = false, bool triggerLayout = true);
+
     roomstyle::RoomLookAndFeel lookAndFeel;
     SonobusAudioProcessor& processor;
     juce::Component desk, busBay;
@@ -867,6 +872,7 @@ private:
     ToolbarIconButton recSettingsButton{ToolbarIconButton::Icon::gear};
     juce::Component vcaBay;
     bool vcaBayVisible = false;
+    bool lastModuleVisible[kNumMixerModules] = {false, false, false, false};
     struct VcaStripUi {
         int groupIndex = 0;
         juce::Label title;

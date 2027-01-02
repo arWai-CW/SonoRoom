@@ -358,6 +358,7 @@ public:
     String getCurrentJoinedGroup() const ;
     bool isSharedReverbAvailable() const;
     bool isSharedReverbHosting() const { return sharedReverbHosting.load(std::memory_order_acquire); }
+    bool isSharedReverbActive() const { return isSharedReverbHosting() || getSharedReverbHost().isNotEmpty(); }
     String getSharedReverbHost() const;
     void requestSharedReverb(bool enable);
     bool setSharedReverbPlugin(std::unique_ptr<AudioPluginInstance> plugin, const MemoryBlock* savedState = nullptr);
@@ -1013,6 +1014,51 @@ public:
         if (seen == avatarCoachSeen)
             return;
         avatarCoachSeen = seen;
+        notifyPersistentStateChanged();
+    }
+    bool isMixerMetronomeModuleVisible() const { return mixerMetronomeModuleVisible; }
+    void setMixerMetronomeModuleVisible(bool visible)
+    {
+        if (visible == mixerMetronomeModuleVisible)
+            return;
+        mixerMetronomeModuleVisible = visible;
+        notifyPersistentStateChanged();
+    }
+    bool isMixerBackingModuleVisible() const { return mixerBackingModuleVisible; }
+    void setMixerBackingModuleVisible(bool visible)
+    {
+        if (visible == mixerBackingModuleVisible)
+            return;
+        mixerBackingModuleVisible = visible;
+        notifyPersistentStateChanged();
+    }
+    bool isMixerSharedReverbModuleVisible() const
+    {
+        return mixerSharedReverbModuleExplicit ? mixerSharedReverbModuleVisible : isSharedReverbActive();
+    }
+    void setMixerSharedReverbModuleVisible(bool visible)
+    {
+        const bool wasExplicit = mixerSharedReverbModuleExplicit;
+        const bool wasEffective = isMixerSharedReverbModuleVisible();
+        mixerSharedReverbModuleExplicit = true;
+        mixerSharedReverbModuleVisible = visible;
+        if (!wasExplicit || wasEffective != visible)
+            notifyPersistentStateChanged();
+    }
+    bool isMixerAux2ModuleVisible() const { return mixerAux2ModuleVisible; }
+    void setMixerAux2ModuleVisible(bool visible)
+    {
+        if (visible == mixerAux2ModuleVisible)
+            return;
+        mixerAux2ModuleVisible = visible;
+        notifyPersistentStateChanged();
+    }
+    bool isMixerModulesCoachSeen() const { return mixerModulesCoachSeen; }
+    void setMixerModulesCoachSeen(bool seen)
+    {
+        if (seen == mixerModulesCoachSeen)
+            return;
+        mixerModulesCoachSeen = seen;
         notifyPersistentStateChanged();
     }
 
@@ -1928,6 +1974,12 @@ private:
     int mixerLiveSmoothDurationMs = 1500;
     std::atomic<bool> liveModeEnabled{false};
     bool avatarCoachSeen = false;
+    bool mixerMetronomeModuleVisible = false;
+    bool mixerBackingModuleVisible = false;
+    bool mixerSharedReverbModuleVisible = false;
+    bool mixerSharedReverbModuleExplicit = false;
+    bool mixerAux2ModuleVisible = false;
+    bool mixerModulesCoachSeen = false;
     VideoLinkInfo mVideoLinkInfo;
 
     File mSupportDir;

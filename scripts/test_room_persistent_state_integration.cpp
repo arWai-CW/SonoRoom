@@ -256,6 +256,12 @@ int main()
 
         ok &= check(!processor->isAvatarCoachSeen(), "avatarCoachSeen defaults false");
         processor->setAvatarCoachSeen(true);
+        // PR3 mixer module visibility + coach mark preferences persist with the room state.
+        processor->setMixerMetronomeModuleVisible(true);
+        processor->setMixerBackingModuleVisible(true);
+        processor->setMixerSharedReverbModuleVisible(false);
+        processor->setMixerAux2ModuleVisible(true);
+        processor->setMixerModulesCoachSeen(true);
 
         // Submit burst of snapshots and verify background coalescing & disk write.
         for (int i = 0; i < 8; ++i) {
@@ -295,6 +301,12 @@ int main()
         ok &= check(!restoredProc->isSharedReverbHearEnabled(), "reloaded sharedReverbHearEnabled preserved");
         ok &= check(restoredProc->isLiveModeEnabled(), "reloaded liveModeEnabled preserved");
         ok &= check(restoredProc->isAvatarCoachSeen(), "reloaded avatarCoachSeen preserved");
+        ok &= check(restoredProc->isMixerMetronomeModuleVisible(), "reloaded mixerMetronomeModuleVisible preserved");
+        ok &= check(restoredProc->isMixerBackingModuleVisible(), "reloaded mixerBackingModuleVisible preserved");
+        ok &= check(!restoredProc->isMixerSharedReverbModuleVisible(),
+                    "reloaded explicit hidden mixerSharedReverbModuleVisible preserved");
+        ok &= check(restoredProc->isMixerAux2ModuleVisible(), "reloaded mixerAux2ModuleVisible preserved");
+        ok &= check(restoredProc->isMixerModulesCoachSeen(), "reloaded mixerModulesCoachSeen preserved");
     }
     tempFile.deleteFile();
 
