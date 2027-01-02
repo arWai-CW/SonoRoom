@@ -409,8 +409,7 @@ String SonobusAudioProcessor::getRemotePeerDisplayName(int index) const
         if (peer->advertisedNickname.isNotEmpty())
             return peer->advertisedNickname;
         return String::fromUTF8(roomlivemode::formatPeerAddressForDisplay(
-                                    isLiveModeEnabled(), peer->endpoint->ipaddr.toStdString(),
-                                    peer->endpoint->port)
+                                    isLiveModeEnabled(), peer->endpoint->ipaddr.toStdString(), peer->endpoint->port)
                                     .c_str());
     }
     return {};

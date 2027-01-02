@@ -853,7 +853,11 @@ public:
         setHeld(false);
     }
 
-    void mouseEnter(const MouseEvent&) override { hovered = true; repaint(); }
+    void mouseEnter(const MouseEvent&) override
+    {
+        hovered = true;
+        repaint();
+    }
     void mouseExit(const MouseEvent&) override
     {
         hovered = false;
@@ -933,7 +937,7 @@ public:
         g.drawRoundedRectangle(bounds, radius, 1.2f);
         const float iconSize = jmin(17.0f, jmax(12.0f, jmin(bounds.getWidth(), bounds.getHeight()) * 0.62f));
         const auto iconArea = juce::Rectangle<float>(bounds.getCentreX() - iconSize * 0.5f,
-                                                    bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize);
+                                                     bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize);
         const bool revealing = isRevealing();
         RoomButton::drawIcon(g, (liveModeEnabled && !revealing) ? RoomButton::Icon::eyeSlash : RoomButton::Icon::eye,
                              iconArea, revealing ? violetAccent : textSecondary);

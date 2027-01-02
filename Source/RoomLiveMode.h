@@ -10,11 +10,9 @@ namespace roomlivemode
 inline constexpr const char* kMaskedServerAddress =
     "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2.\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2."
     "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2.\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
-inline constexpr const char* kMaskedRoomCode =
-    "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2"
-    "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
-inline constexpr const char* kMaskedPort =
-    "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
+inline constexpr const char* kMaskedRoomCode = "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2"
+                                               "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
+inline constexpr const char* kMaskedPort = "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
 
 inline std::string maskedServerAddress()
 {
@@ -80,17 +78,13 @@ inline std::string formatPeerAddressForDisplay(bool liveModeEnabled, std::string
 
 // A tiny state helper shared by the hold-to-peek buttons. The real value is
 // only ever surfaced while the button is physically held and Live mode is on.
-struct PeekState
-{
+struct PeekState {
     bool held = false;
 
     void press() noexcept { held = true; }
     void release() noexcept { held = false; }
 
-    bool shouldReveal(bool liveModeEnabled) const noexcept
-    {
-        return liveModeEnabled && held;
-    }
+    bool shouldReveal(bool liveModeEnabled) const noexcept { return liveModeEnabled && held; }
 };
 
 namespace detail
@@ -119,16 +113,14 @@ inline bool isIpv4(std::string_view token)
 {
     int parts = 0;
     size_t pos = 0;
-    while (pos <= token.size())
-    {
+    while (pos <= token.size()) {
         const size_t dot = token.find('.', pos);
         const size_t end = dot == std::string_view::npos ? token.size() : dot;
         const size_t len = end - pos;
         if (len == 0 || len > 3)
             return false;
         int value = 0;
-        for (size_t i = pos; i < end; ++i)
-        {
+        for (size_t i = pos; i < end; ++i) {
             if (!isAsciiDigit(token[i]))
                 return false;
             value = value * 10 + (token[i] - '0');
@@ -152,14 +144,12 @@ inline bool looksLikeHostName(std::string_view token)
         return token == "localhost";
     size_t pos = 0;
     bool sawLetter = false;
-    while (pos <= token.size())
-    {
+    while (pos <= token.size()) {
         const size_t dot = token.find('.', pos);
         const size_t end = dot == std::string_view::npos ? token.size() : dot;
         if (end == pos)
             return false;
-        for (size_t i = pos; i < end; ++i)
-        {
+        for (size_t i = pos; i < end; ++i) {
             const char c = token[i];
             if (!(isAsciiAlpha(c) || isAsciiDigit(c) || c == '-'))
                 return false;
@@ -186,8 +176,7 @@ inline bool looksLikeIpv6(std::string_view token)
 {
     int colons = 0;
     bool hasHex = false;
-    for (const char c : token)
-    {
+    for (const char c : token) {
         if (c == ':')
             ++colons;
         else if (isHexDigit(c))
@@ -203,8 +192,7 @@ inline bool isPortToken(std::string_view token)
     if (token.empty() || token.size() > 5)
         return false;
     int value = 0;
-    for (const char c : token)
-    {
+    for (const char c : token) {
         if (!isAsciiDigit(c))
             return false;
         value = value * 10 + (c - '0');
@@ -222,11 +210,9 @@ inline bool matchAddressToken(std::string_view text, size_t pos, size_t& end)
     if (pos > 0 && isHostChar(text[pos - 1]))
         return false;
 
-    if (text[pos] == '[')
-    {
+    if (text[pos] == '[') {
         size_t close = pos + 1;
-        while (close < n && text[close] != ']')
-        {
+        while (close < n && text[close] != ']') {
             if (!(isHexDigit(text[close]) || text[close] == ':' || text[close] == '.'))
                 return false;
             ++close;
@@ -234,8 +220,7 @@ inline bool matchAddressToken(std::string_view text, size_t pos, size_t& end)
         if (close >= n || !looksLikeIpv6(text.substr(pos + 1, close - pos - 1)))
             return false;
         size_t candidateEnd = close + 1;
-        if (candidateEnd < n && text[candidateEnd] == ':')
-        {
+        if (candidateEnd < n && text[candidateEnd] == ':') {
             size_t portEnd = candidateEnd + 1;
             while (portEnd < n && isAsciiDigit(text[portEnd]))
                 ++portEnd;
@@ -257,10 +242,8 @@ inline bool matchAddressToken(std::string_view text, size_t pos, size_t& end)
         return false;
     const auto token = text.substr(pos, trimmedEnd - pos);
 
-    if (token.find(':') == std::string_view::npos)
-    {
-        if (isIpv4(token) || looksLikeHostName(token))
-        {
+    if (token.find(':') == std::string_view::npos) {
+        if (isIpv4(token) || looksLikeHostName(token)) {
             end = trimmedEnd;
             return true;
         }
@@ -269,20 +252,17 @@ inline bool matchAddressToken(std::string_view text, size_t pos, size_t& end)
 
     const size_t firstColon = token.find(':');
     const size_t lastColon = token.rfind(':');
-    if (firstColon == lastColon)
-    {
+    if (firstColon == lastColon) {
         const auto host = token.substr(0, firstColon);
         const auto port = token.substr(firstColon + 1);
-        if (isPortToken(port) && (isIpv4(host) || looksLikeHostName(host)))
-        {
+        if (isPortToken(port) && (isIpv4(host) || looksLikeHostName(host))) {
             end = trimmedEnd;
             return true;
         }
         return false;
     }
 
-    if (looksLikeIpv6(token))
-    {
+    if (looksLikeIpv6(token)) {
         end = trimmedEnd;
         return true;
     }
@@ -299,17 +279,14 @@ inline std::string sanitizeText(std::string_view text)
     out.reserve(text.size());
     const size_t n = text.size();
     size_t i = 0;
-    while (i < n)
-    {
+    while (i < n) {
         constexpr std::string_view joinPrefix = "sonoroom://join/";
-        if (text.substr(i).rfind(joinPrefix, 0) == 0)
-        {
+        if (text.substr(i).rfind(joinPrefix, 0) == 0) {
             size_t j = i + joinPrefix.size();
-            while (j < n)
-            {
+            while (j < n) {
                 const char c = text[j];
-                const bool tokenChar = detail::isAsciiAlpha(c) || detail::isAsciiDigit(c) || c == '-' || c == '_'
-                                       || c == '=' || c == '%' || c == '.';
+                const bool tokenChar = detail::isAsciiAlpha(c) || detail::isAsciiDigit(c) || c == '-' || c == '_' ||
+                                       c == '=' || c == '%' || c == '.';
                 if (!tokenChar)
                     break;
                 ++j;
@@ -320,23 +297,20 @@ inline std::string sanitizeText(std::string_view text)
         }
 
         // Standalone "port 10999" phrases in server status/error text.
-        if (i + 4 <= n && (i == 0 || !detail::isAsciiAlpha(text[i - 1]))
-            && detail::isAsciiAlpha(text[i]) && detail::isAsciiAlpha(text[i + 1])
-            && detail::isAsciiAlpha(text[i + 2]) && detail::isAsciiAlpha(text[i + 3]))
-        {
+        if (i + 4 <= n && (i == 0 || !detail::isAsciiAlpha(text[i - 1])) && detail::isAsciiAlpha(text[i]) &&
+            detail::isAsciiAlpha(text[i + 1]) && detail::isAsciiAlpha(text[i + 2]) &&
+            detail::isAsciiAlpha(text[i + 3])) {
             const auto word = text.substr(i, 4);
-            const bool isPortWord = (word[0] == 'p' || word[0] == 'P') && (word[1] == 'o' || word[1] == 'O')
-                && (word[2] == 'r' || word[2] == 'R') && (word[3] == 't' || word[3] == 'T');
-            if (isPortWord)
-            {
+            const bool isPortWord = (word[0] == 'p' || word[0] == 'P') && (word[1] == 'o' || word[1] == 'O') &&
+                                    (word[2] == 'r' || word[2] == 'R') && (word[3] == 't' || word[3] == 'T');
+            if (isPortWord) {
                 size_t j = i + 4;
                 while (j < n && text[j] == ' ')
                     ++j;
                 size_t digitStart = j;
                 while (j < n && detail::isAsciiDigit(text[j]))
                     ++j;
-                if (j > digitStart && detail::isPortToken(text.substr(digitStart, j - digitStart)))
-                {
+                if (j > digitStart && detail::isPortToken(text.substr(digitStart, j - digitStart))) {
                     out.append(text.substr(i, digitStart - i));
                     out += kMaskedPort;
                     i = j;
@@ -346,14 +320,12 @@ inline std::string sanitizeText(std::string_view text)
         }
 
         // Standalone ":port" not attached to a preceding host character.
-        if (text[i] == ':' && i + 1 < n && detail::isAsciiDigit(text[i + 1])
-            && (i == 0 || (!detail::isHostChar(text[i - 1]) && text[i - 1] != ':')))
-        {
+        if (text[i] == ':' && i + 1 < n && detail::isAsciiDigit(text[i + 1]) &&
+            (i == 0 || (!detail::isHostChar(text[i - 1]) && text[i - 1] != ':'))) {
             size_t j = i + 1;
             while (j < n && detail::isAsciiDigit(text[j]))
                 ++j;
-            if (detail::isPortToken(text.substr(i + 1, j - i - 1)))
-            {
+            if (detail::isPortToken(text.substr(i + 1, j - i - 1))) {
                 out += ':';
                 out += kMaskedPort;
                 i = j;
@@ -362,15 +334,13 @@ inline std::string sanitizeText(std::string_view text)
         }
 
         constexpr std::string_view roomPrefix = "room:";
-        if (text.substr(i).rfind(roomPrefix, 0) == 0)
-        {
+        if (text.substr(i).rfind(roomPrefix, 0) == 0) {
             size_t codeEnd = i + roomPrefix.size();
-            while (codeEnd < n && text[codeEnd] != '@' && text[codeEnd] != ' ' && text[codeEnd] != '\t'
-                   && text[codeEnd] != '\n' && text[codeEnd] != '\r' && text[codeEnd] != ','
-                   && text[codeEnd] != ')' && text[codeEnd] != ']')
+            while (codeEnd < n && text[codeEnd] != '@' && text[codeEnd] != ' ' && text[codeEnd] != '\t' &&
+                   text[codeEnd] != '\n' && text[codeEnd] != '\r' && text[codeEnd] != ',' && text[codeEnd] != ')' &&
+                   text[codeEnd] != ']')
                 ++codeEnd;
-            if (codeEnd > i + roomPrefix.size() && codeEnd < n && text[codeEnd] == '@')
-            {
+            if (codeEnd > i + roomPrefix.size() && codeEnd < n && text[codeEnd] == '@') {
                 out += roomPrefix;
                 out += maskedRoomCode();
                 out += '@';
@@ -380,8 +350,7 @@ inline std::string sanitizeText(std::string_view text)
         }
 
         size_t tokenEnd = 0;
-        if (detail::matchAddressToken(text, i, tokenEnd))
-        {
+        if (detail::matchAddressToken(text, i, tokenEnd)) {
             out += kMaskedServerAddress;
             i = tokenEnd;
             continue;
@@ -394,8 +363,7 @@ inline std::string sanitizeText(std::string_view text)
 
 inline bool containsRawAddress(std::string_view text)
 {
-    for (size_t i = 0; i < text.size(); ++i)
-    {
+    for (size_t i = 0; i < text.size(); ++i) {
         size_t end = 0;
         if (detail::matchAddressToken(text, i, end))
             return true;

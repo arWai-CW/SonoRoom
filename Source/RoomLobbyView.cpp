@@ -1737,8 +1737,7 @@ bool RoomLobbyView::copyInfoToClipboard()
         return false;
 
     const bool isPublic = joined ? currConnectionInfo.groupIsPublic : privateFormUsesPublicInvite;
-    const auto manualServerText =
-        processor.isLiveModeEnabled() ? rawPrivateServer : privateServerEditor.getText();
+    const auto manualServerText = processor.isLiveModeEnabled() ? rawPrivateServer : privateServerEditor.getText();
     const auto server = joined ? RoomServerAddress::parse(connectionHostText(currConnectionInfo))
                                : RoomServerAddress::parse(manualServerText.trim());
     const auto invite = !isPublic && groupPassword.isEmpty() && RoomInvite::parseCode(groupName) == groupName

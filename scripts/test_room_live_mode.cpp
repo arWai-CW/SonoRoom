@@ -40,12 +40,14 @@ int main()
 
     // Fixed-width masks: three bullets per group / four dot-separated groups,
     // eight bullets for room codes.
-    expectEqual(maskedServerAddress(), "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2.\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2."
-                                           "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2.\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2",
-                 "server mask bytes");
-    expectEqual(maskedRoomCode(), "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2"
-                                      "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2",
-                 "room code mask bytes");
+    expectEqual(maskedServerAddress(),
+                "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2.\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2."
+                "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2.\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2",
+                "server mask bytes");
+    expectEqual(maskedRoomCode(),
+                "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2"
+                "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2",
+                "room code mask bytes");
     assert(maskedServerAddress().size() == 39);
     assert(maskedRoomCode().size() == 24);
     assert(isMaskedServerAddress(maskedServerAddress()));
@@ -56,14 +58,14 @@ int main()
     expectEqual(maskRoomCode(""), "", "empty code stays empty");
     expectEqual(maskServerAddress("a.b:1"), maskedServerAddress(), "short server fixed width");
     expectEqual(maskServerAddress("very-long-subdomain.rehearsal.example.com:10998"), maskedServerAddress(),
-                 "long server fixed width");
+                "long server fixed width");
     expectEqual(maskRoomCode("abc"), maskedRoomCode(), "short code fixed width");
     expectEqual(maskRoomCode("roomABCDEFGHIJKLMNOP"), maskedRoomCode(), "long code fixed width");
 
     expectEqual(formatServerForDisplay("rehearsal.example.com:10998", false), "rehearsal.example.com:10998",
-                 "server shown when live off");
+                "server shown when live off");
     expectEqual(formatServerForDisplay("rehearsal.example.com:10998", true), maskedServerAddress(),
-                 "server masked when live on");
+                "server masked when live on");
     expectEqual(formatServerForDisplay("", true), "", "empty server masked stays empty");
     expectEqual(formatRoomCodeForDisplay("ABCD1234", false), "ABCD1234", "code shown when live off");
     expectEqual(formatRoomCodeForDisplay("ABCD1234", true), maskedRoomCode(), "code masked when live on");
@@ -155,9 +157,9 @@ int main()
         return 1;
     }
     expectEqual(formatPeerAddressForDisplay(true, "peer.example.com", 10998), maskedServerAddress(),
-                 "peer fallback masked in Live mode");
+                "peer fallback masked in Live mode");
     expectEqual(formatPeerAddressForDisplay(false, "peer.example.com", 10998), "peer.example.com:10998",
-                 "peer fallback shown when Live mode off");
+                "peer fallback shown when Live mode off");
 
     std::cout << "room live mode tests passed\n";
     return 0;

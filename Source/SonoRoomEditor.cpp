@@ -983,14 +983,13 @@ public:
         localErrorLabel.setText(displayText(errorText), dontSendNotification);
 
         if (showLocalControls) {
-            localStatusLabel.setText(displayText(
-                                         running
-                                             ? TRANS("Local server running (127.0.0.1:10999)")
-                                             : TRANS("Local server is off. Start it to test locally or host on your LAN.")),
-                                     dontSendNotification);
+            localStatusLabel.setText(
+                displayText(running ? TRANS("Local server running (127.0.0.1:10999)")
+                                    : TRANS("Local server is off. Start it to test locally or host on your LAN.")),
+                dontSendNotification);
             localStatusLabel.setColour(Label::textColourId, running ? greenSpeak : textSecondary);
-            const String btnText = displayText(
-                running ? TRANS("Stop local server") : TRANS("Enable local server (127.0.0.1:10999)"));
+            const String btnText =
+                displayText(running ? TRANS("Stop local server") : TRANS("Enable local server (127.0.0.1:10999)"));
             localToggleButton.setButtonText(btnText);
             localToggleButton.setTitle(btnText);
             localToggleButton.setTooltip(btnText);
@@ -1000,21 +999,25 @@ public:
 
     void refreshLocalizedText()
     {
-        introLabel.setText(displayText(
-            TRANS("SonoRoom does not ship with a default public cloud server. The default connection port is 10998.")),
+        introLabel.setText(
+            displayText(TRANS(
+                "SonoRoom does not ship with a default public cloud server. The default connection port is 10998.")),
             dontSendNotification);
         opt1Title.setText(TRANS("1. Join with an invite code or link"), dontSendNotification);
-        opt1Body.setText(displayText(TRANS("Paste room:CODE@host[:port] or a sonoroom://join/... link at the top of Home. Invite "
-                               "codes already include the server address.")),
-                         dontSendNotification);
+        opt1Body.setText(
+            displayText(TRANS("Paste room:CODE@host[:port] or a sonoroom://join/... link at the top of Home. Invite "
+                              "codes already include the server address.")),
+            dontSendNotification);
         opt2Title.setText(displayText(TRANS("2. Built-in local server (port 10999)")), dontSendNotification);
-        opt2Body.setText(displayText(TRANS("On desktop standalone, enable the built-in AOO server on demand and connect to "
-                               "127.0.0.1:10999 (or your LAN IP:10999).")),
-                         dontSendNotification);
+        opt2Body.setText(
+            displayText(TRANS("On desktop standalone, enable the built-in AOO server on demand and connect to "
+                              "127.0.0.1:10999 (or your LAN IP:10999).")),
+            dontSendNotification);
         opt3Title.setText(TRANS("3. Self-host aooserver for remote rehearsal"), dontSendNotification);
-        opt3Body.setText(displayText(TRANS("Run aooserver on a reachable machine or VPS (default port 10998), then enter "
-                               "host[:port] in Server address.")),
-                         dontSendNotification);
+        opt3Body.setText(
+            displayText(TRANS("Run aooserver on a reachable machine or VPS (default port 10998), then enter "
+                              "host[:port] in Server address.")),
+            dontSendNotification);
         localSectionTitle.setText(TRANS("Built-in local server"), dontSendNotification);
         syncServerState(serverRunning, serverErrorText);
     }
@@ -1147,10 +1150,7 @@ private:
 class LiveModePill final : public Component, public SettableTooltipClient
 {
 public:
-    LiveModePill()
-    {
-        setInterceptsMouseClicks(false, false);
-    }
+    LiveModePill() { setInterceptsMouseClicks(false, false); }
 
     void refreshLocalizedText()
     {
@@ -1502,10 +1502,10 @@ public:
                 onUseLocalServerAddress();
         };
 
-        for (auto* item : std::initializer_list<Component*>{
-                 &roomLink, &roomLinkPeek, &waiting, &copy, &copyCode, &sessionModeToggle, &metTopBarButton,
-                 &lockRoomButton, &rebuildRoom, &pipButton, &liveModeButton, &peers, &controls, &language,
-                 &uiScale, &mixer, &chatButton})
+        for (auto* item : std::initializer_list<Component*>{&roomLink, &roomLinkPeek, &waiting, &copy, &copyCode,
+                                                            &sessionModeToggle, &metTopBarButton, &lockRoomButton,
+                                                            &rebuildRoom, &pipButton, &liveModeButton, &peers,
+                                                            &controls, &language, &uiScale, &mixer, &chatButton})
             addAndMakeVisible(item);
         addChildComponent(liveModePill);
 
@@ -2061,8 +2061,8 @@ public:
                                       : TRANS("No default public server. Start the local server for testing or LAN.")),
                 dontSendNotification);
             localServerStatusLabel.setColour(Label::textColourId, running ? greenSpeak : textSecondary);
-            const String btnText = liveSanitized(
-                running ? TRANS("Stop local server") : TRANS("Enable local server (127.0.0.1:10999)"));
+            const String btnText =
+                liveSanitized(running ? TRANS("Stop local server") : TRANS("Enable local server (127.0.0.1:10999)"));
             localServerButton.setButtonText(btnText);
             localServerButton.setTitle(btnText);
             localServerButton.setTooltip(btnText);
@@ -2654,8 +2654,7 @@ public:
     {
         const bool live = liveModeActive();
         roomLinkPeek.setLiveModeEnabled(live);
-        const String shown =
-            (live && !roomLinkPeek.isRevealing()) ? roomLinkMaskedText : roomLinkRawText;
+        const String shown = (live && !roomLinkPeek.isRevealing()) ? roomLinkMaskedText : roomLinkRawText;
         if (roomLink.getText() != shown)
             roomLink.setText(shown, dontSendNotification);
         roomLinkPeek.setVisible(inRoom && live && roomLinkRawText.isNotEmpty() && !pipMode);
@@ -3692,7 +3691,7 @@ public:
         RoomButton collapse { RoomButton::Style::ghost };
         TextButton stepDown;
         TextButton stepUp;
-        RoomButton liveModeButton { RoomButton::Style::ghost };
+        RoomButton liveModeButton{RoomButton::Style::ghost};
         bool hovered = false;
         bool dragging = false;
         int dragStartScreenY = 0;
@@ -5514,7 +5513,7 @@ public:
     ServerNoticeKind serverNoticeKind = ServerNoticeKind::none;
     RoomButton copy { RoomButton::Style::pill };
     RoomButton copyCode { RoomButton::Style::pill };
-    RoomButton liveModeButton { RoomButton::Style::pill };
+    RoomButton liveModeButton{RoomButton::Style::pill};
     RoomPeekButton roomLinkPeek;
     LiveModePill liveModePill;
     String roomLinkRawText;

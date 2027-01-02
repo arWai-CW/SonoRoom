@@ -673,13 +673,15 @@ public:
                             !combined.contains("recent.example.com") && !combined.contains("10998"))
                             recentMasked = true;
                     }
-                    if (combined.contains(rawServer) || combined.contains(rawCode) || combined.contains(rawCodeDigits) ||
-                        combined.contains("RECENTX1") || combined.contains("recent.example.com"))
+                    if (combined.contains(rawServer) || combined.contains(rawCode) ||
+                        combined.contains(rawCodeDigits) || combined.contains("RECENTX1") ||
+                        combined.contains("recent.example.com"))
                         homeLeak = true;
                 } else if (auto* te = dynamic_cast<juce::TextEditor*>(c)) {
                     const juce::String combined = te->getText() + " " + te->getTitle();
-                    if (combined.contains(rawServer) || combined.contains(rawCode) || combined.contains(rawCodeDigits) ||
-                        combined.contains("RECENTX1") || combined.contains("recent.example.com"))
+                    if (combined.contains(rawServer) || combined.contains(rawCode) ||
+                        combined.contains(rawCodeDigits) || combined.contains("RECENTX1") ||
+                        combined.contains("recent.example.com"))
                         homeLeak = true;
                 }
             });
@@ -739,8 +741,7 @@ public:
 
             editor->refreshSimpleRoomHomeData();
             if (codeEditorLive) {
-                check(codeEditorLive->getText() == rawCode,
-                      "Non-transition Home refresh keeps in-progress room code");
+                check(codeEditorLive->getText() == rawCode, "Non-transition Home refresh keeps in-progress room code");
                 codeEditorLive->setText("", true);
             }
             if (serverEditorLive)

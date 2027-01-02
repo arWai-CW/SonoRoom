@@ -76,7 +76,7 @@ struct SettingsHeightSpec {
     bool streamHasActionRow = false;
     bool streamHasCableHint = false;
     bool showFeedbackLoopMute = false;
-    bool showPrivacyToggle = true;
+    bool showPrivacyToggle = false;
     bool showUpdateToggle = false;
     int deviceSelectorMinHeight = kBaseDeviceSelectorHeight;
 };

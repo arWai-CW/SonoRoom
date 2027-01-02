@@ -1917,7 +1917,7 @@ private:
     int mixerInputBayWidth = 138;
     bool mixerLiveSmoothEnabled = false;
     int mixerLiveSmoothDurationMs = 1500;
-    std::atomic<bool> liveModeEnabled { false };
+    std::atomic<bool> liveModeEnabled{false};
     VideoLinkInfo mVideoLinkInfo;
 
     File mSupportDir;
