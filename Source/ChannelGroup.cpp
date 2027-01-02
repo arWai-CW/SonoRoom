@@ -94,9 +94,6 @@ void ChannelGroup::setMonitoringDelayEnabled(bool enabled, int numchans)
             delayWorkBuffer.setSize(numchans, 4096, false, false, true);
         }
 
-
-
-
         // if monitorDelayActive is ever true, it means it has already been initialized
         params.monitorDelayParams.enabled = true;
         _monitorDelayActive = true;
