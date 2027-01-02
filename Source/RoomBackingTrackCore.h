@@ -334,11 +334,19 @@ public:
     void prepare(double outputSampleRate, int /*maxBlockSize*/) ROOM_REQUIRES(!stateMutex_)
     {
         const double sr = (outputSampleRate > 0.0) ? outputSampleRate : 48000.0;
-        const double prevSr = outputSampleRate_.exchange(sr, std::memory_order_acq_rel);
+        const double prevSr = outputSampleRate_.load(std::memory_order_acquire);
         if (std::abs(prevSr - sr) > 1e-6 && hasTrack_.load(std::memory_order_acquire)) {
-            // Re-sync decode pipeline at current playback position for the new device sample rate.
-            const double curSec = getCurrentSeconds();
+            // Compute the playback timestamp with the PREVIOUS output sample rate BEFORE
+            // exchanging it, otherwise the new rate would be applied to frames counted at
+            // the old rate and the seek position would jump on device SR changes.
+            const double dur = durationSeconds_.load(std::memory_order_acquire);
+            const int64_t frame = currentOutputFrame_.load(std::memory_order_acquire);
+            const double curSec =
+                (prevSr > 0.0) ? std::clamp(static_cast<double>(frame) / prevSr, 0.0, std::max(0.0, dur)) : 0.0;
+            outputSampleRate_.store(sr, std::memory_order_release);
             seekToSeconds(curSec);
+        } else {
+            outputSampleRate_.store(sr, std::memory_order_release);
         }
     }
 
@@ -352,10 +360,15 @@ public:
             return false;
 
         const double dur = static_cast<double>(source->totalLengthFrames()) / source->sampleRate();
+        // Swap the active source under stateMutex_, but keep ownership of the previous
+        // source locally so its reader / file handle is closed AFTER the lock is released.
+        std::shared_ptr<IDecodeSource> retiredSource;
         {
             roomts::LockGuard lock(stateMutex_);
+            retiredSource = std::move(activeSource_);
             activeSource_ = std::move(source);
         }
+        retiredSource.reset();
 
         playing_.store(false, std::memory_order_release);
         atEnd_.store(false, std::memory_order_release);
@@ -375,10 +388,12 @@ public:
         atEnd_.store(false, std::memory_order_release);
         durationSeconds_.store(0.0, std::memory_order_release);
         currentOutputFrame_.store(0, std::memory_order_release);
+        std::shared_ptr<IDecodeSource> retiredSource;
         {
             roomts::LockGuard lock(stateMutex_);
-            activeSource_.reset();
+            retiredSource = std::move(activeSource_);
         }
+        retiredSource.reset();
         requestedGen_.fetch_add(1, std::memory_order_acq_rel);
         wakeCv_.notify_one();
     }
@@ -470,6 +485,8 @@ public:
 
     uint64_t acknowledgedGeneration() const noexcept { return ackedGen_.load(std::memory_order_acquire); }
     uint64_t requestedGeneration() const noexcept { return requestedGen_.load(std::memory_order_acquire); }
+    // Monotonic count of true end-of-stream events observed by processBlock().
+    uint64_t eosGeneration() const noexcept { return eosGeneration_.load(std::memory_order_acquire); }
     std::size_t bufferedSamples() const noexcept { return ring_.availableToRead(); }
 
     // Real-time audio thread callback.
@@ -514,6 +531,28 @@ public:
             // Smoothly ramp out the previous sample before fading in the new seek/track position.
             armDeclick(lastSampleL_, lastSampleR_);
             rampGain_ = 0.0f;
+        }
+
+        // Generation gate: never read from the playback ring until the decode thread has
+        // acknowledged the latest requested generation (which also publishes the matching
+        // ring discard point). While unaligned, fade out the previous signal to silence
+        // without popping anything, so rapid loadFile(next)+play() cannot leak old-track
+        // remnants or hard-cut.
+        const uint64_t ackedGen = ackedGen_.load(std::memory_order_acquire);
+        const uint64_t requestedGen = requestedGen_.load(std::memory_order_acquire);
+        if (ackedGen != requestedGen) {
+            std::memset(outL, 0, static_cast<std::size_t>(numSamples) * sizeof(float));
+            std::memset(outR, 0, static_cast<std::size_t>(numSamples) * sizeof(float));
+            if (declickRemaining_ <= 0 && (std::abs(lastSampleL_) > 1e-6f || std::abs(lastSampleR_) > 1e-6f))
+                armDeclick(lastSampleL_, lastSampleR_);
+            const bool renderedDeclickTail = declickRemaining_ > 0;
+            applyDeclickRange(0, numSamples);
+            rampGain_ = 0.0f;
+            lastSampleL_ = outL[numSamples - 1];
+            lastSampleR_ = outR[numSamples - 1];
+            float* gatePtrs[2] = {outL, outR};
+            RoomSafetyGuard::sanitizeBlock(gatePtrs, 2, numSamples);
+            return renderedDeclickTail || (std::abs(lastSampleL_) > 1e-6f) || (std::abs(lastSampleR_) > 1e-6f);
         }
 
         const bool wantPlay = playing_.load(std::memory_order_acquire) && hasTrack_.load(std::memory_order_acquire);
@@ -584,11 +623,13 @@ public:
             lastSampleR_ = outR[numSamples - 1];
         }
 
-        // Check end-of-stream once buffered tail is drained.
+        // Check end-of-stream once buffered tail is drained. The monotonic EOS counter is
+        // bumped ONLY here on a true playback EOF - never on pause, stop or releaseResources.
         if (wantPlay && got < numSamples && ring_.hasReachedEos()) {
             playing_.store(false, std::memory_order_release);
             atEnd_.store(true, std::memory_order_release);
             rampGain_ = 0.0f;
+            eosGeneration_.fetch_add(1, std::memory_order_acq_rel);
         }
 
         float* ptrs[2] = {outL, outR};
@@ -600,13 +641,15 @@ public:
     void shutdown() ROOM_REQUIRES(!stateMutex_)
     {
         playing_.store(false, std::memory_order_release);
+        std::shared_ptr<IDecodeSource> retiredSource;
         {
             roomts::LockGuard lock(stateMutex_);
             if (!threadRunning_)
                 return;
             stopRequested_.store(true, std::memory_order_release);
-            activeSource_.reset();
+            retiredSource = std::move(activeSource_);
         }
+        retiredSource.reset();
         wakeCv_.notify_one();
         if (decodeThread_.joinable())
             decodeThread_.join();
@@ -781,6 +824,7 @@ private:
     std::atomic<bool> playing_{false};
     std::atomic<bool> looping_{false};
     std::atomic<bool> atEnd_{false};
+    std::atomic<uint64_t> eosGeneration_{0};
 
     // Audio-thread-only state (never touched by UI or decode thread).
     int64_t audioOutputFrame_ = 0;

@@ -1503,6 +1503,1010 @@ private:
     String text = TRANS("Live mode");
 };
 
+// ---------------------------------------------------------------------------
+// PR4: Local Backing Playlist drawer view (outside-mixer)
+// ---------------------------------------------------------------------------
+class BackingPlaylistView final : public Component,
+                                  private Timer,
+                                  public FileDragAndDropTarget,
+                                  public roomdrawer::ResponsiveDrawerContent
+{
+public:
+    explicit BackingPlaylistView(SonobusAudioProcessor& p) : processor(p)
+    {
+        setOpaque(false);
+
+        addButton.setButtonText(TRANS("Add tracks..."));
+        addButton.setTitle(TRANS("Add tracks..."));
+        addButton.setTooltip(TRANS("Add audio files to the backing playlist"));
+        addButton.onClick = [this] { openAddChooser(); };
+        addAndMakeVisible(addButton);
+
+        hintLabel.setJustificationType(Justification::centredLeft);
+        hintLabel.setFont(roomFont(11.5f));
+        hintLabel.setColour(Label::textColourId, textMuted);
+        hintLabel.setInterceptsMouseClicks(false, false);
+        addAndMakeVisible(hintLabel);
+
+        modeCaption.setJustificationType(Justification::centredLeft);
+        modeCaption.setFont(roomFont(12.0f));
+        modeCaption.setColour(Label::textColourId, textSecondary);
+        addAndMakeVisible(modeCaption);
+
+        modeBox.setColour(ComboBox::backgroundColourId, Colour(0xff211d2d));
+        modeBox.setColour(ComboBox::textColourId, textPrimary);
+        modeBox.setColour(ComboBox::outlineColourId, Colour(0x2affffff));
+        modeBox.setColour(ComboBox::arrowColourId, textSecondary);
+        modeBox.setTooltip(TRANS("Playback mode"));
+        modeBox.addItem(TRANS("Stop at end"), 1);
+        modeBox.addItem(TRANS("Continue"), 2);
+        modeBox.addItem(TRANS("Repeat one"), 3);
+        modeBox.addItem(TRANS("Repeat playlist"), 4);
+        modeBox.onChange = [this] {
+            const int id = modeBox.getSelectedId();
+            if (id >= 1 && id <= 4)
+                processor.setBackingPlaylistMode(static_cast<roombacking::BackingPlaybackMode>(id - 1));
+        };
+        addAndMakeVisible(modeBox);
+
+        emptyLabel.setJustificationType(Justification::centred);
+        emptyLabel.setFont(roomFont(12.5f));
+        emptyLabel.setColour(Label::textColourId, textMuted);
+        emptyLabel.setInterceptsMouseClicks(false, false);
+        addAndMakeVisible(emptyLabel);
+
+        countLabel.setJustificationType(Justification::centredLeft);
+        countLabel.setFont(roomFont(12.0f, Font::bold));
+        countLabel.setColour(Label::textColourId, textSecondary);
+        addAndMakeVisible(countLabel);
+
+        clearButton.setButtonText(TRANS("Clear playlist"));
+        clearButton.setTitle(TRANS("Clear playlist"));
+        clearButton.setTooltip(TRANS("Clear playlist"));
+        clearButton.onClick = [this] { handleClearClicked(); };
+        addAndMakeVisible(clearButton);
+
+        noteLabel.setFont(roomFont(11.5f));
+        noteLabel.setColour(textMuted);
+        addAndMakeVisible(noteLabel);
+
+        installStaticText();
+        refreshModelNow();
+        startTimerHz(10);
+    }
+
+    std::function<void()> onPlaylistChanged;
+
+    void setPreferredDrawerHeightCallback(std::function<void(int)> callback) override
+    {
+        onPreferredHeightChanged = std::move(callback);
+    }
+
+    int preferredDrawerHeightForWidth(int width) const override
+    {
+        const int w = width > 0 ? width : 360;
+        const auto& tracks = processor.getBackingPlaylist().tracks();
+        const int n = static_cast<int>(tracks.size());
+        const int noteH = noteLabel.textHeightForWidth(std::max(120, w - 32));
+        int h = 12 + 34 + 10 + 30 + 12 + n * rowHeight + 12 + 32 + 8 + noteH + 12;
+        if (n == 0)
+            h += 52;
+        return std::max(220, h);
+    }
+
+    void refreshLocalizedText()
+    {
+        installStaticText();
+        clearButton.setButtonText(clearArmed ? TRANS("Click again to clear") : TRANS("Clear playlist"));
+        clearButton.setTitle(clearButton.getButtonText());
+        for (auto& row : rows)
+            if (row)
+                row->refreshLocalizedText();
+        updateCountLabel();
+        notifyPreferredHeight();
+        resized();
+        repaint();
+    }
+
+    void paint(Graphics& g) override
+    {
+        if (dragHighlight) {
+            auto b = getLocalBounds().toFloat().reduced(4.0f);
+            g.setColour(Colour(0xff34b3c8).withAlpha(0.12f));
+            g.fillRoundedRectangle(b, 10.0f);
+            g.setColour(Colour(0xff34b3c8));
+            g.drawRoundedRectangle(b, 10.0f, 1.5f);
+        }
+    }
+
+    void paintOverChildren(Graphics& g) override
+    {
+        if (dragFromIndex >= 0 && dragTargetIndex >= 0 && dragTargetIndex != dragFromIndex) {
+            const int n = static_cast<int>(rows.size());
+            if (dragTargetIndex >= 0 && dragTargetIndex < n) {
+                const int y = rowsArea.getY() + dragTargetIndex * rowHeight +
+                              (dragTargetIndex > dragFromIndex ? rowHeight - 2 : 0);
+                g.setColour(Colour(0xff34b3c8));
+                g.fillRoundedRectangle(static_cast<float>(rowsArea.getX()), static_cast<float>(y) - 1.0f,
+                                       static_cast<float>(rowsArea.getWidth()), 2.0f, 1.0f);
+            }
+        }
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(16, 12);
+        auto addRow = area.removeFromTop(34);
+        addButton.setBounds(addRow.removeFromLeft(132));
+        addRow.removeFromLeft(10);
+        hintLabel.setBounds(addRow);
+        area.removeFromTop(10);
+
+        auto modeRow = area.removeFromTop(30);
+        modeCaption.setBounds(modeRow.removeFromLeft(96));
+        modeBox.setBounds(modeRow);
+
+        area.removeFromTop(12);
+
+        const int noteW = std::max(120, area.getWidth());
+        const int noteH = noteLabel.textHeightForWidth(noteW);
+        noteLabel.setBounds(area.removeFromBottom(noteH));
+        area.removeFromBottom(8);
+        auto footerRow = area.removeFromBottom(32);
+        clearButton.setBounds(footerRow.removeFromRight(168));
+        footerRow.removeFromRight(8);
+        countLabel.setBounds(footerRow);
+        area.removeFromBottom(12);
+
+        rowsArea = area;
+        if (rows.empty()) {
+            emptyLabel.setBounds(rowsArea.withHeight(std::min(rowsArea.getHeight(), 44)).translated(0, 14));
+            emptyLabel.setVisible(true);
+        } else {
+            emptyLabel.setVisible(false);
+            emptyLabel.setBounds({});
+        }
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+            rows[static_cast<std::size_t>(i)]->setBounds(rowsArea.getX(), rowsArea.getY() + i * rowHeight,
+                                                         rowsArea.getWidth(), rowHeight - 2);
+        }
+    }
+
+    // FileDragAndDropTarget (whole drawer accepts drops)
+    bool isInterestedInFileDrag(const StringArray& files) override
+    {
+        for (const auto& f : files)
+            if (roombacking::RoomBackingTrackPlayer::isSupportedAudioFileExtension(f))
+                return true;
+        return false;
+    }
+
+    void fileDragEnter(const StringArray&, int, int) override
+    {
+        dragHighlight = true;
+        repaint();
+    }
+
+    void fileDragExit(const StringArray&) override
+    {
+        dragHighlight = false;
+        repaint();
+    }
+
+    void filesDropped(const StringArray& files, int, int) override
+    {
+        dragHighlight = false;
+        repaint();
+        if (!files.isEmpty())
+            addPaths(files);
+    }
+
+private:
+    static constexpr int rowHeight = 46;
+
+    class WrappedNote final : public Component
+    {
+    public:
+        void setFont(const Font& f) { font = f; }
+        void setColour(Colour c) { colour = c; }
+        void setText(const String& t) { text = t; }
+        int textHeightForWidth(int width) const
+        {
+            if (text.isEmpty() || width <= 0)
+                return 0;
+            AttributedString as;
+            as.append(text, font, colour);
+            as.setWordWrap(AttributedString::byWord);
+            TextLayout tl;
+            tl.createLayout(as, static_cast<float>(width));
+            return std::max(14, static_cast<int>(std::ceil(tl.getHeight())) + 2);
+        }
+        void paint(Graphics& g) override
+        {
+            if (text.isEmpty() || getWidth() <= 0)
+                return;
+            AttributedString as;
+            as.append(text, font, colour);
+            as.setWordWrap(AttributedString::byWord);
+            TextLayout tl;
+            tl.createLayout(as, static_cast<float>(getWidth()));
+            tl.draw(g, Rectangle<float>(0.0f, 0.0f, static_cast<float>(getWidth()), static_cast<float>(getHeight())));
+        }
+
+    private:
+        Font font = roomFont(11.5f);
+        Colour colour = textMuted;
+        String text;
+    };
+
+    class TrackRow final : public Component
+    {
+    public:
+        TrackRow(BackingPlaylistView& ownerIn, int indexIn, const std::string& pathIn)
+            : owner(ownerIn), processor(ownerIn.processor), index(indexIn), path(pathIn)
+        {
+            const String fileText = String::fromUTF8(path.c_str());
+            title = File(fileText).getFileName();
+            if (title.isEmpty())
+                title = fileText.isEmpty() ? TRANS("No Track") : fileText;
+            missing = !roombacking::BackingPlaylistModel::fileExists(path);
+            setMouseCursor(MouseCursor::PointingHandCursor);
+
+            menuButton.setButtonText(String::charToString(0x22EE));
+            menuButton.setTooltip(TRANS("Track options"));
+            menuButton.setTitle(TRANS("Track options"));
+            menuButton.onClick = [this] { showMenu(); };
+            addAndMakeVisible(menuButton);
+        }
+
+        void refreshLocalizedText()
+        {
+            menuButton.setTooltip(TRANS("Track options"));
+            menuButton.setTitle(TRANS("Track options"));
+        }
+
+        void refreshMissing()
+        {
+            const bool nowMissing = !roombacking::BackingPlaylistModel::fileExists(path);
+            if (nowMissing != missing) {
+                missing = nowMissing;
+                repaint();
+            }
+        }
+
+        void resized() override { menuButton.setBounds(getWidth() - 30, (getHeight() - 24) / 2, 26, 24); }
+
+        void mouseEnter(const MouseEvent& e) override
+        {
+            Component::mouseEnter(e);
+            repaint();
+        }
+        void mouseExit(const MouseEvent& e) override
+        {
+            Component::mouseExit(e);
+            repaint();
+        }
+
+        void mouseDown(const MouseEvent& e) override
+        {
+            if (e.x < dragHandleWidth) {
+                dragging = true;
+                dragDeltaY = 0;
+                setMouseCursor(MouseCursor::DraggingHandCursor);
+                owner.beginRowDrag(index);
+            } else {
+                Component::mouseDown(e);
+            }
+        }
+
+        void mouseDrag(const MouseEvent& e) override
+        {
+            if (!dragging)
+                return;
+            dragDeltaY = e.getDistanceFromDragStartY();
+            owner.updateRowDrag(index, dragDeltaY);
+        }
+
+        void mouseUp(const MouseEvent& e) override
+        {
+            if (dragging) {
+                dragging = false;
+                setMouseCursor(MouseCursor::PointingHandCursor);
+                const int delta = dragDeltaY;
+                dragDeltaY = 0;
+                owner.finishRowDrag(index, delta);
+                return;
+            }
+            if (e.mouseWasClicked() && !menuButton.getBounds().contains(e.getPosition()))
+                owner.playTrack(index);
+        }
+
+        void paint(Graphics& g) override
+        {
+            auto b = getLocalBounds().reduced(0, 1).toFloat();
+            const bool selected = processor.getBackingPlaylist().selectedIndex() == index;
+            const bool playing = selected && processor.isBackingTrackPlaying();
+            if (selected) {
+                g.setColour(Colour(0x24ffffff));
+                g.fillRoundedRectangle(b, 6.0f);
+            } else if (isMouseOver()) {
+                g.setColour(Colour(0x12ffffff));
+                g.fillRoundedRectangle(b, 6.0f);
+            }
+            if (playing) {
+                g.setColour(Colour(0xff34b3c8));
+                g.fillRoundedRectangle(b.getX() + 1.0f, b.getY() + 6.0f, 2.5f, b.getHeight() - 12.0f, 1.25f);
+            }
+
+            g.setColour(selected ? textSecondary : textMuted.withAlpha(0.75f));
+            const float hx = 11.0f;
+            const float cy = b.getCentreY();
+            for (int k = -1; k <= 1; ++k)
+                g.fillRoundedRectangle(hx, cy + static_cast<float>(k) * 4.0f - 0.75f, 9.0f, 1.5f, 0.75f);
+
+            auto textArea = getLocalBounds().reduced(0, 1);
+            textArea.removeFromLeft(28);
+            textArea.removeFromRight(34);
+            if (missing) {
+                auto topLine = textArea.removeFromTop(textArea.getHeight() / 2 + 2);
+                g.setColour(textMuted);
+                g.setFont(roomFont(12.0f));
+                g.drawFittedText(title, topLine, Justification::centredLeft, 1);
+                g.setColour(redDestruct.withAlpha(0.9f));
+                g.setFont(roomFont(10.5f));
+                g.drawFittedText(TRANS("File not found"), textArea, Justification::centredLeft, 1);
+            } else {
+                g.setColour(selected ? textPrimary : textPrimary.withMultipliedAlpha(0.92f));
+                g.setFont(roomFont(12.5f, selected ? Font::bold : Font::plain));
+                g.drawFittedText(title, textArea, Justification::centredLeft, 1);
+            }
+        }
+
+    private:
+        static constexpr int dragHandleWidth = 24;
+
+        void showMenu()
+        {
+            auto& pl = processor.getBackingPlaylist();
+            if (index < 0 || index >= pl.trackCount())
+                return;
+            PopupMenu menu;
+            menu.addItem(1, TRANS("Move up"), index > 0);
+            menu.addItem(2, TRANS("Move down"), index < pl.trackCount() - 1);
+            menu.addSeparator();
+            menu.addItem(3, TRANS("Remove"));
+            Component::SafePointer<BackingPlaylistView> safeOwner(&owner);
+            const int idx = index;
+            menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&menuButton), [safeOwner, idx](int result) {
+                if (safeOwner && result > 0)
+                    safeOwner->handleRowMenu(idx, result);
+            });
+        }
+
+        BackingPlaylistView& owner;
+        SonobusAudioProcessor& processor;
+        int index = 0;
+        std::string path;
+        String title;
+        bool missing = false;
+        bool dragging = false;
+        int dragDeltaY = 0;
+        RoomButton menuButton{RoomButton::Style::ghost};
+    };
+
+    void installStaticText()
+    {
+        addButton.setButtonText(TRANS("Add tracks..."));
+        addButton.setTitle(TRANS("Add tracks..."));
+        addButton.setTooltip(TRANS("Add audio files to the backing playlist"));
+        hintLabel.setText(TRANS("or drop audio files here"), dontSendNotification);
+        modeCaption.setText(TRANS("Playback mode"), dontSendNotification);
+        modeBox.setTooltip(TRANS("Playback mode"));
+        if (modeBox.getNumItems() >= 4) {
+            modeBox.changeItemText(1, TRANS("Stop at end"));
+            modeBox.changeItemText(2, TRANS("Continue"));
+            modeBox.changeItemText(3, TRANS("Repeat one"));
+            modeBox.changeItemText(4, TRANS("Repeat playlist"));
+        }
+        emptyLabel.setText(TRANS("No tracks yet"), dontSendNotification);
+        noteLabel.setText(TRANS("Backing audio is mixed into what you send; playlists stay on this device."));
+        clearButton.setButtonText(clearArmed ? TRANS("Click again to clear") : TRANS("Clear playlist"));
+        clearButton.setTitle(clearButton.getButtonText());
+        clearButton.setTooltip(TRANS("Clear playlist"));
+    }
+
+    void updateCountLabel()
+    {
+        const int count = processor.getBackingPlaylist().trackCount();
+        countLabel.setText(TRANS("%1 tracks").replace("%1", String(count)), dontSendNotification);
+    }
+
+    void notifyPreferredHeight()
+    {
+        if (onPreferredHeightChanged)
+            onPreferredHeightChanged(preferredDrawerHeightForWidth(getWidth() > 0 ? getWidth() : 360));
+    }
+
+    std::string computeSignature() const
+    {
+        const auto& pl = processor.getBackingPlaylist();
+        std::string sig = std::to_string(pl.selectedIndex()) + ":" +
+                          std::to_string(static_cast<int>(pl.playbackMode())) + ":" + std::to_string(pl.trackCount());
+        for (int i = 0; i < pl.trackCount(); ++i)
+            sig += "|" + pl.trackPath(i) + (pl.isMissing(i) ? ":1" : ":0");
+        return sig;
+    }
+
+    void rebuildRows()
+    {
+        if (dragFromIndex >= 0) {
+            dragFromIndex = -1;
+            dragTargetIndex = -1;
+        }
+        rows.clear();
+        const auto& pl = processor.getBackingPlaylist();
+        for (int i = 0; i < pl.trackCount(); ++i) {
+            auto row = std::make_unique<TrackRow>(*this, i, pl.trackPath(i));
+            addAndMakeVisible(*row);
+            rows.push_back(std::move(row));
+        }
+        lastSignature = computeSignature();
+        emptyLabel.setVisible(rows.empty());
+        updateCountLabel();
+        resized();
+        repaint();
+    }
+
+    void refreshModelNow()
+    {
+        rebuildRows();
+        const int modeId = static_cast<int>(processor.getBackingPlaylist().playbackMode()) + 1;
+        if (modeBox.getSelectedId() != modeId)
+            modeBox.setSelectedId(modeId, dontSendNotification);
+        notifyPreferredHeight();
+    }
+
+    void scheduleRefresh()
+    {
+        if (refreshScheduled)
+            return;
+        refreshScheduled = true;
+        Component::SafePointer<BackingPlaylistView> safe(this);
+        MessageManager::callAsync([safe] {
+            if (!safe)
+                return;
+            safe->refreshScheduled = false;
+            safe->refreshModelNow();
+        });
+    }
+
+    void notifyChanged(bool scheduleRowRefresh)
+    {
+        if (onPlaylistChanged)
+            onPlaylistChanged();
+        if (scheduleRowRefresh)
+            scheduleRefresh();
+        else
+            refreshModelNow();
+    }
+
+    void playTrack(int index)
+    {
+        processor.playBackingPlaylistTrack(index);
+        notifyChanged(true);
+    }
+
+    void handleRowMenu(int index, int result)
+    {
+        if (index < 0 || index >= processor.getBackingPlaylist().trackCount())
+            return;
+        if (result == 1)
+            processor.moveBackingPlaylistTrackUp(index);
+        else if (result == 2)
+            processor.moveBackingPlaylistTrackDown(index);
+        else if (result == 3)
+            processor.removeBackingPlaylistTrack(index);
+        else
+            return;
+        notifyChanged(true);
+    }
+
+    void beginRowDrag(int index)
+    {
+        dragFromIndex = index;
+        dragTargetIndex = index;
+        repaint();
+    }
+
+    void updateRowDrag(int index, int deltaY)
+    {
+        const int n = static_cast<int>(rows.size());
+        if (n <= 0) {
+            dragTargetIndex = index;
+            return;
+        }
+        const int target = std::clamp(
+            index + static_cast<int>(std::lround(static_cast<double>(deltaY) / static_cast<double>(rowHeight))), 0,
+            n - 1);
+        if (target != dragTargetIndex) {
+            dragTargetIndex = target;
+            repaint();
+        }
+    }
+
+    void finishRowDrag(int index, int deltaY)
+    {
+        const int n = static_cast<int>(rows.size());
+        const int from = dragFromIndex >= 0 ? dragFromIndex : index;
+        int target = from;
+        if (n > 0) {
+            target = std::clamp(
+                from + static_cast<int>(std::lround(static_cast<double>(deltaY) / static_cast<double>(rowHeight))), 0,
+                n - 1);
+        }
+        dragFromIndex = -1;
+        dragTargetIndex = -1;
+        repaint();
+        if (target != from && from >= 0 && target >= 0 && target < n) {
+            processor.moveBackingPlaylistTrack(from, target);
+            notifyChanged(true);
+        }
+    }
+
+    void addPaths(const StringArray& paths)
+    {
+        processor.addBackingPlaylistFiles(paths);
+        notifyChanged(false);
+    }
+
+    void openAddChooser()
+    {
+        auto wildcards = processor.getBackingTrackWildcardFilters();
+        if (wildcards.isEmpty())
+            wildcards = "*.wav;*.flac;*.ogg;*.aiff;*.aif;*.mp3;*.m4a;*.aac";
+        chooser = std::make_unique<FileChooser>(TRANS("Select Backing Tracks"),
+                                                File::getSpecialLocation(File::userMusicDirectory), wildcards);
+        Component::SafePointer<BackingPlaylistView> safe(this);
+        chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles |
+                                 FileBrowserComponent::canSelectMultipleItems,
+                             [safe](const FileChooser& fc) {
+                                 if (!safe)
+                                     return;
+                                 const auto results = fc.getResults();
+                                 if (results.isEmpty())
+                                     return;
+                                 StringArray paths;
+                                 for (const auto& f : results)
+                                     paths.add(f.getFullPathName());
+                                 safe->addPaths(paths);
+                             });
+    }
+
+    void handleClearClicked()
+    {
+        if (!clearArmed) {
+            clearArmed = true;
+            clearDeadlineMs = Time::getMillisecondCounterHiRes() + 3000.0;
+            clearButton.setButtonText(TRANS("Click again to clear"));
+            clearButton.setTitle(clearButton.getButtonText());
+            return;
+        }
+        clearArmed = false;
+        clearDeadlineMs = 0.0;
+        processor.clearBackingPlaylist();
+        clearButton.setButtonText(TRANS("Clear playlist"));
+        clearButton.setTitle(clearButton.getButtonText());
+        notifyChanged(false);
+    }
+
+    void timerCallback() override
+    {
+        if (clearArmed && Time::getMillisecondCounterHiRes() >= clearDeadlineMs) {
+            clearArmed = false;
+            clearDeadlineMs = 0.0;
+            clearButton.setButtonText(TRANS("Clear playlist"));
+            clearButton.setTitle(clearButton.getButtonText());
+        }
+        for (auto& row : rows)
+            if (row)
+                row->refreshMissing();
+        if (computeSignature() != lastSignature)
+            refreshModelNow();
+        const bool playing = processor.isBackingTrackPlaying();
+        if (playing != lastPlaying) {
+            lastPlaying = playing;
+            for (auto& row : rows)
+                if (row)
+                    row->repaint();
+        }
+    }
+
+    SonobusAudioProcessor& processor;
+    RoomButton addButton{RoomButton::Style::primary};
+    Label hintLabel;
+    Label modeCaption;
+    ComboBox modeBox;
+    Label emptyLabel;
+    Label countLabel;
+    RoomButton clearButton{RoomButton::Style::danger};
+    WrappedNote noteLabel;
+    std::vector<std::unique_ptr<TrackRow>> rows;
+    Rectangle<int> rowsArea;
+    std::string lastSignature;
+    std::unique_ptr<FileChooser> chooser;
+    std::function<void(int)> onPreferredHeightChanged;
+    bool clearArmed = false;
+    double clearDeadlineMs = 0.0;
+    bool dragHighlight = false;
+    int dragFromIndex = -1;
+    int dragTargetIndex = -1;
+    bool refreshScheduled = false;
+    bool lastPlaying = false;
+};
+
+// ---------------------------------------------------------------------------
+// PR4: Stage floating Mini Player bar (outside the mixer)
+// ---------------------------------------------------------------------------
+class MiniTitleButton final : public Button
+{
+public:
+    MiniTitleButton() : Button("miniTitle")
+    {
+        setMouseCursor(MouseCursor::PointingHandCursor);
+        setWantsKeyboardFocus(true);
+        setMouseClickGrabsKeyboardFocus(false);
+    }
+
+    void setText(const String& t)
+    {
+        text = t;
+        setTitle(t);
+        repaint();
+    }
+    const String& getText() const noexcept { return text; }
+
+    void paintButton(Graphics& g, bool hovered, bool pressed) override
+    {
+        auto b = getLocalBounds().toFloat();
+        if (hovered || pressed) {
+            g.setColour(Colour(pressed ? 0x1affffff : 0x12ffffff));
+            g.fillRoundedRectangle(b, 6.0f);
+        }
+        if (roomstyle::shouldDrawFocusRing(*this)) {
+            g.setColour(focusRing);
+            g.drawRoundedRectangle(b.reduced(1.0f), 6.0f, 1.6f);
+        }
+        const auto font = roomFont(13.0f, Font::bold);
+        g.setFont(font);
+        g.setColour(textPrimary);
+        const int maxW = std::max(0, getWidth() - 12);
+        g.drawFittedText(elide(text, font, maxW), getLocalBounds().reduced(6, 0), Justification::centredLeft, 1);
+    }
+
+private:
+    static String elide(const String& t, const Font& font, int maxWidth)
+    {
+        const String ellipsis = String::charToString(0x2026);
+        if (t.isEmpty() || maxWidth <= 0)
+            return {};
+        if (GlyphArrangement::getStringWidthInt(font, t) <= maxWidth)
+            return t;
+        String truncated = t;
+        while (truncated.isNotEmpty()) {
+            truncated = truncated.dropLastCharacters(1);
+            if (GlyphArrangement::getStringWidthInt(font, truncated + ellipsis) <= maxWidth)
+                return truncated + ellipsis;
+        }
+        return ellipsis;
+    }
+
+    String text;
+};
+
+class BackingMiniPlayerBar final : public Component, private Timer
+{
+public:
+    static constexpr int barHeight = 56;
+
+    explicit BackingMiniPlayerBar(SonobusAudioProcessor& p) : processor(p)
+    {
+        setOpaque(false);
+
+        playButton.setButtonText(TRANS("Play"));
+        playButton.setTitle(TRANS("Play"));
+        playButton.setTooltip(TRANS("Play / Pause Backing Track"));
+        playButton.onClick = [this] {
+            if (onPlayPause)
+                onPlayPause();
+            refresh();
+        };
+        addAndMakeVisible(playButton);
+
+        titleButton.setTooltip(TRANS("Open backing playlist"));
+        titleButton.onClick = [this] {
+            if (onOpenDrawer)
+                onOpenDrawer();
+        };
+        addAndMakeVisible(titleButton);
+
+        timeLabel.setJustificationType(Justification::centredRight);
+        timeLabel.setFont(roomFont(11.5f));
+        timeLabel.setColour(Label::textColourId, textSecondary);
+        timeLabel.setText("00:00 / 00:00", dontSendNotification);
+        timeLabel.setInterceptsMouseClicks(false, false);
+        addAndMakeVisible(timeLabel);
+
+        seekSlider.setSliderStyle(Slider::LinearHorizontal);
+        seekSlider.setTextBoxStyle(Slider::NoTextBox, false, 0, 0);
+        seekSlider.setRange(0.0, 1.0, 0.001);
+        seekSlider.setColour(Slider::trackColourId, Colour(0xff34b3c8));
+        seekSlider.setColour(Slider::backgroundColourId, Colour(0x33ffffff));
+        seekSlider.setColour(Slider::thumbColourId, textPrimary);
+        seekSlider.setTooltip(TRANS("Seek Backing Track Position"));
+        seekSlider.onDragStart = [this] { userSeeking = true; };
+        seekSlider.onDragEnd = [this] {
+            userSeeking = false;
+            processor.seekBackingTrackNormalized(seekSlider.getValue());
+            refresh();
+        };
+        seekSlider.onValueChange = [this] {
+            if (userSeeking) {
+                const double dur = processor.getBackingTrackDurationSeconds();
+                timeLabel.setText(formatTime(seekSlider.getValue() * dur) + " / " + formatTime(dur),
+                                  dontSendNotification);
+            }
+        };
+        addAndMakeVisible(seekSlider);
+
+        volumeSlider.setSliderStyle(Slider::LinearHorizontal);
+        volumeSlider.setTextBoxStyle(Slider::NoTextBox, false, 0, 0);
+        volumeSlider.setRange(0.0, 1.0, 0.01);
+        volumeSlider.setColour(Slider::trackColourId, Colour(0xff34b3c8));
+        volumeSlider.setColour(Slider::backgroundColourId, Colour(0x33ffffff));
+        volumeSlider.setColour(Slider::thumbColourId, textPrimary);
+        volumeSlider.setTooltip(TRANS("Backing Track Gain"));
+        volumeSlider.onDragStart = [this] { volumeDragging = true; };
+        volumeSlider.onDragEnd = [this] {
+            volumeDragging = false;
+            processor.setBackingPlaylistVolume(volumeSlider.getValue());
+        };
+        volumeSlider.onValueChange = [this] {
+            const double v = volumeSlider.getValue();
+            processor.getBackingPlaylist().setVolume(v);
+            processor.setBackingTrackGain(static_cast<float>(v));
+            if (!volumeDragging)
+                processor.setBackingPlaylistVolume(v);
+        };
+        addChildComponent(volumeSlider);
+
+        volumeButton.setButtonText(TRANS("Volume"));
+        volumeButton.setTitle(TRANS("Volume"));
+        volumeButton.setTooltip(TRANS("Backing Track Gain"));
+        volumeButton.onClick = [this] { showVolumePopover(); };
+        addChildComponent(volumeButton);
+
+        sendButton.setClickingTogglesState(true);
+        sendButton.setButtonText(TRANS("Send to Room"));
+        sendButton.setTitle(TRANS("Send to Room"));
+        sendButton.setTooltip(TRANS("Broadcast backing track to all room members"));
+        sendButton.onClick = [this] {
+            processor.getUndoManager().beginNewTransaction(TRANS("Send Backing Track to Room"));
+        };
+        sendToRoomAttach = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment>(
+            processor.getValueTreeState(), SonobusAudioProcessor::paramBackingTrackSendToRoom, sendButton);
+        addAndMakeVisible(sendButton);
+
+        playlistButton.setButtonText(TRANS("Playlist"));
+        playlistButton.setTitle(TRANS("Open backing playlist"));
+        playlistButton.setTooltip(TRANS("Open backing playlist"));
+        playlistButton.onClick = [this] {
+            if (onOpenDrawer)
+                onOpenDrawer();
+        };
+        addAndMakeVisible(playlistButton);
+
+        refreshLocalizedText();
+    }
+
+    ~BackingMiniPlayerBar() override { stopTimer(); }
+
+    std::function<void()> onPlayPause;
+    std::function<void()> onOpenDrawer;
+
+    void refreshLocalizedText()
+    {
+        const bool playing = processor.isBackingTrackPlaying();
+        lastPlaying = playing;
+        playButton.setButtonText(playing ? TRANS("Pause") : TRANS("Play"));
+        playButton.setTitle(playButton.getButtonText());
+        playButton.setTooltip(TRANS("Play / Pause Backing Track"));
+        volumeButton.setButtonText(TRANS("Volume"));
+        volumeButton.setTitle(TRANS("Volume"));
+        volumeButton.setTooltip(TRANS("Backing Track Gain"));
+        volumeSlider.setTooltip(TRANS("Backing Track Gain"));
+        sendButton.setButtonText(TRANS("Send to Room"));
+        sendButton.setTitle(TRANS("Send to Room"));
+        sendButton.setTooltip(TRANS("Broadcast backing track to all room members"));
+        playlistButton.setButtonText(TRANS("Playlist"));
+        playlistButton.setTitle(TRANS("Open backing playlist"));
+        playlistButton.setTooltip(TRANS("Open backing playlist"));
+        titleButton.setTooltip(TRANS("Open backing playlist"));
+        seekSlider.setTooltip(TRANS("Seek Backing Track Position"));
+        refresh();
+        repaint();
+    }
+
+    void refresh()
+    {
+        if (!isVisible())
+            return;
+        auto& pl = processor.getBackingPlaylist();
+        const bool playing = processor.isBackingTrackPlaying();
+        if (playing != lastPlaying) {
+            lastPlaying = playing;
+            playButton.setButtonText(playing ? TRANS("Pause") : TRANS("Play"));
+            playButton.setTitle(playButton.getButtonText());
+        }
+
+        const int sel = pl.selectedIndex();
+        String newTitle;
+        if (sel >= 0) {
+            const String fileText = String::fromUTF8(pl.trackPath(sel).c_str());
+            newTitle = File(fileText).getFileName();
+            if (newTitle.isEmpty())
+                newTitle = fileText;
+        }
+        if (newTitle.isEmpty())
+            newTitle = TRANS("No Track");
+        if (newTitle != titleButton.getText())
+            titleButton.setText(newTitle);
+
+        const double dur = processor.getBackingTrackDurationSeconds();
+        const double cur = processor.getBackingTrackCurrentSeconds();
+        if (!userSeeking) {
+            const double prog = processor.getBackingTrackProgressNormalized();
+            if (std::abs(seekSlider.getValue() - prog) > 0.001)
+                seekSlider.setValue(prog, dontSendNotification);
+            const String timeText = formatTime(cur) + " / " + formatTime(dur);
+            if (timeLabel.getText() != timeText)
+                timeLabel.setText(timeText, dontSendNotification);
+        }
+
+        if (!volumeDragging) {
+            const double v = pl.volume();
+            if (std::abs(volumeSlider.getValue() - v) > 0.005)
+                volumeSlider.setValue(v, dontSendNotification);
+        }
+    }
+
+    void paint(Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat().reduced(0.5f);
+        g.setColour(Colour(0xdd1c1827));
+        g.fillRoundedRectangle(b, 14.0f);
+        g.setColour(Colour(0x2affffff));
+        g.drawRoundedRectangle(b.reduced(0.5f), 14.0f, 1.0f);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced(10, 10);
+        playButton.setBounds(r.removeFromLeft(54));
+        r.removeFromLeft(8);
+
+        playlistButton.setBounds(r.removeFromRight(78));
+        r.removeFromRight(6);
+        sendButton.setBounds(r.removeFromRight(110));
+        r.removeFromRight(6);
+
+        const bool inlineVolume = getWidth() >= 640;
+        volumeSlider.setVisible(inlineVolume);
+        volumeButton.setVisible(!inlineVolume);
+        if (inlineVolume) {
+            volumeSlider.setBounds(r.removeFromRight(84).reduced(0, 9));
+            r.removeFromRight(6);
+            volumeButton.setBounds({});
+        } else {
+            volumeButton.setBounds(r.removeFromRight(62).reduced(0, 4));
+            volumeSlider.setBounds({});
+            r.removeFromRight(6);
+        }
+
+        timeLabel.setBounds(r.removeFromRight(96));
+        r.removeFromRight(6);
+
+        const int avail = r.getWidth();
+        if (avail > 0) {
+            int titleW = std::clamp(static_cast<int>(std::lround(static_cast<double>(avail) * 0.42)), 48, 240);
+            if (avail - titleW < 80)
+                titleW = std::max(0, avail - 80);
+            titleW = std::min(titleW, avail);
+            titleButton.setBounds(r.removeFromLeft(titleW).reduced(0, 4));
+            if (r.getWidth() > 0) {
+                r.removeFromLeft(6);
+                seekSlider.setBounds(r.reduced(0, 7));
+            } else {
+                seekSlider.setBounds({});
+            }
+        } else {
+            titleButton.setBounds({});
+            seekSlider.setBounds({});
+        }
+    }
+
+    void visibilityChanged() override
+    {
+        if (isVisible()) {
+            refresh();
+            startTimerHz(10);
+        } else {
+            stopTimer();
+        }
+    }
+
+private:
+    class VolumePopover final : public Component
+    {
+    public:
+        explicit VolumePopover(SonobusAudioProcessor& p) : processor(p)
+        {
+            setOpaque(true);
+            slider.setSliderStyle(Slider::LinearHorizontal);
+            slider.setTextBoxStyle(Slider::NoTextBox, false, 0, 0);
+            slider.setRange(0.0, 1.0, 0.01);
+            slider.setColour(Slider::trackColourId, Colour(0xff34b3c8));
+            slider.setColour(Slider::backgroundColourId, Colour(0x33ffffff));
+            slider.setColour(Slider::thumbColourId, textPrimary);
+            slider.setValue(processor.getBackingPlaylist().volume(), dontSendNotification);
+            slider.onValueChange = [this] { processor.setBackingPlaylistVolume(slider.getValue()); };
+            addAndMakeVisible(slider);
+            setSize(208, 48);
+        }
+        void paint(Graphics& g) override
+        {
+            g.fillAll(Colour(0xf21c1827));
+            g.setColour(textSecondary);
+            g.setFont(roomFont(11.5f));
+            g.drawText(TRANS("Volume"), 12, 0, 58, getHeight(), Justification::centredLeft, false);
+        }
+        void resized() override { slider.setBounds(72, 10, getWidth() - 84, getHeight() - 20); }
+
+    private:
+        SonobusAudioProcessor& processor;
+        Slider slider;
+    };
+
+    static String formatTime(double seconds)
+    {
+        const int totalSec = std::max(0, static_cast<int>(std::floor(seconds)));
+        const int mins = totalSec / 60;
+        const int secs = totalSec % 60;
+        return String::formatted("%02d:%02d", mins, secs);
+    }
+
+    void showVolumePopover()
+    {
+        auto popup = std::make_unique<VolumePopover>(processor);
+        CallOutBox::launchAsynchronously(std::move(popup), volumeButton.getScreenBounds(), nullptr);
+    }
+
+    void timerCallback() override { refresh(); }
+
+    SonobusAudioProcessor& processor;
+    RoomButton playButton{RoomButton::Style::primary};
+    MiniTitleButton titleButton;
+    Label timeLabel;
+    Slider seekSlider;
+    Slider volumeSlider;
+    RoomButton volumeButton{RoomButton::Style::ghost};
+    RoomButton sendButton{RoomButton::Style::pill};
+    RoomButton playlistButton{RoomButton::Style::ghost};
+    std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> sendToRoomAttach;
+    bool userSeeking = false;
+    bool volumeDragging = false;
+    bool lastPlaying = false;
+};
+
 } // namespace
 
 class SonobusAudioProcessorEditor::RoomSurface : public Component, private Timer
@@ -1940,6 +2944,23 @@ public:
         addAndMakeVisible(mixerHeader);
         mixerHeader.setVisible(false);
 
+        miniPlayer.onPlayPause = [this] {
+            auto& pl = processor.getBackingPlaylist();
+            if (processor.hasBackingTrack()) {
+                processor.toggleBackingTrackPlayPause();
+            } else {
+                const int sel = pl.selectedIndex();
+                const int index = (sel >= 0 && !pl.isMissing(sel)) ? sel : pl.firstPlayableIndex();
+                if (index >= 0)
+                    processor.playBackingPlaylistTrack(index);
+            }
+            if (processor.isBackingTrackPlaying())
+                setMixerModuleVisibleLocal(roommixer::View::MixerModule::backing, true);
+        };
+        miniPlayer.onOpenDrawer = [this] { openBackingDrawer(); };
+        addChildComponent(miniPlayer);
+        miniPlayer.setVisible(false);
+
         lastBackingPlaying = processor.isBackingTrackPlaying();
         lastSharedReverbHosting = processor.isSharedReverbHosting();
         startTimerHz(10);
@@ -2033,7 +3054,7 @@ public:
     // floating windows. Closing (or replacing the content) destroys the
     // hosted component, which e.g. stops the mic-test loopback.
     // ------------------------------------------------------------------
-    enum class DrawerKind { none, audioSettings, sharedReverb, micTest, peerInserts, lobby, serverHelp };
+    enum class DrawerKind { none, audioSettings, sharedReverb, micTest, peerInserts, lobby, serverHelp, backingTrack };
     enum class ServerNoticeKind {
         none,
         missingAddress,
@@ -2049,7 +3070,7 @@ public:
         void paint(Graphics& g) override { g.fillAll(Colour(0xb312101a)); }
     };
 
-    class SideDrawer : public Component
+    class SideDrawer : public Component, public FileDragAndDropTarget
     {
     public:
         SideDrawer()
@@ -2152,6 +3173,33 @@ public:
             return false;
         }
 
+        bool isInterestedInFileDrag(const StringArray& files) override
+        {
+            if (auto* target = dynamic_cast<FileDragAndDropTarget*>(content.get()))
+                return target->isInterestedInFileDrag(files);
+            return false;
+        }
+        void fileDragEnter(const StringArray& files, int x, int y) override
+        {
+            if (auto* target = dynamic_cast<FileDragAndDropTarget*>(content.get()))
+                target->fileDragEnter(files, x, y);
+        }
+        void fileDragMove(const StringArray& files, int x, int y) override
+        {
+            if (auto* target = dynamic_cast<FileDragAndDropTarget*>(content.get()))
+                target->fileDragMove(files, x, y);
+        }
+        void fileDragExit(const StringArray& files) override
+        {
+            if (auto* target = dynamic_cast<FileDragAndDropTarget*>(content.get()))
+                target->fileDragExit(files);
+        }
+        void filesDropped(const StringArray& files, int x, int y) override
+        {
+            if (auto* target = dynamic_cast<FileDragAndDropTarget*>(content.get()))
+                target->filesDropped(files, x, y);
+        }
+
         void grabInitialFocus() { closeButton.grabKeyboardFocus(); }
 
         std::function<void()> onClose;
@@ -2251,6 +3299,26 @@ public:
         drawer.setContent(std::move(view), prefHeight);
         drawerKind = DrawerKind::sharedReverb;
         drawer.setDrawerTitle(TRANS("Shared reverb"));
+        finishDrawerOpen();
+    }
+
+    void openBackingDrawer()
+    {
+        if (drawerKind == DrawerKind::backingTrack) {
+            closeDrawer();
+            return;
+        }
+        rememberDrawerTrigger();
+        auto view = std::make_unique<BackingPlaylistView>(processor);
+        view->onPlaylistChanged = [this] { miniPlayer.refresh(); };
+        view->setPreferredDrawerHeightCallback([this](int newHeight) {
+            if (drawerKind == DrawerKind::backingTrack)
+                drawer.setPreferredHeight(newHeight);
+        });
+        const int prefHeight = view->preferredDrawerHeightForWidth(drawer.contentWidth());
+        drawer.setContent(std::move(view), prefHeight);
+        drawerKind = DrawerKind::backingTrack;
+        drawer.setDrawerTitle(TRANS("Backing Playlist"));
         finishDrawerOpen();
     }
 
@@ -3391,6 +4459,9 @@ public:
             if (backingPlaying && !lastBackingPlaying && mixerExpanded)
                 setMixerModuleVisibleLocal(roommixer::View::MixerModule::backing, true);
             lastBackingPlaying = backingPlaying;
+            const bool wantMini = !mixerExpanded && processor.getBackingPlaylist().trackCount() > 0;
+            if (wantMini != miniPlayer.isVisible())
+                resized();
             const bool hostingReverb = processor.isSharedReverbHosting();
             if (hostingReverb && !lastSharedReverbHosting && mixerExpanded)
                 setMixerModuleVisibleLocal(roommixer::View::MixerModule::sharedReverb, true);
@@ -3673,6 +4744,19 @@ public:
             chatButton.setBounds(bottomBand.getRight() - 16 - cornerBtnSize,
                                  bottomBand.getY() + dockH - cornerBtnSize, cornerBtnSize, cornerBtnSize);
 
+            const bool showMiniPlayer = !mixerExpanded && processor.getBackingPlaylist().trackCount() > 0;
+            miniPlayer.setVisible(showMiniPlayer);
+            if (showMiniPlayer) {
+                const int miniMargin = 16;
+                const int miniH = BackingMiniPlayerBar::barHeight;
+                const int miniW = std::max(0, area.getWidth() - miniMargin * 2);
+                const int miniY = bottomBand.getY() - 8 - miniH;
+                miniPlayer.setBounds(area.getX() + miniMargin, miniY, miniW, miniH);
+                miniPlayer.refresh();
+            } else {
+                miniPlayer.setBounds({});
+            }
+
             area.removeFromBottom(6);
 
             // Embedded mixer between the participants area and the control
@@ -3712,6 +4796,8 @@ public:
             layoutKnockBanner();
         } else {
             // Home: scrollable centred progressive layout
+            miniPlayer.setVisible(false);
+            miniPlayer.setBounds({});
             controlBarHeight = 0;
             controls.setBounds({});
             mixerViewport.setVisible(false);
@@ -6433,6 +7519,7 @@ public:
         meter.setTooltip(TRANS("Your input"));
         mixerHeader.refreshLocalizedText();
         controls.refreshLocalizedText();
+        miniPlayer.refreshLocalizedText();
         toolsButton.setButtonText(TRANS("Tools") + " " + String::fromUTF8("\xE2\x96\xBE"));
         toolsButton.setTitle(TRANS("Tools"));
         toolsButton.setTooltip(TRANS("Tools"));
@@ -6464,6 +7551,9 @@ public:
             case DrawerKind::micTest:       drawer.setDrawerTitle(TRANS("Mic Test")); break;
             case DrawerKind::audioSettings: drawer.setDrawerTitle(TRANS("Audio Settings")); break;
             case DrawerKind::sharedReverb:  drawer.setDrawerTitle(TRANS("Shared reverb")); break;
+            case DrawerKind::backingTrack:
+                drawer.setDrawerTitle(TRANS("Backing Playlist"));
+                break;
             case DrawerKind::serverHelp:
                 drawer.setDrawerTitle(TRANS("Server setup help"));
                 break;
@@ -6492,6 +7582,8 @@ public:
             helpView->refreshLocalizedText();
         else if (auto* lobbyView = dynamic_cast<RoomLobbyView*>(drawer.contentComponent()))
             lobbyView->refreshLocalizedText();
+        else if (auto* backingView = dynamic_cast<BackingPlaylistView*>(drawer.contentComponent()))
+            backingView->refreshLocalizedText();
 
         statusBanner.refreshLocalizedText();
         if (statusBanner.hasActiveStatus() && getWidth() > 0)
@@ -7606,6 +8698,7 @@ public:
     ChatBubblePopover chatBubble { processor };
     PiPOverlayWindow pipOverlay { look };
     DrawerScrim drawerScrim;
+    BackingMiniPlayerBar miniPlayer{processor};
     Component::SafePointer<Component> drawerReturnFocus;
     std::function<void(bool)> onTogglePiP;
     std::function<void(const String&)> onSendChatMessage;
@@ -7844,6 +8937,10 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         else if (roomHome->serverNoticeKind == RoomSurface::ServerNoticeKind::invalidAddress)
             roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::none, false);
         roomHome->refreshBuiltInServerState();
+    };
+    roomHome->onOpenBackingDrawer = [this] {
+        if (roomHome)
+            roomHome->openBackingDrawer();
     };
     roomHome->onOpenRecents = [this] { openRecentsFromHome(); };
     roomHome->onReconnectRecent = [this](const AooServerConnectionInfo& info) { connectRecentRoomFromHome(info); };

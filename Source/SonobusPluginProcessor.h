@@ -44,6 +44,7 @@
 #include "RoomLockState.h"
 #include "RoomMixSnapshot.h"
 #include "RoomBackingTrackPlayer.h"
+#include "RoomBackingPlaylist.h"
 #include "RoomPersistentState.h"
 #include "RoomEndpointTable.h"
 #include "RoomTapTempo.h"
@@ -949,6 +950,24 @@ public:
     float getBackingTrackSendGain() const noexcept { return mBackingTrackSendGain.get(); }
     void setBackingTrackSendGain(float gain);
 
+    // SonoRoom PR4: local backing playlist + stage mini player / drawer support.
+    bool loadBackingTrackFileAndPlay(const File& file);
+    uint64_t getBackingTrackEosGeneration() const noexcept;
+    void setBackingTrackGain(float gain);
+    roombacking::BackingPlaylistModel& getBackingPlaylist() noexcept { return mBackingPlaylist; }
+    const roombacking::BackingPlaylistModel& getBackingPlaylist() const noexcept { return mBackingPlaylist; }
+    void saveBackingPlaylist();
+    void addBackingPlaylistFiles(const StringArray& paths);
+    void playBackingPlaylistTrack(int index);
+    void selectBackingPlaylistTrack(int index);
+    void removeBackingPlaylistTrack(int index);
+    void moveBackingPlaylistTrack(int fromIndex, int toIndex);
+    void moveBackingPlaylistTrackUp(int index);
+    void moveBackingPlaylistTrackDown(int index);
+    void clearBackingPlaylist();
+    void setBackingPlaylistMode(roombacking::BackingPlaybackMode mode);
+    void setBackingPlaylistVolume(double volume);
+
     // misc settings
     bool getSlidersSnapToMousePosition() const { return mSliderSnapToMouse; }
     void setSlidersSnapToMousePosition(bool flag) {  mSliderSnapToMouse = flag; }
@@ -1531,6 +1550,13 @@ private:
     roombacking::RoomBackingTrackPlayer mBackingTrackPlayer;
     mutable std::atomic<float> mBackingTrackPeakL{0.0f};
     mutable std::atomic<float> mBackingTrackPeakR{0.0f};
+    // Message-thread-only backing playlist state (never touched by prepare/processBlock).
+    roombacking::BackingPlaylistModel mBackingPlaylist;
+    std::string mBackingPlaylistStoragePath;
+    uint64_t mLastBackingEosGeneration = 0;
+    double mPendingBackingAdvanceAtMs = 0.0;
+    int mPendingBackingAdvanceIndex = -1;
+    bool mBackingPlaylistInitDone = false;
     AudioSampleBuffer sharedReverbBuffer;
     AudioSampleBuffer sharedAux2BusBuffer;
     std::shared_ptr<roompeerreceive::Insert> mSharedAux2Rack = std::make_shared<roompeerreceive::Insert>();
@@ -1964,6 +1990,11 @@ private:
     MetronomeSoundUpdater mMetSoundUpdater{*this};
     void applyMetronomeSoundPresetNow();
     void applyMetronomeSoundPresetOnMessageThread();
+
+    // Backing playlist helpers (Message Thread only; never called from the audio callback).
+    void pollBackingPlaylistOnTimer();
+    void startBackingPlaylistTrack(int index, bool play);
+    void handleBackingTrackEos();
 
     // misc
     bool mSliderSnapToMouse = true;

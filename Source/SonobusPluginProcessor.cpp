@@ -410,6 +410,14 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
     loadGlobalState();
 
+    // PR4: personal backing playlist lives in the app support directory and is restored at
+    // 0:00 on launch without ever auto-playing.
+    mBackingPlaylistStoragePath = mSupportDir.getChildFile("backing_playlist.json").getFullPathName().toStdString();
+    if (mBackingPlaylist.loadFromFile(mBackingPlaylistStoragePath)) {
+        if (auto* gainParam = mState.getParameter(paramBackingTrackGain))
+            gainParam->setValueNotifyingHost(gainParam->convertTo0to1(static_cast<float>(mBackingPlaylist.volume())));
+    }
+
     moveOldMisplacedFiles();
 
     mFreshInit = true;
@@ -1056,6 +1064,8 @@ bool SonobusAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) c
 
 void SonobusAudioProcessor::timerCallback()
 {
+    // Message-thread polling for playlist auto-advance / EOS detection (no audio locks).
+    pollBackingPlaylistOnTimer();
     if (mPendingHostTempoDirty.exchange(false, std::memory_order_acquire) && mTempoParameter != nullptr) {
         const float tempo = mPendingHostTempo.load(std::memory_order_relaxed);
         mTempoParameter->setValueNotifyingHost(mTempoParameter->convertTo0to1(tempo));

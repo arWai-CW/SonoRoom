@@ -3,13 +3,17 @@
 // 44.1kHz<->48kHz & 96kHz->48kHz resampling accuracy, loop/EOF handling,
 // anti-click fade ramps, invalid source error handling, and TSan concurrency stress.
 
+#include "../Source/RoomBackingPlaylist.h"
 #include "../Source/RoomBackingTrackCore.h"
 
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -426,6 +430,248 @@ void testDeclickRampsOnSeekTrackChangeAndEof()
     }
 }
 
+class GatedDecodeSource final : public roombacking::IDecodeSource
+{
+public:
+    GatedDecodeSource(double sr, int64_t lenFrames, float valL, float valR)
+        : sr_(sr), len_(lenFrames), valL_(valL), valR_(valR), ownerThread_(std::this_thread::get_id())
+    {
+    }
+
+    // Blocks the decode loader thread before it can publish the generation acknowledgement.
+    double sampleRate() const noexcept override
+    {
+        if (std::this_thread::get_id() != ownerThread_) {
+            decodeEntered_.store(true, std::memory_order_release);
+            while (!releaseDecode_.load(std::memory_order_acquire))
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return sr_;
+    }
+    int numChannels() const noexcept override { return 2; }
+    int64_t totalLengthFrames() const noexcept override { return len_; }
+    int readPlanar(float* outL, float* outR, int64_t startFrame, int numFrames) override
+    {
+        if (startFrame < 0 || startFrame >= len_ || numFrames <= 0)
+            return 0;
+        const int n = static_cast<int>(std::min<int64_t>(numFrames, len_ - startFrame));
+        for (int i = 0; i < n; ++i) {
+            outL[i] = valL_;
+            outR[i] = valR_;
+        }
+        return n;
+    }
+
+    void waitUntilDecodeEntered() const noexcept
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+        while (!decodeEntered_.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    void releaseDecode() noexcept { releaseDecode_.store(true, std::memory_order_release); }
+
+private:
+    double sr_;
+    int64_t len_;
+    float valL_;
+    float valR_;
+    std::thread::id ownerThread_;
+    mutable std::atomic<bool> decodeEntered_{false};
+    mutable std::atomic<bool> releaseDecode_{false};
+};
+
+void testGenerationGateBlocksOldTrackRemnants()
+{
+    constexpr double kSr = 48000.0;
+    constexpr int kBlock = 256;
+    roombacking::BackingTrackEngine engine;
+    engine.prepare(kSr, kBlock);
+
+    auto oldSrc = std::make_shared<ConstantDecodeSource>(kSr, static_cast<int64_t>(kSr * 4), 0.8f, 0.8f);
+    check(engine.setSource(oldSrc), "gate: old source loaded");
+    waitForGeneration(engine, engine.requestedGeneration());
+    waitForBuffered(engine, 8192);
+    engine.play();
+
+    std::vector<float> l(kBlock), r(kBlock);
+    for (int b = 0; b < 4; ++b)
+        engine.processBlock(l.data(), r.data(), kBlock);
+    check(std::abs(l.back() - 0.8f) < 1e-3f, "gate: old track reached steady state");
+
+    auto newSrc = std::make_shared<GatedDecodeSource>(kSr, static_cast<int64_t>(kSr * 2), -0.5f, -0.5f);
+    check(engine.setSource(newSrc), "gate: new source accepted");
+    newSrc->waitUntilDecodeEntered();
+    check(engine.acknowledgedGeneration() != engine.requestedGeneration(),
+          "gate: generation is unaligned while decode blocked");
+    const uint64_t eosBefore = engine.eosGeneration();
+
+    // While unaligned, processBlock must fade the previous sample to silence via declick and
+    // must NOT pop stale old-track samples from the playback ring.
+    const bool active = engine.processBlock(l.data(), r.data(), kBlock);
+    check(active, "gate: declick tail reports active");
+    check(std::abs(l[0] - 0.8f) < 0.02f, "gate: fade starts from previous old sample");
+    float maxStep = 0.0f;
+    float maxAbsTail = 0.0f;
+    for (int i = 1; i < kBlock; ++i) {
+        maxStep = std::max(maxStep, std::abs(l[static_cast<std::size_t>(i)] - l[static_cast<std::size_t>(i - 1)]));
+        if (i >= 300)
+            maxAbsTail = std::max(maxAbsTail, std::abs(l[static_cast<std::size_t>(i)]));
+    }
+    check(maxStep < 0.02f, "gate: fade has no hard cut");
+    check(maxAbsTail < 1e-6f, "gate: output is silent after declick completes");
+    check(std::abs(l[kBlock - 1]) < 1e-6f && std::abs(r[kBlock - 1]) < 1e-6f, "gate: block ends in silence");
+    check(engine.eosGeneration() == eosBefore, "gate: blocked generation does not bump EOS");
+
+    // Release the decode thread; once acknowledged and buffered, the new track plays cleanly.
+    newSrc->releaseDecode();
+    waitForGeneration(engine, engine.requestedGeneration());
+    waitForBuffered(engine, 4096);
+    engine.play();
+    for (int b = 0; b < 4; ++b)
+        engine.processBlock(l.data(), r.data(), kBlock);
+    check(std::abs(l.back() + 0.5f) < 0.02f, "gate: new track plays after acknowledgement");
+}
+
+void testPreparePreservesTimestampOnSampleRateChange()
+{
+    roombacking::BackingTrackEngine engine;
+    engine.prepare(48000.0, 256);
+    auto src = std::make_shared<ConstantDecodeSource>(48000.0, 48000 * 10, 0.5f, 0.5f);
+    check(engine.setSource(src), "sr change: source loaded");
+    waitForGeneration(engine, engine.requestedGeneration());
+    waitForBuffered(engine, 8192);
+    engine.play();
+
+    std::vector<float> l(256), r(256);
+    for (int b = 0; b < 50; ++b) {
+        if (engine.bufferedSamples() < 256)
+            waitForBuffered(engine, 4096);
+        engine.processBlock(l.data(), r.data(), 256);
+    }
+    const double before = engine.getCurrentSeconds();
+    check(before > 0.2 && before < 0.35, "sr change: played ~0.27s at 48 kHz");
+
+    engine.prepare(44100.0, 256);
+    const double after = engine.getCurrentSeconds();
+    check(std::abs(after - before) < 0.002,
+          "sr change: timestamp preserved using previous sample rate before exchange");
+    waitForGeneration(engine, engine.requestedGeneration());
+    check(std::abs(engine.getCurrentSeconds() - before) < 0.002,
+          "sr change: seek target remains at preserved timestamp after generation ack");
+}
+
+void testEosGenerationOnlyOnTrueEof()
+{
+    roombacking::BackingTrackEngine engine;
+    engine.prepare(48000.0, 256);
+    auto shortSrc = std::make_shared<ConstantDecodeSource>(48000.0, 512, 0.5f, 0.5f);
+    check(engine.setSource(shortSrc), "eos: short source loaded");
+    waitForGeneration(engine, engine.requestedGeneration());
+    waitForBuffered(engine, 512);
+    check(engine.eosGeneration() == 0, "eos: starts at zero");
+    engine.play();
+
+    std::vector<float> l(256), r(256);
+    int guard = 0;
+    while (engine.isPlaying() && guard++ < 20)
+        engine.processBlock(l.data(), r.data(), 256);
+    check(!engine.isPlaying(), "eos: short track stopped at true EOF");
+    check(engine.eosGeneration() == 1, "eos: generation bumped exactly once at true EOF");
+    for (int b = 0; b < 4; ++b)
+        engine.processBlock(l.data(), r.data(), 256);
+    check(engine.eosGeneration() == 1, "eos: no repeat bump after EOF drain");
+
+    auto longSrc = std::make_shared<ConstantDecodeSource>(48000.0, 48000 * 5, 0.5f, 0.5f);
+    check(engine.setSource(longSrc), "eos: long source loaded");
+    waitForGeneration(engine, engine.requestedGeneration());
+    waitForBuffered(engine, 4096);
+    engine.play();
+    for (int b = 0; b < 2; ++b)
+        engine.processBlock(l.data(), r.data(), 256);
+
+    engine.pause();
+    for (int b = 0; b < 4; ++b)
+        engine.processBlock(l.data(), r.data(), 256);
+    check(engine.eosGeneration() == 1, "eos: pause never bumps generation");
+
+    engine.play();
+    engine.processBlock(l.data(), r.data(), 256);
+    engine.releaseResources();
+    for (int b = 0; b < 4; ++b)
+        engine.processBlock(l.data(), r.data(), 256);
+    check(engine.eosGeneration() == 1, "eos: releaseResources never bumps generation");
+    check(!engine.isPlaying(), "eos: releaseResources stops playback");
+    engine.shutdown();
+}
+
+void testPlaylistPersistenceModesAndMissingSkip()
+{
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path dir = fs::temp_directory_path() / ("sonoroom_backing_pl_test_" + std::to_string(stamp));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const std::string pathA = (dir / "a.wav").string();
+    const std::string pathB = (dir / "b.wav").string();
+    const std::string pathC = (dir / "c.wav").string();
+    const std::string missing = (dir / "missing.wav").string();
+    for (const auto& p : {pathA, pathB, pathC}) {
+        std::ofstream f(fs::u8path(p), std::ios::binary);
+        f << "seg";
+    }
+    const std::string jsonPath = (dir / "backing_playlist.json").string();
+
+    roombacking::BackingPlaylistModel model;
+    check(model.addTrack(pathA) == 0, "playlist: add A");
+    check(model.addTracks({pathB, pathC}) == 1, "playlist: multi-add B,C");
+    check(model.trackCount() == 3, "playlist: three tracks");
+    model.setSelectedIndex(1);
+    model.setPlaybackMode(roombacking::BackingPlaybackMode::RepeatPlaylist);
+    model.setVolume(0.45);
+    check(model.moveTrackUp(2), "playlist: move C up");
+    check(model.trackPath(0) == pathA && model.trackPath(1) == pathC && model.trackPath(2) == pathB,
+          "playlist: reorder keeps track entries");
+    check(model.selectedIndex() == 2 && model.trackPath(model.selectedIndex()) == pathB,
+          "playlist: selected index follows moved track");
+    check(model.saveToFile(jsonPath), "playlist: save to json");
+
+    roombacking::BackingPlaylistModel loaded;
+    check(loaded.loadFromFile(jsonPath), "playlist: load from json");
+    check(loaded.trackCount() == 3, "playlist: loaded count");
+    check(loaded.trackPath(0) == pathA && loaded.trackPath(1) == pathC && loaded.trackPath(2) == pathB,
+          "playlist: loaded order");
+    check(loaded.selectedIndex() == 2 && loaded.trackPath(loaded.selectedIndex()) == pathB,
+          "playlist: loaded selected index");
+    check(loaded.playbackMode() == roombacking::BackingPlaybackMode::RepeatPlaylist, "playlist: loaded mode");
+    check(std::abs(loaded.volume() - 0.45) < 1e-6, "playlist: loaded volume");
+
+    roombacking::BackingPlaylistModel skip;
+    skip.addTrack(missing);
+    skip.addTrack(pathB);
+    skip.addTrack(pathC);
+    check(skip.isMissing(0) && !skip.isMissing(1) && !skip.isMissing(2), "playlist: missing file detection");
+    check(skip.firstPlayableIndex() == 1, "playlist: first playable skips missing file");
+    check(skip.nextIndexForMode(0, roombacking::BackingPlaybackMode::StopAtEnd) == -1, "playlist: StopAtEnd stops");
+    check(skip.nextIndexForMode(0, roombacking::BackingPlaybackMode::Continue) == 1,
+          "playlist: Continue skips missing file");
+    check(skip.nextIndexForMode(1, roombacking::BackingPlaybackMode::Continue) == 2,
+          "playlist: Continue advances to next");
+    check(skip.nextIndexForMode(2, roombacking::BackingPlaybackMode::Continue) == -1,
+          "playlist: Continue stops at end");
+    check(skip.nextIndexForMode(1, roombacking::BackingPlaybackMode::RepeatOne) == 1,
+          "playlist: RepeatOne repeats current track");
+    check(skip.nextIndexForMode(0, roombacking::BackingPlaybackMode::RepeatOne) == -1,
+          "playlist: RepeatOne does not repeat missing track");
+    check(skip.nextIndexForMode(0, roombacking::BackingPlaybackMode::RepeatPlaylist) == 1,
+          "playlist: RepeatPlaylist skips missing first track");
+    check(skip.nextIndexForMode(2, roombacking::BackingPlaybackMode::RepeatPlaylist) == 1,
+          "playlist: RepeatPlaylist wraps while skipping missing file");
+    skip.clear();
+    check(skip.trackCount() == 0 && skip.selectedIndex() == -1, "playlist: clear resets tracks and selection");
+
+    fs::remove_all(dir, ec);
+}
+
 void testConcurrentSeekStressTSan()
 {
     // Exercise concurrent UI seeks/play/pause/rate changes against a live audio consumer thread
@@ -476,6 +722,10 @@ int main()
     testResamplerAccuracy();
     testEnginePlaybackSeekLoopAndEof();
     testDeclickRampsOnSeekTrackChangeAndEof();
+    testGenerationGateBlocksOldTrackRemnants();
+    testPreparePreservesTimestampOnSampleRateChange();
+    testEosGenerationOnlyOnTrueEof();
+    testPlaylistPersistenceModesAndMissingSkip();
     testConcurrentSeekStressTSan();
 
     if (gFailures > 0) {
