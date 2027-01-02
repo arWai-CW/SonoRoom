@@ -3,6 +3,11 @@
 //  - remote channel counts, blocksizes, and derived buffer sizes are validated
 //  - malformed Opus formats do not destroy an active decoder
 //  - source send helpers snapshot sinks with type-safe vectors (no alloca casts)
+
+#if defined(_WIN32) && !defined(NOMINMAX)
+#define NOMINMAX
+#endif
+
 #include "aoo/aoo.hpp"
 #include "aoo/aoo_pcm.h"
 #include "aoo/aoo_utils.hpp"
@@ -291,7 +296,7 @@ bool testFormatBoundsAndBufferOverflow()
     sink->set_dynamic_resampling(0);
 
     int endpointToken = 0;
-    const int32_t maxInt = std::numeric_limits<int32_t>::max();
+    const int32_t maxInt = (std::numeric_limits<int32_t>::max)();
 
     struct BadFormat {
         int32_t channels;
@@ -433,7 +438,7 @@ bool testOpusBlocksizeAndRecoveryBounds()
             return false;
 
         // Zero and INT32_MAX blocksizes are also rejected.
-        for (int32_t blocksize : {int32_t{0}, std::numeric_limits<int32_t>::max()}) {
+        for (int32_t blocksize : {int32_t{0}, (std::numeric_limits<int32_t>::max)()}) {
             badHeader.blocksize = blocksize;
             if (!require(decoder->read_format(badHeader, validSettings.data(),
                                               static_cast<int32_t>(validSettings.size())) == -1,
@@ -457,7 +462,7 @@ bool testOpusBlocksizeAndRecoveryBounds()
             return false;
 
         // INT32_MAX recovery fields clamp to DRED/PLC bounds.
-        const int32_t maxInt = std::numeric_limits<int32_t>::max();
+        const int32_t maxInt = (std::numeric_limits<int32_t>::max)();
         const auto hugeSettings = makeOpusSettings(maxInt, maxInt, maxInt, maxInt);
         if (!require(decoder->read_format(header, hugeSettings.data(), static_cast<int32_t>(hugeSettings.size())) == 32,
                      "Opus format with oversized recovery fields is clamped and accepted"))
