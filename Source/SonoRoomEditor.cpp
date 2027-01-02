@@ -2306,8 +2306,9 @@ public:
         addAndMakeVisible(playlistButton);
 
         refreshLocalizedText();
-        startTimerHz(10);
     }
+
+    ~BackingMiniPlayerBar() override { stopTimer(); }
 
     std::function<void()> onPlayPause;
     std::function<void()> onOpenDrawer;
@@ -2435,8 +2436,12 @@ public:
 
     void visibilityChanged() override
     {
-        if (isVisible())
+        if (isVisible()) {
             refresh();
+            startTimerHz(10);
+        } else {
+            stopTimer();
+        }
     }
 
 private:

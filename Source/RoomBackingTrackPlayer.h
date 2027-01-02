@@ -73,11 +73,7 @@ private:
 class RoomBackingTrackPlayer
 {
 public:
-    RoomBackingTrackPlayer()
-    {
-        formatManager_.registerBasicFormats();
-        loaderThread_ = std::thread([this] { loaderLoop(); });
-    }
+    RoomBackingTrackPlayer() { formatManager_.registerBasicFormats(); }
 
     ~RoomBackingTrackPlayer()
     {
@@ -213,6 +209,8 @@ private:
         engine_.pause();
         {
             std::lock_guard<std::mutex> lock(loaderMutex_);
+            if (!loaderThread_.joinable() && !loaderStop_)
+                loaderThread_ = std::thread([this] { loaderLoop(); });
             pendingGen_ = gen;
             pendingPath_ = file.getFullPathName();
             pendingLoad_ = true;
