@@ -84,12 +84,12 @@ int32_t aoo_parse_pattern(const char *msg, int32_t n,
         && !memcmp(msg, AOO_MSG_DOMAIN, AOO_MSG_DOMAIN_LEN))
     {
         offset += AOO_MSG_DOMAIN_LEN;
-        if (n >= (offset + AOO_MSG_SOURCE_LEN)
+        if ((n - offset) >= AOO_MSG_SOURCE_LEN
             && !memcmp(msg + offset, AOO_MSG_SOURCE, AOO_MSG_SOURCE_LEN))
         {
             *type = AOO_TYPE_SOURCE;
             offset += AOO_MSG_SOURCE_LEN;
-        } else if (n >= (offset + AOO_MSG_SINK_LEN)
+        } else if ((n - offset) >= AOO_MSG_SINK_LEN
             && !memcmp(msg + offset, AOO_MSG_SINK, AOO_MSG_SINK_LEN))
         {
             *type = AOO_TYPE_SINK;
@@ -98,16 +98,26 @@ int32_t aoo_parse_pattern(const char *msg, int32_t n,
             return 0;
         }
 
-        if (!memcmp(msg + offset, "/*", 2)){
+        const int32_t remaining = n - offset;
+        if (remaining >= AOO_MSG_WILDCARD_LEN
+            && !memcmp(msg + offset, AOO_MSG_WILDCARD, AOO_MSG_WILDCARD_LEN)){
             *id = AOO_ID_WILDCARD; // wildcard
-            return offset + 2;
+            return offset + AOO_MSG_WILDCARD_LEN;
+        }
+        if (remaining <= 0){
+            return 0;
+        }
+        // The ID must be NUL terminated inside the message buffer, otherwise
+        // sscanf() and the error log below would read past the end of the packet.
+        const char *idstr = msg + offset;
+        if (!memchr(idstr, '\0', static_cast<size_t>(remaining))){
+            return 0;
         }
         int32_t skip = 0;
-        if (sscanf(msg + offset, "/%d%n", id, &skip) > 0){
+        if (sscanf(idstr, "/%d%n", id, &skip) > 0){
             return offset + skip;
         } else {
-            // TODO only print relevant part of OSC address string
-            LOG_ERROR("aoo_parsepattern: bad ID " << msg + offset);
+            LOG_ERROR("aoo_parsepattern: bad ID " << idstr);
             return 0;
         }
     } else {
