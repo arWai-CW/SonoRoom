@@ -12,6 +12,7 @@
 #include "RoomDrawerLayout.h"
 #include "RoomInvite.h"
 #include "RoomPendingPeers.h"
+#include "RoomAvatarStore.h"
 #include "RoomLocalization.h"
 #include "RoomPeerNetworkStats.h"
 #include "RoomRenderCache.h"
@@ -20,6 +21,8 @@
 #include "RoomTitle.h"
 
 #include <cmath>
+#include <memory>
+#include <thread>
 
 using namespace SonoAudio;
 using namespace roomstyle;
@@ -165,6 +168,322 @@ private:
     foleys::LevelMeterSource& meterSource;
     SmoothLevelBar bar;
 };
+
+// ---------------------------------------------------------------------------
+// Shared local-only avatar rendering and controls (PR5 #127).
+// ---------------------------------------------------------------------------
+inline const Colour avatarDarkBorder{0xff0b0814};
+
+inline void paintAvatarPencilBadge(Graphics& g, Rectangle<float> badge)
+{
+    g.setColour(avatarDarkBorder);
+    g.fillEllipse(badge.expanded(1.0f));
+    g.setColour(surfaceHigh);
+    g.fillEllipse(badge);
+    g.setColour(violetAccent.withAlpha(0.85f));
+    g.drawEllipse(badge, 1.0f);
+    g.setColour(textPrimary);
+    const float cx = badge.getCentreX();
+    const float cy = badge.getCentreY();
+    const float r = badge.getWidth() * 0.28f;
+    g.drawLine(cx - r, cy + r, cx + r, cy - r, jmax(1.4f, badge.getWidth() * 0.10f));
+    g.fillEllipse(cx - r - 1.0f, cy + r - 1.0f, 2.6f, 2.6f);
+}
+
+inline void paintCircularAvatar(Graphics& g, Rectangle<float> bounds, const Image* photo, const String& displayName,
+                                bool muted, bool plusBadge, bool showEdit, bool hovered, bool pressed)
+{
+    if (bounds.getWidth() <= 0.0f || bounds.getHeight() <= 0.0f)
+        return;
+    const float side = jmin(bounds.getWidth(), bounds.getHeight());
+    bounds = bounds.withSizeKeepingCentre(side, side);
+    const bool hasPhoto = photo != nullptr && photo->isValid();
+    const auto trimmedName = displayName.trim();
+
+    {
+        Graphics::ScopedSaveState save(g);
+        Path clip;
+        clip.addEllipse(bounds.reduced(1.0f));
+        g.reduceClipRegion(clip);
+        if (hasPhoto) {
+            g.setImageResamplingQuality(Graphics::highResamplingQuality);
+            g.drawImageWithin(*photo, (int)std::floor(bounds.getX()), (int)std::floor(bounds.getY()),
+                              (int)std::ceil(bounds.getWidth()), (int)std::ceil(bounds.getHeight()),
+                              RectanglePlacement::fillDestination, false);
+        } else {
+            uint32 h = 5381;
+            for (const auto c : displayName)
+                h = h * 33 + (uint32)c;
+            static const float hues[] = {0.74f, 0.55f, 0.94f, 0.45f, 0.63f, 0.85f, 0.36f, 0.70f, 0.50f, 0.90f};
+            const Colour fill = Colour::fromHSV(hues[h % 10], 0.48f, 0.38f, 1.0f);
+            const String initial = trimmedName.isNotEmpty() ? trimmedName.substring(0, 1).toUpperCase() : String("?");
+            g.setColour(fill.withMultipliedAlpha(muted ? 0.55f : 1.0f));
+            g.fillEllipse(bounds);
+            g.setColour(Colour(0xf2ffffff).withMultipliedAlpha(muted ? 0.6f : 1.0f));
+            g.setFont(roomFont(bounds.getWidth() * 0.42f, Font::bold));
+            g.drawText(initial, bounds.toNearestInt(), Justification::centred, false);
+        }
+    }
+
+    if (hasPhoto) {
+        g.setColour(avatarDarkBorder);
+        g.drawEllipse(bounds.reduced(0.5f), 1.0f);
+    } else {
+        g.setColour(Colour(0x30ffffff));
+        g.drawEllipse(bounds.reduced(0.5f), 1.0f);
+        g.setColour(avatarDarkBorder.withAlpha(0.45f));
+        g.drawEllipse(bounds.reduced(1.5f), 1.0f);
+    }
+
+    if (muted) {
+        const float r = bounds.getWidth() * 0.5f;
+        const float cx = bounds.getCentreX();
+        const float cy = bounds.getCentreY();
+        g.setColour(avatarDarkBorder.withAlpha(0.92f));
+        g.drawLine(cx - r * 0.68f, cy + r * 0.68f, cx + r * 0.68f, cy - r * 0.68f, jmax(3.2f, side * 0.085f));
+        g.setColour(Colour(0xffff7a86));
+        g.drawLine(cx - r * 0.68f, cy + r * 0.68f, cx + r * 0.68f, cy - r * 0.68f, jmax(1.7f, side * 0.055f));
+    }
+
+    if (hovered || pressed) {
+        g.setColour(violetAccent.withAlpha(pressed ? 0.9f : (showEdit ? 0.80f : 0.50f)));
+        g.drawEllipse(bounds.reduced(1.0f), showEdit ? 1.8f : 1.3f);
+    }
+
+    if (plusBadge) {
+        const float badgeSide = jlimit(12.0f, 16.0f, side * 0.45f);
+        Rectangle<float> badge(bounds.getRight() - badgeSide + 1.5f, bounds.getBottom() - badgeSide + 1.5f, badgeSide,
+                               badgeSide);
+        g.setColour(avatarDarkBorder);
+        g.fillEllipse(badge.expanded(1.0f));
+        g.setColour(violetAccent);
+        g.fillEllipse(badge);
+        g.setColour(Colour(0xffffffff));
+        g.setFont(roomFont(badgeSide * 0.78f, Font::bold));
+        g.drawText("+", badge.toNearestInt(), Justification::centred, false);
+    }
+
+    if (showEdit) {
+        const float badgeSide = jlimit(15.0f, 22.0f, side * 0.30f);
+        Rectangle<float> badge(bounds.getRight() - badgeSide + 1.0f, bounds.getBottom() - badgeSide + 1.0f, badgeSide,
+                               badgeSide);
+        paintAvatarPencilBadge(g, badge);
+    }
+}
+
+class AvatarEntryButton : public Button
+{
+public:
+    AvatarEntryButton() : Button("avatarEntry")
+    {
+        setMouseCursor(MouseCursor::PointingHandCursor);
+        setWantsKeyboardFocus(true);
+        setMouseClickGrabsKeyboardFocus(false);
+    }
+
+    std::function<const Image*()> getImage;
+    std::function<String()> getName;
+    std::function<bool()> getMuted;
+    bool plusBadge = false;
+    bool hoverEdit = false;
+
+    void setForceHover(bool shouldForce)
+    {
+        if (forceHover == shouldForce)
+            return;
+        forceHover = shouldForce;
+        repaint();
+    }
+
+    void refresh() { repaint(); }
+
+    void paintButton(Graphics& g, bool hovered, bool pressed) override
+    {
+        const Image* photo = getImage ? getImage() : nullptr;
+        const String displayName = getName ? getName() : String();
+        const bool muted = getMuted ? getMuted() : false;
+        const bool showEdit = hoverEdit && (hovered || pressed || forceHover || hasKeyboardFocus(false));
+        paintCircularAvatar(g, getLocalBounds().toFloat(), photo, displayName, muted, plusBadge, showEdit, hovered,
+                            pressed);
+    }
+
+private:
+    bool forceHover = false;
+};
+class AvatarCoachMark : public Component
+{
+public:
+    AvatarCoachMark()
+    {
+        coachLabel.setFont(roomFont(12.5f, Font::bold));
+        coachLabel.setColour(Label::textColourId, textPrimary);
+        coachLabel.setJustificationType(Justification::centredLeft);
+        coachLabel.setMinimumHorizontalScale(0.85f);
+        coachLabel.setInterceptsMouseClicks(false, false);
+        addAndMakeVisible(coachLabel);
+
+        gotItButton.setButtonText(TRANS("Got it"));
+        gotItButton.setTitle(TRANS("Got it"));
+        gotItButton.onClick = [this] {
+            if (onDismiss)
+                onDismiss();
+        };
+        addAndMakeVisible(gotItButton);
+        refreshLocalizedText();
+    }
+
+    void refreshLocalizedText()
+    {
+        coachLabel.setText(TRANS("Tap here to change your icon."), dontSendNotification);
+        gotItButton.setButtonText(TRANS("Got it"));
+        gotItButton.setTitle(TRANS("Got it"));
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced(12, 6);
+        gotItButton.setBounds(r.removeFromRight(64));
+        r.removeFromRight(8);
+        coachLabel.setBounds(r);
+    }
+
+    void paint(Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat().reduced(0.5f);
+        g.setColour(surfaceHigh);
+        g.fillRoundedRectangle(b, 11.0f);
+        g.setColour(violetAccent.withAlpha(0.45f));
+        g.drawRoundedRectangle(b, 11.0f, 1.0f);
+    }
+
+    std::function<void()> onDismiss;
+
+private:
+    Label coachLabel;
+    RoomButton gotItButton{RoomButton::Style::ghost};
+};
+
+class OwnPeerTile : public Component
+{
+public:
+    OwnPeerTile()
+    {
+        avatarButton.plusBadge = false;
+        avatarButton.hoverEdit = true;
+        avatarButton.setTitle(TRANS("Change icon"));
+        avatarButton.setTooltip(TRANS("Change your icon"));
+        avatarButton.onClick = [this] {
+            if (onOpen)
+                onOpen();
+        };
+        addAndMakeVisible(avatarButton);
+    }
+
+    std::function<void()> onOpen;
+    std::function<String()> getName;
+    AvatarEntryButton avatarButton;
+
+    void refresh()
+    {
+        avatarButton.refresh();
+        repaint();
+    }
+
+    void mouseEnter(const MouseEvent&) override { setHovered(true); }
+    void mouseExit(const MouseEvent&) override { setHovered(false); }
+    void mouseMove(const MouseEvent& e) override { setHovered(getLocalBounds().contains(e.getPosition())); }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(14, 12);
+        area.removeFromBottom(48);
+        const int size = jlimit(56, 96, jmin(area.getWidth(), area.getHeight()));
+        avatarButton.setBounds(area.getCentreX() - size / 2, area.getCentreY() - size / 2, size, size);
+    }
+
+    void paint(Graphics& g) override
+    {
+        auto bounds = getLocalBounds().toFloat().reduced(1.5f);
+        roomstyle::drawSoftShadow(g, bounds, 14.0f, 5.0f, {0.0f, 4.0f}, Colour(0x59000000));
+        g.setColour(surface);
+        g.fillRoundedRectangle(bounds, 14.0f);
+        g.setColour(hovered ? violetAccent.withAlpha(0.75f) : edge);
+        g.drawRoundedRectangle(bounds.reduced(0.5f), 13.5f, hovered ? 1.5f : 1.0f);
+
+        // Presence dot with a dark 1px ring for contrast.
+        Rectangle<float> dot((float)getWidth() - 23.0f, 18.0f, 8.0f, 8.0f);
+        g.setColour(avatarDarkBorder);
+        g.fillEllipse(dot.expanded(1.5f));
+        g.setColour(greenSpeak);
+        g.fillEllipse(dot);
+
+        auto footer = getLocalBounds().removeFromBottom(56).reduced(12, 4);
+        g.setFont(roomFont(10.5f, Font::bold).withExtraKerningFactor(0.08f));
+        g.setColour(textMuted);
+        g.drawText(TRANS("You"), footer.removeFromTop(16), Justification::centred, false);
+        const String displayName = getName ? getName().trim() : String();
+        g.setFont(roomFont(16.0f, Font::bold));
+        g.setColour(textPrimary);
+        g.drawText(displayName.isNotEmpty() ? displayName : TRANS("You"), footer, Justification::centred, true);
+    }
+
+private:
+    void setHovered(bool shouldHover)
+    {
+        if (hovered == shouldHover)
+            return;
+        hovered = shouldHover;
+        avatarButton.setForceHover(shouldHover && !avatarButton.isMouseOver());
+        repaint();
+    }
+
+    bool hovered = false;
+};
+
+inline bool decodeAvatarSourceFileToBuffer(const String& path, roomavatar::ImageBuffer& out)
+{
+    File file(path);
+    if (!file.existsAsFile())
+        return false;
+    MemoryBlock data;
+    if (!file.loadFileAsData(data) || data.getSize() == 0)
+        return false;
+    const auto* bytes = static_cast<const uint8_t*>(data.getData());
+    if (data.getSize() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
+        if (roomavatar::decodeImageFile(path.toStdString(), out))
+            return true;
+    }
+
+    // PNG/GIF/BMP (and JPEG variants the local decoder does not handle) fall through
+    // JUCE's image codecs; our JPEG path above keeps EXIF orientation handling.
+    const Image decoded = ImageFileFormat::loadFrom(data.getData(), data.getSize());
+    if (!decoded.isValid())
+        return false;
+    roomavatar::ImageBuffer buffer;
+    buffer.width = decoded.getWidth();
+    buffer.height = decoded.getHeight();
+    buffer.rgba.resize((size_t)buffer.width * (size_t)buffer.height * 4u);
+    for (int y = 0; y < buffer.height; ++y)
+        for (int x = 0; x < buffer.width; ++x) {
+            const auto c = decoded.getPixelAt(x, y);
+            buffer.setPixel(x, y, c.getRed(), c.getGreen(), c.getBlue(), c.getAlpha());
+        }
+    out = std::move(buffer);
+    return out.isValid();
+}
+
+inline Image juceImageFromAvatarBuffer(const roomavatar::ImageBuffer& buffer)
+{
+    if (!buffer.isValid())
+        return {};
+    Image img(Image::RGB, buffer.width, buffer.height, false);
+    for (int y = 0; y < buffer.height; ++y)
+        for (int x = 0; x < buffer.width; ++x) {
+            const auto p = buffer.pixel(x, y);
+            img.setPixelAt(x, y, Colour::fromRGB(p[0], p[1], p[2]));
+        }
+    return img;
+}
 
 // ---------------------------------------------------------------------------
 // Large participant tile: name, live meter and speaking glow are the visual
@@ -1188,6 +1507,13 @@ private:
 
 class SonobusAudioProcessorEditor::RoomSurface : public Component, private Timer
 {
+    struct AvatarImportResult {
+        enum class Error { none, readFailed, saveFailed };
+        Error error = Error::none;
+        roomavatar::ImageBuffer image;
+        bool succeeded() const noexcept { return error == Error::none && image.isValid(); }
+    };
+
 public:
     explicit RoomSurface(SonobusAudioProcessor& processorIn,
                          std::function<AudioDeviceManager*()> getAudioDeviceManagerFnIn = {})
@@ -1444,6 +1770,8 @@ public:
                                                             &recentsViewAllButton,
                                                             &identityChipLabel,
                                                             &changeNameButton,
+                                                            &homeContent.avatarEntryButton,
+                                                            &homeContent.avatarCoachMark,
                                                             &clearAllConfirmLabel,
                                                             &clearAllRecentsButton,
                                                             &clearAllConfirmButton,
@@ -1468,6 +1796,34 @@ public:
                                                             &codePeek})
             homeContent.addAndMakeVisible(item);
         homeContent.addMouseListener(this, true);
+
+        homeContent.avatarEntryButton.plusBadge = true;
+        homeContent.avatarEntryButton.setTitle(TRANS("Change icon"));
+        homeContent.avatarEntryButton.setTooltip(TRANS("Change your icon"));
+        homeContent.avatarEntryButton.getImage = [this] { return getAvatarImagePtr(); };
+        homeContent.avatarEntryButton.getName = [this] { return currentSelfDisplayName(); };
+        homeContent.avatarEntryButton.getMuted = [] { return false; };
+        Component::SafePointer<RoomSurface> safeThis(this);
+        homeContent.avatarEntryButton.onClick = [safeThis] {
+            if (safeThis)
+                safeThis->openAvatarPopover(&safeThis->homeContent.avatarEntryButton);
+        };
+        homeContent.avatarCoachMark.onDismiss = [safeThis] {
+            if (safeThis)
+                safeThis->dismissAvatarCoachMark();
+        };
+
+        ownPeerTile.avatarButton.getImage = [this] { return getAvatarImagePtr(); };
+        ownPeerTile.avatarButton.getName = [this] { return currentSelfDisplayName(); };
+        ownPeerTile.avatarButton.getMuted = [] { return false; };
+        ownPeerTile.getName = [this] { return currentSelfDisplayName(); };
+        ownPeerTile.onOpen = [safeThis] {
+            if (safeThis)
+                safeThis->openAvatarPopover(&safeThis->ownPeerTile);
+        };
+        participantList.addChildComponent(ownPeerTile);
+        ownPeerTile.setVisible(false);
+        startupLoadSelfAvatar();
 
         for (int i = 0; i < maxHomeRecents; ++i) {
             recentRows[i].onClick = [this, i] {
@@ -2126,6 +2482,9 @@ public:
         name.setVisible(home && !showIdentityChip);
         identityChipLabel.setVisible(home && showIdentityChip);
         changeNameButton.setVisible(home && showIdentityChip);
+        homeContent.avatarEntryButton.setVisible(home);
+        const bool showAvatarCoach = home && hasSavedName && !identityEditing && !processor.isAvatarCoachSeen();
+        homeContent.avatarCoachMark.setVisible(showAvatarCoach);
 
         recentsHeaderLabel.setVisible(home && hasRecents);
         recentsViewAllButton.setVisible(home && hasRecents);
@@ -2219,6 +2578,7 @@ public:
             identityChipLabel.setText(TRANS("Joining as %1").replace("%1", current), dontSendNotification);
         else
             identityChipLabel.setText({}, dontSendNotification);
+        homeContent.avatarEntryButton.refresh();
         if (!inRoom) {
             applyHomeVisibility();
             layoutHomeContent();
@@ -2841,9 +3201,13 @@ public:
             pendingTiles[i]->update(pending.getReference(i));
 
         const int total = count + pending.size();
+        const bool ownWasVisible = ownPeerTile.isVisible();
+        const bool ownVisible = !pipMode && inRoom && total > 0;
         peers.setVisible(!pipMode && inRoom && total > 0);
         waiting.setVisible(!pipMode && inRoom && total == 0);
-        if (added || participantTiles.size() + pendingTiles.size() != lastTileCount) {
+        ownPeerTile.setVisible(ownVisible);
+        ownPeerTile.refresh();
+        if (added || ownWasVisible != ownVisible || participantTiles.size() + pendingTiles.size() != lastTileCount) {
             lastTileCount = participantTiles.size() + pendingTiles.size();
             layoutTiles();
         }
@@ -2851,7 +3215,8 @@ public:
 
     void layoutTiles()
     {
-        const int total = participantTiles.size() + pendingTiles.size();
+        const bool ownVisible = ownPeerTile.isVisible();
+        const int total = participantTiles.size() + pendingTiles.size() + (ownVisible ? 1 : 0);
         if (total == 0)
             return;
 
@@ -2860,7 +3225,7 @@ public:
         const int gap = 14;
 
         int cols = 1;
-        const bool hasConnectedTiles = !participantTiles.isEmpty();
+        const bool hasConnectedTiles = !participantTiles.isEmpty() || ownVisible;
         if (total >= 5)
             cols = hasConnectedTiles ? (availW >= 760 ? 3 : availW >= 520 ? 2 : 1)
                                      : (availW >= 620 ? 3 : 2);
@@ -2888,10 +3253,14 @@ public:
             const int r = i / cols, col = i % cols;
             c->setBounds(x0 + col * (tileW + gap), y0 + r * (tileH + gap), tileW, tileH);
         };
+        int tileIndex = 0;
+        if (ownVisible)
+            place(&ownPeerTile, tileIndex++);
         for (int i = 0; i < participantTiles.size(); ++i)
-            place(participantTiles[i], i);
+            place(participantTiles[i], tileIndex + i);
+        tileIndex += participantTiles.size();
         for (int i = 0; i < pendingTiles.size(); ++i)
-            place(pendingTiles[i], i + participantTiles.size());
+            place(pendingTiles[i], tileIndex + i);
     }
 
     void resized() override
@@ -3168,8 +3537,17 @@ public:
                 const int changeTextW =
                     GlyphArrangement::getStringWidthInt(roomFont(13.5f), changeNameButton.getButtonText()) + 20;
                 const int changeW = jlimit(64, jmax(64, w / 3), changeTextW);
+                const int coachH = homeContent.avatarCoachMark.isVisible() ? 38 : 0;
+                if (applyBounds) {
+                    homeContent.avatarCoachMark.setBounds(coachH > 0 ? Rectangle<int>(x, y, jmin(w, 286), coachH)
+                                                                     : Rectangle<int>());
+                }
+                if (coachH > 0)
+                    y += coachH + 8;
                 if (applyBounds) {
                     auto row = Rectangle<int>(x, y, w, 40);
+                    homeContent.avatarEntryButton.setBounds(row.removeFromLeft(32).withSizeKeepingCentre(32, 32));
+                    row.removeFromLeft(10);
                     auto changeCell = row.removeFromRight(changeW);
                     changeNameButton.setBounds(changeCell);
                     row.removeFromRight(8);
@@ -3179,8 +3557,10 @@ public:
                 y += 40 + 14;
             } else {
                 if (applyBounds) {
-                    nameLabel.setBounds(x, y, w, 16);
-                    name.setBounds(x, y + 21, w, 44);
+                    homeContent.avatarEntryButton.setBounds(x, y + 21, 32, 32);
+                    homeContent.avatarCoachMark.setBounds({});
+                    nameLabel.setBounds(x + 42, y, w - 42, 16);
+                    name.setBounds(x + 42, y + 21, w - 42, 44);
                 }
                 y += 21 + 44 + 14;
             }
@@ -3503,34 +3883,17 @@ public:
     {
         if (selfAvatarBounds.getWidth() <= 0.0f)
             return;
-        auto local = selfAvatarBounds;
-        const bool mutedNow = mute.getToggleState();
-        // deterministic violet-leaning hue from the user's own name
-        uint32 h = 5381;
-        for (const auto c : selfName)
-            h = h * 33 + (uint32)c;
-        static const float hues[] = { 0.74f, 0.55f, 0.94f, 0.45f, 0.63f, 0.85f, 0.36f, 0.70f, 0.50f, 0.90f };
-        const float hue = hues[h % 10];
-        const Colour fill = Colour::fromHSV(hue, 0.48f, 0.38f, 1.0f);
-        g.setColour(fill.withMultipliedAlpha(mutedNow ? 0.55f : 1.0f));
-        g.fillEllipse(local);
-        g.setColour(Colour(0x30ffffff));
-        g.drawEllipse(local.reduced(0.5f), 1.0f);
-        g.setColour(Colour(0xf2ffffff).withMultipliedAlpha(mutedNow ? 0.6f : 1.0f));
-        g.setFont(roomFont(local.getWidth() * 0.42f, Font::bold));
-        g.drawText(selfInitial, local.toNearestInt(), Justification::centred);
-        if (mutedNow) {
-            g.setColour(redMutedText);
-            const float cx = local.getCentreX(), cy = local.getCentreY();
-            const float r = local.getWidth() * 0.5f;
-            g.drawLine(cx - r * 0.7f, cy + r * 0.7f, cx + r * 0.7f, cy - r * 0.7f, 1.8f);
-        }
+        paintCircularAvatar(g, selfAvatarBounds, getAvatarImagePtr(), currentSelfDisplayName(), mute.getToggleState(),
+                            false, false, false, false);
     }
 
     void updateSelfIdentity(const String& userName)
     {
         selfName = userName;
         selfInitial = userName.isNotEmpty() ? userName.substring(0, 1).toUpperCase() : "?";
+        homeContent.avatarEntryButton.refresh();
+        controls.refreshSelfAvatar();
+        ownPeerTile.refresh();
     }
 
     // ------------------------------------------------------------------
@@ -4665,6 +5028,16 @@ public:
               level(Slider::LinearHorizontal, Slider::NoTextBox),
               metLevel(Slider::LinearHorizontal, Slider::NoTextBox)
         {
+            selfAvatarButton.plusBadge = false;
+            selfAvatarButton.hoverEdit = false;
+            selfAvatarButton.setTitle(TRANS("Change icon"));
+            selfAvatarButton.setTooltip(TRANS("Change your icon"));
+            selfAvatarButton.getImage = [this] { return owner.getAvatarImagePtr(); };
+            selfAvatarButton.getName = [this] { return owner.currentSelfDisplayName(); };
+            selfAvatarButton.getMuted = [this] { return owner.mute.getToggleState(); };
+            selfAvatarButton.onClick = [this] { owner.openAvatarPopover(&selfAvatarButton); };
+            addAndMakeVisible(selfAvatarButton);
+
             statusButton.onClick = [this] { owner.openSharedReverbDrawer(); };
             statusButton.setTitle(TRANS("Shared reverb"));
             statusButton.setTooltip(TRANS("Shared reverb"));
@@ -4922,6 +5295,8 @@ public:
             metStreamButton.setButtonText(TRANS("Stream"));
             metStreamButton.setTitle(TRANS("Stream"));
             metStreamButton.setTooltip(TRANS("Send Metronome to Stream"));
+            selfAvatarButton.setTitle(TRANS("Change icon"));
+            selfAvatarButton.setTooltip(TRANS("Change your icon"));
             lastHost = "\1";
             syncFromProcessor();
             resized();
@@ -4963,7 +5338,9 @@ public:
                     g.fillRect(x, lowerY + 14, 1, lowerTierH - 28);
         }
 
-        void paintOverChildren(Graphics& g) override { owner.paintSelfAvatar(g); }
+        void refreshSelfAvatar() { selfAvatarButton.refresh(); }
+
+        void paintOverChildren(Graphics&) override {}
 
         void resized() override
         {
@@ -5061,9 +5438,10 @@ public:
             auto leftZone = bounds;
             owner.mute.setBounds(leftZone.removeFromLeft(jmin(44, leftZone.getWidth() / 2)).reduced(0, 11));
             leftZone.removeFromLeft(8);
-            // own monogram: the user's presence in the room
-            owner.selfAvatarBounds = Rectangle<float>((float)leftZone.getX() + 2.0f, (float)leftZone.getCentreY() - 16.0f, 32.0f, 32.0f);
-            leftZone.removeFromLeft(40);
+            // own local avatar entry: the user's presence in the room
+            selfAvatarButton.setBounds(leftZone.removeFromLeft(32).withSizeKeepingCentre(32, 32));
+            leftZone.removeFromLeft(8);
+            owner.selfAvatarBounds = selfAvatarButton.getBounds().toFloat();
             // input level strip sits vertically centred next to the avatar;
             // the device-buffer detail moved into the meter's tooltip
             // meterHost/inputLabelHost are attached after construction
@@ -5203,6 +5581,7 @@ public:
 
         RoomSurface& owner;
         SonobusAudioProcessor& processor;
+        AvatarEntryButton selfAvatarButton;
         StatusButton statusButton;
         Slider level;
         Label readout;
@@ -5246,6 +5625,14 @@ public:
         recentsViewAllButton.setTooltip(TRANS("Open recent rooms list"));
         changeNameButton.setButtonText(TRANS("Change"));
         changeNameButton.setTitle(TRANS("Change your name"));
+        homeContent.avatarEntryButton.setTitle(TRANS("Change icon"));
+        homeContent.avatarEntryButton.setTooltip(TRANS("Change your icon"));
+        homeContent.avatarCoachMark.refreshLocalizedText();
+        ownPeerTile.avatarButton.setTitle(TRANS("Change icon"));
+        ownPeerTile.avatarButton.setTooltip(TRANS("Change your icon"));
+        ownPeerTile.avatarButton.refresh();
+        if (avatarPopover)
+            avatarPopover->refresh();
         clearAllRecentsButton.setButtonText(TRANS("Clear all"));
         clearAllRecentsButton.setTitle(TRANS("Clear all recent rooms"));
         clearAllConfirmLabel.setText(TRANS("Clear all rooms?"), dontSendNotification);
@@ -5387,6 +5774,120 @@ public:
     String drawerPeerName;
     static constexpr int maxHomeRecents = 3;
 
+    class AvatarPopover final : public Component
+    {
+    public:
+        explicit AvatarPopover(Component::SafePointer<RoomSurface> ownerIn) : owner(ownerIn)
+        {
+            setOpaque(true);
+
+            titleLabel.setFont(roomFont(20.0f, Font::bold));
+            titleLabel.setColour(Label::textColourId, textPrimary);
+            titleLabel.setJustificationType(Justification::centred);
+            titleLabel.setInterceptsMouseClicks(false, false);
+            addAndMakeVisible(titleLabel);
+
+            chooseButton.onClick = [safeOwner = owner] {
+                if (safeOwner)
+                    safeOwner->chooseAvatarImage();
+            };
+            addAndMakeVisible(chooseButton);
+
+            removeButton.onClick = [safeOwner = owner] {
+                if (safeOwner)
+                    safeOwner->removeAvatarImage();
+            };
+            addAndMakeVisible(removeButton);
+
+            errorLabel.setFont(roomFont(12.0f, Font::bold));
+            errorLabel.setColour(Label::textColourId, redMutedText);
+            errorLabel.setJustificationType(Justification::centred);
+            errorLabel.setMinimumHorizontalScale(0.85f);
+            errorLabel.setInterceptsMouseClicks(false, false);
+            errorLabel.setVisible(false);
+            addAndMakeVisible(errorLabel);
+
+            noteLabel.setFont(roomFont(11.5f));
+            noteLabel.setColour(Label::textColourId, textMuted);
+            noteLabel.setJustificationType(Justification::centred);
+            noteLabel.setMinimumHorizontalScale(0.80f);
+            noteLabel.setInterceptsMouseClicks(false, false);
+            addAndMakeVisible(noteLabel);
+
+            refresh();
+        }
+
+        void refresh()
+        {
+            titleLabel.setText(TRANS("Icon"), dontSendNotification);
+            const auto chooseText = TRANS("Choose image…");
+            chooseButton.setButtonText(chooseText);
+            chooseButton.setTitle(chooseText);
+            chooseButton.setTooltip(chooseText);
+            const auto removeText = TRANS("Remove icon");
+            removeButton.setButtonText(removeText);
+            removeButton.setTitle(removeText);
+            removeButton.setTooltip(removeText);
+            noteLabel.setText(TRANS("Stored on this device only — nothing is sent."), dontSendNotification);
+            removeButton.setVisible(owner && owner->hasCustomAvatar());
+            setSize(320, 378);
+            resized();
+            repaint();
+        }
+
+        void setError(const String& message)
+        {
+            errorLabel.setText(message, dontSendNotification);
+            errorLabel.setVisible(message.isNotEmpty());
+            resized();
+            repaint();
+        }
+
+        void clearError() { setError({}); }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced(20, 18);
+            titleLabel.setBounds(r.removeFromTop(26));
+            r.removeFromTop(10);
+
+            constexpr int previewSide = 128;
+            previewBounds = Rectangle<float>((float)(getWidth() - previewSide) * 0.5f, (float)r.getY(),
+                                             (float)previewSide, (float)previewSide);
+            r.removeFromTop(previewSide + 14);
+
+            chooseButton.setBounds(r.removeFromTop(38));
+            r.removeFromTop(8);
+
+            errorLabel.setBounds(r.removeFromTop(errorLabel.isVisible() ? 32 : 0));
+            if (errorLabel.isVisible())
+                r.removeFromTop(6);
+
+            if (removeButton.isVisible()) {
+                removeButton.setBounds(r.removeFromTop(34));
+                r.removeFromTop(10);
+            } else {
+                r.removeFromTop(44);
+            }
+            noteLabel.setBounds(r.removeFromTop(36));
+        }
+
+        void paint(Graphics& g) override
+        {
+            g.fillAll(surface);
+            const Image* photo = owner ? owner->getAvatarImagePtr() : nullptr;
+            const String displayName = owner ? owner->currentSelfDisplayName() : String();
+            paintCircularAvatar(g, previewBounds, photo, displayName, false, false, false, false, false);
+        }
+
+    private:
+        Component::SafePointer<RoomSurface> owner;
+        Label titleLabel, errorLabel, noteLabel;
+        RoomButton chooseButton{RoomButton::Style::primary};
+        RoomButton removeButton{RoomButton::Style::ghost};
+        Rectangle<float> previewBounds;
+    };
+
     class HomeContent final : public Component
     {
     public:
@@ -5451,6 +5952,8 @@ public:
         Rectangle<int> localServerCardBounds;
         Point<float> localServerDotPos;
         bool localServerRunning = false;
+        AvatarEntryButton avatarEntryButton;
+        AvatarCoachMark avatarCoachMark;
     };
 
     HomeContent homeContent;
@@ -5803,6 +6306,173 @@ public:
         RoomButton unlockButton{RoomButton::Style::danger};
     };
 
+    const Image* getAvatarImagePtr() const noexcept
+    {
+        return selfAvatarCustom && selfAvatarImage.isValid() ? &selfAvatarImage : nullptr;
+    }
+
+    bool hasCustomAvatar() const noexcept { return selfAvatarCustom && selfAvatarImage.isValid(); }
+
+    String currentSelfDisplayName() const
+    {
+        auto current = name.getText().trim();
+        if (current.isEmpty())
+            current = processor.getCurrentUsername().trim();
+        if (current.isEmpty())
+            current = selfName;
+        return current;
+    }
+
+    String selfAvatarSupportDir() const { return processor.getSupportDir().getFullPathName(); }
+
+    void refreshAvatarViews()
+    {
+        homeContent.avatarEntryButton.refresh();
+        controls.refreshSelfAvatar();
+        ownPeerTile.refresh();
+        if (avatarPopover)
+            avatarPopover->refresh();
+        repaint();
+    }
+
+    void dismissAvatarCoachMark()
+    {
+        processor.setAvatarCoachSeen(true);
+        if (!inRoom) {
+            applyHomeVisibility();
+            layoutHomeContent();
+            homeContent.repaint();
+        }
+    }
+
+    void startupLoadSelfAvatar()
+    {
+        const String supportDir = selfAvatarSupportDir();
+        if (supportDir.isEmpty())
+            return;
+        Component::SafePointer<RoomSurface> safeThis(this);
+        std::thread([safeThis, supportDir] {
+            roomavatar::ImageBuffer loaded;
+            if (!roomavatar::loadAvatarImage(supportDir.toStdString(), loaded))
+                return;
+            MessageManager::callAsync([safeThis, loaded]() mutable {
+                if (!safeThis)
+                    return;
+                Image img = juceImageFromAvatarBuffer(loaded);
+                if (!img.isValid())
+                    return;
+                safeThis->selfAvatarImage = img;
+                safeThis->selfAvatarCustom = true;
+                safeThis->refreshAvatarViews();
+            });
+        }).detach();
+    }
+
+    void openAvatarPopover(Component* anchor)
+    {
+        if (anchor == nullptr)
+            return;
+        if (avatarPopover) {
+            if (auto* box = avatarPopover->findParentComponentOfClass<CallOutBox>())
+                box->dismiss();
+            avatarPopover = nullptr;
+        }
+        auto panel = std::make_unique<AvatarPopover>(Component::SafePointer<RoomSurface>(this));
+        avatarPopover = panel.get();
+        CallOutBox::launchAsynchronously(std::move(panel), anchor->getScreenBounds(), nullptr);
+    }
+
+    void chooseAvatarImage()
+    {
+        if (avatarPopover)
+            avatarPopover->clearError();
+        avatarFileChooser =
+            std::make_unique<FileChooser>(TRANS("Choose image"), File{}, "*.jpg;*.jpeg;*.png;*.gif;*.bmp");
+        Component::SafePointer<RoomSurface> safeThis(this);
+        avatarFileChooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+                                       [safeThis](const FileChooser& chooser) {
+                                           if (!safeThis)
+                                               return;
+                                           const auto file = chooser.getResult();
+                                           if (!file.existsAsFile())
+                                               return;
+                                           safeThis->importAvatarFile(file);
+                                       });
+    }
+
+    void importAvatarFile(const File& file)
+    {
+        if (selfAvatarImporting)
+            return;
+        const String supportDir = selfAvatarSupportDir();
+        if (supportDir.isEmpty()) {
+            if (avatarPopover)
+                avatarPopover->setError(TRANS("Couldn't save your icon."));
+            return;
+        }
+        if (avatarPopover)
+            avatarPopover->clearError();
+        selfAvatarImporting = true;
+        const String path = file.getFullPathName();
+        Component::SafePointer<RoomSurface> safeThis(this);
+        std::thread([safeThis, path, supportDir] {
+            auto result = std::make_shared<AvatarImportResult>();
+            roomavatar::ImageBuffer source;
+            if (!decodeAvatarSourceFileToBuffer(path, source)) {
+                result->error = AvatarImportResult::Error::readFailed;
+            } else {
+                roomavatar::ImageBuffer normalized;
+                if (roomavatar::saveAvatarImage(supportDir.toStdString(), source, &normalized))
+                    result->image = std::move(normalized);
+                else
+                    result->error = AvatarImportResult::Error::saveFailed;
+            }
+            MessageManager::callAsync([safeThis, result] {
+                if (safeThis)
+                    safeThis->finishAvatarImport(result);
+            });
+        }).detach();
+    }
+
+    void finishAvatarImport(const std::shared_ptr<AvatarImportResult>& result)
+    {
+        selfAvatarImporting = false;
+        if (!result)
+            return;
+        if (result->succeeded()) {
+            const Image img = juceImageFromAvatarBuffer(result->image);
+            if (!img.isValid()) {
+                if (avatarPopover)
+                    avatarPopover->setError(TRANS("Couldn't read that image — try another file."));
+                return;
+            }
+            selfAvatarImage = img;
+            selfAvatarCustom = true;
+            refreshAvatarViews();
+            if (avatarPopover)
+                avatarPopover->clearError();
+            return;
+        }
+        const String message = result->error == AvatarImportResult::Error::readFailed
+                                   ? TRANS("Couldn't read that image — try another file.")
+                                   : TRANS("Couldn't save your icon.");
+        if (avatarPopover)
+            avatarPopover->setError(message);
+    }
+
+    void removeAvatarImage()
+    {
+        const String supportDir = selfAvatarSupportDir();
+        const bool removed = supportDir.isEmpty() || roomavatar::removeAvatarImage(supportDir.toStdString());
+        if (!removed)
+            return;
+        selfAvatarCustom = false;
+        selfAvatarImage = {};
+        refreshAvatarViews();
+        if (avatarPopover)
+            avatarPopover->clearError();
+    }
+
     void dismissRoomLockPopover()
     {
         if (lockPopover) {
@@ -6101,6 +6771,7 @@ public:
     double knockBannerSinceMs = 0.0;
     roomlock::PendingAdmissionQueue pendingAdmissions;
     Component::SafePointer<RoomLockPopover> lockPopover;
+    Component::SafePointer<AvatarPopover> avatarPopover;
     bool lastRoomLockState = false;
     bool lastRoomLockCanToggle = true;
     String lastRoomLockHost;
@@ -6219,6 +6890,11 @@ public:
     int customMixerHeight = -1;
     String selfName, selfInitial;
     Rectangle<float> selfAvatarBounds;
+    Image selfAvatarImage;
+    bool selfAvatarCustom = false;
+    bool selfAvatarImporting = false;
+    OwnPeerTile ownPeerTile;
+    std::unique_ptr<FileChooser> avatarFileChooser;
     bool inRoom = false;
     int formWidth = 0;
     int controlBarHeight = 0;

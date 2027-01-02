@@ -718,6 +718,7 @@ if(SONOROOM_BUILD_TESTS)
         room_drawer_layout
         room_backing_track
         room_tap_tempo
+        room_avatar_store
     )
         add_executable(${_room_test_name}_test scripts/test_${_room_test_name}.cpp)
         target_compile_features(${_room_test_name}_test PRIVATE cxx_std_17)

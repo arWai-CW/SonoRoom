@@ -163,6 +163,7 @@ inline constexpr const char* mixerInputBayCollapsedKey = "mixerInputBayCollapsed
 inline constexpr const char* mixerInputBayWidthKey = "mixerInputBayWidth";
 inline constexpr const char* mixerLiveSmoothEnabledKey = "mixerLiveSmoothEnabled";
 inline constexpr const char* mixerLiveSmoothDurationMsKey = "mixerLiveSmoothDurationMs";
+inline constexpr const char* avatarCoachSeenKey = "avatarCoachSeen";
 inline constexpr const char* vcaGroupGainsKey = "vcaGroupGains";
 inline constexpr const char* vcaGroupMutesKey = "vcaGroupMutes";
 inline constexpr const char* selfStreamVcaGroupKey = "selfStreamVcaGroup";
