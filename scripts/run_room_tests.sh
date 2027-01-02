@@ -50,6 +50,7 @@ TESTS=(
     "test_room_drawer_layout.cpp"
     "test_room_tap_tempo.cpp"
     "test_room_live_mode.cpp"
+    "test_room_avatar_store.cpp"
 )
 
 run_hash_stdin() {

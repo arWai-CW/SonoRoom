@@ -720,6 +720,7 @@ SonobusAudioProcessor::capturePersistentStateSnapshot(bool includecache, bool in
     extraTree.setProperty(mixerInputBayWidthKey, mixerInputBayWidth, nullptr);
     extraTree.setProperty(mixerLiveSmoothEnabledKey, mixerLiveSmoothEnabled, nullptr);
     extraTree.setProperty(mixerLiveSmoothDurationMsKey, mixerLiveSmoothDurationMs, nullptr);
+    extraTree.setProperty(avatarCoachSeenKey, avatarCoachSeen, nullptr);
     extraTree.setProperty(vcaGroupGainsKey, String(vcaBank.serializeGains()), nullptr);
     extraTree.setProperty(vcaGroupMutesKey, String(vcaBank.serializeMutes()), nullptr);
     extraTree.setProperty(selfStreamVcaGroupKey, getSelfStreamVcaGroup(), nullptr);
@@ -1114,6 +1115,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
             setMixerLiveSmoothEnabled((bool)extraTree.getProperty(mixerLiveSmoothEnabledKey, mixerLiveSmoothEnabled));
             setMixerLiveSmoothDurationMs(
                 (int)extraTree.getProperty(mixerLiveSmoothDurationMsKey, mixerLiveSmoothDurationMs));
+            setAvatarCoachSeen((bool)extraTree.getProperty(avatarCoachSeenKey, avatarCoachSeen));
             if (extraTree.hasProperty(vcaGroupGainsKey))
                 vcaBank.deserializeGains(extraTree.getProperty(vcaGroupGainsKey).toString().toStdString());
             if (extraTree.hasProperty(vcaGroupMutesKey))

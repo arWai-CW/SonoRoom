@@ -1006,6 +1006,15 @@ public:
         mixerLiveSmoothDurationMs = ms;
         notifyPersistentStateChanged();
     }
+    // SonoRoom: one-time self-avatar coach mark flag (persisted in ExtraState).
+    bool isAvatarCoachSeen() const { return avatarCoachSeen; }
+    void setAvatarCoachSeen(bool seen)
+    {
+        if (seen == avatarCoachSeen)
+            return;
+        avatarCoachSeen = seen;
+        notifyPersistentStateChanged();
+    }
 
     juce::UndoManager& getUndoManager() { return mUndoManager; }
 
@@ -1918,6 +1927,7 @@ private:
     bool mixerLiveSmoothEnabled = false;
     int mixerLiveSmoothDurationMs = 1500;
     std::atomic<bool> liveModeEnabled{false};
+    bool avatarCoachSeen = false;
     VideoLinkInfo mVideoLinkInfo;
 
     File mSupportDir;

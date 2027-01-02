@@ -254,6 +254,9 @@ int main()
                 props.saveIfNeeded();
             });
 
+        ok &= check(!processor->isAvatarCoachSeen(), "avatarCoachSeen defaults false");
+        processor->setAvatarCoachSeen(true);
+
         // Submit burst of snapshots and verify background coalescing & disk write.
         for (int i = 0; i < 8; ++i) {
             processor->setSharedAux2ReturnGain(0.5f + 0.05f * static_cast<float>(i));
@@ -291,6 +294,7 @@ int main()
                     "reloaded cueMasterOffsetGain preserved");
         ok &= check(!restoredProc->isSharedReverbHearEnabled(), "reloaded sharedReverbHearEnabled preserved");
         ok &= check(restoredProc->isLiveModeEnabled(), "reloaded liveModeEnabled preserved");
+        ok &= check(restoredProc->isAvatarCoachSeen(), "reloaded avatarCoachSeen preserved");
     }
     tempFile.deleteFile();
 
