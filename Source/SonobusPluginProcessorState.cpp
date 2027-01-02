@@ -721,6 +721,12 @@ SonobusAudioProcessor::capturePersistentStateSnapshot(bool includecache, bool in
     extraTree.setProperty(mixerLiveSmoothEnabledKey, mixerLiveSmoothEnabled, nullptr);
     extraTree.setProperty(mixerLiveSmoothDurationMsKey, mixerLiveSmoothDurationMs, nullptr);
     extraTree.setProperty(avatarCoachSeenKey, avatarCoachSeen, nullptr);
+    extraTree.setProperty(mixerMetronomeModuleVisibleKey, mixerMetronomeModuleVisible, nullptr);
+    extraTree.setProperty(mixerBackingModuleVisibleKey, mixerBackingModuleVisible, nullptr);
+    extraTree.setProperty(mixerSharedReverbModuleVisibleKey, mixerSharedReverbModuleVisible, nullptr);
+    extraTree.setProperty(mixerSharedReverbModuleExplicitKey, mixerSharedReverbModuleExplicit, nullptr);
+    extraTree.setProperty(mixerAux2ModuleVisibleKey, mixerAux2ModuleVisible, nullptr);
+    extraTree.setProperty(mixerModulesCoachSeenKey, mixerModulesCoachSeen, nullptr);
     extraTree.setProperty(vcaGroupGainsKey, String(vcaBank.serializeGains()), nullptr);
     extraTree.setProperty(vcaGroupMutesKey, String(vcaBank.serializeMutes()), nullptr);
     extraTree.setProperty(selfStreamVcaGroupKey, getSelfStreamVcaGroup(), nullptr);
@@ -1116,6 +1122,18 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
             setMixerLiveSmoothDurationMs(
                 (int)extraTree.getProperty(mixerLiveSmoothDurationMsKey, mixerLiveSmoothDurationMs));
             setAvatarCoachSeen((bool)extraTree.getProperty(avatarCoachSeenKey, avatarCoachSeen));
+            setMixerMetronomeModuleVisible(
+                (bool)extraTree.getProperty(mixerMetronomeModuleVisibleKey, mixerMetronomeModuleVisible));
+            setMixerBackingModuleVisible(
+                (bool)extraTree.getProperty(mixerBackingModuleVisibleKey, mixerBackingModuleVisible));
+            mixerSharedReverbModuleVisible =
+                (bool)extraTree.getProperty(mixerSharedReverbModuleVisibleKey, mixerSharedReverbModuleVisible);
+            mixerSharedReverbModuleExplicit =
+                (bool)extraTree.getProperty(mixerSharedReverbModuleExplicitKey, mixerSharedReverbModuleExplicit);
+            setMixerAux2ModuleVisible(
+                (bool)extraTree.getProperty(mixerAux2ModuleVisibleKey, mixerAux2ModuleVisible));
+            setMixerModulesCoachSeen(
+                (bool)extraTree.getProperty(mixerModulesCoachSeenKey, mixerModulesCoachSeen));
             if (extraTree.hasProperty(vcaGroupGainsKey))
                 vcaBank.deserializeGains(extraTree.getProperty(vcaGroupGainsKey).toString().toStdString());
             if (extraTree.hasProperty(vcaGroupMutesKey))

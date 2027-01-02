@@ -4020,6 +4020,7 @@ View::View(SonobusAudioProcessor& p, std::function<void()> openSharedReverbFn,
     for (auto* strip : {(StripBase*)metStrip.get(), (StripBase*)backingTrackStrip.get(), (StripBase*)reverbStrip.get(),
                         (StripBase*)aux2Strip.get(), (StripBase*)masterStrip.get()})
         busBay.addAndMakeVisible(*strip);
+    applyModuleVisibility(true, false);
     addAndMakeVisible(busBay);
 
     addAndMakeVisible(insertDivider);
@@ -4311,8 +4312,96 @@ uint64_t View::getTotalPeakMeterTickCount() const noexcept
 int View::getBusBayWidth() const noexcept
 {
     const int masterW = masterStrip ? masterStrip->getEffectiveWidth() : MasterStrip::width;
-    return 12 + MetronomeStrip::width + 5 + BackingTrackStrip::width + 5 + SharedReverbStrip::width + 5 +
-           SharedAux2Strip::width + 5 + masterW;
+    int width = 12;
+    if (isModuleVisible(MixerModule::metronome))
+        width += MetronomeStrip::width + 5;
+    if (isModuleVisible(MixerModule::backing))
+        width += BackingTrackStrip::width + 5;
+    if (isModuleVisible(MixerModule::sharedReverb))
+        width += SharedReverbStrip::width + 5;
+    if (isModuleVisible(MixerModule::aux2))
+        width += SharedAux2Strip::width + 5;
+    return width + masterW;
+}
+
+bool View::isModuleVisible(MixerModule module) const noexcept
+{
+    switch (module) {
+    case MixerModule::metronome: return processor.isMixerMetronomeModuleVisible();
+    case MixerModule::backing: return processor.isMixerBackingModuleVisible();
+    case MixerModule::sharedReverb: return processor.isMixerSharedReverbModuleVisible();
+    case MixerModule::aux2: return processor.isMixerAux2ModuleVisible();
+    }
+    return false;
+}
+
+bool View::isModuleActive(MixerModule module) const
+{
+    switch (module) {
+    case MixerModule::metronome: return processor.isMetronomeActiveForUser() || processor.hasRemoteMetronome();
+    case MixerModule::backing: return processor.hasBackingTrack() || processor.isBackingTrackPlaying();
+    case MixerModule::sharedReverb: return processor.isSharedReverbActive();
+    case MixerModule::aux2: {
+        if (processor.getSelfSharedAux2SendGain() > 0.0001f)
+            return true;
+        const auto rack = processor.getSharedAux2Insert();
+        if (auto locked = rack.lock())
+            return locked->hasAnySlot();
+        return false;
+    }
+    }
+    return false;
+}
+
+int View::getVisibleModuleCount() const noexcept
+{
+    int count = 0;
+    for (const auto module : {MixerModule::metronome, MixerModule::backing, MixerModule::sharedReverb, MixerModule::aux2})
+        if (isModuleVisible(module))
+            ++count;
+    return count;
+}
+
+void View::setModuleVisible(MixerModule module, bool visible)
+{
+    const bool wasVisible = isModuleVisible(module);
+    switch (module) {
+    case MixerModule::metronome: processor.setMixerMetronomeModuleVisible(visible); break;
+    case MixerModule::backing: processor.setMixerBackingModuleVisible(visible); break;
+    case MixerModule::sharedReverb: processor.setMixerSharedReverbModuleVisible(visible); break;
+    case MixerModule::aux2: processor.setMixerAux2ModuleVisible(visible); break;
+    }
+    if (applyModuleVisibility() && wasVisible != visible)
+        syncAllStrips();
+}
+
+bool View::applyModuleVisibility(bool force, bool triggerLayout)
+{
+    bool changed = false;
+    auto apply = [this, force, &changed](MixerModule module, StripBase* strip) {
+        if (!strip)
+            return;
+        const int index = module == MixerModule::metronome ? 0
+                          : module == MixerModule::backing ? 1
+                          : module == MixerModule::sharedReverb ? 2
+                                                               : 3;
+        const bool visible = isModuleVisible(module);
+        if (!force && lastModuleVisible[index] == visible && strip->isVisible() == visible)
+            return;
+        if (strip->isVisible() != visible) {
+            strip->setVisible(visible);
+            if (!force)
+                changed = true;
+        }
+        lastModuleVisible[index] = visible;
+    };
+    apply(MixerModule::metronome, metStrip.get());
+    apply(MixerModule::backing, backingTrackStrip.get());
+    apply(MixerModule::sharedReverb, reverbStrip.get());
+    apply(MixerModule::aux2, aux2Strip.get());
+    if (changed && triggerLayout)
+        resized();
+    return changed;
 }
 
 int View::maxInputBayWidth() const
@@ -4465,21 +4554,21 @@ void View::tickMeters()
             }
         }
     }
-    if (metStrip) {
+    if (metStrip && metStrip->isVisible()) {
         metStrip->meter.tick(nowSec);
         metStrip->tickBeatIndicator();
         ++pollingStats.peakMeterTicks;
     }
-    if (backingTrackStrip) {
+    if (backingTrackStrip && backingTrackStrip->isVisible()) {
         backingTrackStrip->pollPeak();
         backingTrackStrip->meter.tick(nowSec);
         ++pollingStats.peakMeterTicks;
     }
-    if (reverbStrip) {
+    if (reverbStrip && reverbStrip->isVisible()) {
         reverbStrip->meter.tick(nowSec);
         ++pollingStats.peakMeterTicks;
     }
-    if (aux2Strip) {
+    if (aux2Strip && aux2Strip->isVisible()) {
         aux2Strip->pollPeak();
         aux2Strip->meter.tick(nowSec);
         ++pollingStats.peakMeterTicks;
@@ -4502,17 +4591,17 @@ void View::syncAllStrips()
         selfStrip->refresh();
         ++pollingStats.selfStripRefreshes;
     }
-    if (metStrip) {
+    if (metStrip && metStrip->isVisible()) {
         metStrip->refresh();
         ++pollingStats.metStripRefreshes;
     }
-    if (backingTrackStrip)
+    if (backingTrackStrip && backingTrackStrip->isVisible())
         backingTrackStrip->refresh();
-    if (reverbStrip) {
+    if (reverbStrip && reverbStrip->isVisible()) {
         reverbStrip->refresh();
         ++pollingStats.reverbStripRefreshes;
     }
-    if (aux2Strip)
+    if (aux2Strip && aux2Strip->isVisible())
         aux2Strip->refresh();
     if (masterStrip) {
         masterStrip->refresh();
@@ -4536,6 +4625,7 @@ void View::refresh()
         inputsStrip->syncChannelCount(inputCount);
         resized();
     }
+    applyModuleVisibility();
     const auto peers = processor.getMixerPeers();
     if (peers.size() == strips.size() &&
         std::equal(peers.begin(), peers.end(), strips.begin(),
@@ -4985,15 +5075,20 @@ void View::layoutBusBay()
     constexpr int gap = 5;
     const int deskContentWidth = gap + SelfStreamStrip::width + gap + (int)strips.size() * (PeerStrip::width + gap);
     const int stripHeight = stripHeightForWidth(deskContentWidth);
+    applyModuleVisibility(false, false);
     int x = padding;
-    metStrip->setBounds(x, 0, MetronomeStrip::width, stripHeight);
-    x += MetronomeStrip::width + gap;
-    backingTrackStrip->setBounds(x, 0, BackingTrackStrip::width, stripHeight);
-    x += BackingTrackStrip::width + gap;
-    reverbStrip->setBounds(x, 0, SharedReverbStrip::width, stripHeight);
-    x += SharedReverbStrip::width + gap;
-    aux2Strip->setBounds(x, 0, SharedAux2Strip::width, stripHeight);
-    x += SharedAux2Strip::width + gap;
+    auto place = [&x, stripHeight, gap](StripBase* strip, int width) {
+        if (strip && strip->isVisible()) {
+            strip->setBounds(x, 0, width, stripHeight);
+            x += width + gap;
+        } else if (strip) {
+            strip->setBounds(0, 0, 0, 0);
+        }
+    };
+    place(metStrip.get(), MetronomeStrip::width);
+    place(backingTrackStrip.get(), BackingTrackStrip::width);
+    place(reverbStrip.get(), SharedReverbStrip::width);
+    place(aux2Strip.get(), SharedAux2Strip::width);
     masterStrip->setBounds(x, 0, masterStrip->getEffectiveWidth(), stripHeight);
 }
 } // namespace roommixer
