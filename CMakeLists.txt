@@ -716,6 +716,7 @@ if(SONOROOM_BUILD_TESTS)
         room_mic_test_latency
         room_persistent_state
         room_drawer_layout
+        room_tile_layout
         room_backing_track
         room_tap_tempo
         room_avatar_store

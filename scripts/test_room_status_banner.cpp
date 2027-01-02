@@ -195,6 +195,34 @@ int main(int argc, char** argv)
     check(!banner.hasActiveStatus() && !banner.isVisible(), "Clicking Dismiss clears Warning banner");
     check(dismissEvents == 2, "onDismissed invoked on Dismiss click");
 
+    // 5. Room-exit preservation: locked-room Warning and preserved Info survive clearIfInfo(), default Info clears.
+    check(!banner.hasActiveStatus() && !banner.shouldPreserveOnRoomExit(),
+          "Inactive banner does not report room-exit preservation");
+    banner.show({TRANS("Room is locked by Host"), roomstatus::Severity::Warning, {}}, 1000.0, false);
+    check(banner.shouldPreserveOnRoomExit(), "Warning banner reports room-exit preservation");
+    banner.clearIfInfo();
+    check(banner.hasActiveStatus() && banner.isVisible(), "Warning banner survives clearIfInfo() on room exit");
+
+    banner.show({TRANS("Recording stopped and saved."), roomstatus::Severity::Info, {}}, 1000.0, false, true);
+    check(banner.shouldPreserveOnRoomExit(), "Info banner with preserveInfoOnRoomExit reports preservation");
+    banner.clearIfInfo();
+    check(banner.hasActiveStatus() && banner.isVisible(), "Preserved Info banner survives clearIfInfo() on room exit");
+    check(banner.tick(1000.0 + roomstatus::kInfoAutoDismissMs + 1.0),
+          "Preserved Info banner still auto-dismisses after 2600 ms");
+    check(!banner.hasActiveStatus() && !banner.isVisible(), "Preserved Info banner cleared after auto-dismiss");
+
+    banner.show({TRANS("Link copied."), roomstatus::Severity::Info, {}}, 1000.0, false);
+    check(!banner.shouldPreserveOnRoomExit(), "Default Info banner does not report preservation");
+    banner.clearIfInfo();
+    check(!banner.hasActiveStatus() && !banner.isVisible(), "Default Info banner clears on clearIfInfo()");
+
+    banner.show({TRANS("Disconnected from server. Reconnecting..."), roomstatus::Severity::Progress, {}}, 1000.0,
+                false);
+    check(banner.shouldPreserveOnRoomExit(), "Progress banner reports room-exit preservation");
+    banner.clearIfInfo();
+    check(banner.hasActiveStatus() && banner.isVisible(), "Progress banner survives clearIfInfo() on room exit");
+    banner.clear();
+
     banner.setLookAndFeel(nullptr);
 
     if (g_failures > 0) {
