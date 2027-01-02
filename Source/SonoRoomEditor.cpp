@@ -8729,7 +8729,7 @@ public:
 
     // Unified floating bottom dock (shared-reverb strip tier + main controls).
     BottomDock controls { *this };
-    MixerHeader mixerHeader { *this };
+    MixerHeader mixerHeader{*this};
     bool mixerExpanded = false;
     bool chatBubbleOpen = false;
     bool pipMode = false;
