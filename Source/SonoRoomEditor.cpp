@@ -8728,7 +8728,7 @@ public:
     Viewport mixerViewport;
 
     // Unified floating bottom dock (shared-reverb strip tier + main controls).
-    BottomDock controls { *this };
+    BottomDock controls{*this};
     MixerHeader mixerHeader{*this};
     bool mixerExpanded = false;
     bool chatBubbleOpen = false;
