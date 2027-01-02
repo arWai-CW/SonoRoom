@@ -10,6 +10,23 @@
 #include <random>
 #include <cmath>
 
+namespace {
+
+// Type-safe value snapshot of a sink, taken while holding the sink list lock
+// so packets can be sent after unlocking without referencing shared state.
+struct sink_snapshot {
+    explicit sink_snapshot(const aoo::sink_desc& sink)
+        : target(sink.user, sink.fn, sink.id),
+          channel(sink.channel.load()),
+          protocol_flags(sink.protocol_flags.load()){}
+
+    aoo::endpoint target;
+    int16_t channel = 0;
+    int8_t protocol_flags = 0;
+};
+
+} // namespace
+
 /*//////////////////// AoO source /////////////////////*/
 
 #define AOO_DATA_HEADERSIZE 80
@@ -1067,20 +1084,20 @@ bool source::send_format(){
 
     if (format_changed){
         // only copy sinks which require a format update!
-        shared_lock sinklock(sink_mutex_);
-        auto sinks = (aoo::sink_desc *)alloca((sinks_.size() + 1) * sizeof(aoo::endpoint)); // avoid alloca(0)
-        int numsinks = 0;
-        for (auto& sink : sinks_){
-            if (sink.format_changed.exchange(false)){
-                new (sinks + numsinks) aoo::endpoint (sink.user, sink.fn, sink.id);
-                numsinks++;
+        std::vector<aoo::endpoint> sinks;
+        {
+            shared_lock sinklock(sink_mutex_);
+            sinks.reserve(sinks_.size());
+            for (auto& sink : sinks_){
+                if (sink.format_changed.exchange(false)){
+                    sinks.emplace_back(sink.user, sink.fn, sink.id);
+                }
             }
         }
-        sinklock.unlock();
         // now we don't hold any lock!
 
-        for (int i = 0; i < numsinks; ++i){
-            sinks[i].send_format(id(), salt, fmt, settings, size, userfmt, userfmtsize);
+        for (const auto& sink : sinks){
+            sink.send_format(id(), salt, fmt, settings, size, userfmt, userfmtsize);
         }
     }
 
@@ -1204,29 +1221,32 @@ bool source::send_data(){
         // now we can unlock
         updatelock.unlock();
 
-        // make local copy of sink descriptors
-        shared_lock listlock(sink_mutex_);
-        int32_t numsinks = (int32_t) sinks_.size();
-        auto sinks = (sink_desc *)alloca((numsinks + 1) * sizeof(sink_desc)); // avoid alloca(0)
-        std::copy(sinks_.begin(), sinks_.end(), sinks);
-
-        // unlock before sending!
-        listlock.unlock();
+        // make local snapshot of sink endpoints
+        std::vector<aoo::endpoint> sinks;
+        {
+            shared_lock listlock(sink_mutex_);
+            sinks.reserve(sinks_.size());
+            for (const auto& sink : sinks_){
+                sinks.emplace_back(sink.user, sink.fn, sink.id);
+            }
+        }
 
         // send block to sinks
-        for (int i = 0; i < numsinks; ++i){
-            sinks[i].send_data(id(), salt, d);            
+        for (const auto& sink : sinks){
+            sink.send_data(id(), salt, d);
         }
         --dropped_;
     } else if (audioqueue_.read_available() && srqueue_.read_available()){
-        // make local copy of sink descriptors
-        shared_lock listlock(sink_mutex_);
-        int32_t numsinks = (int32_t) sinks_.size();
-        auto sinks = (sink_desc *)alloca((numsinks + 1) * sizeof(sink_desc)); // avoid alloca(0)
-        std::copy(sinks_.begin(), sinks_.end(), sinks);
-
+        // make local snapshot of sink descriptors
+        std::vector<sink_snapshot> sinks;
+        {
+            shared_lock listlock(sink_mutex_);
+            sinks.reserve(sinks_.size());
+            for (const auto& sink : sinks_){
+                sinks.emplace_back(sink);
+            }
+        }
         // unlock before sending!
-        listlock.unlock();
 
         d.sequence = sequence_++;
         srqueue_.read(d.samplerate); // always read samplerate from ringbuffer
@@ -1238,7 +1258,7 @@ bool source::send_data(){
             prev_sent_samplerate_ = d.samplerate;
         }
         
-        if (numsinks){
+        if (!sinks.empty()){
             // copy and convert audio samples to blob data
             const int32_t nchannels = encoder_->nchannels();
             const int32_t blocksize = encoder_->blocksize();
@@ -1282,13 +1302,13 @@ bool source::send_data(){
                     d.framenum = frame;
                     d.data = data;
                     d.size = n;
-                    for (int i = 0; i < numsinks; ++i){
-                        d.channel = sinks[i].channel;
+                    for (auto& sink : sinks){
+                        d.channel = sink.channel;
                         // if the protocol_flags allow using the compact data message, use it if appropriate
-                        if (d.nframes == 1 && d.channel == 0 && sinks[i].protocol_flags & AOO_PROTOCOL_FLAG_COMPACT_DATA) {
-                            sinks[i].send_data_compact(id(), salt, d, sendrate);                
+                        if (d.nframes == 1 && d.channel == 0 && sink.protocol_flags & AOO_PROTOCOL_FLAG_COMPACT_DATA) {
+                            sink.target.send_data_compact(id(), salt, d, sendrate);
                         } else {
-                            sinks[i].send_data(id(), salt, d);
+                            sink.target.send_data(id(), salt, d);
                         }
                     }
                 };
@@ -1338,17 +1358,20 @@ bool source::send_ping(){
     auto pingtime = lastpingtime_.load();
     auto interval = ping_interval_.load(); // 0: no ping
     if (interval > 0 && (elapsed - pingtime) >= interval){
-        // only copy sinks which require a format update!
-        shared_lock sinklock(sink_mutex_);
-        int32_t numsinks = (int32_t) sinks_.size();
-        auto sinks = (aoo::sink_desc *)alloca((numsinks + 1) * sizeof(aoo::sink_desc)); // avoid alloca(0)
-        std::copy(sinks_.begin(), sinks_.end(), sinks);
-        sinklock.unlock();
+        // make local snapshot of sink endpoints
+        std::vector<aoo::endpoint> sinks;
+        {
+            shared_lock sinklock(sink_mutex_);
+            sinks.reserve(sinks_.size());
+            for (const auto& sink : sinks_){
+                sinks.emplace_back(sink.user, sink.fn, sink.id);
+            }
+        }
 
         auto tt = timer_.get_absolute();
 
-        for (int i = 0; i < numsinks; ++i){
-            sinks[i].send_ping(id(), tt);
+        for (const auto& sink : sinks){
+            sink.send_ping(id(), tt);
         }
 
         lastpingtime_ = elapsed;

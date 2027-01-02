@@ -69,6 +69,14 @@ struct codec {
     aoo_format_opus format;
 };
 
+void validate_recovery_settings(aoo_format_opus& f)
+{
+    f.dred_duration = std::clamp<int32_t>(f.dred_duration, 0, 104);
+    f.packet_loss_perc = std::clamp<int32_t>(f.packet_loss_perc, 0, 100);
+    f.inband_fec = std::clamp<int32_t>(f.inband_fec, 0, 1);
+    f.decoder_complexity = std::clamp<int32_t>(f.decoder_complexity, 0, 10);
+}
+
 void validate_format(aoo_format_opus& f)
 {
     // validate samplerate
@@ -112,14 +120,7 @@ void validate_format(aoo_format_opus& f)
     }
     // bitrate, complexity and signal type should be validated by opus
     // validate speech recovery settings (Opus 1.5+ DRED / Deep PLC)
-    if (f.dred_duration < 0) f.dred_duration = 0;
-    if (f.dred_duration > 104) f.dred_duration = 104;
-    if (f.packet_loss_perc < 0) f.packet_loss_perc = 0;
-    if (f.packet_loss_perc > 100) f.packet_loss_perc = 100;
-    if (f.inband_fec < 0) f.inband_fec = 0;
-    if (f.inband_fec > 1) f.inband_fec = 1;
-    if (f.decoder_complexity < 0) f.decoder_complexity = 0;
-    if (f.decoder_complexity > 10) f.decoder_complexity = 10;
+    validate_recovery_settings(f);
 }
 
 int32_t codec_getformat(void *x, aoo_format_storage *f)
@@ -530,8 +531,35 @@ int32_t decoder_decode(void *dec,
 }
 
 bool decoder_dosetformat(decoder *c, aoo_format_opus& f){
+    // Validate the remote format before destroying any existing decoder state:
+    // a malformed format message must not disrupt an active stream.
+    const int32_t samplerate = f.header.samplerate;
+    switch (samplerate){
+    case 8000:
+    case 12000:
+    case 16000:
+    case 24000:
+    case 48000:
+        break;
+    default:
+        LOG_WARNING("Opus: samplerate " << samplerate << " not supported");
+        return false;
+    }
+    const int32_t nchannels = f.header.nchannels;
+    if (nchannels < 1 || nchannels > 255){
+        LOG_WARNING("Opus: channel count " << nchannels << " out of range");
+        return false;
+    }
+    // Opus frames are at most 120 ms long (5760 samples at 48 kHz).
+    const int64_t max_blocksize = (static_cast<int64_t>(samplerate) * 120) / 1000;
+    if (f.header.blocksize <= 0 || static_cast<int64_t>(f.header.blocksize) > max_blocksize){
+        LOG_WARNING("Opus: blocksize " << f.header.blocksize << " out of range (max "
+                    << max_blocksize << " at " << samplerate << " Hz)");
+        return false;
+    }
     if (c->state){
         opus_multistream_decoder_destroy(c->state);
+        c->state = nullptr;
     }
 #ifdef OPUS_SET_DRED_DURATION
     if (c->dred){
@@ -544,15 +572,7 @@ bool decoder_dosetformat(decoder *c, aoo_format_opus& f){
     }
 #endif
     int error = 0;
-    // setup channel mapping
-
-    // validate nchannels (we might not call validate_format())
-    // the rest is validated by opus
-    auto nchannels = f.header.nchannels;
-    if (nchannels < 1 || nchannels > 255){
-        LOG_WARNING("Opus: channel count " << nchannels << " out of range");
-        return false;
-    }
+    // setup channel mapping (nchannels was validated above)
     unsigned char mapping[256];
     for (int i = 0; i < nchannels; ++i){
         mapping[i] = i;
@@ -681,6 +701,7 @@ int32_t decoder_readformat(void *dec, aoo_format *fmt,
             retsize = 32;
         }
         
+        validate_recovery_settings(f);
         if (decoder_dosetformat(c, f)){
             return retsize; // number of bytes
         } else {
