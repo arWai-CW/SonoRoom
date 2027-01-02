@@ -689,14 +689,20 @@ void ReceivedMessage::Init( const char *message, osc_bundle_element_size_t size 
 
                     case BLOB_TYPE_TAG:
                         {
-                            if( argument + osc::OSC_SIZEOF_INT32 > end )
-                                MalformedMessageException( "arguments exceed message size" );
-                                
+                            if( static_cast<std::size_t>( end - argument ) < osc::OSC_SIZEOF_INT32 )
+                                throw MalformedMessageException( "arguments exceed message size" );
+
                             // treat blob size as an unsigned int for the purposes of this calculation
                             uint32 blobSize = ToUInt32( argument );
+                            // validate the blob size against the remaining message bytes before
+                            // rounding up, so that RoundUp4() cannot overflow a 32-bit integer.
+                            const uint32 remaining = static_cast<uint32>(
+                                static_cast<std::size_t>( end - argument ) - osc::OSC_SIZEOF_INT32 );
+                            if( blobSize > remaining )
+                                throw MalformedMessageException( "arguments exceed message size" );
                             argument = argument + osc::OSC_SIZEOF_INT32 + RoundUp4( blobSize );
                             if( argument > end )
-                                MalformedMessageException( "arguments exceed message size" );
+                                throw MalformedMessageException( "arguments exceed message size" );
                         }
                         break;
                         
