@@ -249,7 +249,6 @@ private:
         int32_t sequence;
         int32_t frame;
     };
-    int32_t buffer_blocks(const sink& s) const;
     void do_update(const sink& s, bool format_change = false);
     void reattach_locked(bool push_add_event);
     // handle messages
@@ -318,6 +317,7 @@ private:
     std::atomic<int32_t> jitter_us_{-1};
     std::atomic<int32_t> last_contiguous_sequence_{-1};
     std::vector<aoo_sample> splice_;
+    std::vector<aoo_sample> process_buf_;
     lockfree::queue<data_request> resendqueue_;
     spinlock resendqueuelock_;
     lockfree::queue<event> eventqueue_;

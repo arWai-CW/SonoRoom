@@ -863,6 +863,10 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(aoo_osc_bounds_test PRIVATE sonoroom_test_aoo_pcm)
     add_test(NAME aoo_osc_bounds COMMAND aoo_osc_bounds_test)
 
+    add_executable(aoo_format_bounds_test scripts/test_aoo_format_bounds.cpp)
+    target_link_libraries(aoo_format_bounds_test PRIVATE sonoroom_test_aoo_pcm)
+    add_test(NAME aoo_format_bounds COMMAND aoo_format_bounds_test)
+
     if(NOT WIN32)
         add_executable(aoo_transport_mode_test
             scripts/test_aoo_transport_mode.cpp
@@ -920,6 +924,26 @@ if(SONOROOM_BUILD_TESTS)
     target_compile_features(room_opus_dred_test PRIVATE cxx_std_17)
     target_link_libraries(room_opus_dred_test PRIVATE opus Threads::Threads)
     add_test(NAME room_opus_dred COMMAND room_opus_dred_test)
+
+    add_executable(aoo_format_bounds_opus_test
+        scripts/test_aoo_format_bounds.cpp
+        deps/aoo/lib/src/sink.cpp
+        deps/aoo/lib/src/source.cpp
+        deps/aoo/lib/src/common.cpp
+        deps/aoo/lib/src/codec_pcm.cpp
+        deps/aoo/lib/src/codec_opus.cpp
+        deps/aoo/lib/src/sync.cpp
+        deps/aoo/lib/src/time.cpp
+        deps/aoo/deps/oscpack/osc/OscOutboundPacketStream.cpp
+        deps/aoo/deps/oscpack/osc/OscPrintReceivedElements.cpp
+        deps/aoo/deps/oscpack/osc/OscReceivedElements.cpp
+        deps/aoo/deps/oscpack/osc/OscTypes.cpp
+    )
+    target_include_directories(aoo_format_bounds_opus_test PRIVATE deps/aoo/lib deps/aoo/deps)
+    target_compile_definitions(aoo_format_bounds_opus_test PRIVATE USE_CODEC_OPUS=1 AOO_TIMEFILTER_CHECK=0 AOO_STATIC)
+    target_compile_features(aoo_format_bounds_opus_test PRIVATE cxx_std_17)
+    target_link_libraries(aoo_format_bounds_opus_test PRIVATE opus Threads::Threads)
+    add_test(NAME aoo_format_bounds_opus COMMAND aoo_format_bounds_opus_test)
 
     add_executable(release_update_test scripts/test_release_update.cpp)
     target_link_libraries(release_update_test PRIVATE sonoroom_test_juce)

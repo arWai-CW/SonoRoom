@@ -9,9 +9,69 @@
 #include <chrono>
 #include <cmath>
 #include <exception>
+#include <limits>
 #if USE_CODEC_OPUS
 #include "aoo/aoo_opus.h"
 #endif
+
+namespace {
+
+// Allow at least this many source channels even for small sinks.
+constexpr int32_t AOO_MIN_SINK_SOURCE_CHANNELS = 16;
+// Hard cap for pre-allocated interleaved source buffers (16M samples = 64 MiB).
+constexpr int64_t AOO_MAX_SOURCE_BUFFER_SAMPLES = 16LL * 1024LL * 1024LL;
+
+int32_t max_source_channels(const aoo::sink& s){
+    return std::max<int32_t>(s.nchannels(), AOO_MIN_SINK_SOURCE_CHANNELS);
+}
+
+// Computes the playout buffer layout with 64-bit overflow checking.
+bool source_buffer_layout(const aoo::sink& s, int32_t samplerate, int32_t blocksize, int32_t nchannels,
+                          int32_t& nbuffers_out, int32_t& nsamples_out){
+    if (samplerate <= 0 || blocksize <= 0 || nchannels <= 0 || nchannels > max_source_channels(s)){
+        return false;
+    }
+    const int64_t nsamples = static_cast<int64_t>(nchannels) * static_cast<int64_t>(blocksize);
+    if (nsamples <= 0 || nsamples > AOO_MAX_SOURCE_BUFFER_SAMPLES
+        || nsamples > std::numeric_limits<int32_t>::max()){
+        return false;
+    }
+    const double frames = std::max(
+        static_cast<double>(s.buffersize()) * static_cast<double>(samplerate) * 0.001,
+        static_cast<double>(s.blocksize()));
+    if (!std::isfinite(frames) || frames <= 0.0){
+        return false;
+    }
+    const double blocks = std::ceil(frames / static_cast<double>(blocksize));
+    const double max_blocks = static_cast<double>(std::numeric_limits<int32_t>::max());
+    if (!std::isfinite(blocks) || blocks < 1.0 || blocks > max_blocks){
+        return false;
+    }
+    const int64_t nbuffers = static_cast<int64_t>(blocks);
+    if (nbuffers > std::numeric_limits<int32_t>::max()
+        || nbuffers * nsamples > AOO_MAX_SOURCE_BUFFER_SAMPLES){
+        return false;
+    }
+    nbuffers_out = static_cast<int32_t>(nbuffers);
+    nsamples_out = static_cast<int32_t>(nsamples);
+    return true;
+}
+
+// Computes the per-callback interleaved buffer size with 64-bit overflow checking.
+bool source_process_buffer_size(const aoo::sink& s, int32_t nchannels, size_t& size_out){
+    if (s.blocksize() <= 0 || nchannels <= 0 || nchannels > max_source_channels(s)){
+        return false;
+    }
+    const int64_t samples = static_cast<int64_t>(s.blocksize()) * static_cast<int64_t>(nchannels);
+    if (samples <= 0 || samples > AOO_MAX_SOURCE_BUFFER_SAMPLES
+        || samples > std::numeric_limits<int32_t>::max()){
+        return false;
+    }
+    size_out = static_cast<size_t>(samples);
+    return true;
+}
+
+} // namespace
 
 /*//////////////////// aoo_sink /////////////////////*/
 
@@ -1041,20 +1101,22 @@ void source_desc::update(const sink &s){
     do_update(s);
 }
 
-int32_t source_desc::buffer_blocks(const sink& s) const {
-    auto frames = std::max(s.buffersize() * decoder_->samplerate() * 0.001,
-                           static_cast<double>(s.blocksize()));
-    return std::max<int32_t>(1, std::ceil(frames / decoder_->blocksize()));
-}
-
 void source_desc::update_buffer_size(const sink& s){
     unique_lock lock(mutex_);
     if (is_detached()){
         return;
     }
     if (target_buffer_blocks_ > 0 && decoder_ && decoder_->nchannels() > 0 && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
-        target_buffer_blocks_ = buffer_blocks(s);
-        audioqueue_.resize_preserving(target_buffer_blocks_ * audioqueue_.blocksize());
+        int32_t nbuffers = 0;
+        int32_t nsamples = 0;
+        if (decoder_->blocksize() > AOO_MAX_BLOCKSIZE
+            || !source_buffer_layout(s, decoder_->samplerate(), decoder_->blocksize(), decoder_->nchannels(),
+                                     nbuffers, nsamples)){
+            LOG_WARNING("aoo source " << id() << ": ignoring invalid playout buffer layout");
+            return;
+        }
+        target_buffer_blocks_ = nbuffers;
+        audioqueue_.resize_preserving(nbuffers * nsamples);
         infoqueue_.resize_preserving(target_buffer_blocks_);
         const auto packet_capacity = target_buffer_blocks_ + 8;
         const auto queued = blockqueue_.size();
@@ -1072,18 +1134,29 @@ void source_desc::update_buffer_size(const sink& s){
 void source_desc::do_update(const sink &s, bool format_change){
     // resize audio ring buffer
     if (decoder_ && decoder_->nchannels() > 0 && decoder_->blocksize() > 0 && decoder_->samplerate() > 0){
-        const auto nbuffers = buffer_blocks(s);
+        int32_t nbuffers = 0;
+        int32_t nsamples = 0;
+        size_t process_samples = 0;
+        if (decoder_->blocksize() > AOO_MAX_BLOCKSIZE
+            || !source_buffer_layout(s, decoder_->samplerate(), decoder_->blocksize(), decoder_->nchannels(),
+                                     nbuffers, nsamples)
+            || !source_process_buffer_size(s, decoder_->nchannels(), process_samples)){
+            LOG_ERROR("aoo source " << id() << ": refusing invalid buffer layout (channels="
+                      << decoder_->nchannels() << ", blocksize=" << decoder_->blocksize()
+                      << ", samplerate=" << decoder_->samplerate() << ")");
+            return;
+        }
         target_buffer_blocks_ = nbuffers;
         const bool bridge_format_change = playout_.setup(
             s.playout_concealment() ? s.blocksize() : 0, decoder_->nchannels(), s.samplerate(),
             format_change && s.playout_concealment() && streamstate_.get_state() == AOO_SOURCE_STATE_PLAY);
         // resize audio buffer and prefill with zeros only when not bridging.
-        auto nsamples = decoder_->nchannels() * decoder_->blocksize();
         arrival_jitter_ = {};
         reserve_drain_ = {};
         jitter_us_ = -1;
         last_contiguous_sequence_ = -1;
         splice_.resize(s.playout_concealment() ? nsamples : 0);
+        process_buf_.resize(process_samples);
         audioqueue_.resize(nbuffers * nsamples, nsamples);
         infoqueue_.resize(nbuffers, 1);
         int count = 0;
@@ -1116,7 +1189,7 @@ void source_desc::do_update(const sink &s, bool format_change){
                     playout_resampler_.setup(decoder_->blocksize(), s.blocksize(),
                                             decoder_->samplerate(), s.samplerate(), decoder_->nchannels());
                     plc_block_.resize(nsamples);
-                    plc_output_.resize(s.blocksize() * decoder_->nchannels());
+                    plc_output_.resize(process_samples);
                 }
             }
         }
@@ -1165,6 +1238,22 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
         return 0;
     }
 
+    // Defensive remote format bounds checked before touching any decoder state.
+    const int32_t max_channels = max_source_channels(s);
+    if (f.nchannels <= 0 || f.nchannels > max_channels){
+        LOG_WARNING("aoo: refusing source channel count " << f.nchannels
+                    << " (max " << max_channels << ")");
+        return 0;
+    }
+    if (f.samplerate <= 0){
+        LOG_WARNING("aoo: refusing source samplerate " << f.samplerate);
+        return 0;
+    }
+    if (f.blocksize <= 0 || f.blocksize > AOO_MAX_BLOCKSIZE){
+        LOG_WARNING("aoo: refusing source blocksize " << f.blocksize);
+        return 0;
+    }
+
     const bool same_codec = decoder_ && !strcmp(decoder_->name(), f.codec);
     const auto previous_layout = same_codec
         ? sonoroom_playout::source_layout{decoder_->nchannels(), decoder_->samplerate(), decoder_->blocksize()}
@@ -1194,6 +1283,21 @@ int32_t source_desc::handle_format(const sink& s, int32_t salt, const aoo_format
         LOG_ERROR("couldn't read format for codec '" << f.codec << "'!");
         return 0;
     }
+
+    // Validate the decoder-reported format and derived buffer sizes before mutating state.
+    int32_t layout_blocks = 0;
+    int32_t layout_samples = 0;
+    size_t process_samples = 0;
+    if (target_decoder->blocksize() > AOO_MAX_BLOCKSIZE
+        || !source_buffer_layout(s, target_decoder->samplerate(), target_decoder->blocksize(),
+                                target_decoder->nchannels(), layout_blocks, layout_samples)
+        || !source_process_buffer_size(s, target_decoder->nchannels(), process_samples)){
+        LOG_WARNING("aoo: refusing invalid source buffer layout for codec '" << f.codec << "'");
+        return 0;
+    }
+    (void)layout_blocks;
+    (void)layout_samples;
+    (void)process_samples;
 
     if (was_detached){
         reattach_locked(true);
@@ -1452,10 +1556,17 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     int32_t nsamples = audioqueue_.blocksize();
 
     // read samples from resampler
-    auto nchannels = decoder_->nchannels();
+    const auto nchannels = decoder_->nchannels();
     // we need to respect the sample frame size passed in this method
     // because it may be less than the sink blocksize
-    auto readsamples = numsampleframes * nchannels;
+    const int64_t readsamples64 = static_cast<int64_t>(numsampleframes) * static_cast<int64_t>(nchannels);
+    if (nchannels <= 0 || readsamples64 <= 0
+        || readsamples64 > std::numeric_limits<int32_t>::max()
+        || static_cast<size_t>(readsamples64) > process_buf_.size()){
+        LOG_WARNING("aoo source " << id() << ": invalid process buffer size");
+        return false;
+    }
+    const auto readsamples = static_cast<int32_t>(readsamples64);
     const auto packet_frames = decoder_->blocksize();
     const auto packet_rate = decoder_->samplerate();
     const auto callback_rate = s.samplerate();
@@ -1553,7 +1664,7 @@ bool source_desc::process(const sink& s, aoo_sample *buffer, int32_t stride, int
     }
 #endif
     if (have_audio || conceal){
-        auto buf = (aoo_sample *)alloca(readsamples * sizeof(aoo_sample));
+        auto buf = process_buf_.data();
         if (have_audio){
             resampler_.read(buf, readsamples);
             if (s.playout_concealment()){
