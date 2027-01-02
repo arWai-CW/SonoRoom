@@ -71,15 +71,15 @@ int main(int argc, char* argv[])
         std::vector<LockUpdate> updates;
         updates.reserve(numUpdates);
         const uint64_t baseRev = rng.genInt<uint64_t>(1, 5);
-        const bool sameHostMultiRev = rng.genBool();
+        // Concurrent updates come from a single authorized host: host authorization runs before
+        // the tie-breaker, so cross-host takeover attempts are rejected (covered by
+        // host_authorization below) and only single-host same-revision updates converge.
         const std::string singleHost = kUsers[rng.nextU64() % kNumUsers];
         for (size_t i = 0; i < numUpdates; ++i) {
             LockUpdate u;
             u.locked = rng.genBool();
-            u.hostName = sameHostMultiRev ? singleHost : kUsers[rng.nextU64() % kNumUsers];
-            // Either stress same-revision split-brain tie-breaker across hosts,
-            // or multi-revision convergence from a single authorized host.
-            u.revision = sameHostMultiRev ? (baseRev + rng.genInt<uint64_t>(0, 1)) : baseRev;
+            u.hostName = singleHost;
+            u.revision = baseRev + rng.genInt<uint64_t>(0, 1);
             const size_t ac = rng.genInt<size_t>(0, 4);
             for (size_t a = 0; a < ac; ++a)
                 u.allowedUsers.push_back(kUsers[rng.nextU64() % kNumUsers]);
@@ -129,8 +129,10 @@ int main(int argc, char* argv[])
 
         const bool wantLock = rng.genBool();
         const std::string claimedHost = rng.genBool() ? attacker : host;
-        const uint64_t rev =
-            rng.genBool() ? (snapshot.revision + rng.genInt<uint64_t>(1, 100)) : (roomlock::kMaxRevision + 1);
+        // Exercise same-revision tie-break attacks, higher revisions, and out-of-range revisions.
+        const uint64_t rev = rng.genInt(0, 2) == 0   ? snapshot.revision
+                             : rng.genInt(0, 1) == 0 ? (snapshot.revision + rng.genInt<uint64_t>(1, 100))
+                                                     : (roomlock::kMaxRevision + 1);
         if (ctrl.applyRemoteUpdate(attacker, wantLock, claimedHost, rev, {attacker})) {
             detail = "unauthorized sender accepted: attacker=" + attacker + " host=" + host;
             return false;

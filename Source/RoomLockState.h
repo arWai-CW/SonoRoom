@@ -226,13 +226,20 @@ public:
             }
         }
 
+        // Host authorization must run before any same-revision tie-breaker: once the room is
+        // locked with a known host, no other member may overwrite the host identity, allowlist,
+        // or lock state regardless of revision or lexicographic user-name ordering.
+        if (state_.locked && !state_.hostName.empty() && cleanSender != state_.hostName)
+            return false;
+
         if (state_.revision > 0 && revision == state_.revision) {
             if (next == state_)
                 return false;
 
-            // Strict join-semilattice tie-breaker for concurrent updates at the same revision:
+            // Join-semilattice tie-breaker for concurrent same-revision updates from the
+            // authorized host:
             // 1. Prefer locked == true over locked == false (fail-closed safety).
-            // 2. If both locked, prefer lexicographically smaller hostName.
+            // 2. If both locked, the host is already pinned by the authorization check above.
             // 3. If both locked with identical hostName, take the union of allowedUsers.
             if (state_.locked != next.locked) {
                 if (!next.locked)
@@ -242,13 +249,8 @@ public:
             }
             if (!state_.locked)
                 return false;
-            if (next.hostName != state_.hostName) {
-                if (next.hostName < state_.hostName) {
-                    state_ = std::move(next);
-                    return true;
-                }
+            if (next.hostName != state_.hostName)
                 return false;
-            }
             bool added = false;
             for (const auto& user : next.allowedUsers) {
                 if (state_.allowedUsers.insert(user).second)
@@ -256,9 +258,6 @@ public:
             }
             return added;
         }
-
-        if (state_.locked && !state_.hostName.empty() && cleanSender != state_.hostName)
-            return false;
 
         const bool changed = (next.locked != state_.locked) || (next.hostName != state_.hostName) ||
                              (next.allowedUsers != state_.allowedUsers);

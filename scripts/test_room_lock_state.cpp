@@ -113,20 +113,26 @@ int main()
     assert(decodeAllowedUsers("").empty());
     assert(encodeAllowedUsers({}).empty());
 
-    // 10. Split-brain tie-breaker converges across any delivery permutation at same revision.
+    // 10. Same-revision tie-breaker: host authorization precedes hostName ordering, while
+    //     same-host locked priority and allowedUsers union still converge.
     {
         RoomLockController nodeA, nodeB;
         nodeA.lock("Alice", {"Bob"});
         nodeB.lock("Bob", {"Carol"});
         assert(nodeA.revision() == 1 && nodeB.revision() == 1);
 
-        // Exchange concurrent rev-1 locks in opposite orders.
-        nodeA.applyRemoteUpdate(nodeB.hostName(), nodeB.isLocked(), nodeB.hostName(), nodeB.revision(),
-                                std::vector<std::string>(nodeB.allowedUsers().begin(), nodeB.allowedUsers().end()));
-        nodeB.applyRemoteUpdate("Alice", true, "Alice", 1, {"Alice", "Bob"});
-        assert(nodeA.state() == nodeB.state());
-        assert(nodeA.hostName() == "Alice");
-        assert(nodeA.isLocked());
+        // Concurrent split-brain rev-1 locks from different hosts are rejected in both directions:
+        // a locked room refuses to overwrite its established host, even for a lexicographically
+        // smaller name ("Alice" < "Bob").
+        assert(!nodeA.applyRemoteUpdate(
+            nodeB.hostName(), nodeB.isLocked(), nodeB.hostName(), nodeB.revision(),
+            std::vector<std::string>(nodeB.allowedUsers().begin(), nodeB.allowedUsers().end())));
+        assert(!nodeB.applyRemoteUpdate("Alice", true, "Alice", 1, {"Alice", "Bob"}));
+        assert(nodeA.state() != nodeB.state());
+        assert(nodeA.hostName() == "Alice" && nodeA.isLocked());
+        assert(nodeB.hostName() == "Bob" && nodeB.isLocked());
+        assert(nodeA.isAdmitted("Bob") && !nodeA.isAdmitted("Carol"));
+        assert(nodeB.isAdmitted("Carol") && nodeB.isAdmitted("Bob"));
 
         // Same-revision locked beats unlocked (fail-closed) regardless of order.
         RoomLockController lockedNode, unlockedNode;
@@ -148,7 +154,7 @@ int main()
         assert(m1.isAdmitted("Bob") && m1.isAdmitted("Carol"));
         assert(!m1.applyRemoteUpdate("Alice", true, "Alice", 3, {"Bob"})); // idempotent
 
-        // Three-way concurrent update permutation check (U1, U2, U3).
+        // Three-way concurrent update permutation check from the same authorized host (U1, U2, U3).
         const auto runOrder = [](const std::vector<LockState>& order) {
             RoomLockController c;
             for (const auto& s : order) {
@@ -159,7 +165,7 @@ int main()
         };
         const LockState u1{true, "Alice", 4, {"Alice"}};
         const LockState u2{true, "Alice", 4, {"Alice", "Dave"}};
-        const LockState u3{true, "Bob", 4, {"Bob", "Eve"}};
+        const LockState u3{true, "Alice", 4, {"Alice", "Eve"}};
         const LockState expected = runOrder({u1, u2, u3});
         assert(runOrder({u1, u3, u2}) == expected);
         assert(runOrder({u2, u1, u3}) == expected);
@@ -167,7 +173,7 @@ int main()
         assert(runOrder({u3, u1, u2}) == expected);
         assert(runOrder({u3, u2, u1}) == expected);
         assert(expected.hostName == "Alice" && expected.allowedUsers.count("Dave") == 1 &&
-               expected.allowedUsers.count("Eve") == 0);
+               expected.allowedUsers.count("Eve") == 1);
     }
 
     // 11. Delimiter injection defense across lock, allowUser, applyRemoteUpdate, and encodeAllowedUsers.
@@ -249,6 +255,56 @@ int main()
         assert(auth.revision() == 3 && auth.isAdmitted("Dave"));
         assert(auth.applyRemoteUpdate("Alice", false, "", 4, {}));
         assert(!auth.isLocked() && auth.revision() == 4);
+
+        // Regression: same-revision takeover by a lexicographically smaller non-host must be rejected
+        // before the tie-breaker, at revision == 1 and revision > 1, and cannot unlock the room.
+        RoomLockController reg;
+        reg.lock("Bob", {"Bob", "Alice"});
+        assert(reg.isLocked() && reg.hostName() == "Bob" && reg.revision() == 1);
+        assert(!reg.applyRemoteUpdate("!attacker", true, "!attacker", 1, {"!attacker"}));
+        assert(!reg.applyRemoteUpdate("Alice", true, "Alice", 1, {"Alice", "Eve"}));
+        assert(reg.isLocked() && reg.hostName() == "Bob" && reg.revision() == 1);
+        assert(reg.canToggle("Bob") && !reg.canToggle("Alice"));
+        assert(reg.isAdmitted("Alice") && !reg.isAdmitted("Eve") && !reg.isAdmitted("!attacker"));
+
+        // Bump to revision 2 and retry same-revision takeover with the smaller name: still rejected.
+        assert(reg.allowUser("Carol"));
+        assert(reg.revision() == 2);
+        assert(!reg.applyRemoteUpdate("Alice", true, "Alice", reg.revision(), {"Alice", "Eve"}));
+        assert(reg.hostName() == "Bob");
+        assert(reg.canToggle("Bob"));
+        assert(reg.allowedUsers() == (std::set<std::string>{"Alice", "Bob", "Carol"}));
+        assert(!reg.isAdmitted("Eve"));
+        assert(reg.revision() == 2);
+
+        // Subsequent revision + 1 unlock attempt from the non-host is rejected too.
+        assert(!reg.applyRemoteUpdate("Alice", false, "", reg.revision() + 1, {}));
+        assert(reg.isLocked() && reg.hostName() == "Bob" && reg.revision() == 2);
+
+        // Authorized host can still merge allowedUsers at the same revision after the rejected attempts.
+        assert(reg.applyRemoteUpdate("Bob", true, "Bob", reg.revision(), {"Bob", "Dave"}));
+        assert(reg.hostName() == "Bob" && reg.isAdmitted("Dave") && reg.revision() == 2);
+
+        // Rev-1 regression with attacker name ordering before the host and rev-0 remote sync still works.
+        RoomLockController rev1;
+        rev1.lock("Bob", {"Bob"});
+        assert(rev1.revision() == 1);
+        assert(!rev1.applyRemoteUpdate("!attacker", true, "!attacker", 1, {"!attacker"}));
+        assert(rev1.isLocked() && rev1.hostName() == "Bob" && rev1.canToggle("Bob"));
+
+        RoomLockController rev0;
+        assert(rev0.applyRemoteUpdate("Host", true, "Host", 0, {"Peer1"}));
+        assert(rev0.isLocked() && rev0.hostName() == "Host" && rev0.revision() == 0);
+        assert(!rev0.applyRemoteUpdate("Alice", true, "Alice", 0, {"Alice"}));
+        assert(rev0.hostName() == "Host" && !rev0.isAdmitted("Alice"));
+
+        // Legacy empty-hostName locked state keeps accepting higher-revision updates (no host to protect).
+        RoomLockController legacy;
+        legacy.lock("", {"Guest"});
+        const uint64_t legacyRev = legacy.revision();
+        assert(legacy.isLocked() && legacy.hostName().empty());
+        assert(legacy.applyRemoteUpdate("Anyone", false, "", legacyRev + 1, {}));
+        assert(!legacy.isLocked() && legacy.revision() == legacyRev + 1);
     }
 
     // 13. Rejection authorization (rejectedFlag == 1) protects host & admitted members while preserving join denial.
