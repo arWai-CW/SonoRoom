@@ -499,6 +499,7 @@ ValueTree AooServerConnectionInfo::getValueTree() const
     item.setProperty("groupPassword", groupPassword, nullptr);
     item.setProperty("serverHost", serverHost, nullptr);
     item.setProperty("serverPort", serverPort, nullptr);
+    item.setProperty("roomTitle", roomTitle, nullptr);
     item.setProperty("timestamp", timestamp, nullptr);
     item.setProperty("groupIsPublic", groupIsPublic, nullptr);
 
@@ -513,6 +514,7 @@ void AooServerConnectionInfo::setFromValueTree(const ValueTree& item)
     groupPassword = item.getProperty("groupPassword", groupPassword);
     serverHost = item.getProperty("serverHost", serverHost);
     serverPort = item.getProperty("serverPort", serverPort);
+    roomTitle = item.getProperty("roomTitle", roomTitle);
     timestamp = item.getProperty("timestamp", timestamp);
     groupIsPublic = item.getProperty("groupIsPublic", groupIsPublic);
 }
@@ -1049,6 +1051,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
                     }
                 }
             }
+            pruneExpiredRecentServerConnectionInfos();
         }
 
         if (extraTree.isValid()) {

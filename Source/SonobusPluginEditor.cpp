@@ -58,11 +58,8 @@ SonobusAudioProcessorEditor::SonobusAudioProcessorEditor(SonobusAudioProcessor& 
     }
 
     String lastusername = processor.getCurrentUsername().trim();
-    if (lastusername.isNotEmpty()) {
+    if (lastusername.isNotEmpty())
         currConnectionInfo.userName = lastusername;
-    } else {
-        processor.setCurrentUsername(currConnectionInfo.userName);
-    }
 
     processor.getValueTreeState().addParameterListener(SonobusAudioProcessor::paramMainSendMute, this);
     processor.getValueTreeState().addParameterListener(SonobusAudioProcessor::paramMainRecvMute, this);
@@ -777,6 +774,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
                     roomRebuildState.complete();
                 if (currConnectionInfo.groupName == ev.group) {
                     currConnectionInfo.timestamp = Time::getCurrentTime().toMilliseconds();
+                    currConnectionInfo.roomTitle = processor.getRoomTitle();
                     processor.addRecentServerConnectionInfo(currConnectionInfo);
                 }
                 if (auto* lobby = getOpenLobbyView()) {

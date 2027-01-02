@@ -95,6 +95,20 @@ juce::Button* findButtonByText(juce::Component* root, const juce::String& text)
     return found;
 }
 
+juce::Button* findVisibleButtonByText(juce::Component* root, const juce::String& text)
+{
+    juce::Button* found = nullptr;
+    walkComponents(root, [&](juce::Component* c) {
+        if (found)
+            return;
+        if (auto* b = dynamic_cast<juce::Button*>(c)) {
+            if (b->isVisible() && b->getButtonText() == text)
+                found = b;
+        }
+    });
+    return found;
+}
+
 juce::Label* findLabelByText(juce::Component* root, const juce::String& text)
 {
     juce::Label* found = nullptr;
@@ -206,6 +220,7 @@ public:
         processor->setLanguageOverrideCode("en");
         processor->setRoomServerAddress({});
         processor->clearRecentServerConnectionInfos();
+        processor->setCurrentUsername({});
         processor->setAooServerEnabled(false);
 
         auto editor = std::make_unique<SonobusAudioProcessorEditor>(*processor);
@@ -216,41 +231,115 @@ public:
         top.addToDesktop(0);
         top.setVisible(true);
 
-        // 1. First-launch Home state (no recents, blank server, built-in server off)
+        // 1. First-launch Home: collapsed Create Room, hidden recents and identity editor
         check(!processor->isAooServerRunning(), "built-in server is off by default");
         check(countVisibleRecentRows(editor.get()) == 0, "no recent rows shown on first launch");
-        auto* recentsHeader = findLabelByText(editor.get(), "RECENT ROOMS");
-        check(recentsHeader != nullptr && !recentsHeader->isVisible(), "RECENT ROOMS header hidden when empty");
+        auto* recentsHeader = findLabelByText(editor.get(), "Recent rooms");
+        check(recentsHeader != nullptr && !recentsHeader->isVisible(), "Recent rooms header hidden when empty");
+        auto* createToggle = findButtonByText(editor.get(), "+ Create a room");
+        check(createToggle != nullptr && createToggle->isVisible(), "+ Create a room toggle visible on first launch");
         auto* serverHelpBtn = findButtonByText(editor.get(), "Server setup help");
-        check(serverHelpBtn != nullptr && serverHelpBtn->isVisible(), "Server setup help button visible");
+        check(serverHelpBtn != nullptr && !serverHelpBtn->isVisible(), "Server setup help hidden while collapsed");
         auto* localServerBtn = findButtonByText(editor.get(), "Enable local server (127.0.0.1:10999)");
-        check(localServerBtn != nullptr && localServerBtn->isVisible(), "Enable local server button visible");
+        check(localServerBtn != nullptr && !localServerBtn->isVisible(), "local server button hidden while collapsed");
         auto* serverEditor = findTextEditorByTitle(editor.get(), "Server address");
-        check(serverEditor != nullptr && serverEditor->isVisible(), "Server address editor visible");
+        check(serverEditor != nullptr && !serverEditor->isVisible(), "Server address editor hidden while collapsed");
         auto* createBtn = findButtonByText(editor.get(), "Create room");
         auto* lobbyBtn = findButtonByText(editor.get(), "Lobby");
-        check(createBtn != nullptr && lobbyBtn != nullptr, "Create room and Lobby buttons exist");
+        check(createBtn != nullptr && !createBtn->isVisible(), "Create room button hidden while collapsed");
+        check(lobbyBtn != nullptr, "Lobby button exists");
         auto* nameEditor = findTextEditorByTitle(editor.get(), "Your name");
-        if (nameEditor)
-            nameEditor->setText("Alex", true);
+        check(nameEditor != nullptr, "name editor exists");
+        auto* initialChip = findVisibleButtonByText(editor.get(), "Change");
+        if (initialChip != nullptr) {
+            // A persisted/system default name shows the compact identity chip; Change clears it back to the field.
+            clickButton(initialChip);
+            check(nameEditor->isVisible(), "Change swaps identity chip back to inline name editor");
+            nameEditor->setText("", true);
+            if (nameEditor->onReturnKey)
+                nameEditor->onReturnKey();
+        }
+        check(nameEditor->isVisible(), "name editor visible when no saved name");
+        check(findLabelByText(editor.get(), "Your name") != nullptr, "name field label shown when no saved name");
+
+        // Identity row: save name -> compact chip, Change -> inline edit, Esc cancels, Enter saves
+        nameEditor->setText("Alex", true);
+        if (nameEditor->onFocusLost)
+            nameEditor->onFocusLost();
+        auto* identityChip = findLabelByText(editor.get(), "Joining as Alex");
+        check(identityChip != nullptr && identityChip->isVisible(), "identity chip shown after saving name");
+        check(!nameEditor->isVisible(), "name editor hidden when identity chip shown");
+        auto* changeBtn = findButtonByText(editor.get(), "Change");
+        check(changeBtn != nullptr && changeBtn->isVisible(), "Change button visible with saved name");
+        clickButton(changeBtn);
+        check(nameEditor->isVisible(), "Change swaps identity chip back to inline name editor");
+        nameEditor->setText("Changed", true);
+        if (nameEditor->onEscapeKey)
+            nameEditor->onEscapeKey();
+        identityChip = findLabelByText(editor.get(), "Joining as Alex");
+        check(identityChip != nullptr && identityChip->isVisible(), "Esc cancels identity edit");
+        check(!nameEditor->isVisible(), "name editor hidden after Esc cancels identity edit");
+        clickButton(findButtonByText(editor.get(), "Change"));
+        nameEditor->setText("Bob", true);
+        if (nameEditor->onReturnKey)
+            nameEditor->onReturnKey();
+        identityChip = findLabelByText(editor.get(), "Joining as Bob");
+        check(identityChip != nullptr && identityChip->isVisible(), "Enter saves edited identity name");
+        check(!nameEditor->isVisible(), "name editor hidden after Enter saves identity");
 
         saveSnapshotIfRequested(*editor, screenshotDir, "home_initial_en.png");
 
-        // 2. Persistent blank-server inline validation on Create room & Lobby
-        const juce::String expectedMissing = "Enter a server address (host[:port]), or enable the local server below.";
+        // 2. Progressive Create Room disclosure
+        clickButton(createToggle);
+        auto* expandedToggle = findButtonByText(editor.get(), "- Create a room");
+        check(expandedToggle != nullptr && expandedToggle->isVisible(), "toggle updates to - Create a room");
+        auto* roomNameEditor = findTextEditorByTitle(editor.get(), "Room name");
+        check(roomNameEditor != nullptr && roomNameEditor->isVisible(),
+              "optional Room name input visible when Create Room expands");
+        check(createBtn != nullptr && createBtn->isVisible(), "Create room button visible when expanded");
+        check(serverEditor != nullptr && !serverEditor->isVisible(), "server editor hidden until Use another server");
+        check(serverHelpBtn != nullptr && !serverHelpBtn->isVisible(),
+              "Server setup help hidden until Use another server");
+        auto* useAnotherBtn = findButtonByText(editor.get(), "Use another server");
+        check(useAnotherBtn != nullptr && useAnotherBtn->isVisible(), "Use another server sub-toggle visible");
+        clickButton(useAnotherBtn);
+        check(serverEditor != nullptr && serverEditor->isVisible(), "Use another server reveals editable server input");
+        check(serverHelpBtn != nullptr && serverHelpBtn->isVisible(), "Server setup help visible with custom server");
+        localServerBtn = findButtonByText(editor.get(), "Enable local server (127.0.0.1:10999)");
+        check(localServerBtn != nullptr && localServerBtn->isVisible(), "local server chip visible with custom server");
+        serverEditor->setText("rehearsal.example.com:10998", true);
+        if (serverEditor->onTextChange)
+            serverEditor->onTextChange();
+        clickButton(useAnotherBtn);
+        check(!serverEditor->isVisible(), "Use another server collapses editable server input");
+        clickButton(useAnotherBtn);
+        check(serverEditor->isVisible() && serverEditor->getText() == "rehearsal.example.com:10998",
+              "custom server edit preserved across collapse/expand");
+
+        // 3. Persistent blank-server inline validation on Create room & Lobby
+        const juce::String expectedMissing = "Enter a server address";
+        serverEditor->setText("", true);
+        if (serverEditor->onTextChange)
+            serverEditor->onTextChange();
         clickButton(createBtn);
         auto* missingLabel = findLabelByText(editor.get(), expectedMissing);
         check(missingLabel != nullptr && missingLabel->isVisible(), "persistent inline notice shown on blank Create");
 
-        if (serverEditor) {
-            serverEditor->setText("rehearsal.example.com:10998", true);
-            if (serverEditor->onTextChange)
-                serverEditor->onTextChange();
-        }
-        check(missingLabel != nullptr && !missingLabel->isVisible(), "inline notice clears on valid server address");
+        serverEditor->setText("not a host", true);
+        if (serverEditor->onTextChange)
+            serverEditor->onTextChange();
+        auto* invalidLabel = findLabelByText(editor.get(), "That server address isn't valid");
+        check(invalidLabel != nullptr && invalidLabel->isVisible(), "inline invalid-address notice shown");
 
-        if (serverEditor)
-            serverEditor->setText("", true);
+        serverEditor->setText("rehearsal.example.com:10998", true);
+        if (serverEditor->onTextChange)
+            serverEditor->onTextChange();
+        check(missingLabel != nullptr && !missingLabel->isVisible(), "inline notice clears on valid server address");
+        check(invalidLabel != nullptr && !invalidLabel->isVisible(), "invalid notice clears on valid server address");
+
+        serverEditor->setText("", true);
+        if (serverEditor->onTextChange)
+            serverEditor->onTextChange();
         clickButton(lobbyBtn);
         check(findLobbyView(editor.get()) != nullptr, "Lobby button opens RoomLobbyView drawer");
         clickButton(lobbyBtn);
@@ -262,7 +351,8 @@ public:
         check(missingLabel != nullptr && missingLabel->isVisible(),
               "persistent inline notice re-shown on blank Create");
 
-        // 3. On-demand built-in local server activation + top menu sync
+        // 4. On-demand built-in local server activation + top menu sync
+        localServerBtn = findButtonByText(editor.get(), "Enable local server (127.0.0.1:10999)");
         clickButton(localServerBtn);
         check(processor->isAooServerRunning(), "clicking local server button starts built-in server");
         check(serverEditor != nullptr && serverEditor->getText() == "127.0.0.1:10999",
@@ -285,15 +375,16 @@ public:
         check(localServerBtn != nullptr && localServerBtn->isVisible(),
               "Home button syncs back to Enable local server after menu toggle");
 
-        // 4. Simulate port 10999 failure (socket already bound)
+        // 5. Simulate port 10999 failure (socket already bound)
         {
             juce::StreamingSocket tcpBlocker;
             juce::DatagramSocket udpBlocker(false);
             const bool tcpBound = tcpBlocker.createListener(10999, "0.0.0.0");
             const bool udpBound = udpBlocker.bindToPort(10999);
             if (tcpBound || udpBound) {
-                if (serverEditor)
-                    serverEditor->setText("custom.host:10998", true);
+                serverEditor->setText("custom.host:10998", true);
+                if (serverEditor->onTextChange)
+                    serverEditor->onTextChange();
                 clickButton(localServerBtn);
                 check(!processor->isAooServerRunning(), "server fails to start when port 10999 is occupied");
                 check(!processor->isAooServerEnabled(), "isAooServerEnabled rolled back to false on startup failure");
@@ -312,22 +403,78 @@ public:
             udpBlocker.shutdown();
         }
 
-        // 5. Recent rooms shown (max 3) & View all opens RoomLobbyView Recents tab with blank server
-        if (serverEditor)
-            serverEditor->setText("", true);
-        for (int i = 1; i <= 4; ++i) {
+        // 6. Recent rooms: 7-day pruning, 20-entry cap, Home max 3, no server host exposure
+        const int64 nowMs = juce::Time::currentTimeMillis();
+        {
+            AooServerConnectionInfo stale{};
+            stale.groupName = "StaleRoom";
+            stale.roomTitle = "Stale Room";
+            stale.serverHost = "stale.example.com";
+            stale.serverPort = 10998;
+            stale.userName = "Bob";
+            stale.timestamp = nowMs - 8LL * 24LL * 60LL * 60LL * 1000LL;
+            processor->addRecentServerConnectionInfo(stale);
+            juce::Array<AooServerConnectionInfo> afterStale;
+            check(processor->getRecentServerConnectionInfos(afterStale) == 0,
+                  "recent rooms older than 7 days are pruned on add/get");
+        }
+        for (int i = 1; i <= 25; ++i) {
             AooServerConnectionInfo recent{};
-            recent.groupName = "Band Studio " + juce::String(i);
-            recent.serverHost = "studio" + juce::String(i) + ".example.com";
+            recent.groupName = "Cap Room " + juce::String(i);
+            recent.serverHost = "cap" + juce::String(i) + ".example.com";
             recent.serverPort = 10998;
-            recent.userName = "Alex";
+            recent.userName = "Bob";
+            recent.timestamp = nowMs - (int64)(i * 1000);
             processor->addRecentServerConnectionInfo(recent);
         }
+        {
+            juce::Array<AooServerConnectionInfo> capped;
+            check(processor->getRecentServerConnectionInfos(capped) == 20, "recent rooms cap at 20 entries");
+        }
+        processor->clearRecentServerConnectionInfos();
+        {
+            juce::Array<AooServerConnectionInfo> cleared;
+            check(processor->getRecentServerConnectionInfos(cleared) == 0,
+                  "clearRecentServerConnectionInfos empties list");
+        }
+        for (int i = 1; i <= 4; ++i) {
+            AooServerConnectionInfo recent{};
+            recent.groupName = "room" + juce::String(i) + "code";
+            recent.roomTitle = "Band Room " + juce::String(i);
+            recent.serverHost = "hidden" + juce::String(i) + ".example.com";
+            recent.serverPort = 10998;
+            recent.userName = "Bob";
+            recent.timestamp = nowMs - (int64)(i * 60000);
+            processor->addRecentServerConnectionInfo(recent);
+        }
+        serverEditor->setText("", true);
+        if (serverEditor->onTextChange)
+            serverEditor->onTextChange();
         editor->refreshSimpleRoomHomeData();
         check(countVisibleRecentRows(editor.get()) == 3, "Home displays at most 3 recent rooms");
+        recentsHeader = findLabelByText(editor.get(), "Recent rooms");
+        check(recentsHeader != nullptr && recentsHeader->isVisible(), "Recent rooms header visible when populated");
+        bool recentLeaksServer = false;
+        bool recentShowsTitle = false;
+        walkComponents(editor.get(), [&](juce::Component* c) {
+            if (auto* b = dynamic_cast<juce::Button*>(c)) {
+                if (b->getName() == "recentRoomRow" && b->isVisible()) {
+                    const juce::StringArray strings{b->getButtonText(), b->getTitle(), b->getTooltip()};
+                    for (const auto& s : strings) {
+                        if (s.contains("hidden") || s.contains(".example.com") || s.contains("10998"))
+                            recentLeaksServer = true;
+                    }
+                    if (b->getTitle().contains("Band Room"))
+                        recentShowsTitle = true;
+                }
+            }
+        });
+        check(!recentLeaksServer, "Home recent rows and tooltips never expose server host or port");
+        check(recentShowsTitle, "Home recent row title includes stored room name");
         auto* viewAllBtn = findButtonByText(editor.get(), "View all");
         check(viewAllBtn != nullptr && viewAllBtn->isVisible(), "View all button visible when recents exist");
 
+        // 7. View all opens RoomLobbyView Recents tab with 7-day note + inline clear confirm
         clickButton(viewAllBtn);
         auto* lobbyView = findLobbyView(editor.get());
         check(lobbyView != nullptr && lobbyView->isVisible(),
@@ -335,14 +482,35 @@ public:
         auto* recentsList = findListBoxByName(lobbyView, "recentslist");
         check(recentsList != nullptr && recentsList->isVisible(),
               "View all selects the Recents tab inside RoomLobbyView");
+        check(findLabelByText(lobbyView, "Rooms unused for 7 days are removed automatically.") != nullptr,
+              "Lobby Recents shows 7-day auto-prune note");
+        check(findLabelByText(lobbyView, "You can still rejoin with the room code after clearing.") != nullptr,
+              "Lobby Recents shows rejoin note");
+        auto* lobbyClearAll = findVisibleButtonByText(lobbyView, "Clear all");
+        check(lobbyClearAll != nullptr, "Lobby Recents shows Clear all button");
+        if (lobbyClearAll) {
+            clickButton(lobbyClearAll);
+            auto* lobbyConfirmLabel = findLabelByText(lobbyView, "Clear all rooms?");
+            check(lobbyConfirmLabel != nullptr && lobbyConfirmLabel->isVisible(),
+                  "Lobby Clear all uses inline confirmation, not modal");
+            auto* lobbyConfirmBtn = findVisibleButtonByText(lobbyView, "Clear");
+            auto* lobbyCancelBtn = findVisibleButtonByText(lobbyView, "Cancel");
+            check(lobbyConfirmBtn != nullptr && lobbyCancelBtn != nullptr,
+                  "Lobby inline confirmation exposes Clear and Cancel");
+            if (lobbyCancelBtn)
+                clickButton(lobbyCancelBtn);
+            check(lobbyConfirmLabel != nullptr && !lobbyConfirmLabel->isVisible(),
+                  "Lobby Cancel dismisses inline confirmation");
+            check(findVisibleButtonByText(lobbyView, "Clear all") != nullptr, "Lobby Clear all restored after cancel");
+        }
         if (lobbyView && lobbyView->onRequestClose)
             lobbyView->onRequestClose();
         check(findLobbyView(editor.get()) == nullptr, "RoomLobbyView drawer closes cleanly");
 
-        // 6. Switch to Traditional Chinese (zh-hant), start local server, capture screenshot
+        // 8. Switch to Traditional Chinese (zh-hant), start local server, capture screenshot
         editor->applyLanguageLive("zh-hant");
-        check(findLabelByText(editor.get(), juce::String::fromUTF8("最近房間")) != nullptr,
-              "zh-hant RECENT ROOMS translated");
+        auto* zhRecentsHeader = findLabelByText(editor.get(), juce::String::fromUTF8("最近房間"));
+        check(zhRecentsHeader != nullptr && zhRecentsHeader->isVisible(), "zh-hant Recent rooms translated");
         auto* zhLocalBtn = findButtonByText(editor.get(), juce::String::fromUTF8("啟用本機伺服器（127.0.0.1:10999）"));
         check(zhLocalBtn != nullptr && zhLocalBtn->isVisible(), "zh-hant local server button translated");
         clickButton(zhLocalBtn);
@@ -351,11 +519,12 @@ public:
         editor->setBounds(top.getLocalBounds());
         saveSnapshotIfRequested(*editor, screenshotDir, "home_recents_local_zh_hant.png");
 
-        // 7. Open Server Setup Help drawer in zh-hant + show blank server notice
+        // 9. Open Server Setup Help drawer in zh-hant + show blank server notice
         if (auto* zhStopBtn = findButtonByText(editor.get(), juce::String::fromUTF8("停止本機伺服器")))
             clickButton(zhStopBtn);
-        if (serverEditor)
-            serverEditor->setText("", true);
+        serverEditor->setText("", true);
+        if (serverEditor->onTextChange)
+            serverEditor->onTextChange();
         if (auto* zhCreateBtn = findButtonByText(editor.get(), juce::String::fromUTF8("建立房間")))
             clickButton(zhCreateBtn);
         auto* zhHelpBtn = findButtonByText(editor.get(), juce::String::fromUTF8("伺服器設定說明"));
@@ -370,7 +539,7 @@ public:
         saveSnapshotIfRequested(*editor, screenshotDir, "home_server_help_drawer_zh_hant.png");
         clickButton(zhHelpBtn); // toggle closed
 
-        // 8. Minimum window size (320 x 340) layout & scrollability check
+        // 10. Minimum window size (320 x 340) layout & scrollability check
         top.setBounds(0, 0, 320, 340);
         editor->setBounds(top.getLocalBounds());
         auto* zhMicBtn = findButtonByText(editor.get(), juce::String::fromUTF8("麥克風測試"));
@@ -384,6 +553,40 @@ public:
                   "footer buttons fit within scrollable HomeContent at 320x340");
         }
         saveSnapshotIfRequested(*editor, screenshotDir, "home_min_320x340.png");
+
+        // 11. Home Clear all inline confirmation: cancel then confirm removes all rows
+        editor->applyLanguageLive("en");
+        top.setBounds(0, 0, 860, 740);
+        editor->setBounds(top.getLocalBounds());
+        check(countVisibleRecentRows(editor.get()) == 3, "Home recent rows still visible before Clear all");
+        auto* homeClearAll = findVisibleButtonByText(editor.get(), "Clear all");
+        check(homeClearAll != nullptr, "Home shows Clear all when recents exist");
+        if (homeClearAll) {
+            clickButton(homeClearAll);
+            auto* homeConfirmLabel = findLabelByText(editor.get(), "Clear all rooms?");
+            check(homeConfirmLabel != nullptr && homeConfirmLabel->isVisible(),
+                  "Home Clear all shows inline confirmation");
+            auto* homeCancelBtn = findVisibleButtonByText(editor.get(), "Cancel");
+            check(homeCancelBtn != nullptr, "Home inline confirmation exposes Cancel");
+            if (homeCancelBtn)
+                clickButton(homeCancelBtn);
+            check(homeConfirmLabel != nullptr && !homeConfirmLabel->isVisible(),
+                  "Home Cancel dismisses inline confirmation");
+            check(findVisibleButtonByText(editor.get(), "Clear all") != nullptr,
+                  "Home Clear all restored after cancel");
+            clickButton(findVisibleButtonByText(editor.get(), "Clear all"));
+            auto* homeClearBtn = findVisibleButtonByText(editor.get(), "Clear");
+            check(homeClearBtn != nullptr, "Home inline confirmation exposes Clear");
+            if (homeClearBtn)
+                clickButton(homeClearBtn);
+            check(countVisibleRecentRows(editor.get()) == 0, "Home Clear removes all recent rows");
+            juce::Array<AooServerConnectionInfo> clearedAfterHome;
+            check(processor->getRecentServerConnectionInfos(clearedAfterHome) == 0,
+                  "Home Clear all clears processor recents");
+            auto* hiddenHeader = findLabelByText(editor.get(), "Recent rooms");
+            check(hiddenHeader != nullptr && !hiddenHeader->isVisible(),
+                  "Recent rooms header hidden after Clear all empties list");
+        }
 
         processor->setAooServerEnabled(false);
         top.removeFromDesktop();
