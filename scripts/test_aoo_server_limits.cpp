@@ -278,7 +278,8 @@ struct RawConn {
     {
         if (fd < 0)
             return false;
-        struct pollfd pfd{};
+        struct pollfd pfd {
+        };
         pfd.fd = fd;
         pfd.events = POLLIN;
         if (::poll(&pfd, 1, timeout_ms) <= 0)
