@@ -10,7 +10,11 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
+#include <thread>
 
 namespace roombacking
 {
@@ -69,9 +73,17 @@ private:
 class RoomBackingTrackPlayer
 {
 public:
-    RoomBackingTrackPlayer() { formatManager_.registerBasicFormats(); }
+    RoomBackingTrackPlayer()
+    {
+        formatManager_.registerBasicFormats();
+        loaderThread_ = std::thread([this] { loaderLoop(); });
+    }
 
-    ~RoomBackingTrackPlayer() { engine_.shutdown(); }
+    ~RoomBackingTrackPlayer()
+    {
+        stopLoader();
+        engine_.shutdown();
+    }
 
     RoomBackingTrackPlayer(const RoomBackingTrackPlayer&) = delete;
     RoomBackingTrackPlayer& operator=(const RoomBackingTrackPlayer&) = delete;
@@ -80,44 +92,22 @@ public:
 
     void releaseResources() noexcept { engine_.releaseResources(); }
 
-    // Loads an audio file off the audio thread.
-    // On failure, records a human-readable error message and leaves any existing
-    // playback/audio stream undisturbed.
-    bool loadFile(const juce::File& file) ROOM_REQUIRES(!metaMutex_)
-    {
-        if (!file.existsAsFile()) {
-            setErrorMessage(TRANS("File not found"));
-            return false;
-        }
+    // Queues an audio file for loading on the dedicated loader thread. The expensive
+    // formatManager_.createReaderFor() call never runs on the Message Thread. A newer
+    // request cancels any superseded in-flight load, and the previous track fades out
+    // immediately so stale audio never leaks while the next file opens.
+    // Returns false only for synchronously detectable failures (missing/unsupported file).
+    bool loadFile(const juce::File& file) ROOM_REQUIRES(!metaMutex_) { return queueLoad(file, false); }
 
-        std::unique_ptr<juce::AudioFormatReader> reader(formatManager_.createReaderFor(file));
-        if (!reader) {
-            setErrorMessage(TRANS("Unsupported or corrupt audio file"));
-            return false;
-        }
-
-        if (reader->sampleRate <= 0.0 || reader->numChannels == 0 || reader->lengthInSamples <= 0) {
-            setErrorMessage(TRANS("Audio file contains no playable samples"));
-            return false;
-        }
-
-        auto source = std::make_shared<JuceAudioFileDecodeSource>(std::move(reader));
-        if (!engine_.setSource(std::move(source))) {
-            setErrorMessage(TRANS("Failed to initialize backing track decoder"));
-            return false;
-        }
-
-        {
-            roomts::LockGuard lock(metaMutex_);
-            trackName_ = file.getFileName();
-            trackPath_ = file.getFullPathName();
-            errorMessage_.clear();
-        }
-        return true;
-    }
+    // Same as loadFile(), but starts playback as soon as the new source is ready.
+    bool loadFileAndPlay(const juce::File& file) ROOM_REQUIRES(!metaMutex_) { return queueLoad(file, true); }
 
     void clearTrack() ROOM_REQUIRES(!metaMutex_)
     {
+        // Cancel any in-flight or queued load generation before dropping the source.
+        const uint64_t cancelGen = loadRequestGen_.fetch_add(1, std::memory_order_acq_rel) + 1;
+        loadCompletedGen_.store(cancelGen, std::memory_order_release);
+        pendingPlay_.store(false, std::memory_order_release);
         engine_.clearSource();
         {
             roomts::LockGuard lock(metaMutex_);
@@ -136,10 +126,36 @@ public:
                ext == ".m4a" || ext == ".aac";
     }
 
-    void play() noexcept { engine_.play(); }
-    void pause() noexcept { engine_.pause(); }
-    void stop() noexcept { engine_.stop(); }
-    void togglePlayPause() noexcept { engine_.togglePlayPause(); }
+    void play() noexcept
+    {
+        pendingPlay_.store(true, std::memory_order_release);
+        if (loadRequestGen_.load(std::memory_order_acquire) ==
+            loadCompletedGen_.load(std::memory_order_acquire)) {
+            if (pendingPlay_.exchange(false, std::memory_order_acq_rel))
+                engine_.play();
+        }
+    }
+
+    void pause() noexcept
+    {
+        pendingPlay_.store(false, std::memory_order_release);
+        engine_.pause();
+    }
+
+    void stop() noexcept
+    {
+        pendingPlay_.store(false, std::memory_order_release);
+        engine_.stop();
+    }
+
+    void togglePlayPause() noexcept
+    {
+        if (engine_.isPlaying() || pendingPlay_.load(std::memory_order_acquire))
+            pause();
+        else
+            play();
+    }
+
     void seekToSeconds(double seconds) noexcept { engine_.seekToSeconds(seconds); }
     void seekToNormalized(double norm) noexcept { engine_.seekToNormalized(norm); }
     void setLooping(bool loop) noexcept { engine_.setLooping(loop); }
@@ -150,6 +166,8 @@ public:
     double getCurrentSeconds() const noexcept { return engine_.getCurrentSeconds(); }
     double getDurationSeconds() const noexcept { return engine_.getDurationSeconds(); }
     double getProgressNormalized() const noexcept { return engine_.getProgressNormalized(); }
+    // Monotonic counter bumped only when processBlock() reaches true end-of-stream.
+    uint64_t getEosGeneration() const noexcept { return engine_.eosGeneration(); }
 
     juce::String getTrackName() const ROOM_REQUIRES(!metaMutex_)
     {
@@ -178,10 +196,118 @@ public:
     }
 
 private:
+    bool queueLoad(const juce::File& file, bool playOnLoad) ROOM_REQUIRES(!metaMutex_)
+    {
+        if (!file.existsAsFile()) {
+            setErrorMessage(TRANS("File not found"));
+            return false;
+        }
+        if (!isSupportedAudioFileExtension(file.getFullPathName())) {
+            setErrorMessage(TRANS("Unsupported or corrupt audio file"));
+            return false;
+        }
+
+        const uint64_t gen = loadRequestGen_.fetch_add(1, std::memory_order_acq_rel) + 1;
+        pendingPlay_.store(playOnLoad, std::memory_order_release);
+        // Let the old track fade out at once instead of playing remnants while the next
+        // file is opened on the loader thread.
+        engine_.pause();
+        {
+            std::lock_guard<std::mutex> lock(loaderMutex_);
+            pendingGen_ = gen;
+            pendingPath_ = file.getFullPathName();
+            pendingLoad_ = true;
+        }
+        loaderCv_.notify_one();
+        return true;
+    }
+
+    void stopLoader()
+    {
+        {
+            std::lock_guard<std::mutex> lock(loaderMutex_);
+            loaderStop_ = true;
+        }
+        loaderCv_.notify_one();
+        if (loaderThread_.joinable())
+            loaderThread_.join();
+    }
+
     void setErrorMessage(const juce::String& msg) ROOM_REQUIRES(!metaMutex_)
     {
         roomts::LockGuard lock(metaMutex_);
         errorMessage_ = msg;
+    }
+
+    // A failed load must not leave the previous track active / playable as a remnant.
+    void setLoadFailed(const juce::String& msg) ROOM_REQUIRES(!metaMutex_)
+    {
+        engine_.clearSource();
+        roomts::LockGuard lock(metaMutex_);
+        trackName_.clear();
+        trackPath_.clear();
+        errorMessage_ = msg;
+    }
+
+    void setTrackMeta(const juce::String& name, const juce::String& path) ROOM_REQUIRES(!metaMutex_)
+    {
+        roomts::LockGuard lock(metaMutex_);
+        trackName_ = name;
+        trackPath_ = path;
+        errorMessage_.clear();
+    }
+
+    void loaderLoop() ROOM_REQUIRES(!metaMutex_)
+    {
+        for (;;) {
+            uint64_t gen = 0;
+            juce::String path;
+            {
+                std::unique_lock<std::mutex> lock(loaderMutex_);
+                loaderCv_.wait(lock, [this] { return loaderStop_ || pendingLoad_; });
+                if (loaderStop_)
+                    break;
+                pendingLoad_ = false;
+                gen = pendingGen_;
+                path = pendingPath_;
+            }
+
+            if (gen != loadRequestGen_.load(std::memory_order_acquire))
+                continue; // Superseded before loading started.
+
+            // File open / reader creation happens off the Message Thread.
+            std::unique_ptr<juce::AudioFormatReader> reader(formatManager_.createReaderFor(juce::File(path)));
+
+            if (gen != loadRequestGen_.load(std::memory_order_acquire))
+                continue; // Superseded while opening; reader closes on this loader thread.
+
+            if (!reader) {
+                setLoadFailed(TRANS("Unsupported or corrupt audio file"));
+                pendingPlay_.store(false, std::memory_order_release);
+                loadCompletedGen_.store(gen, std::memory_order_release);
+                continue;
+            }
+            if (reader->sampleRate <= 0.0 || reader->numChannels == 0 || reader->lengthInSamples <= 0) {
+                setLoadFailed(TRANS("Audio file contains no playable samples"));
+                pendingPlay_.store(false, std::memory_order_release);
+                loadCompletedGen_.store(gen, std::memory_order_release);
+                continue;
+            }
+
+            auto source = std::make_shared<JuceAudioFileDecodeSource>(std::move(reader));
+            const bool ok = engine_.setSource(std::move(source));
+            if (ok) {
+                const juce::File file(path);
+                setTrackMeta(file.getFileName(), file.getFullPathName());
+            } else {
+                setLoadFailed(TRANS("Failed to initialize backing track decoder"));
+            }
+
+            loadCompletedGen_.store(gen, std::memory_order_release);
+            const bool shouldPlay = pendingPlay_.exchange(false, std::memory_order_acq_rel);
+            if (ok && shouldPlay)
+                engine_.play();
+        }
     }
 
     juce::AudioFormatManager formatManager_;
@@ -190,6 +316,17 @@ private:
     juce::String trackName_ ROOM_GUARDED_BY(metaMutex_);
     juce::String trackPath_ ROOM_GUARDED_BY(metaMutex_);
     juce::String errorMessage_ ROOM_GUARDED_BY(metaMutex_);
+
+    std::mutex loaderMutex_;
+    std::condition_variable loaderCv_;
+    bool loaderStop_ = false;
+    bool pendingLoad_ = false;
+    uint64_t pendingGen_ = 0;
+    juce::String pendingPath_;
+    std::thread loaderThread_;
+    std::atomic<uint64_t> loadRequestGen_{0};
+    std::atomic<uint64_t> loadCompletedGen_{0};
+    std::atomic<bool> pendingPlay_{false};
 };
 
 } // namespace roombacking

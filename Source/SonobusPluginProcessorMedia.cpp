@@ -72,7 +72,244 @@ float SonobusAudioProcessor::getMetronomeMonitor() const
 
 bool SonobusAudioProcessor::loadBackingTrackFile(const File& file)
 {
-    return mBackingTrackPlayer.loadFile(file);
+    const bool accepted = mBackingTrackPlayer.loadFile(file);
+    if (accepted) {
+        // Keep the personal playlist in sync when a track is chosen from the Mixer strip.
+        const auto fullPath = file.getFullPathName().toStdString();
+        int existing = -1;
+        for (int i = 0; i < mBackingPlaylist.trackCount(); ++i) {
+            if (mBackingPlaylist.trackPath(i) == fullPath) {
+                existing = i;
+                break;
+            }
+        }
+        const int idx = existing >= 0 ? existing : mBackingPlaylist.addTrack(fullPath);
+        if (idx >= 0) {
+            mBackingPlaylist.setSelectedIndex(idx);
+            saveBackingPlaylist();
+        }
+    }
+    return accepted;
+}
+
+bool SonobusAudioProcessor::loadBackingTrackFileAndPlay(const File& file)
+{
+    const bool accepted = mBackingTrackPlayer.loadFileAndPlay(file);
+    if (accepted) {
+        const auto fullPath = file.getFullPathName().toStdString();
+        int existing = -1;
+        for (int i = 0; i < mBackingPlaylist.trackCount(); ++i) {
+            if (mBackingPlaylist.trackPath(i) == fullPath) {
+                existing = i;
+                break;
+            }
+        }
+        const int idx = existing >= 0 ? existing : mBackingPlaylist.addTrack(fullPath);
+        if (idx >= 0) {
+            mBackingPlaylist.setSelectedIndex(idx);
+            saveBackingPlaylist();
+        }
+    }
+    return accepted;
+}
+
+uint64_t SonobusAudioProcessor::getBackingTrackEosGeneration() const noexcept
+{
+    return mBackingTrackPlayer.getEosGeneration();
+}
+
+void SonobusAudioProcessor::setBackingTrackGain(float gain)
+{
+    if (auto* param = mState.getParameter(paramBackingTrackGain))
+        param->setValueNotifyingHost(param->convertTo0to1(jlimit(0.0f, 1.0f, gain)));
+}
+
+void SonobusAudioProcessor::saveBackingPlaylist()
+{
+    if (mBackingPlaylistStoragePath.empty())
+        return;
+    const File target(String::fromUTF8(mBackingPlaylistStoragePath.c_str()));
+    if (auto parent = target.getParentDirectory(); !parent.exists())
+        parent.createDirectory();
+    mBackingPlaylist.saveToFile(mBackingPlaylistStoragePath);
+}
+
+void SonobusAudioProcessor::addBackingPlaylistFiles(const StringArray& paths)
+{
+    std::vector<std::string> acceptedPaths;
+    for (const auto& p : paths) {
+        if (!roombacking::RoomBackingTrackPlayer::isSupportedAudioFileExtension(p))
+            continue;
+        const File file(p);
+        if (!file.existsAsFile())
+            continue;
+        acceptedPaths.push_back(file.getFullPathName().toStdString());
+    }
+    if (acceptedPaths.empty())
+        return;
+
+    const bool hadSelection = mBackingPlaylist.selectedIndex() >= 0;
+    const int firstAdded = mBackingPlaylist.addTracks(acceptedPaths);
+    saveBackingPlaylist();
+    if (firstAdded >= 0 && !hadSelection) {
+        // Load the newly selected track at 0:00 without auto-playing on launch/add.
+        startBackingPlaylistTrack(mBackingPlaylist.selectedIndex(), false);
+    }
+}
+
+void SonobusAudioProcessor::startBackingPlaylistTrack(int index, bool play)
+{
+    auto& playlist = mBackingPlaylist;
+    if (index < 0 || index >= playlist.trackCount())
+        return;
+
+    playlist.setSelectedIndex(index);
+    saveBackingPlaylist();
+
+    if (playlist.isMissing(index)) {
+        // Missing files are skipped on Continue / RepeatPlaylist; StopAtEnd just stops.
+        if (play) {
+            const int next = playlist.nextIndexForMode(index, playlist.playbackMode());
+            if (next >= 0 && next != index)
+                startBackingPlaylistTrack(next, true);
+            else
+                mBackingTrackPlayer.pause();
+        }
+        return;
+    }
+
+    const File file(String::fromUTF8(playlist.trackPath(index).c_str()));
+    mBackingTrackPlayer.setLooping(playlist.playbackMode() == roombacking::BackingPlaybackMode::RepeatOne);
+    if (play)
+        mBackingTrackPlayer.loadFileAndPlay(file);
+    else
+        mBackingTrackPlayer.loadFile(file);
+}
+
+void SonobusAudioProcessor::playBackingPlaylistTrack(int index)
+{
+    if (index < 0 || index >= mBackingPlaylist.trackCount())
+        return;
+    startBackingPlaylistTrack(index, true);
+}
+
+void SonobusAudioProcessor::selectBackingPlaylistTrack(int index)
+{
+    if (index < 0 || index >= mBackingPlaylist.trackCount())
+        return;
+    startBackingPlaylistTrack(index, false);
+}
+
+void SonobusAudioProcessor::removeBackingPlaylistTrack(int index)
+{
+    const bool wasSelected = mBackingPlaylist.selectedIndex() == index;
+    const bool wasPlaying = isBackingTrackPlaying() && wasSelected;
+    if (!mBackingPlaylist.removeTrack(index))
+        return;
+    saveBackingPlaylist();
+    if (wasPlaying) {
+        mBackingTrackPlayer.pause();
+        mBackingTrackPlayer.clearTrack();
+        if (mBackingPlaylist.selectedIndex() >= 0)
+            startBackingPlaylistTrack(mBackingPlaylist.selectedIndex(), false);
+    } else if (wasSelected && mBackingPlaylist.selectedIndex() >= 0) {
+        startBackingPlaylistTrack(mBackingPlaylist.selectedIndex(), false);
+    }
+}
+
+void SonobusAudioProcessor::moveBackingPlaylistTrack(int fromIndex, int toIndex)
+{
+    if (mBackingPlaylist.moveTrack(fromIndex, toIndex))
+        saveBackingPlaylist();
+}
+
+void SonobusAudioProcessor::moveBackingPlaylistTrackUp(int index)
+{
+    if (mBackingPlaylist.moveTrackUp(index))
+        saveBackingPlaylist();
+}
+
+void SonobusAudioProcessor::moveBackingPlaylistTrackDown(int index)
+{
+    if (mBackingPlaylist.moveTrackDown(index))
+        saveBackingPlaylist();
+}
+
+void SonobusAudioProcessor::clearBackingPlaylist()
+{
+    mBackingPlaylist.clear();
+    saveBackingPlaylist();
+    clearBackingTrack();
+}
+
+void SonobusAudioProcessor::setBackingPlaylistMode(roombacking::BackingPlaybackMode mode)
+{
+    mBackingPlaylist.setPlaybackMode(mode);
+    saveBackingPlaylist();
+    mBackingTrackPlayer.setLooping(mBackingPlaylist.playbackMode() == roombacking::BackingPlaybackMode::RepeatOne);
+}
+
+void SonobusAudioProcessor::setBackingPlaylistVolume(double volume)
+{
+    mBackingPlaylist.setVolume(volume);
+    saveBackingPlaylist();
+    setBackingTrackGain(static_cast<float>(mBackingPlaylist.volume()));
+}
+
+void SonobusAudioProcessor::pollBackingPlaylistOnTimer()
+{
+    if (!mBackingPlaylistInitDone) {
+        mBackingPlaylistInitDone = true;
+        mLastBackingEosGeneration = mBackingTrackPlayer.getEosGeneration();
+        auto& playlist = mBackingPlaylist;
+        if (playlist.trackCount() > 0) {
+            int selected = playlist.selectedIndex();
+            if (selected < 0)
+                selected = playlist.firstPlayableIndex();
+            if (selected >= 0 && !playlist.isMissing(selected)) {
+                playlist.setSelectedIndex(selected);
+                mBackingTrackPlayer.setLooping(playlist.playbackMode() ==
+                                               roombacking::BackingPlaybackMode::RepeatOne);
+                // Restore the selected track at 0:00 - never auto-play on launch.
+                mBackingTrackPlayer.loadFile(
+                    File(String::fromUTF8(playlist.trackPath(selected).c_str())));
+            }
+        }
+    }
+
+    const uint64_t eosGen = mBackingTrackPlayer.getEosGeneration();
+    if (eosGen != mLastBackingEosGeneration) {
+        mLastBackingEosGeneration = eosGen;
+        handleBackingTrackEos();
+    }
+
+    if (mPendingBackingAdvanceAtMs > 0.0 && Time::getMillisecondCounterHiRes() >= mPendingBackingAdvanceAtMs) {
+        const int nextIndex = mPendingBackingAdvanceIndex;
+        mPendingBackingAdvanceIndex = -1;
+        mPendingBackingAdvanceAtMs = 0.0;
+        if (nextIndex >= 0)
+            startBackingPlaylistTrack(nextIndex, true);
+    }
+}
+
+void SonobusAudioProcessor::handleBackingTrackEos()
+{
+    const auto mode = mBackingPlaylist.playbackMode();
+    if (mBackingPlaylist.trackCount() <= 0)
+        return;
+    if (mode == roombacking::BackingPlaybackMode::StopAtEnd)
+        return;
+    if (mode == roombacking::BackingPlaybackMode::RepeatOne) {
+        // Looping is normally handled by the engine; if it was toggled off, restart here.
+        mBackingTrackPlayer.play();
+        return;
+    }
+    const int next = mBackingPlaylist.nextIndexAfterEos(mBackingPlaylist.selectedIndex());
+    if (next < 0)
+        return;
+    // Leave a short (~30 ms) clean silence gap before the next track starts.
+    mPendingBackingAdvanceIndex = next;
+    mPendingBackingAdvanceAtMs = Time::getMillisecondCounterHiRes() + 30.0;
 }
 
 void SonobusAudioProcessor::clearBackingTrack()
