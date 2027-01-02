@@ -129,8 +129,7 @@ public:
     void play() noexcept
     {
         pendingPlay_.store(true, std::memory_order_release);
-        if (loadRequestGen_.load(std::memory_order_acquire) ==
-            loadCompletedGen_.load(std::memory_order_acquire)) {
+        if (loadRequestGen_.load(std::memory_order_acquire) == loadCompletedGen_.load(std::memory_order_acquire)) {
             if (pendingPlay_.exchange(false, std::memory_order_acq_rel))
                 engine_.play();
         }

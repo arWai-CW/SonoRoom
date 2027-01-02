@@ -519,8 +519,7 @@ void testGenerationGateBlocksOldTrackRemnants()
     }
     check(maxStep < 0.02f, "gate: fade has no hard cut");
     check(maxAbsTail < 1e-6f, "gate: output is silent after declick completes");
-    check(std::abs(l[kBlock - 1]) < 1e-6f && std::abs(r[kBlock - 1]) < 1e-6f,
-          "gate: block ends in silence");
+    check(std::abs(l[kBlock - 1]) < 1e-6f && std::abs(r[kBlock - 1]) < 1e-6f, "gate: block ends in silence");
     check(engine.eosGeneration() == eosBefore, "gate: blocked generation does not bump EOS");
 
     // Release the decode thread; once acknowledged and buffered, the new track plays cleanly.
@@ -652,8 +651,7 @@ void testPlaylistPersistenceModesAndMissingSkip()
     skip.addTrack(pathC);
     check(skip.isMissing(0) && !skip.isMissing(1) && !skip.isMissing(2), "playlist: missing file detection");
     check(skip.firstPlayableIndex() == 1, "playlist: first playable skips missing file");
-    check(skip.nextIndexForMode(0, roombacking::BackingPlaybackMode::StopAtEnd) == -1,
-          "playlist: StopAtEnd stops");
+    check(skip.nextIndexForMode(0, roombacking::BackingPlaybackMode::StopAtEnd) == -1, "playlist: StopAtEnd stops");
     check(skip.nextIndexForMode(0, roombacking::BackingPlaybackMode::Continue) == 1,
           "playlist: Continue skips missing file");
     check(skip.nextIndexForMode(1, roombacking::BackingPlaybackMode::Continue) == 2,

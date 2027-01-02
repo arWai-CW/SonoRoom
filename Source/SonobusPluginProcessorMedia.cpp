@@ -268,11 +268,9 @@ void SonobusAudioProcessor::pollBackingPlaylistOnTimer()
                 selected = playlist.firstPlayableIndex();
             if (selected >= 0 && !playlist.isMissing(selected)) {
                 playlist.setSelectedIndex(selected);
-                mBackingTrackPlayer.setLooping(playlist.playbackMode() ==
-                                               roombacking::BackingPlaybackMode::RepeatOne);
+                mBackingTrackPlayer.setLooping(playlist.playbackMode() == roombacking::BackingPlaybackMode::RepeatOne);
                 // Restore the selected track at 0:00 - never auto-play on launch.
-                mBackingTrackPlayer.loadFile(
-                    File(String::fromUTF8(playlist.trackPath(selected).c_str())));
+                mBackingTrackPlayer.loadFile(File(String::fromUTF8(playlist.trackPath(selected).c_str())));
             }
         }
     }

@@ -18,8 +18,7 @@ namespace roombacking
 
 enum class BackingPlaybackMode { StopAtEnd = 0, Continue = 1, RepeatOne = 2, RepeatPlaylist = 3 };
 
-struct BackingPlaylistTrack
-{
+struct BackingPlaylistTrack {
     std::string path;
 };
 
@@ -327,8 +326,7 @@ private:
         return out;
     }
 
-    struct JsonCursor
-    {
+    struct JsonCursor {
         const std::string& s;
         std::size_t pos = 0;
 

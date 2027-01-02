@@ -341,10 +341,8 @@ public:
             // the old rate and the seek position would jump on device SR changes.
             const double dur = durationSeconds_.load(std::memory_order_acquire);
             const int64_t frame = currentOutputFrame_.load(std::memory_order_acquire);
-            const double curSec = (prevSr > 0.0)
-                                      ? std::clamp(static_cast<double>(frame) / prevSr, 0.0,
-                                                   std::max(0.0, dur))
-                                      : 0.0;
+            const double curSec =
+                (prevSr > 0.0) ? std::clamp(static_cast<double>(frame) / prevSr, 0.0, std::max(0.0, dur)) : 0.0;
             outputSampleRate_.store(sr, std::memory_order_release);
             seekToSeconds(curSec);
         } else {

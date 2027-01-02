@@ -1774,10 +1774,7 @@ private:
             }
         }
 
-        void resized() override
-        {
-            menuButton.setBounds(getWidth() - 30, (getHeight() - 24) / 2, 26, 24);
-        }
+        void resized() override { menuButton.setBounds(getWidth() - 30, (getHeight() - 24) / 2, 26, 24); }
 
         void mouseEnter(const MouseEvent& e) override
         {
@@ -1880,11 +1877,10 @@ private:
             menu.addItem(3, TRANS("Remove"));
             Component::SafePointer<BackingPlaylistView> safeOwner(&owner);
             const int idx = index;
-            menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&menuButton),
-                               [safeOwner, idx](int result) {
-                                   if (safeOwner && result > 0)
-                                       safeOwner->handleRowMenu(idx, result);
-                               });
+            menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&menuButton), [safeOwner, idx](int result) {
+                if (safeOwner && result > 0)
+                    safeOwner->handleRowMenu(idx, result);
+            });
         }
 
         BackingPlaylistView& owner;
@@ -1935,8 +1931,7 @@ private:
     {
         const auto& pl = processor.getBackingPlaylist();
         std::string sig = std::to_string(pl.selectedIndex()) + ":" +
-                          std::to_string(static_cast<int>(pl.playbackMode())) + ":" +
-                          std::to_string(pl.trackCount());
+                          std::to_string(static_cast<int>(pl.playbackMode())) + ":" + std::to_string(pl.trackCount());
         for (int i = 0; i < pl.trackCount(); ++i)
             sig += "|" + pl.trackPath(i) + (pl.isMissing(i) ? ":1" : ":0");
         return sig;
@@ -2030,9 +2025,9 @@ private:
             dragTargetIndex = index;
             return;
         }
-        const int target = std::clamp(index + static_cast<int>(std::lround(static_cast<double>(deltaY) /
-                                                                          static_cast<double>(rowHeight))),
-                                      0, n - 1);
+        const int target = std::clamp(
+            index + static_cast<int>(std::lround(static_cast<double>(deltaY) / static_cast<double>(rowHeight))), 0,
+            n - 1);
         if (target != dragTargetIndex) {
             dragTargetIndex = target;
             repaint();
@@ -2045,9 +2040,9 @@ private:
         const int from = dragFromIndex >= 0 ? dragFromIndex : index;
         int target = from;
         if (n > 0) {
-            target = std::clamp(from + static_cast<int>(std::lround(static_cast<double>(deltaY) /
-                                                                    static_cast<double>(rowHeight))),
-                                0, n - 1);
+            target = std::clamp(
+                from + static_cast<int>(std::lround(static_cast<double>(deltaY) / static_cast<double>(rowHeight))), 0,
+                n - 1);
         }
         dragFromIndex = -1;
         dragTargetIndex = -1;
@@ -2421,8 +2416,7 @@ public:
 
         const int avail = r.getWidth();
         if (avail > 0) {
-            int titleW = std::clamp(static_cast<int>(std::lround(static_cast<double>(avail) * 0.42)),
-                                    48, 240);
+            int titleW = std::clamp(static_cast<int>(std::lround(static_cast<double>(avail) * 0.42)), 48, 240);
             if (avail - titleW < 80)
                 titleW = std::max(0, avail - 80);
             titleW = std::min(titleW, avail);
@@ -7552,7 +7546,9 @@ public:
             case DrawerKind::micTest:       drawer.setDrawerTitle(TRANS("Mic Test")); break;
             case DrawerKind::audioSettings: drawer.setDrawerTitle(TRANS("Audio Settings")); break;
             case DrawerKind::sharedReverb:  drawer.setDrawerTitle(TRANS("Shared reverb")); break;
-            case DrawerKind::backingTrack:  drawer.setDrawerTitle(TRANS("Backing Playlist")); break;
+            case DrawerKind::backingTrack:
+                drawer.setDrawerTitle(TRANS("Backing Playlist"));
+                break;
             case DrawerKind::serverHelp:
                 drawer.setDrawerTitle(TRANS("Server setup help"));
                 break;
@@ -8937,7 +8933,10 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
             roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::none, false);
         roomHome->refreshBuiltInServerState();
     };
-    roomHome->onOpenBackingDrawer = [this] { if (roomHome) roomHome->openBackingDrawer(); };
+    roomHome->onOpenBackingDrawer = [this] {
+        if (roomHome)
+            roomHome->openBackingDrawer();
+    };
     roomHome->onOpenRecents = [this] { openRecentsFromHome(); };
     roomHome->onReconnectRecent = [this](const AooServerConnectionInfo& info) { connectRecentRoomFromHome(info); };
 #if !(JUCE_IOS || JUCE_ANDROID)

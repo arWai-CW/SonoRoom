@@ -412,12 +412,10 @@ SonobusAudioProcessor::SonobusAudioProcessor()
 
     // PR4: personal backing playlist lives in the app support directory and is restored at
     // 0:00 on launch without ever auto-playing.
-    mBackingPlaylistStoragePath =
-        mSupportDir.getChildFile("backing_playlist.json").getFullPathName().toStdString();
+    mBackingPlaylistStoragePath = mSupportDir.getChildFile("backing_playlist.json").getFullPathName().toStdString();
     if (mBackingPlaylist.loadFromFile(mBackingPlaylistStoragePath)) {
         if (auto* gainParam = mState.getParameter(paramBackingTrackGain))
-            gainParam->setValueNotifyingHost(
-                gainParam->convertTo0to1(static_cast<float>(mBackingPlaylist.volume())));
+            gainParam->setValueNotifyingHost(gainParam->convertTo0to1(static_cast<float>(mBackingPlaylist.volume())));
     }
 
     moveOldMisplacedFiles();
