@@ -795,18 +795,48 @@ public:
     {
         info = infoIn;
         roomDisplayName = info.groupName.trim();
-        serverDisplayText = RoomServerAddress::Address{info.serverHost, info.serverPort}.toString();
+        roomTitleText = info.roomTitle.trim();
         refreshLocalizedText();
         repaint();
     }
 
     const AooServerConnectionInfo& getConnectionInfo() const noexcept { return info; }
 
+    String relativeTimeText() const
+    {
+        const int64 nowMs = Time::currentTimeMillis();
+        const int64 timestamp = info.timestamp > 0 ? info.timestamp : nowMs;
+        const int64 ageMs = jmax<int64>(0, nowMs - timestamp);
+        const int64 minutes = ageMs / 60000;
+        if (minutes < 1)
+            return TRANS("Just now");
+        if (minutes < 60)
+            return TRANS("%1 min ago").replace("%1", String((int)minutes));
+        const int64 hours = minutes / 60;
+        if (hours < 24)
+            return TRANS("%1 h ago").replace("%1", String((int)hours));
+        const int64 days = hours / 24;
+        if (days <= 1)
+            return TRANS("Yesterday");
+        return TRANS("%1 days ago").replace("%1", String((int)jmin<int64>(days, 999)));
+    }
+
+    String secondaryText() const
+    {
+        const String relative = relativeTimeText();
+        if (roomTitleText.isNotEmpty() && relative.isNotEmpty())
+            return roomTitleText + " \xC2\xB7 " + relative;
+        return roomTitleText.isNotEmpty() ? roomTitleText : relative;
+    }
+
     void refreshLocalizedText()
     {
-        const String titleText = serverDisplayText.isNotEmpty()
-                                     ? TRANS("Rejoin") + " " + roomDisplayName + " (" + serverDisplayText + ")"
-                                     : TRANS("Rejoin") + " " + roomDisplayName;
+        const String secondary = secondaryText();
+        String titleText = TRANS("Rejoin");
+        if (roomDisplayName.isNotEmpty())
+            titleText += " " + roomDisplayName;
+        if (secondary.isNotEmpty())
+            titleText += " \xC2\xB7 " + secondary;
         setTitle(titleText);
         setTooltip(titleText);
     }
@@ -838,14 +868,14 @@ public:
         g.setFont(actionFont);
         g.drawFittedText(actionText, actionArea, Justification::centredRight, 1, 0.85f);
 
-        auto topLine = content.removeFromTop(20);
+        auto topLine = content.removeFromTop(22);
         g.setColour(isEnabled() ? textPrimary : textMuted);
-        g.setFont(roomFont(14.5f, Font::bold));
-        g.drawText(roomDisplayName, topLine, Justification::centredLeft, true);
+        g.setFont(Font(FontOptions(Font::getDefaultMonospacedFontName(), 14.5f, Font::bold)));
+        g.drawFittedText(roomDisplayName, topLine, Justification::centredLeft, 1, 0.85f);
 
         g.setColour(textSecondary);
         g.setFont(roomFont(12.0f));
-        g.drawText(serverDisplayText, content, Justification::centredLeft, true);
+        g.drawFittedText(secondaryText(), content, Justification::centredLeft, 1, 0.9f);
 
         if (shouldDrawFocusRing(*this)) {
             g.setColour(focusRing);
@@ -856,7 +886,7 @@ public:
 private:
     AooServerConnectionInfo info{};
     String roomDisplayName;
-    String serverDisplayText;
+    String roomTitleText;
 };
 
 // ---------------------------------------------------------------------------
@@ -1112,6 +1142,24 @@ public:
         joinHintLabel.setColour(Label::textColourId, textMuted);
         joinHintLabel.setJustificationType(Justification::centredLeft);
         joinHintLabel.setInterceptsMouseClicks(false, false);
+        identityChipLabel.setFont(roomFont(14.0f, Font::bold));
+        identityChipLabel.setColour(Label::textColourId, textPrimary);
+        identityChipLabel.setJustificationType(Justification::centredLeft);
+        identityChipLabel.setBorderSize(BorderSize<int>(0, 13, 0, 13));
+        identityChipLabel.setInterceptsMouseClicks(false, false);
+        serverSummaryLabel.setFont(roomFont(16.0f));
+        serverSummaryLabel.setColour(Label::textColourId, textPrimary);
+        serverSummaryLabel.setJustificationType(Justification::centredLeft);
+        serverSummaryLabel.setBorderSize(BorderSize<int>(0, 13, 0, 13));
+        serverSummaryLabel.setInterceptsMouseClicks(false, false);
+        clearAllConfirmLabel.setFont(roomFont(12.5f, Font::bold));
+        clearAllConfirmLabel.setColour(Label::textColourId, textPrimary);
+        clearAllConfirmLabel.setJustificationType(Justification::centredLeft);
+        clearAllConfirmLabel.setInterceptsMouseClicks(false, false);
+        recentsAutoPruneNote.setFont(roomFont(11.0f));
+        recentsAutoPruneNote.setColour(Label::textColourId, textMuted);
+        recentsAutoPruneNote.setJustificationType(Justification::centredRight);
+        recentsAutoPruneNote.setInterceptsMouseClicks(false, false);
         serverInlineNotice.setFont(roomFont(12.5f));
         serverInlineNotice.setColour(Label::textColourId, redMutedText);
         serverInlineNotice.setJustificationType(Justification::topLeft);
@@ -1150,6 +1198,15 @@ public:
         roomNameInput.setTitle(TRANS("Room name"));
         roomNameInput.setInputRestrictions(RoomTitle::maxCharacters);
         roomNameInput.setTextToShowWhenEmpty(TRANS("Optional room name"), textMuted);
+        name.onReturnKey = [this] { commitNameEdit(); };
+        name.onEscapeKey = [this] { cancelNameEdit(); };
+        name.onFocusLost = [this] { commitNameEdit(); };
+        changeNameButton.onClick = [this] { beginNameEdit(); };
+        createRoomToggle.onClick = [this] { setCreateRoomExpanded(!createRoomExpanded); };
+        useCustomServerToggle.onClick = [this] { setUseCustomServerExpanded(!useCustomServer); };
+        clearAllRecentsButton.onClick = [this] { beginHomeClearAllConfirmation(); };
+        clearAllConfirmButton.onClick = [this] { confirmHomeClearAllRecentRooms(); };
+        clearAllConfirmCancelButton.onClick = [this] { cancelHomeClearAllConfirmation(); };
 
         roomTitleButton.onClick = [this] { beginRenameRoom(); };
         roomTitleEditor.setColour(TextEditor::backgroundColourId, fieldBg);
@@ -1286,7 +1343,17 @@ public:
                                                             &joinHintLabel,
                                                             &recentsHeaderLabel,
                                                             &recentsViewAllButton,
+                                                            &identityChipLabel,
+                                                            &changeNameButton,
+                                                            &clearAllConfirmLabel,
+                                                            &clearAllRecentsButton,
+                                                            &clearAllConfirmButton,
+                                                            &clearAllConfirmCancelButton,
+                                                            &recentsAutoPruneNote,
                                                             &serverLabel,
+                                                            &serverSummaryLabel,
+                                                            &useCustomServerToggle,
+                                                            &createRoomToggle,
                                                             &serverHelpButton,
                                                             &server,
                                                             &serverInlineNotice,
@@ -1299,6 +1366,7 @@ public:
                                                             &lobby,
                                                             &micTest})
             homeContent.addAndMakeVisible(item);
+        homeContent.addMouseListener(this, true);
 
         for (int i = 0; i < maxHomeRecents; ++i) {
             recentRows[i].onClick = [this, i] {
@@ -1426,6 +1494,10 @@ public:
 
     bool keyPressed(const KeyPress& key) override
     {
+        if (key.isKeyCode(KeyPress::escapeKey) && homeRecentClearConfirmPending) {
+            cancelHomeClearAllConfirmation();
+            return true;
+        }
         if (key.isKeyCode(KeyPress::escapeKey) && dismissStatusOnEscape())
             return true;
         if (inRoom && !editingRoomTitle && !key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() &&
@@ -1457,7 +1529,7 @@ public:
     // hosted component, which e.g. stops the mic-test loopback.
     // ------------------------------------------------------------------
     enum class DrawerKind { none, audioSettings, sharedReverb, micTest, peerInserts, lobby, serverHelp };
-    enum class ServerNoticeKind { none, missingAddress, localServerFailed };
+    enum class ServerNoticeKind { none, missingAddress, invalidAddress, createFailed, connectionFailed, localServerFailed };
 
     class DrawerScrim final : public Component
     {
@@ -1738,9 +1810,13 @@ public:
     {
         switch (kind) {
         case ServerNoticeKind::missingAddress:
-            return supportsBuiltInServerOnHome()
-                       ? TRANS("Enter a server address (host[:port]), or enable the local server below.")
-                       : TRANS("Enter a server address (host[:port]). Open Server setup help for options.");
+            return TRANS("Enter a server address");
+        case ServerNoticeKind::invalidAddress:
+            return TRANS("That server address isn't valid");
+        case ServerNoticeKind::createFailed:
+            return TRANS("Couldn't create the room — check the server address.");
+        case ServerNoticeKind::connectionFailed:
+            return TRANS("Couldn't connect — check the server address.");
         case ServerNoticeKind::localServerFailed:
             return TRANS("Could not start the built-in server on port 10999. Another app may be using that port.");
         case ServerNoticeKind::none:
@@ -1751,9 +1827,9 @@ public:
 
     String currentServerHelpErrorText() const
     {
-        return serverNoticeKind == ServerNoticeKind::localServerFailed
-                   ? serverNoticeTextForKind(ServerNoticeKind::localServerFailed)
-                   : String();
+        if (serverNoticeKind == ServerNoticeKind::localServerFailed || serverNoticeKind == ServerNoticeKind::invalidAddress)
+            return serverNoticeTextForKind(serverNoticeKind);
+        return String();
     }
 
     void setServerInlineNotice(ServerNoticeKind kind, bool announce = true)
@@ -1762,15 +1838,25 @@ public:
         const bool changed = (serverNoticeKind != kind) || (serverInlineNotice.getText() != text);
         serverNoticeKind = kind;
         serverInlineNotice.setText(text, dontSendNotification);
-        serverInlineNotice.setVisible(text.isNotEmpty());
         if (auto* helpView = dynamic_cast<ServerHelpView*>(drawer.contentComponent()))
             helpView->syncServerState(processor.isAooServerRunning(), currentServerHelpErrorText());
         if (announce && text.isNotEmpty())
             juce::AccessibilityHandler::postAnnouncement(text, juce::AccessibilityHandler::AnnouncementPriority::high);
         if (changed) {
-            layoutHomeContent();
+            if (!inRoom) {
+                applyHomeVisibility();
+                layoutHomeContent();
+            }
             repaint();
         }
+    }
+
+    void updateServerSummaryLabel()
+    {
+        const auto text = server.getText().trim();
+        const bool hasValue = text.isNotEmpty();
+        serverSummaryLabel.setText(hasValue ? text : TRANS("host[:port]"), dontSendNotification);
+        serverSummaryLabel.setColour(Label::textColourId, hasValue ? textPrimary : textMuted);
     }
 
     void refreshBuiltInServerState()
@@ -1778,12 +1864,7 @@ public:
         const bool showLocal = supportsBuiltInServerOnHome();
         const bool running = showLocal && processor.isAooServerRunning();
         homeContent.localServerRunning = running;
-
-        localServerStatusLabel.setVisible(showLocal);
-        localServerButton.setVisible(showLocal);
-
-        const bool showUseBtn = showLocal && running && server.getText().trim() != "127.0.0.1:10999";
-        useLocalServerButton.setVisible(showUseBtn);
+        updateServerSummaryLabel();
 
         if (showLocal) {
             localServerStatusLabel.setText(
@@ -1796,16 +1877,17 @@ public:
             localServerButton.setButtonText(btnText);
             localServerButton.setTitle(btnText);
             localServerButton.setTooltip(btnText);
-            const String useText = TRANS("Use 127.0.0.1:10999");
+            const String useText = TRANS("Use local server (127.0.0.1:10999)");
             useLocalServerButton.setButtonText(useText);
             useLocalServerButton.setTitle(useText);
-            useLocalServerButton.setTooltip(useText);
+            useLocalServerButton.setTooltip(TRANS("Use local server"));
         }
 
         if (auto* helpView = dynamic_cast<ServerHelpView*>(drawer.contentComponent()))
             helpView->syncServerState(running, currentServerHelpErrorText());
 
         if (!inRoom) {
+            applyHomeVisibility();
             layoutHomeContent();
             homeContent.repaint();
         }
@@ -1817,9 +1899,10 @@ public:
         processor.getRecentServerConnectionInfos(recents);
         const int count = jmin(maxHomeRecents, recents.size());
         activeRecentCount = count;
-        const bool hasRecents = count > 0;
-        recentsHeaderLabel.setVisible(hasRecents);
-        recentsViewAllButton.setVisible(hasRecents);
+        if (count <= 0 && homeRecentClearConfirmPending) {
+            homeRecentClearConfirmPending = false;
+            homeRecentClearConfirmUntilMs = 0.0;
+        }
         for (int i = 0; i < maxHomeRecents; ++i) {
             if (i < count) {
                 recentRows[i].setConnectionInfo(recents.getReference(i));
@@ -1829,14 +1912,245 @@ public:
             }
         }
         if (!inRoom) {
+            applyHomeVisibility();
             layoutHomeContent();
             homeContent.repaint();
         }
     }
 
+    void applyHomeVisibility()
+    {
+        const bool home = !inRoom;
+        const bool hasSavedName = name.getText().trim().isNotEmpty();
+        const bool showIdentityChip = hasSavedName && !identityEditing;
+        const bool hasRecents = activeRecentCount > 0;
+        const bool showConfirm = homeRecentClearConfirmPending;
+        const bool expanded = createRoomExpanded;
+
+        title.setVisible(home);
+        for (auto* item : std::initializer_list<Component*>{&intro, &subtitle, &joinHintLabel, &codeLabel, &code,
+                                                            &join, &lobby, &micTest, &audioSettings})
+            item->setVisible(home);
+
+        nameLabel.setVisible(home && !showIdentityChip);
+        name.setVisible(home && !showIdentityChip);
+        identityChipLabel.setVisible(home && showIdentityChip);
+        changeNameButton.setVisible(home && showIdentityChip);
+
+        recentsHeaderLabel.setVisible(home && hasRecents);
+        recentsViewAllButton.setVisible(home && hasRecents);
+        for (int i = 0; i < maxHomeRecents; ++i) {
+            const bool showRow = home && i < activeRecentCount;
+            recentRows[i].setVisible(showRow);
+            recentRows[i].setEnabled(showRow && !homeRecentClearConfirmPending && homeRecentButtonsEnabled);
+        }
+        clearAllRecentsButton.setVisible(home && hasRecents && !showConfirm);
+        clearAllConfirmLabel.setVisible(home && hasRecents && showConfirm);
+        clearAllConfirmButton.setVisible(home && hasRecents && showConfirm);
+        clearAllConfirmCancelButton.setVisible(home && hasRecents && showConfirm);
+        recentsAutoPruneNote.setVisible(home && hasRecents && !showConfirm);
+
+        createRoomToggle.setVisible(home);
+        roomNameLabel.setVisible(home && expanded);
+        roomNameInput.setVisible(home && expanded);
+        serverLabel.setVisible(home && expanded);
+        server.setVisible(home && expanded && useCustomServer);
+        serverSummaryLabel.setVisible(home && expanded && !useCustomServer);
+        useCustomServerToggle.setVisible(home && expanded);
+        create.setVisible(home && expanded);
+
+        const bool showServerNotice = home && expanded && serverNoticeKind != ServerNoticeKind::none;
+        serverInlineNotice.setVisible(showServerNotice);
+        const bool showLocalServer = home && expanded && useCustomServer && supportsBuiltInServerOnHome();
+        localServerStatusLabel.setVisible(showLocalServer);
+        localServerButton.setVisible(showLocalServer);
+        const bool running = showLocalServer && processor.isAooServerRunning();
+        useLocalServerButton.setVisible(showLocalServer && running && server.getText().trim() != "127.0.0.1:10999");
+        serverHelpButton.setVisible(home && expanded && useCustomServer);
+    }
+
+    void beginNameEdit()
+    {
+        if (inRoom)
+            return;
+        const auto current = name.getText().trim();
+        identityPriorName = current.isNotEmpty() ? current : processor.getCurrentUsername().trim();
+        identityEditing = true;
+        refreshIdentityState();
+        if (name.isShowing()) {
+            name.grabKeyboardFocus();
+            name.selectAll();
+        }
+    }
+
+    void commitNameEdit()
+    {
+        if (committingIdentityEdit || inRoom)
+            return;
+        committingIdentityEdit = true;
+        const bool wasEditing = identityEditing;
+        const auto trimmed = name.getText().trim();
+        name.setText(trimmed, false);
+        if (trimmed.isNotEmpty())
+            processor.setCurrentUsername(trimmed);
+        else
+            processor.setCurrentUsername({});
+        identityEditing = false;
+        committingIdentityEdit = false;
+        if (wasEditing || name.getText().trim().isNotEmpty())
+            refreshIdentityState();
+    }
+
+    void cancelNameEdit()
+    {
+        if (!identityEditing || committingIdentityEdit)
+            return;
+        committingIdentityEdit = true;
+        const auto prior = identityPriorName;
+        identityEditing = false;
+        name.setText(prior, false);
+        if (prior.isNotEmpty())
+            processor.setCurrentUsername(prior);
+        else
+            processor.setCurrentUsername({});
+        committingIdentityEdit = false;
+        refreshIdentityState();
+    }
+
+    bool isIdentityEditing() const noexcept { return identityEditing; }
+
+    void refreshIdentityState()
+    {
+        const auto current = name.getText().trim();
+        const bool hasSavedName = current.isNotEmpty();
+        if (hasSavedName)
+            identityChipLabel.setText(TRANS("Joining as %1").replace("%1", current), dontSendNotification);
+        else
+            identityChipLabel.setText({}, dontSendNotification);
+        if (!inRoom) {
+            applyHomeVisibility();
+            layoutHomeContent();
+            homeContent.repaint();
+        }
+    }
+
+    void setCreateRoomExpanded(bool expanded)
+    {
+        if (createRoomExpanded == expanded)
+            return;
+        createRoomExpanded = expanded;
+        createRoomToggle.setButtonText(expanded ? TRANS("- Create a room") : TRANS("+ Create a room"));
+        createRoomToggle.setTitle(createRoomToggle.getButtonText());
+        if (!inRoom) {
+            applyHomeVisibility();
+            layoutHomeContent();
+            homeContent.repaint();
+        }
+    }
+
+    bool isCreateRoomExpanded() const noexcept { return createRoomExpanded; }
+    bool isUsingCustomServer() const noexcept { return useCustomServer; }
+
+    void setUseCustomServerExpanded(bool expanded)
+    {
+        if (useCustomServer == expanded)
+            return;
+        useCustomServer = expanded;
+        useCustomServerToggle.setButtonText(TRANS("Use another server"));
+        useCustomServerToggle.setTitle(useCustomServerToggle.getButtonText());
+        if (!inRoom) {
+            applyHomeVisibility();
+            layoutHomeContent();
+            homeContent.repaint();
+            if (expanded && server.isShowing())
+                server.grabKeyboardFocus();
+        }
+    }
+
+    void beginHomeClearAllConfirmation()
+    {
+        if (activeRecentCount <= 0 || homeRecentClearConfirmPending)
+            return;
+        homeRecentClearConfirmPending = true;
+        homeRecentClearConfirmUntilMs = Time::getMillisecondCounterHiRes() + 3000.0;
+        if (!inRoom) {
+            applyHomeVisibility();
+            layoutHomeContent();
+            homeContent.repaint();
+        }
+    }
+
+    void cancelHomeClearAllConfirmation()
+    {
+        if (!homeRecentClearConfirmPending)
+            return;
+        homeRecentClearConfirmPending = false;
+        homeRecentClearConfirmUntilMs = 0.0;
+        if (!inRoom) {
+            applyHomeVisibility();
+            layoutHomeContent();
+            homeContent.repaint();
+        }
+    }
+
+    void confirmHomeClearAllRecentRooms()
+    {
+        const bool wasPending = homeRecentClearConfirmPending;
+        homeRecentClearConfirmPending = false;
+        homeRecentClearConfirmUntilMs = 0.0;
+        processor.clearRecentServerConnectionInfos();
+        refreshRecentRooms();
+        if (wasPending)
+            homeContent.repaint();
+    }
+
+    void focusInitialHomeField()
+    {
+        if (inRoom || !isShowing() || !isVisible())
+            return;
+        if (identityEditing) {
+            if (name.isShowing())
+                name.grabKeyboardFocus();
+            return;
+        }
+        const bool hasSavedName = name.getText().trim().isNotEmpty() || processor.getCurrentUsername().trim().isNotEmpty();
+        if (!hasSavedName) {
+            if (name.isShowing())
+                name.grabKeyboardFocus();
+            return;
+        }
+        if (code.isShowing())
+            code.grabKeyboardFocus();
+    }
+
+    void visibilityChanged() override
+    {
+        if (inRoom || !isVisible())
+            return;
+        Component::SafePointer<RoomSurface> safe(this);
+        MessageManager::callAsync([safe] {
+            if (safe && safe->isShowing() && !safe->inRoom)
+                safe->focusInitialHomeField();
+        });
+    }
+
+    void mouseDown(const MouseEvent& e) override
+    {
+        if (!homeRecentClearConfirmPending)
+            return;
+        auto* original = e.originalComponent;
+        if (original == &clearAllConfirmButton || original == &clearAllConfirmCancelButton)
+            return;
+        cancelHomeClearAllConfirmation();
+    }
+
     void setHomeRecentButtonsEnabled(bool enabled)
     {
+        homeRecentButtonsEnabled = enabled;
         recentsViewAllButton.setEnabled(enabled);
+        clearAllRecentsButton.setEnabled(enabled);
+        clearAllConfirmButton.setEnabled(enabled);
+        clearAllConfirmCancelButton.setEnabled(enabled);
         for (int i = 0; i < maxHomeRecents; ++i)
             recentRows[i].setEnabled(enabled);
     }
@@ -2117,19 +2431,15 @@ public:
             audioSettings.setIconOnly(false);
         }
         homeViewport.setVisible(!inRoom);
-        title.setVisible(!inRoom);
         roomTitleButton.setVisible(inRoom && !editingRoomTitle);
         roomTitleEditor.setVisible(inRoom && editingRoomTitle);
         language.setVisible(true);
         uiScale.setVisible(true);
         pipButton.setVisible(true);
-        for (auto* item : std::initializer_list<Component*>{
-                 &intro, &subtitle, &nameLabel, &serverLabel, &codeLabel, &roomNameLabel, &joinHintLabel, &name,
-                 &server, &code, &roomNameInput, &join, &create, &lobby, &micTest, &serverHelpButton})
-            item->setVisible(!inRoom);
         for (auto* item : std::initializer_list<Component*>{&roomLink, &controls, &sessionModeToggle, &metTopBarButton,
                                                             &lockRoomButton, &rebuildRoom})
             item->setVisible(inRoom);
+        applyHomeVisibility();
         syncRoomLockButton(true);
         syncMetTopBarButton(true);
         recIndicatorButton.setVisible(inRoom && !pipMode && processor.isRecordingToFile());
@@ -2139,7 +2449,7 @@ public:
         if (!inRoom) {
             refreshRecentRooms();
             refreshBuiltInServerState();
-            serverInlineNotice.setVisible(serverNoticeKind != ServerNoticeKind::none);
+            refreshIdentityState();
         }
         statusBanner.setHiddenForPiP(pipMode);
     }
@@ -2207,6 +2517,15 @@ public:
     void timerCallback() override
     {
         const double nowMs = Time::getMillisecondCounterHiRes();
+        if (homeRecentClearConfirmPending && nowMs >= homeRecentClearConfirmUntilMs) {
+            homeRecentClearConfirmPending = false;
+            homeRecentClearConfirmUntilMs = 0.0;
+            if (!inRoom) {
+                applyHomeVisibility();
+                layoutHomeContent();
+                homeContent.repaint();
+            }
+        }
         if (statusBanner.tick(nowMs))
             repaint();
         if (knockBanner.isVisible() && nowMs - knockBannerSinceMs > 10000.0) {
@@ -2569,15 +2888,35 @@ public:
                 intro.setBounds(x, y, w, 16);
                 title.setBounds(x, y + 20, w, w < 340 ? 34 : 42);
                 subtitle.setBounds(x, y + (w < 340 ? 58 : 66), w, subH);
+                homeContent.identityChipBounds = {};
+                homeContent.serverSummaryBounds = {};
+                homeContent.separatorGapBounds = {};
             }
             y += (w < 340 ? 58 : 66) + subH + 20;
 
-            // Section 1: Identity & Join a Room
-            if (applyBounds) {
-                nameLabel.setBounds(x, y, w, 16);
-                name.setBounds(x, y + 21, w, 44);
+            // Identity: compact chip when a name is saved, inline editor otherwise.
+            const bool hasSavedName = name.getText().trim().isNotEmpty();
+            const bool showIdentityChip = hasSavedName && !identityEditing;
+            if (showIdentityChip) {
+                const int changeTextW =
+                    GlyphArrangement::getStringWidthInt(roomFont(13.5f), changeNameButton.getButtonText()) + 20;
+                const int changeW = jlimit(64, jmax(64, w / 3), changeTextW);
+                if (applyBounds) {
+                    auto row = Rectangle<int>(x, y, w, 40);
+                    auto changeCell = row.removeFromRight(changeW);
+                    changeNameButton.setBounds(changeCell);
+                    row.removeFromRight(8);
+                    identityChipLabel.setBounds(row);
+                    homeContent.identityChipBounds = row;
+                }
+                y += 40 + 14;
+            } else {
+                if (applyBounds) {
+                    nameLabel.setBounds(x, y, w, 16);
+                    name.setBounds(x, y + 21, w, 44);
+                }
+                y += 21 + 44 + 14;
             }
-            y += 21 + 44 + 14;
 
             const int joinW = jmin(92, jmax(76, w / 3));
             const int codeW = w - joinW - 8;
@@ -2593,7 +2932,7 @@ public:
                 joinHintLabel.setBounds(x, y, w, joinHintH);
             y += joinHintH + 18;
 
-            // Section 2: Recent Rooms (hidden when no history exists)
+            // Recent Rooms: hidden entirely when empty, including the header.
             if (activeRecentCount > 0) {
                 const int viewAllTextW =
                     GlyphArrangement::getStringWidthInt(roomFont(13.5f), recentsViewAllButton.getButtonText()) + 16;
@@ -2604,102 +2943,173 @@ public:
                 }
                 y += 26 + 8;
 
-                constexpr int rowH = 50;
+                constexpr int rowH = 56;
                 for (int i = 0; i < activeRecentCount; ++i) {
                     if (applyBounds)
                         recentRows[i].setBounds(x, y, w, rowH);
                     y += rowH + (i + 1 < activeRecentCount ? 8 : 0);
                 }
-                y += 20;
+                y += 8;
+
+                constexpr int bottomH = 28;
+                if (applyBounds) {
+                    if (homeRecentClearConfirmPending) {
+                        auto row = Rectangle<int>(x, y, w, bottomH);
+                        clearAllConfirmCancelButton.setBounds(row.removeFromRight(72));
+                        row.removeFromRight(6);
+                        clearAllConfirmButton.setBounds(row.removeFromRight(66));
+                        row.removeFromRight(8);
+                        clearAllConfirmLabel.setBounds(row);
+                        clearAllRecentsButton.setBounds({});
+                        recentsAutoPruneNote.setBounds({});
+                    } else {
+                        const int clearTextW =
+                            GlyphArrangement::getStringWidthInt(roomFont(13.5f), clearAllRecentsButton.getButtonText()) +
+                            20;
+                        const int clearW = jlimit(80, 120, clearTextW);
+                        clearAllRecentsButton.setBounds(x, y, clearW, bottomH);
+                        recentsAutoPruneNote.setBounds(x + clearW + 8, y, w - clearW - 8, bottomH);
+                        clearAllConfirmLabel.setBounds({});
+                        clearAllConfirmButton.setBounds({});
+                        clearAllConfirmCancelButton.setBounds({});
+                    }
+                }
+                y += bottomH + 14;
+            } else if (applyBounds) {
+                clearAllRecentsButton.setBounds({});
+                clearAllConfirmLabel.setBounds({});
+                clearAllConfirmButton.setBounds({});
+                clearAllConfirmCancelButton.setBounds({});
+                recentsAutoPruneNote.setBounds({});
             }
 
-            // Section 3: Create a Room & Server
+            // Create a Room: collapsed by default behind a ghost toggle.
+            const int toggleH = 30;
+            const auto toggleText = createRoomToggle.getButtonText().isNotEmpty()
+                                        ? createRoomToggle.getButtonText()
+                                        : TRANS("+ Create a room");
+            const int toggleTextW = GlyphArrangement::getStringWidthInt(roomFont(13.5f, Font::bold), toggleText) + 28;
+            const int toggleW = jlimit(150, w, toggleTextW);
             if (applyBounds) {
                 homeContent.separatorX = x;
                 homeContent.separatorW = w;
-                homeContent.separatorY = y;
+                homeContent.separatorY = y + toggleH / 2;
+                createRoomToggle.setBounds(x + (w - toggleW) / 2, y, toggleW, toggleH);
+                homeContent.separatorGapBounds = createRoomToggle.getBounds().expanded(8, 0);
             }
-            y += 20;
+            y += toggleH + 12;
 
-            const int helpTextW =
-                GlyphArrangement::getStringWidthInt(roomFont(13.5f), serverHelpButton.getButtonText()) + 16;
-            const int helpW = jlimit(96, jmax(96, w / 2), helpTextW);
-            if (applyBounds) {
-                serverLabel.setBounds(x, y + 4, w - helpW - 8, 16);
-                serverHelpButton.setBounds(x + w - helpW, y, helpW, 24);
-            }
-            y += 24 + 6;
-
-            if (applyBounds)
-                server.setBounds(x, y, w, 44);
-            y += 44 + 8;
-
-            // Persistent inline validation / server startup error notice
-            if (serverNoticeKind != ServerNoticeKind::none) {
-                const int noticeTextW = jmax(140, w - 20);
-                const int noticeH = estimateWrappedLabelHeight(serverInlineNotice, noticeTextW, 18);
-                const int boxH = noticeH + 12;
+            const bool expanded = createRoomExpanded;
+            if (expanded) {
                 if (applyBounds) {
-                    homeContent.serverNoticeBounds = {x, y, w, boxH};
-                    serverInlineNotice.setBounds(x + 10, y + 6, noticeTextW, noticeH);
+                    roomNameLabel.setBounds(x, y, w, 16);
+                    roomNameInput.setBounds(x, y + 21, w, 40);
                 }
-                y += boxH + 10;
-            } else if (applyBounds) {
-                homeContent.serverNoticeBounds = {};
-            }
+                y += 21 + 40 + 10;
 
-            // Desktop standalone built-in local server status + on-demand button
-            if (supportsBuiltInServerOnHome()) {
-                const int cardTextW = jmax(140, w - 34);
-                const int statusH = estimateWrappedLabelHeight(localServerStatusLabel, cardTextW, 18);
-                const bool showUse = useLocalServerButton.isVisible();
-                const bool stackButtons = showUse && w < 380;
-                const int btnAreaH = stackButtons ? (34 + 6 + 32) : 34;
-                const int cardH = 10 + statusH + 8 + btnAreaH + 10;
-                if (applyBounds) {
-                    homeContent.localServerCardBounds = {x, y, w, cardH};
-                    homeContent.localServerDotPos = {x + 13.0f, y + 10.0f + jmin(statusH, 18) * 0.5f};
-                    localServerStatusLabel.setBounds(x + 24, y + 10, cardTextW, statusH);
-                    const int btnY = y + 10 + statusH + 8;
-                    if (showUse) {
-                        if (stackButtons) {
-                            localServerButton.setBounds(x + 10, btnY, w - 20, 34);
-                            useLocalServerButton.setBounds(x + 10, btnY + 40, w - 20, 32);
-                        } else {
-                            const int useW = jmin(156, (w - 28) / 2);
-                            const int mainW = w - 20 - useW - 8;
-                            localServerButton.setBounds(x + 10, btnY, mainW, 34);
-                            useLocalServerButton.setBounds(x + 10 + mainW + 8, btnY, useW, 34);
-                        }
-                    } else {
-                        localServerButton.setBounds(x + 10, btnY, w - 20, 34);
+                if (applyBounds)
+                    serverLabel.setBounds(x, y, w, 16);
+                y += 20;
+
+                if (useCustomServer) {
+                    if (applyBounds) {
+                        server.setBounds(x, y, w, 40);
+                        serverSummaryLabel.setBounds({});
+                        homeContent.serverSummaryBounds = {};
                     }
+                    y += 40 + 6;
+                } else {
+                    if (applyBounds) {
+                        serverSummaryLabel.setBounds(x, y, w, 40);
+                        homeContent.serverSummaryBounds = {x, y, w, 40};
+                        server.setBounds({});
+                    }
+                    y += 40 + 6;
                 }
-                y += cardH + 12;
+
+                if (applyBounds)
+                    useCustomServerToggle.setBounds(x, y, w, 30);
+                y += 30 + 10;
+
+                if (serverNoticeKind != ServerNoticeKind::none) {
+                    const int noticeTextW = jmax(140, w - 20);
+                    const int noticeH = estimateWrappedLabelHeight(serverInlineNotice, noticeTextW, 18);
+                    const int boxH = noticeH + 12;
+                    if (applyBounds) {
+                        homeContent.serverNoticeBounds = {x, y, w, boxH};
+                        serverInlineNotice.setBounds(x + 10, y + 6, noticeTextW, noticeH);
+                    }
+                    y += boxH + 10;
+                } else if (applyBounds) {
+                    homeContent.serverNoticeBounds = {};
+                }
+
+                if (useCustomServer) {
+                    if (supportsBuiltInServerOnHome()) {
+                        const int chipTextW =
+                            GlyphArrangement::getStringWidthInt(roomFont(13.5f), useLocalServerButton.getButtonText()) +
+                            24;
+                        const int chipW = jmin(w, jmax(140, chipTextW));
+                        if (applyBounds)
+                            useLocalServerButton.setBounds(x, y, chipW, 30);
+                        y += 30 + 8;
+
+                        const int cardTextW = jmax(140, w - 34);
+                        const int statusH = estimateWrappedLabelHeight(localServerStatusLabel, cardTextW, 18);
+                        const int cardH = 10 + statusH + 8 + 34 + 10;
+                        if (applyBounds) {
+                            homeContent.localServerCardBounds = {x, y, w, cardH};
+                            homeContent.localServerDotPos = {x + 13.0f, y + 10.0f + jmin(statusH, 18) * 0.5f};
+                            localServerStatusLabel.setBounds(x + 24, y + 10, cardTextW, statusH);
+                            localServerButton.setBounds(x + 10, y + 10 + statusH + 8, w - 20, 34);
+                        }
+                        y += cardH + 10;
+                    } else if (applyBounds) {
+                        homeContent.localServerCardBounds = {};
+                        useLocalServerButton.setBounds({});
+                    }
+
+                    const int helpTextW =
+                        GlyphArrangement::getStringWidthInt(roomFont(13.5f), serverHelpButton.getButtonText()) + 16;
+                    const int helpW = jlimit(96, w, helpTextW);
+                    if (applyBounds)
+                        serverHelpButton.setBounds(x, y, helpW, 26);
+                    y += 26 + 8;
+                } else if (applyBounds) {
+                    homeContent.localServerCardBounds = {};
+                    useLocalServerButton.setBounds({});
+                    serverHelpButton.setBounds({});
+                }
+
+                if (applyBounds)
+                    create.setBounds(x, y, w, 46);
+                y += 46 + 14;
             } else if (applyBounds) {
+                roomNameLabel.setBounds({});
+                roomNameInput.setBounds({});
+                serverLabel.setBounds({});
+                server.setBounds({});
+                serverSummaryLabel.setBounds({});
+                useCustomServerToggle.setBounds({});
+                serverHelpButton.setBounds({});
+                localServerStatusLabel.setBounds({});
+                localServerButton.setBounds({});
+                useLocalServerButton.setBounds({});
+                create.setBounds({});
+                homeContent.serverNoticeBounds = {};
                 homeContent.localServerCardBounds = {};
+                homeContent.serverSummaryBounds = {};
             }
 
-            if (applyBounds) {
-                roomNameLabel.setBounds(x, y, w, 16);
-                roomNameInput.setBounds(x, y + 21, w, 44);
-            }
-            y += 21 + 44 + 14;
-
-            if (applyBounds) {
-                create.setBounds(x, y, w, 46);
-                lobby.setBounds(x, y + 54, w, 32);
-            }
-            y += 46 + 8 + 32 + 14;
-
-            // Footer links centred as a pair
-            const int gap = 12;
-            const int fw = jmin(126, (w - gap) / 2);
-            const int totalFooterW = fw * 2 + gap;
+            // Footer links (Mic test, Audio settings, Lobby) centred as a trio.
+            const int gap = 10;
+            const int fw = jmin(112, jmax(60, (w - gap * 2) / 3));
+            const int totalFooterW = fw * 3 + gap * 2;
             const int fx = x + (w - totalFooterW) / 2;
             if (applyBounds) {
                 micTest.setBounds(fx, y, fw, 26);
                 audioSettings.setBounds(fx + fw + gap, y, fw, 26);
+                lobby.setBounds(fx + (fw + gap) * 2, y, fw, 26);
             }
             y += 26 + 20;
             return y;
@@ -4517,24 +4927,39 @@ public:
     void refreshLocalizedText()
     {
         intro.setText(TRANS("MUSIC TOGETHER, LIVE"), dontSendNotification);
-        subtitle.setText(TRANS("Create a room or join a friend to start playing."), dontSendNotification);
-        nameLabel.setText(TRANS("YOUR NAME"), dontSendNotification);
-        serverLabel.setText(TRANS("SERVER ADDRESS"), dontSendNotification);
-        codeLabel.setText(TRANS("ROOM CODE OR INVITE LINK"), dontSendNotification);
-        joinHintLabel.setText(TRANS("Invite codes and links already include the server address."),
+        subtitle.setText(TRANS("Enter a room code or invite link to join."), dontSendNotification);
+        nameLabel.setText(TRANS("Your name"), dontSendNotification);
+        serverLabel.setText(TRANS("Server address"), dontSendNotification);
+        codeLabel.setText(TRANS("Room code or invite link"), dontSendNotification);
+        joinHintLabel.setText(TRANS("Invite links include the server address — no need to fill it in."),
                               dontSendNotification);
-        recentsHeaderLabel.setText(TRANS("RECENT ROOMS"), dontSendNotification);
+        recentsHeaderLabel.setText(TRANS("Recent rooms"), dontSendNotification);
         recentsViewAllButton.setButtonText(TRANS("View all"));
         recentsViewAllButton.setTitle(TRANS("View all recent rooms"));
         recentsViewAllButton.setTooltip(TRANS("Open recent rooms list"));
+        changeNameButton.setButtonText(TRANS("Change"));
+        changeNameButton.setTitle(TRANS("Change your name"));
+        clearAllRecentsButton.setButtonText(TRANS("Clear all"));
+        clearAllRecentsButton.setTitle(TRANS("Clear all recent rooms"));
+        clearAllConfirmLabel.setText(TRANS("Clear all rooms?"), dontSendNotification);
+        clearAllConfirmButton.setButtonText(TRANS("Clear"));
+        clearAllConfirmButton.setTitle(TRANS("Clear all recent rooms"));
+        clearAllConfirmCancelButton.setButtonText(TRANS("Cancel"));
+        clearAllConfirmCancelButton.setTitle(TRANS("Cancel clearing recent rooms"));
+        recentsAutoPruneNote.setText(TRANS("Rooms unused for 7 days are removed automatically."), dontSendNotification);
+        createRoomToggle.setButtonText(createRoomExpanded ? TRANS("- Create a room") : TRANS("+ Create a room"));
+        createRoomToggle.setTitle(TRANS("Toggle create room"));
+        useCustomServerToggle.setButtonText(TRANS("Use another server"));
+        useCustomServerToggle.setTitle(useCustomServerToggle.getButtonText());
         serverHelpButton.setButtonText(TRANS("Server setup help"));
         serverHelpButton.setTitle(TRANS("Server setup help"));
         serverHelpButton.setTooltip(TRANS("Learn how SonoRoom servers work and how to enable the local server"));
-        roomNameLabel.setText(TRANS("ROOM NAME (OPTIONAL)"), dontSendNotification);
+        roomNameLabel.setText(TRANS("Room name (optional)"), dontSendNotification);
         waiting.setText(TRANS("Waiting for someone to join. Send them your link."), dontSendNotification);
         inputLabel.setText(TRANS("Your input"), dontSendNotification);
 
         name.setTitle(TRANS("Your name"));
+        name.setTextToShowWhenEmpty(TRANS("Enter your name"), textMuted);
         server.setTitle(TRANS("Server address"));
         server.setTextToShowWhenEmpty(TRANS("host[:port]"), textMuted);
         code.setTitle(TRANS("Room code or invite link"));
@@ -4595,11 +5020,11 @@ public:
         uiScale.setTooltip(TRANS("UI Scale"));
         refreshLanguageSelector(processor.getLanguageOverrideCode());
 
-        homeContent.separatorLabel = TRANS("CREATE A ROOM & SERVER").toUpperCase();
-        for (int i = 0; i < activeRecentCount; ++i)
-            recentRows[i].refreshLocalizedText();
+        homeContent.separatorLabel.clear();
+        refreshRecentRooms();
         setServerInlineNotice(serverNoticeKind, false);
         refreshBuiltInServerState();
+        refreshIdentityState();
 
         // refresh the open drawer title and any localizable hosted content
         drawer.refreshLocalizedChrome();
@@ -4663,18 +5088,32 @@ public:
             if (separatorW > 0 && separatorY > 0) {
                 const float edgeL = (float)separatorX;
                 const float edgeR = (float)(separatorX + separatorW);
-                const float cx = edgeL + separatorW * 0.5f;
-                g.setFont(roomFont(10.5f, Font::bold).withExtraKerningFactor(0.14f));
-                const int labelW =
-                    jmin(separatorW - 24, GlyphArrangement::getStringWidthInt(g.getCurrentFont(), separatorLabel) + 20);
-                const float lx = cx - labelW * 0.5f;
+                const float lineY = (float)separatorY - 0.5f;
+                const float gapL = separatorGapBounds.isEmpty() ? edgeR
+                                                                 : (float)separatorGapBounds.getX();
+                const float gapR = separatorGapBounds.isEmpty() ? edgeR
+                                                                 : (float)separatorGapBounds.getRight();
                 g.setColour(Colour(0x14ffffff));
-                if (lx - 8.0f > edgeL)
-                    g.fillRect(edgeL, (float)separatorY - 0.5f, lx - 8.0f - edgeL, 1.0f);
-                if (edgeR > lx + labelW + 8.0f)
-                    g.fillRect(lx + labelW + 8.0f, (float)separatorY - 0.5f, edgeR - (lx + labelW + 8.0f), 1.0f);
-                g.setColour(textSecondary);
-                g.drawFittedText(separatorLabel, (int)lx, separatorY - 7, labelW, 14, Justification::centred, 1);
+                if (gapL > edgeL)
+                    g.fillRect(edgeL, lineY, gapL - edgeL, 1.0f);
+                if (edgeR > gapR)
+                    g.fillRect(gapR, lineY, edgeR - gapR, 1.0f);
+            }
+
+            if (!identityChipBounds.isEmpty()) {
+                const auto b = identityChipBounds.toFloat();
+                g.setColour(Colour(0xff24283a));
+                g.fillRoundedRectangle(b, 10.0f);
+                g.setColour(edge);
+                g.drawRoundedRectangle(b.reduced(0.5f), 10.0f, 1.0f);
+            }
+
+            if (!serverSummaryBounds.isEmpty()) {
+                const auto b = serverSummaryBounds.toFloat();
+                g.setColour(surface);
+                g.fillRoundedRectangle(b, 10.0f);
+                g.setColour(edge);
+                g.drawRoundedRectangle(b.reduced(0.5f), 10.0f, 1.0f);
             }
 
             if (!serverNoticeBounds.isEmpty()) {
@@ -4700,6 +5139,9 @@ public:
         int separatorW = 0;
         int separatorY = 0;
         String separatorLabel;
+        Rectangle<int> separatorGapBounds;
+        Rectangle<int> identityChipBounds;
+        Rectangle<int> serverSummaryBounds;
         Rectangle<int> serverNoticeBounds;
         Rectangle<int> localServerCardBounds;
         Point<float> localServerDotPos;
@@ -4715,9 +5157,13 @@ public:
     Label serverLabel { {}, TRANS("SERVER ADDRESS") };
     Label codeLabel { {}, TRANS("ROOM CODE OR INVITE LINK") };
     Label joinHintLabel{{}, TRANS("Invite codes and links already include the server address.")};
-    Label recentsHeaderLabel{{}, TRANS("RECENT ROOMS")};
+    Label recentsHeaderLabel{{}, TRANS("Recent rooms")};
+    Label identityChipLabel;
+    Label clearAllConfirmLabel;
+    Label recentsAutoPruneNote{{}, TRANS("Rooms unused for 7 days are removed automatically.")};
     Label serverInlineNotice;
     Label localServerStatusLabel;
+    Label serverSummaryLabel{{}, TRANS("host[:port]")};
     Label roomNameLabel { {}, TRANS("ROOM NAME (OPTIONAL)") };
     Label roomLink;
     String shareableRoomCode, shareableRoomLink, shareableRoomLinkWithoutPassword;
@@ -4735,11 +5181,25 @@ public:
     RoomButton create { RoomButton::Style::primary };
     RoomButton lobby { RoomButton::Style::ghost };
     RoomButton recentsViewAllButton{RoomButton::Style::ghost};
+    RoomButton changeNameButton{RoomButton::Style::ghost};
+    RoomButton clearAllRecentsButton{RoomButton::Style::ghost};
+    RoomButton clearAllConfirmButton{RoomButton::Style::danger};
+    RoomButton clearAllConfirmCancelButton{RoomButton::Style::ghost};
+    RoomButton createRoomToggle{RoomButton::Style::ghost};
+    RoomButton useCustomServerToggle{RoomButton::Style::ghost};
     RoomButton serverHelpButton{RoomButton::Style::ghost};
     RoomButton localServerButton{RoomButton::Style::pill};
     RoomButton useLocalServerButton{RoomButton::Style::ghost};
     RecentRoomRow recentRows[maxHomeRecents];
     int activeRecentCount = 0;
+    bool identityEditing = false;
+    bool committingIdentityEdit = false;
+    String identityPriorName;
+    bool createRoomExpanded = false;
+    bool useCustomServer = false;
+    bool homeRecentClearConfirmPending = false;
+    bool homeRecentButtonsEnabled = true;
+    double homeRecentClearConfirmUntilMs = 0.0;
     ServerNoticeKind serverNoticeKind = ServerNoticeKind::none;
     RoomButton copy { RoomButton::Style::pill };
     RoomButton copyCode { RoomButton::Style::pill };
@@ -5592,7 +6052,10 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     }
 
     roomHome->name.setText(processor.getCurrentUsername(), false);
+    roomHome->refreshIdentityState();
     roomHome->name.onTextChange = [this] {
+        if (roomHome->isIdentityEditing())
+            return;
         const auto name = roomHome->name.getText().trim();
         if (name.isNotEmpty())
             processor.setCurrentUsername(name);
@@ -5604,13 +6067,22 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
         processor.setRoomServerAddress(text);
         if (RoomServerAddress::parse(text))
             roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::none, false);
+        else if (text.isNotEmpty())
+            roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::invalidAddress, false);
+        else if (roomHome->serverNoticeKind == RoomSurface::ServerNoticeKind::invalidAddress)
+            roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::none, false);
         roomHome->refreshBuiltInServerState();
     };
     roomHome->onOpenRecents = [this] { openRecentsFromHome(); };
     roomHome->onReconnectRecent = [this](const AooServerConnectionInfo& info) { connectRecentRoomFromHome(info); };
 #if !(JUCE_IOS || JUCE_ANDROID)
     roomHome->onToggleLocalServer = [this] { toggleBuiltInServerFromUI(true); };
-    roomHome->onUseLocalServerAddress = [this] { fillBuiltInServerAddressFromHome(); };
+    roomHome->onUseLocalServerAddress = [this] {
+        if (processor.isAooServerRunning())
+            fillBuiltInServerAddressFromHome();
+        else
+            toggleBuiltInServerFromUI(true);
+    };
 #endif
     roomHome->server.onReturnKey = [this] {
         if (roomHome->code.getText().isNotEmpty())
@@ -5676,6 +6148,11 @@ void SonobusAudioProcessorEditor::setupSimpleRoom()
     roomHome->micTest.onClick = [this] { roomHome->openMicTestDrawer(); };
     addAndMakeVisible(roomHome.get());
     showSimpleRoom(true);
+    Component::SafePointer<SonobusAudioProcessorEditor> safeEditor(this);
+    MessageManager::callAsync([safeEditor] {
+        if (safeEditor != nullptr && safeEditor->roomHome != nullptr)
+            safeEditor->roomHome->focusInitialHomeField();
+    });
 }
 
 bool SonobusAudioProcessorEditor::isSimpleRoomVisible() const
@@ -5750,6 +6227,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
         if (!isSimpleRoomVisible())
             showSimpleRoom(true);
         roomHome->name.setText(usernameOverride.substring(0, AooServerConnectionInfo::maxNicknameLength), false);
+        roomHome->refreshIdentityState();
     }
 
     const auto name = roomHome && roomHome->isVisible()
@@ -5757,10 +6235,16 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
     if (name.isEmpty()) {
         if (roomHome) {
             roomHome->code.setText(text, false);
-            roomHome->showChip(TRANS("Enter your name first."), roomstatus::Severity::Warning);
+            roomHome->showChip(TRANS("Please enter your name"), roomstatus::Severity::Warning);
             if (roomHome->name.isShowing())
                 roomHome->name.grabKeyboardFocus();
         }
+        return;
+    }
+
+    if (text.trim().isEmpty()) {
+        if (roomHome)
+            roomHome->showChip(TRANS("Enter a room code or invite link"), roomstatus::Severity::Warning);
         return;
     }
 
@@ -5778,7 +6262,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
         if (!RoomInvite::parseParameterLink(url, paramInvite) ||
             paramInvite.groupName.length() > AooServerConnectionInfo::maxRoomNameLength) {
             if (roomHome)
-                roomHome->showChip(TRANS("Enter a valid room code or invitation link."), roomstatus::Severity::Warning);
+                roomHome->showChip(TRANS("That room code isn't valid"), roomstatus::Severity::Warning);
             return;
         }
         info.groupName = paramInvite.groupName;
@@ -5807,7 +6291,7 @@ void SonobusAudioProcessorEditor::joinFromInvite(const String& text, const Strin
             pendingCreatedRoomTitle.clear();
             processor.setRoomTitle({}, false);
         }
-        roomHome->showChip(TRANS("Joining room..."), roomstatus::Severity::Progress,
+        roomHome->showChip(creating ? TRANS("Creating...") : TRANS("Joining..."), roomstatus::Severity::Progress,
                            {TRANS("Cancel"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
                                 if (safe)
                                     safe->cancelPendingInviteJoin();
@@ -5829,7 +6313,7 @@ void SonobusAudioProcessorEditor::retryLastJoin()
         return;
     }
     if (currConnectionInfo.serverHost.isNotEmpty() && currConnectionInfo.groupName.isNotEmpty()) {
-        setSimpleRoomStatus(TRANS("Joining room..."), roomstatus::Severity::Progress,
+        setSimpleRoomStatus(TRANS("Joining..."), roomstatus::Severity::Progress,
                             {TRANS("Cancel"), [safe = Component::SafePointer<SonobusAudioProcessorEditor>(this)] {
                                  if (safe)
                                      safe->cancelPendingInviteJoin();
@@ -5856,13 +6340,18 @@ void SonobusAudioProcessorEditor::cancelPendingInviteJoin()
 
 bool SonobusAudioProcessorEditor::readSimpleRoomServer(AooServerConnectionInfo& info)
 {
-    const auto address = RoomServerAddress::parse(isSimpleRoomVisible() ? roomHome->server.getText()
-                                                                      : processor.getRoomServerAddress());
+    const auto rawAddress =
+        (isSimpleRoomVisible() ? roomHome->server.getText() : processor.getRoomServerAddress()).trim();
+    const auto address = RoomServerAddress::parse(rawAddress);
     if (!address) {
         const auto message = TRANS("Enter a server address (host[:port]).");
         if (roomHome) {
             showSimpleRoom(true);
-            roomHome->setServerInlineNotice(RoomSurface::ServerNoticeKind::missingAddress, true);
+            roomHome->setCreateRoomExpanded(true);
+            roomHome->setUseCustomServerExpanded(true);
+            roomHome->setServerInlineNotice(rawAddress.isEmpty() ? RoomSurface::ServerNoticeKind::missingAddress
+                                                                  : RoomSurface::ServerNoticeKind::invalidAddress,
+                                            true);
             if (roomHome->server.isShowing())
                 roomHome->server.grabKeyboardFocus();
         } else {
@@ -5888,12 +6377,15 @@ void SonobusAudioProcessorEditor::updateSimpleRoomServerField()
 
 void SonobusAudioProcessorEditor::updateSimpleRoomUsernameField()
 {
-    if (roomHome)
+    if (roomHome) {
         roomHome->name.setText(processor.getCurrentUsername(), false);
+        roomHome->refreshIdentityState();
+    }
 }
 
 void SonobusAudioProcessorEditor::openRecentsFromHome()
 {
+    processor.pruneExpiredRecentServerConnectionInfos();
     openLobbyDrawer(false);
     if (auto* lobby = getOpenLobbyView()) {
         lobby->updateRecents();
@@ -5910,7 +6402,7 @@ void SonobusAudioProcessorEditor::connectRecentRoomFromHome(AooServerConnectionI
             roomHome && roomHome->isVisible() ? roomHome->name.getText().trim() : processor.getCurrentUsername().trim();
         if (fallbackName.isEmpty()) {
             if (roomHome) {
-                roomHome->showChip(TRANS("Enter your name first."));
+                roomHome->showChip(TRANS("Please enter your name"));
                 if (roomHome->name.isShowing())
                     roomHome->name.grabKeyboardFocus();
             }
@@ -5924,7 +6416,7 @@ void SonobusAudioProcessorEditor::connectRecentRoomFromHome(AooServerConnectionI
         roomJoinPending = true;
         pendingCreatedRoomTitle.clear();
         processor.setRoomTitle({}, false);
-        roomHome->showChip(TRANS("Joining room..."));
+        roomHome->showChip(TRANS("Joining..."));
         roomHome->join.setEnabled(false);
         roomHome->create.setEnabled(false);
         roomHome->lobby.setEnabled(false);
@@ -6083,6 +6575,7 @@ void SonobusAudioProcessorEditor::showSimpleRoom(bool show)
         const auto name = processor.getCurrentUsername();
         if (show) {
             roomHome->name.setText(name, false);
+            roomHome->refreshIdentityState();
             updateSimpleRoomServerField();
         }
     }

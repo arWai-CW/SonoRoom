@@ -517,47 +517,105 @@ void SonobusAudioProcessor::cancelInPlaceRoomRebuild()
     }
 }
 
+static bool pruneExpiredRecentConnectionInfosArray(Array<AooServerConnectionInfo>& infos, int64 nowMs)
+{
+    bool removed = false;
+    for (int i = infos.size(); --i >= 0;) {
+        const auto timestamp = infos.getReference(i).timestamp;
+        if (timestamp <= 0 || nowMs - timestamp > SonobusAudioProcessor::recentServerConnectionMaxAgeMs) {
+            infos.remove(i);
+            removed = true;
+        }
+    }
+    return removed;
+}
+
+void SonobusAudioProcessor::pruneExpiredRecentServerConnectionInfos()
+{
+    bool removed = false;
+    {
+        const ScopedLock sl(mRecentsLock);
+        removed = pruneExpiredRecentConnectionInfosArray(mRecentConnectionInfos, Time::currentTimeMillis());
+    }
+    if (removed)
+        markPersistentStateDirty();
+}
+
 void SonobusAudioProcessor::addRecentServerConnectionInfo(const AooServerConnectionInfo& cinfo)
 {
-    const ScopedLock sl(mRecentsLock);
+    bool changed = false;
+    {
+        const ScopedLock sl(mRecentsLock);
+        const int64 nowMs = Time::currentTimeMillis();
+        changed = pruneExpiredRecentConnectionInfosArray(mRecentConnectionInfos, nowMs);
 
-    // look for existing match, and update only timestamp if found, otherwise add to end
-    int index = mRecentConnectionInfos.indexOf(cinfo);
-    if (index >= 0) {
-        // already there
-        mRecentConnectionInfos.getReference(index).timestamp = cinfo.timestamp;
-    } else {
-        // add it
-        mRecentConnectionInfos.add(cinfo);
-    }
-    // resort
-    mRecentConnectionInfos.sort();
+        AooServerConnectionInfo info = cinfo;
+        if (info.timestamp <= 0)
+            info.timestamp = nowMs;
 
-    // limit to 10
-    if (mRecentConnectionInfos.size() > 10) {
-        mRecentConnectionInfos.removeRange(10, mRecentConnectionInfos.size() - 10);
+        if (nowMs - info.timestamp <= recentServerConnectionMaxAgeMs) {
+            // look for existing match, and update timestamp/title if found, otherwise add to end
+            const int index = mRecentConnectionInfos.indexOf(info);
+            if (index >= 0) {
+                auto& existing = mRecentConnectionInfos.getReference(index);
+                existing.timestamp = info.timestamp;
+                existing.roomTitle = info.roomTitle;
+            } else {
+                mRecentConnectionInfos.add(info);
+            }
+            changed = true;
+
+            // resort so most recent is first
+            mRecentConnectionInfos.sort();
+
+            // limit to the fixed cap
+            if (mRecentConnectionInfos.size() > maxRecentServerConnectionInfos) {
+                mRecentConnectionInfos.removeRange(maxRecentServerConnectionInfos,
+                                                   mRecentConnectionInfos.size() - maxRecentServerConnectionInfos);
+            }
+        }
     }
+    if (changed)
+        markPersistentStateDirty();
 }
 
 int SonobusAudioProcessor::getRecentServerConnectionInfos(Array<AooServerConnectionInfo>& retarray)
 {
-    const ScopedLock sl(mRecentsLock);
-    retarray = mRecentConnectionInfos;
+    bool changed = false;
+    {
+        const ScopedLock sl(mRecentsLock);
+        changed = pruneExpiredRecentConnectionInfosArray(mRecentConnectionInfos, Time::currentTimeMillis());
+        retarray = mRecentConnectionInfos;
+    }
+    if (changed)
+        markPersistentStateDirty();
     return retarray.size();
 }
 
 void SonobusAudioProcessor::clearRecentServerConnectionInfos()
 {
-    const ScopedLock sl(mRecentsLock);
-    mRecentConnectionInfos.clear();
+    bool changed = false;
+    {
+        const ScopedLock sl(mRecentsLock);
+        changed = !mRecentConnectionInfos.isEmpty();
+        mRecentConnectionInfos.clear();
+    }
+    if (changed)
+        markPersistentStateDirty();
 }
 
 void SonobusAudioProcessor::removeRecentServerConnectionInfo(int index)
 {
-    const ScopedLock sl(mRecentsLock);
-    if (index < mRecentConnectionInfos.size()) {
-        mRecentConnectionInfos.remove(index);
+    bool changed = false;
+    {
+        const ScopedLock sl(mRecentsLock);
+        if (index >= 0 && index < mRecentConnectionInfos.size()) {
+            mRecentConnectionInfos.remove(index);
+            changed = true;
+        }
     }
+    if (changed)
+        markPersistentStateDirty();
 }
 
 int SonobusAudioProcessor::getPublicGroupInfos(Array<AooPublicGroupInfo>& retarray)

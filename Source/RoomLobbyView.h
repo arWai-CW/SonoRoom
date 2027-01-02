@@ -32,6 +32,8 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void visibilityChanged() override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    bool keyPressed(const juce::KeyPress& key) override;
 
     int getPreferredHeight() const;
     void refreshLocalizedText();
@@ -228,6 +230,12 @@ private:
     juce::ListBox recentsListBox{"recentslist"};
     juce::Label recentsEmptyLabel;
     roomstyle::RoomButton clearRecentsButton{roomstyle::RoomButton::Style::danger};
+    juce::Label recentsConfirmLabel;
+    roomstyle::RoomButton clearRecentsConfirmButton{roomstyle::RoomButton::Style::danger};
+    roomstyle::RoomButton clearRecentsCancelButton{roomstyle::RoomButton::Style::ghost};
+    juce::Label recentsAutoClearNoteLabel;
+    juce::Label recentsRejoinNoteLabel;
+    bool recentsClearConfirmPending = false;
 
     // Audio relay & privacy disclosure
     juce::Label audioInfoLabel;
@@ -251,6 +259,11 @@ private:
     juce::Rectangle<int> directSectionCardBounds;
 
     static constexpr int quickMatchTimerId = 1;
+    static constexpr int recentsConfirmTimerId = 2;
+
+    void beginRecentsClearConfirmation();
+    bool cancelRecentsClearConfirmation();
+    void refreshRecentsConfirmUi();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RoomLobbyView)
 };

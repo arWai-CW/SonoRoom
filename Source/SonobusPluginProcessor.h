@@ -71,8 +71,9 @@ struct AooServerConnectionInfo
     bool   groupIsPublic = false;
     String serverHost;
     int    serverPort = DEFAULT_SERVER_PORT;
+    String roomTitle;
 
-    int64 timestamp; // milliseconds since 1970
+    int64 timestamp = 0; // milliseconds since 1970
 };
 
 struct AooPublicGroupInfo
@@ -459,10 +460,14 @@ public:
 
     int getPublicGroupInfos(Array<AooPublicGroupInfo> & retarray);
 
+    static constexpr int maxRecentServerConnectionInfos = 20;
+    static constexpr int64 recentServerConnectionMaxAgeMs = 7LL * 24LL * 60LL * 60LL * 1000LL;
+
     void addRecentServerConnectionInfo(const AooServerConnectionInfo & cinfo);
     void removeRecentServerConnectionInfo(int index);
     int getRecentServerConnectionInfos(Array<AooServerConnectionInfo> & retarray);
     void clearRecentServerConnectionInfos();
+    void pruneExpiredRecentServerConnectionInfos();
 
     bool setCurrentUsername(const String & name);
     String getCurrentUsername() const

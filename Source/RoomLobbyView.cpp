@@ -356,8 +356,8 @@ void RoomLobbyView::RecentsListModel::paintListBoxItem(int rowNumber, juce::Grap
     if (info.groupPassword.isNotEmpty())
         meta += TRANS("password protected,") + " ";
     meta += TRANS("on") + " " + juce::Time(info.timestamp).toString(true, true, false);
-    if (info.serverHost.isNotEmpty())
-        meta += " " + TRANS("to") + " " + info.serverHost;
+    if (info.roomTitle.isNotEmpty())
+        meta += " \xC2\xB7 " + info.roomTitle;
 
     g.setColour(roomstyle::textMuted);
     g.setFont(roomstyle::roomFont(11.5f));
@@ -528,13 +528,37 @@ RoomLobbyView::RoomLobbyView(SonobusAudioProcessor& proc, AooServerConnectionInf
     recentsEmptyLabel.setJustificationType(juce::Justification::centred);
     recentsEmptyLabel.setInterceptsMouseClicks(false, false);
 
-    clearRecentsButton.onClick = [this] {
+    clearRecentsButton.onClick = [this] { beginRecentsClearConfirmation(); };
+    recentsConfirmLabel.setFont(roomstyle::roomFont(12.5f));
+    recentsConfirmLabel.setColour(juce::Label::textColourId, roomstyle::textPrimary);
+    recentsConfirmLabel.setJustificationType(juce::Justification::centredLeft);
+    recentsConfirmLabel.setInterceptsMouseClicks(false, false);
+    recentsConfirmLabel.setText(TRANS("Clear all rooms?"), juce::dontSendNotification);
+
+    clearRecentsConfirmButton.onClick = [this] {
+        cancelRecentsClearConfirmation();
         processor.clearRecentServerConnectionInfos();
         updateRecents();
     };
+    clearRecentsCancelButton.onClick = [this] { cancelRecentsClearConfirmation(); };
+    clearRecentsConfirmButton.setButtonText(TRANS("Clear"));
+    clearRecentsConfirmButton.setTitle(TRANS("Clear"));
+    clearRecentsCancelButton.setButtonText(TRANS("Cancel"));
+    clearRecentsCancelButton.setTitle(TRANS("Cancel"));
 
-    for (auto* c : std::initializer_list<juce::Component*>{&recentsListBox, &recentsEmptyLabel, &clearRecentsButton})
+    for (auto* label : std::initializer_list<juce::Label*>{&recentsAutoClearNoteLabel, &recentsRejoinNoteLabel}) {
+        label->setFont(roomstyle::roomFont(11.0f));
+        label->setColour(juce::Label::textColourId, roomstyle::textMuted);
+        label->setJustificationType(juce::Justification::centredLeft);
+        label->setInterceptsMouseClicks(false, false);
+    }
+
+    for (auto* c : std::initializer_list<juce::Component*>{&recentsListBox, &recentsEmptyLabel, &clearRecentsButton,
+                                                           &recentsConfirmLabel, &clearRecentsConfirmButton,
+                                                           &clearRecentsCancelButton, &recentsAutoClearNoteLabel,
+                                                           &recentsRejoinNoteLabel})
         addChildComponent(c);
+    addMouseListener(this, true);
 
     // Audio relay & privacy disclosure
     audioInfoLabel.setFont(roomstyle::roomFont(11.5f));
@@ -596,6 +620,8 @@ RoomLobbyView::RoomLobbyView(SonobusAudioProcessor& proc, AooServerConnectionInf
 RoomLobbyView::~RoomLobbyView()
 {
     stopTimer(quickMatchTimerId);
+    stopTimer(recentsConfirmTimerId);
+    removeMouseListener(this);
 }
 
 void RoomLobbyView::configureEditor(juce::TextEditor& ed, bool isPassword)
@@ -803,8 +829,15 @@ void RoomLobbyView::refreshLocalizedText()
 
     // Recents
     recentsListBox.setTitle(TRANS("Recents List"));
-    recentsEmptyLabel.setText(TRANS("No recent rooms."), juce::dontSendNotification);
-    clearRecentsButton.setButtonText(TRANS("Clear All"));
+    recentsEmptyLabel.setText(TRANS("No recent rooms"), juce::dontSendNotification);
+    clearRecentsButton.setButtonText(TRANS("Clear all"));
+    recentsConfirmLabel.setText(TRANS("Clear all rooms?"), juce::dontSendNotification);
+    clearRecentsConfirmButton.setButtonText(TRANS("Clear"));
+    clearRecentsCancelButton.setButtonText(TRANS("Cancel"));
+    recentsAutoClearNoteLabel.setText(TRANS("Rooms unused for 7 days are removed automatically."),
+                                       juce::dontSendNotification);
+    recentsRejoinNoteLabel.setText(TRANS("You can still rejoin with the room code after clearing."),
+                                   juce::dontSendNotification);
 
     // Audio relay disclosure
     audioInfoLabel.setText(audioRelayDisclosureText(), juce::dontSendNotification);
@@ -898,10 +931,69 @@ void RoomLobbyView::updatePublicGroups()
 void RoomLobbyView::updateRecents()
 {
     recentsModel.updateState();
+    if (recentsModel.isEmpty())
+        cancelRecentsClearConfirmation();
     recentsListBox.updateContent();
     recentsListBox.repaint();
     recentsListBox.deselectAllRows();
-    recentsEmptyLabel.setVisible(activeTab == Tab::recents && recentsModel.isEmpty());
+    refreshRecentsConfirmUi();
+    notifyPreferredHeight();
+    resized();
+    repaint();
+}
+
+void RoomLobbyView::beginRecentsClearConfirmation()
+{
+    if (recentsModel.isEmpty())
+        return;
+    recentsClearConfirmPending = true;
+    startTimer(recentsConfirmTimerId, 3000);
+    refreshRecentsConfirmUi();
+    repaint();
+}
+
+bool RoomLobbyView::cancelRecentsClearConfirmation()
+{
+    if (!recentsClearConfirmPending)
+        return false;
+    recentsClearConfirmPending = false;
+    stopTimer(recentsConfirmTimerId);
+    refreshRecentsConfirmUi();
+    repaint();
+    return true;
+}
+
+void RoomLobbyView::refreshRecentsConfirmUi()
+{
+    const bool isRecents = activeTab == Tab::recents;
+    const bool hasRecents = !recentsModel.isEmpty();
+    recentsListBox.setVisible(isRecents);
+    recentsEmptyLabel.setVisible(isRecents && !hasRecents);
+    clearRecentsButton.setVisible(isRecents && hasRecents && !recentsClearConfirmPending);
+    recentsConfirmLabel.setVisible(isRecents && hasRecents && recentsClearConfirmPending);
+    clearRecentsConfirmButton.setVisible(isRecents && hasRecents && recentsClearConfirmPending);
+    clearRecentsCancelButton.setVisible(isRecents && hasRecents && recentsClearConfirmPending);
+    recentsAutoClearNoteLabel.setVisible(isRecents);
+    recentsRejoinNoteLabel.setVisible(isRecents);
+}
+
+void RoomLobbyView::mouseDown(const juce::MouseEvent& e)
+{
+    if (!recentsClearConfirmPending)
+        return;
+    auto* original = e.originalComponent;
+    if (original == &clearRecentsConfirmButton || original == &clearRecentsCancelButton)
+        return;
+    cancelRecentsClearConfirmation();
+}
+
+bool RoomLobbyView::keyPressed(const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::escapeKey && recentsClearConfirmPending) {
+        cancelRecentsClearConfirmation();
+        return true;
+    }
+    return false;
 }
 
 void RoomLobbyView::refreshLobby(bool resubscribe)
@@ -1019,9 +1111,7 @@ void RoomLobbyView::updateTabVisibility()
         c->setVisible(isPrivate);
     }
 
-    recentsListBox.setVisible(isRecents);
-    recentsEmptyLabel.setVisible(isRecents && recentsModel.isEmpty());
-    clearRecentsButton.setVisible(isRecents);
+    refreshRecentsConfirmUi();
 
     for (auto* c : std::initializer_list<juce::Component*>{
              &directDescriptionLabel, &localAddressLabel, &localAddressEditor, &remoteHostLabel, &remoteHostEditor,
@@ -1051,8 +1141,10 @@ int RoomLobbyView::getPreferredHeight() const
              + 38 + 10      // Join Room
              + 34 + 14;     // Paste + Copy
     } else {
-        h += 320 + 12   // Recents list card
-             + 34 + 14; // Clear All
+        h += 320 + 10   // Recents list card
+             + 20 + 4   // 7-day auto-clear note
+             + 20 + 8   // Rejoin note
+             + 34 + 14; // Clear all / confirm row
     }
 
     h += 76 + 12; // Audio relay disclosure card
@@ -1212,9 +1304,27 @@ void RoomLobbyView::resized()
         auto card = recentsCardBounds.reduced(6, 6);
         recentsListBox.setBounds(card);
         recentsEmptyLabel.setBounds(card.reduced(12));
-        area.removeFromTop(12);
+        area.removeFromTop(10);
 
-        clearRecentsButton.setBounds(area.removeFromTop(34));
+        recentsAutoClearNoteLabel.setBounds(area.removeFromTop(20));
+        area.removeFromTop(4);
+        recentsRejoinNoteLabel.setBounds(area.removeFromTop(20));
+        area.removeFromTop(8);
+
+        auto bottomRow = area.removeFromTop(34);
+        if (recentsClearConfirmPending) {
+            clearRecentsCancelButton.setBounds(bottomRow.removeFromRight(78));
+            bottomRow.removeFromRight(6);
+            clearRecentsConfirmButton.setBounds(bottomRow.removeFromRight(76));
+            bottomRow.removeFromRight(8);
+            recentsConfirmLabel.setBounds(bottomRow);
+            clearRecentsButton.setBounds({});
+        } else {
+            clearRecentsButton.setBounds(bottomRow);
+            recentsConfirmLabel.setBounds({});
+            clearRecentsConfirmButton.setBounds({});
+            clearRecentsCancelButton.setBounds({});
+        }
         area.removeFromTop(14);
     }
 
@@ -1255,6 +1365,10 @@ void RoomLobbyView::resized()
 void RoomLobbyView::timerCallback(int timerId)
 {
     stopTimer(timerId);
+    if (timerId == recentsConfirmTimerId) {
+        cancelRecentsClearConfirmation();
+        return;
+    }
     if (!quickMatchPending)
         return;
     finishQuickMatch();
@@ -1275,6 +1389,8 @@ void RoomLobbyView::textEditorReturnKeyPressed(juce::TextEditor& ed)
 
 void RoomLobbyView::textEditorEscapeKeyPressed(juce::TextEditor&)
 {
+    if (cancelRecentsClearConfirmation())
+        return;
     if (onRequestClose)
         onRequestClose();
 }
