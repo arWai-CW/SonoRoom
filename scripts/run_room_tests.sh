@@ -48,6 +48,7 @@ TESTS=(
     "test_room_status_policy.cpp"
     "test_room_mic_test_latency.cpp"
     "test_room_drawer_layout.cpp"
+    "test_room_tile_layout.cpp"
     "test_room_tap_tempo.cpp"
     "test_room_live_mode.cpp"
     "test_room_avatar_store.cpp"

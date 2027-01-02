@@ -97,8 +97,13 @@ public:
 
     void clearIfInfo()
     {
-        if (active && !preserveInfoOnRoomExit_ && !shouldPreserveOnRoomExit(currentSeverity))
+        if (active && !shouldPreserveOnRoomExit())
             clear();
+    }
+
+    bool shouldPreserveOnRoomExit() const noexcept
+    {
+        return active && (preserveInfoOnRoomExit_ || roomstatus::shouldPreserveOnRoomExit(currentSeverity));
     }
 
     void clearIfCleanDisconnect()

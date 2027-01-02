@@ -18,6 +18,7 @@
 #include "RoomRenderCache.h"
 #include "RoomStyle.h"
 #include "RoomStatusBanner.h"
+#include "RoomTileLayout.h"
 #include "RoomTitle.h"
 
 #include <cmath>
@@ -492,7 +493,9 @@ inline Image juceImageFromAvatarBuffer(const roomavatar::ImageBuffer& buffer)
 class ParticipantTile : public Component, public SettableTooltipClient
 {
 public:
-    static constexpr int minimumHeight = 282;
+    static constexpr int minimumHeight = roomtile::stackedTileRequiredHeight(RoomPeerNetworkStats::height);
+    static_assert(minimumHeight >= 282,
+                  "ParticipantTile minimumHeight must fit the stacked stats row, volume row, and level meter");
 
     ParticipantTile(SonobusAudioProcessor& processor, int index,
                     roomrendercache::TileShadowCache* shadowCacheIn = nullptr)
@@ -687,8 +690,8 @@ public:
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced(16, 14);
-        auto top = area.removeFromTop(20);
+        auto area = getLocalBounds().reduced(roomtile::kTilePaddingH, roomtile::kTilePaddingV);
+        auto top = area.removeFromTop(roomtile::kTitleRowHeight);
         dotBounds = Rectangle<float>((float)top.getX() + 1.0f, (float)top.getCentreY() - 3.5f, 7.0f, 7.0f);
         top.removeFromLeft(24);
         peerMute.setBounds(top.removeFromRight(28).withSizeKeepingCentre(28, 24).translated(0, -2));
@@ -706,8 +709,8 @@ public:
         } else {
             name.setBounds(top);
         }
-        area.removeFromTop(2);
-        if (area.getWidth() >= 430) {
+        area.removeFromTop(roomtile::kTitleSpacing);
+        if (area.getWidth() >= roomtile::kHorizontalStackThreshold) {
             auto statsArea = area.removeFromRight(jlimit(240, 290, area.getWidth() / 2));
             networkStats.setBounds(statsArea.withSizeKeepingCentre(statsArea.getWidth(), RoomPeerNetworkStats::height));
             area.removeFromRight(12);
@@ -716,12 +719,12 @@ public:
         }
 
         // bottom row: speaker glyph + volume slider
-        auto bottom = area.removeFromBottom(26);
+        auto bottom = area.removeFromBottom(roomtile::kVolumeRowHeight);
         volGlyphBounds = Rectangle<float>((float)bottom.getX() + 15.0f, (float)bottom.getCentreY() - 5.0f, 11.0f, 10.0f);
         volume.setBounds(bottom.withTrimmedLeft(32).withTrimmedRight(30).translated(0, 1));
         // thin level strip directly above the volume row
-        area.removeFromBottom(9);
-        meter.setBounds(area.removeFromBottom(5).withTrimmedLeft(15).withTrimmedRight(30));
+        area.removeFromBottom(roomtile::kMeterSpacing);
+        meter.setBounds(area.removeFromBottom(roomtile::kMeterHeight).withTrimmedLeft(15).withTrimmedRight(30));
 
         // centre composition: monogram avatar is the protagonist
         auto centre = area.reduced(0, 4);
@@ -4380,8 +4383,7 @@ public:
             chatButton.setUnreadCount(0);
             chatButton.setActiveState(false);
             pipOverlay.setUnreadCount(0);
-            statusBanner.clearIfInfo();
-            preserveChipOnRoomExit = false;
+            clearStatusOnRoomExit();
             recIndicatorButton.setVisible(false);
             clearPendingAdmissions();
         } else if (!wasInRoom) {
@@ -4400,7 +4402,6 @@ public:
                   roomstatus::Action action = {}, bool preserveAcrossRoomExit = false)
     {
         const String shownText = liveSanitized(text);
-        preserveChipOnRoomExit = preserveAcrossRoomExit && shownText.isNotEmpty();
         if (shownText.isEmpty()) {
             statusBanner.clear();
             repaint();
@@ -4412,7 +4413,13 @@ public:
         repaint();
     }
 
-    bool isPreservingChipOnRoomExit() const noexcept { return preserveChipOnRoomExit; }
+    bool isPreservingChipOnRoomExit() const noexcept { return statusBanner.shouldPreserveOnRoomExit(); }
+
+    void clearStatusOnRoomExit()
+    {
+        statusBanner.clearIfInfo();
+        repaint();
+    }
 
     void clearProgressStatus()
     {
@@ -4560,10 +4567,9 @@ public:
             cols = availW >= 520 ? 2 : 1;
 
         const int rows = (total + cols - 1) / cols;
-        const int minTileH = hasConnectedTiles ? ParticipantTile::minimumHeight : 120;
-        const int maxTileH = total == 1 ? 320 : hasConnectedTiles ? 260 : total <= 4 ? 200 : 152;
-        int tileH = jlimit(minTileH, maxTileH,
-                           (availH - gap * (rows - 1)) / rows);
+        const auto heightLimits = roomtile::tileHeightLimits(total, hasConnectedTiles);
+        int tileH =
+            roomtile::clampTileHeight((availH - gap * (rows - 1)) / rows, heightLimits.minTileH, heightLimits.maxTileH);
         int tileW = (availW - gap * (cols - 1) - 24) / cols;
         tileW = jmin(tileW, jmin(total == 1 ? 640 : 400, (int)(tileH * 2.3f)));
 
@@ -8754,7 +8760,6 @@ public:
     int lastTileCount = -1;
     int currentDrawerCarve = 0;
     bool currentDrawerOverlay = false;
-    bool preserveChipOnRoomExit = false;
     Array<int> separators;
     String separatorLabel;
     roomrendercache::TileShadowCache tileShadowCache;
@@ -9044,6 +9049,12 @@ void SonobusAudioProcessorEditor::setSimpleRoomStatus(const String& status, room
 {
     if (roomHome)
         roomHome->showChip(status, severity, std::move(action));
+}
+
+void SonobusAudioProcessorEditor::clearSimpleRoomStatusOnExit()
+{
+    if (roomHome)
+        roomHome->clearStatusOnRoomExit();
 }
 
 void SonobusAudioProcessorEditor::clearSimpleRoomProgressStatus()
@@ -9432,7 +9443,7 @@ void SonobusAudioProcessorEditor::notifyRoomLockBlockedJoin(const String& userNa
 {
     const String display = userName.isNotEmpty() ? userName : TRANS("Unknown");
     if (isLocalBlocked) {
-        showRoomChip(TRANS("Room is locked by ") + display, roomstatus::Severity::Warning);
+        showRoomChip(TRANS("Room is locked by ") + display, roomstatus::Severity::Warning, {}, true);
         return;
     }
     if (roomHome && processor.isRoomLocked() && processor.canToggleRoomLock()) {

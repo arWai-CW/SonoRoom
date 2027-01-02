@@ -863,8 +863,7 @@ void SonobusAudioProcessorEditor::handleAsyncUpdate()
             String statstr;
             if (ev.success) {
                 statstr = TRANS("Left Group: ") + ev.group;
-                if (!isPreservingRoomChipOnExit())
-                    setSimpleRoomStatus({});
+                clearSimpleRoomStatusOnExit();
             } else {
                 statstr = TRANS("Failed to leave group: ") + ev.message;
                 setSimpleRoomStatus(

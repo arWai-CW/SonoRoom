@@ -183,6 +183,7 @@ private:
     LastJoinRequest lastJoinRequest;
     void setSimpleRoomStatus(const String& status, roomstatus::Severity severity = roomstatus::Severity::Info,
                              roomstatus::Action action = {});
+    void clearSimpleRoomStatusOnExit();
     void clearSimpleRoomProgressStatus();
     bool dismissSimpleRoomStatusOnEscape();
     void refreshSimpleRoomParticipants();
