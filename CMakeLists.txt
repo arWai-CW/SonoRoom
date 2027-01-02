@@ -988,6 +988,15 @@ if(SONOROOM_BUILD_TESTS)
     target_link_libraries(channel_group_bounds_test PRIVATE sonoroom_test_juce)
     add_test(NAME channel_group_bounds COMMAND channel_group_bounds_test)
 
+    add_executable(rt_peer_metering_perf_test
+        scripts/test_rt_peer_metering_perf.cpp
+        Source/ChannelGroup.cpp
+        Source/EffectParams.cpp
+    )
+    target_include_directories(rt_peer_metering_perf_test PRIVATE "${_sonoroom_test_juce_header_dir}")
+    target_link_libraries(rt_peer_metering_perf_test PRIVATE sonoroom_test_juce)
+    add_test(NAME rt_peer_metering_perf COMMAND rt_peer_metering_perf_test)
+
     add_executable(room_mixer_polling_test scripts/test_room_mixer_polling.cpp)
     target_compile_features(room_mixer_polling_test PRIVATE cxx_std_17)
     target_include_directories(room_mixer_polling_test PRIVATE $<TARGET_PROPERTY:SonoBus,INCLUDE_DIRECTORIES>)
@@ -1070,6 +1079,7 @@ if(SONOROOM_BUILD_TESTS)
             room_render_cache_test
             room_input_dynamics_test
             channel_group_bounds_test
+            rt_peer_metering_perf_test
             room_mixer_polling_test
             room_live_mode_test
             room_persistent_state_integration_test

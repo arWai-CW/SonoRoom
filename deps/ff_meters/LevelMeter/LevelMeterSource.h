@@ -112,6 +112,20 @@ private:
             return float (std::sqrt (rmsSum));
         }
 
+        // True once all ballistics that measureSilence() advances have decayed to zero:
+        // max, recentPeak and every RMS history slot (or rmsSum when no history is kept).
+        bool isFullyDecayed () const noexcept
+        {
+            if (max.load (std::memory_order_relaxed) != 0.0f || recentPeak.load (std::memory_order_relaxed) != 0.0f)
+                return false;
+            if (rmsSum.load (std::memory_order_relaxed) != 0.0)
+                return false;
+            for (double rms : rmsHistory)
+                if (rms != 0.0)
+                    return false;
+            return true;
+        }
+
         void setLevels (const juce::int64 time, const float newMax, const float newRms, const juce::int64 newHoldMSecs)
         {
             if (newMax > 1.0 || newRms > 1.0)
@@ -205,12 +219,20 @@ public:
     }
 
     /**
-     Call this method to measure a block af levels to be displayed in the meters
+     Call this method to measure a block af levels to be displayed in the meters.
+     \param outChannelPeaks optional array receiving each channel's raw, unclamped
+            peak magnitude (may exceed 1.0f), so callers can reuse this single scan
+            instead of scanning the buffer again for clipping/peak detection.
+     \param outPeakCapacity number of elements writable through outChannelPeaks.
      */
     template<typename FloatType>
     void measureBlock (const juce::AudioBuffer<FloatType>& buffer, int startSample=0, int numSamples=0,
-                       int maxChannels=-1)
+                       int maxChannels=-1, float* outChannelPeaks=nullptr, int outPeakCapacity=0)
     {
+        const int peakCapacity = outChannelPeaks != nullptr ? std::max (0, outPeakCapacity) : 0;
+        for (int i = 0; i < peakCapacity; ++i)
+            outChannelPeaks[i] = 0.0f;
+
         lastMeasurement = juce::Time::currentTimeMillis();
         if (! suspended)
         {
@@ -225,10 +247,25 @@ JUCE_COMPILER_WARNING("The use of levels.resize() is not realtime safe. Please c
 
             const int measuredChannels = std::min (numChannels, int (levels.size()));
             for (int channel=0; channel < measuredChannels; ++channel) {
-                levels [size_t (channel)].setLevels (lastMeasurement,
-                                                     buffer.getMagnitude (channel, startSample, numSamples),
-                                                     buffer.getRMSLevel  (channel, startSample, numSamples),
-                                                     holdMSecs);
+                // Single pass for the raw (unclamped) peak and the RMS sum; matches
+                // AudioBuffer::getMagnitude() + AudioBuffer::getRMSLevel() exactly.
+                float  peak = 0.0f;
+                float  rms  = 0.0f;
+                if (numSamples > 0 && buffer.getNumSamples() >= startSample + numSamples) {
+                    const FloatType* data = buffer.getReadPointer (channel, startSample);
+                    double sumSq = 0.0;
+                    for (int i = 0; i < numSamples; ++i) {
+                        const FloatType sample = data[i];
+                        const float magnitude = std::abs (static_cast<float> (sample));
+                        if (magnitude > peak)
+                            peak = magnitude;
+                        sumSq += static_cast<double> (sample * sample);
+                    }
+                    rms = static_cast<float> (std::sqrt (sumSq / static_cast<double> (numSamples)));
+                }
+                if (channel < peakCapacity)
+                    outChannelPeaks[channel] = peak;
+                levels [size_t (channel)].setLevels (lastMeasurement, peak, rms, holdMSecs);
             }
             for (int channel=measuredChannels; channel < int (levels.size()); ++channel) {
                 levels [size_t (channel)].setLevels (lastMeasurement, 0.0f, 0.0f, holdMSecs);
@@ -236,6 +273,43 @@ JUCE_COMPILER_WARNING("The use of levels.resize() is not realtime safe. Please c
         }
 
         newDataFlag = true;
+    }
+
+    /**
+     Advance the meter ballistics with silence without reading any audio buffer.
+     While channels are still decaying this mirrors measureBlock() with a silent
+     block so the existing hold/recentPeak/rmsWindow ballistics stay identical.
+     Once every channel has fully decayed to zero it returns immediately without
+     querying the system clock, keeping steady-state muted peers free of syscalls
+     and buffer scans on the real-time thread.
+     */
+    void measureSilence ()
+    {
+        bool anyChannelActive = false;
+        for (const ChannelData& channel : levels)
+        {
+            if (! channel.isFullyDecayed())
+            {
+                anyChannelActive = true;
+                break;
+            }
+        }
+
+        if (anyChannelActive && ! suspended)
+        {
+            lastMeasurement = juce::Time::currentTimeMillis();
+            for (ChannelData& channel : levels)
+                if (! channel.isFullyDecayed())
+                    channel.setLevels (lastMeasurement, 0.0f, 0.0f, holdMSecs);
+        }
+
+        newDataFlag = true;
+    }
+
+    /** Timestamp (juce::Time::currentTimeMillis()) of the last ballistic update. */
+    juce::int64 getLastMeasurementTime () const noexcept
+    {
+        return lastMeasurement.load (std::memory_order_relaxed);
     }
 
     /**
@@ -398,6 +472,11 @@ JUCE_COMPILER_WARNING("The use of levels.resize() is not realtime safe. Please c
     void setSuspended (const bool shouldBeSuspended)
     {
         suspended = shouldBeSuspended;
+    }
+
+    bool isSuspended () const noexcept
+    {
+        return suspended;
     }
 
     bool checkNewDataFlag() const

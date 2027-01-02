@@ -172,7 +172,15 @@ int main()
                 writer->writeFromAudioSampleBuffer(tone, 0, 44100);
             }
         }
-        if (!processor.loadBackingTrackFile(backingWavFile) || !processor.hasBackingTrack()) {
+        if (!processor.loadBackingTrackFile(backingWavFile)) {
+            std::cerr << "Failed to queue backing track WAV in RT test\n";
+            backingWavFile.deleteFile();
+            return 1;
+        }
+        // loadBackingTrackFile() decodes on the async loader thread; wait until ready.
+        for (int waitIter = 0; waitIter < 200 && !processor.hasBackingTrack(); ++waitIter)
+            juce::Thread::sleep(5);
+        if (!processor.hasBackingTrack()) {
             std::cerr << "Failed to load backing track WAV in RT test\n";
             backingWavFile.deleteFile();
             return 1;

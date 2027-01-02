@@ -9,6 +9,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#if !defined(_WIN32)
+#include <sys/resource.h>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -714,6 +717,180 @@ void testConcurrentSeekStressTSan()
     engine.shutdown();
 }
 
+long long readVoluntaryContextSwitches()
+{
+#if defined(_WIN32)
+    return -1;
+#else
+    struct rusage usage = {};
+    if (getrusage(RUSAGE_SELF, &usage) != 0)
+        return -1;
+    return static_cast<long long>(usage.ru_nvcsw);
+#endif
+}
+
+void testLazyThreadStartAndIdleTransitions()
+{
+    constexpr double kSr = 48000.0;
+    constexpr int kBlock = 256;
+    std::vector<float> l(kBlock), r(kBlock);
+
+    // Unloaded engine: the background decode thread is never created; destruction must not hang.
+    {
+        roombacking::BackingTrackEngine engine;
+        engine.prepare(kSr, kBlock);
+        check(!engine.hasTrack(), "lazy: unloaded engine has no track");
+        check(!engine.processBlock(l.data(), r.data(), kBlock), "lazy: unloaded processBlock stays silent");
+        engine.setLooping(true);
+        engine.setLooping(false);
+        engine.stop();
+        engine.clearSource();
+    }
+
+    // Paused with a full ring: play() must wake the idle decoder so it keeps refilling while consuming.
+    {
+        roombacking::BackingTrackEngine engine;
+        engine.prepare(kSr, kBlock);
+        auto src = std::make_shared<ConstantDecodeSource>(kSr, 48000 * 10, 0.5f, -0.5f);
+        check(engine.setSource(src), "idle wake: long source loaded");
+        waitForGeneration(engine, engine.requestedGeneration());
+        waitForBuffered(engine, 250000, 3000);
+        check(engine.bufferedSamples() >= 250000, "idle wake: preloaded ring fills while paused");
+
+        engine.play();
+        for (int b = 0; b < 200; ++b)
+            engine.processBlock(l.data(), r.data(), kBlock);
+        check(std::abs(l.back() - 0.5f) < 1e-3f, "idle wake: resumed playback renders steady audio");
+        // 200 blocks drain ~51200 frames; without a wake/refill the ring stays below 240000.
+        waitForBuffered(engine, 240000, 2000);
+        check(engine.bufferedSamples() >= 240000, "idle wake: play() woke decoder to refill ring");
+    }
+
+    // Decoding to EOF then calling only setLooping(true) must wake the idle decoder.
+    {
+        roombacking::BackingTrackEngine engine;
+        engine.prepare(kSr, kBlock);
+        auto src = std::make_shared<ConstantDecodeSource>(kSr, 4096, 0.5f, 0.5f);
+        check(engine.setSource(src), "loop resume: short source loaded");
+        waitForGeneration(engine, engine.requestedGeneration());
+        waitForBuffered(engine, 4096);
+        engine.play();
+        int guard = 0;
+        while (engine.isPlaying() && guard++ < 20)
+            engine.processBlock(l.data(), r.data(), kBlock);
+        check(!engine.isPlaying() && engine.eosGeneration() == 1, "loop resume: reached playback EOF");
+        const uint64_t eosBefore = engine.eosGeneration();
+
+        engine.setLooping(true); // no play(), no seek(): must wake the EOF-idle decode thread
+        waitForBuffered(engine, 8192, 2000);
+        check(engine.bufferedSamples() >= 8192, "loop resume: setLooping(true) alone resumed decoding");
+        check(engine.eosGeneration() == eosBefore, "loop resume: resuming decode does not bump EOS");
+
+        engine.play();
+        waitForGeneration(engine, engine.requestedGeneration());
+        // Sync the consumer-side discard so the producer can see the freed ring space and refill.
+        engine.processBlock(l.data(), r.data(), kBlock);
+        waitForBuffered(engine, 4096, 2000);
+        for (int b = 0; b < 8; ++b)
+            engine.processBlock(l.data(), r.data(), kBlock);
+        check(std::abs(l.back() - 0.5f) < 0.02f, "loop resume: playback works after loop resume");
+    }
+
+    // clearSource() followed by setSource() reuses the lazily-started thread cleanly.
+    {
+        roombacking::BackingTrackEngine engine;
+        engine.prepare(kSr, kBlock);
+        auto srcA = std::make_shared<ConstantDecodeSource>(kSr, 48000 * 4, 0.5f, 0.5f);
+        check(engine.setSource(srcA), "clear/set: source A loaded");
+        waitForGeneration(engine, engine.requestedGeneration());
+        waitForBuffered(engine, 8192);
+        engine.play();
+
+        engine.clearSource();
+        check(!engine.hasTrack() && !engine.isPlaying(), "clear/set: clearSource clears playback state");
+        waitForGeneration(engine, engine.requestedGeneration());
+        check(!engine.hasTrack() && engine.bufferedSamples() == 0, "clear/set: decoder discards buffered audio");
+
+        auto srcB = std::make_shared<ConstantDecodeSource>(kSr, 48000 * 4, -0.5f, -0.5f);
+        check(engine.setSource(srcB), "clear/set: source B loaded on same engine");
+        waitForGeneration(engine, engine.requestedGeneration());
+        engine.play();
+        // Sync the consumer-side discard so the producer can see the freed ring space and refill.
+        engine.processBlock(l.data(), r.data(), kBlock);
+        waitForBuffered(engine, 8192, 2000);
+        for (int b = 0; b < 8; ++b)
+            engine.processBlock(l.data(), r.data(), kBlock);
+        check(std::abs(l.back() + 0.5f) < 0.02f, "clear/set: source B plays after clear+set");
+    }
+}
+
+void testIdleWakeupRegression()
+{
+#if defined(_WIN32)
+    std::cout << "test_room_backing_track: ru_nvcsw idle-wake regression skipped on Windows\n";
+#else
+    constexpr double kSr = 48000.0;
+    constexpr int kBlock = 256;
+    constexpr int kWindowMs = 500;
+    constexpr long long kMaxIdleSwitches = 10;
+
+    auto measureIdleSwitches = [](const char* label, int windowMs) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(25)); // let the decode loop enter its idle wait
+        const long long before = readVoluntaryContextSwitches();
+        std::this_thread::sleep_for(std::chrono::milliseconds(windowMs));
+        const long long after = readVoluntaryContextSwitches();
+        const long long diff = after - before;
+        std::cout << "idle wake [" << label << "]: " << diff << " voluntary context switches in " << windowMs
+                  << " ms\n";
+        return diff;
+    };
+
+    // 1. Unloaded engine: no decode thread exists at all.
+    {
+        roombacking::BackingTrackEngine engine;
+        engine.prepare(kSr, kBlock);
+        check(measureIdleSwitches("unloaded", kWindowMs) < kMaxIdleSwitches,
+              "idle wake: unloaded engine does not poll");
+    }
+
+    // 2. Paused with a full ring.
+    {
+        roombacking::BackingTrackEngine engine;
+        engine.prepare(kSr, kBlock);
+        auto src = std::make_shared<ConstantDecodeSource>(kSr, 48000 * 10, 0.5f, 0.5f);
+        check(engine.setSource(src), "idle wake paused-full: source loaded");
+        waitForGeneration(engine, engine.requestedGeneration());
+        waitForBuffered(engine, 250000, 3000);
+        check(measureIdleSwitches("paused-full", kWindowMs) < kMaxIdleSwitches,
+              "idle wake: paused full ring does not poll");
+    }
+
+    // 3. EOF idle.
+    {
+        roombacking::BackingTrackEngine engine;
+        engine.prepare(kSr, kBlock);
+        auto src = std::make_shared<ConstantDecodeSource>(kSr, 4096, 0.5f, 0.5f);
+        check(engine.setSource(src), "idle wake EOF: source loaded");
+        waitForGeneration(engine, engine.requestedGeneration());
+        waitForBuffered(engine, 4096);
+        check(measureIdleSwitches("eof", kWindowMs) < kMaxIdleSwitches, "idle wake: EOF idle state does not poll");
+    }
+
+    // 4. After clearSource().
+    {
+        roombacking::BackingTrackEngine engine;
+        engine.prepare(kSr, kBlock);
+        auto src = std::make_shared<ConstantDecodeSource>(kSr, 48000 * 10, 0.5f, 0.5f);
+        check(engine.setSource(src), "idle wake cleared: source loaded");
+        waitForGeneration(engine, engine.requestedGeneration());
+        waitForBuffered(engine, 8192);
+        engine.clearSource();
+        waitForGeneration(engine, engine.requestedGeneration());
+        check(measureIdleSwitches("cleared", kWindowMs) < kMaxIdleSwitches, "idle wake: cleared engine does not poll");
+    }
+#endif
+}
+
 } // namespace
 
 int main()
@@ -726,6 +903,8 @@ int main()
     testPreparePreservesTimestampOnSampleRateChange();
     testEosGenerationOnlyOnTrueEof();
     testPlaylistPersistenceModesAndMissingSkip();
+    testLazyThreadStartAndIdleTransitions();
+    testIdleWakeupRegression();
     testConcurrentSeekStressTSan();
 
     if (gFailures > 0) {
