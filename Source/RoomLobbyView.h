@@ -37,6 +37,7 @@ public:
 
     int getPreferredHeight() const;
     void refreshLocalizedText();
+    void refreshLiveModeDisplay();
     void updateState();
     void updateServerFieldsFromConnectionInfo();
     void setUsernameFields(const juce::String& name);
@@ -146,6 +147,9 @@ private:
     void textEditorEscapeKeyPressed(juce::TextEditor& ed) override;
     void textEditorTextChanged(juce::TextEditor& ed) override;
 
+    juce::String displayServerText(const juce::String& raw) const;
+    juce::String displayRoomCodeText(const juce::String& raw) const;
+    juce::String sanitizeLiveText(const juce::String& text) const;
     void configureEditor(juce::TextEditor& ed, bool isPassword = false);
     void configureFieldLabel(juce::Label& label);
     void setEditorError(juce::TextEditor& ed, bool hasError);
@@ -178,6 +182,10 @@ private:
     bool privateFormUsesPublicInvite = false;
     bool quickMatchPending = false;
     bool passwordVisible = false;
+    juce::String rawPublicServer;
+    juce::String rawPrivateServer;
+    juce::String rawLocalAddress;
+    juce::String rawRemoteHost;
 
     PublicStatusKind publicStatusKind = PublicStatusKind::signInPrompt;
     juce::String publicStatusCustom;

@@ -107,6 +107,10 @@ int main()
     processor->setRateAndBufferSizeDetails(48000.0, 256);
     processor->prepareToPlay(48000.0, 256);
 
+    ok &= check(!processor->isLiveModeEnabled(), "liveModeEnabled defaults to false");
+    processor->setLiveModeEnabled(true);
+    ok &= check(processor->isLiveModeEnabled(), "liveModeEnabled can be enabled");
+
     // Seed 64 peer cache entries with plugin snapshots via XML state roundtrip first
     // (before installing live mock plugins so setStateInformationWithOptions doesn't clear them).
     {
@@ -272,6 +276,7 @@ int main()
         ok &= check(filtxml.isNotEmpty(), "reloaded filterStateXML non-empty");
 
         auto restoredProc = std::make_unique<SonobusAudioProcessor>();
+        ok &= check(!restoredProc->isLiveModeEnabled(), "fresh processor liveModeEnabled defaults to false");
         juce::MemoryBlock reloadData;
         reloadData.replaceAll(filtxml.toUTF8(), filtxml.getNumBytesAsUTF8());
         restoredProc->setStateInformationWithOptions(reloadData.getData(), static_cast<int>(reloadData.getSize()), true,
@@ -285,6 +290,7 @@ int main()
         ok &= check(std::fabs(restoredProc->getCueMasterOffsetGain() - 1.15f) < 1e-4f,
                     "reloaded cueMasterOffsetGain preserved");
         ok &= check(!restoredProc->isSharedReverbHearEnabled(), "reloaded sharedReverbHearEnabled preserved");
+        ok &= check(restoredProc->isLiveModeEnabled(), "reloaded liveModeEnabled preserved");
     }
     tempFile.deleteFile();
 

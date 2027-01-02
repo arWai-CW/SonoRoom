@@ -3,6 +3,7 @@
 #include "RoomLobbyView.h"
 
 #include "RoomInvite.h"
+#include "RoomLiveMode.h"
 #include "RoomServerAddress.h"
 
 #include <algorithm>
@@ -32,6 +33,11 @@ juce::String makeRandomRoomName()
 juce::String connectionHostText(const AooServerConnectionInfo& info)
 {
     return RoomServerAddress::Address{info.serverHost, info.serverPort}.toString();
+}
+
+juce::String utf8(const std::string& value)
+{
+    return juce::String::fromUTF8(value.c_str());
 }
 
 juce::String roomCapacityText(const AooPublicGroupInfo& room)
@@ -307,7 +313,7 @@ int RoomLobbyView::RecentsListModel::getNumRows()
 juce::String RoomLobbyView::RecentsListModel::getNameForRow(int rowNumber)
 {
     if (juce::isPositiveAndBelow(rowNumber, recents.size()))
-        return recents.getReference(rowNumber).groupName;
+        return owner.displayRoomCodeText(recents.getReference(rowNumber).groupName);
     return ListBoxModel::getNameForRow(rowNumber);
 }
 
@@ -340,7 +346,7 @@ void RoomLobbyView::RecentsListModel::paintListBoxItem(int rowNumber, juce::Grap
     juce::String groupText;
     if (info.groupIsPublic)
         groupText << TRANS("[P] ");
-    groupText << info.groupName;
+    groupText << owner.displayRoomCodeText(info.groupName);
 
     g.setColour(roomstyle::textPrimary);
     g.setFont(roomstyle::roomFont(13.5f, juce::Font::bold));
@@ -358,6 +364,7 @@ void RoomLobbyView::RecentsListModel::paintListBoxItem(int rowNumber, juce::Grap
     meta += TRANS("on") + " " + juce::Time(info.timestamp).toString(true, true, false);
     if (info.roomTitle.isNotEmpty())
         meta += " \xC2\xB7 " + info.roomTitle;
+    meta = owner.sanitizeLiveText(meta);
 
     g.setColour(roomstyle::textMuted);
     g.setFont(roomstyle::roomFont(11.5f));
@@ -708,6 +715,27 @@ void RoomLobbyView::setPrivateStatus(PrivateStatusKind kind, const juce::String&
     refreshStatusText();
 }
 
+juce::String RoomLobbyView::displayServerText(const juce::String& raw) const
+{
+    if (!processor.isLiveModeEnabled() || raw.isEmpty())
+        return raw;
+    return utf8(roomlivemode::formatServerForDisplay(raw.toStdString(), true));
+}
+
+juce::String RoomLobbyView::displayRoomCodeText(const juce::String& raw) const
+{
+    if (!processor.isLiveModeEnabled() || raw.isEmpty())
+        return raw;
+    return utf8(roomlivemode::formatRoomCodeForDisplay(raw.toStdString(), true));
+}
+
+juce::String RoomLobbyView::sanitizeLiveText(const juce::String& text) const
+{
+    if (!processor.isLiveModeEnabled() || text.isEmpty())
+        return text;
+    return utf8(roomlivemode::sanitizeText(text.toStdString()));
+}
+
 void RoomLobbyView::refreshStatusText()
 {
     juce::String pubText;
@@ -734,6 +762,7 @@ void RoomLobbyView::refreshStatusText()
         pubText = publicStatusCustom;
         break;
     }
+    pubText = sanitizeLiveText(pubText);
     publicStatusLabel.setText(pubText, juce::dontSendNotification);
     publicStatusLabel.setColour(juce::Label::textColourId,
                                 publicStatusIsError ? roomstyle::redMutedText : roomstyle::textSecondary);
@@ -753,6 +782,7 @@ void RoomLobbyView::refreshStatusText()
         privText = privateStatusCustom;
         break;
     }
+    privText = sanitizeLiveText(privText);
     privateStatusLabel.setText(privText, juce::dontSendNotification);
     privateStatusLabel.setColour(juce::Label::textColourId,
                                  privateStatusIsError ? roomstyle::redMutedText : roomstyle::textSecondary);
@@ -857,6 +887,7 @@ void RoomLobbyView::refreshLocalizedText()
     refreshStatusText();
     publicGroupsListBox.repaint();
     recentsListBox.repaint();
+    refreshLiveModeDisplay();
     repaint();
 }
 
@@ -864,7 +895,37 @@ void RoomLobbyView::refreshLocalAddress()
 {
     juce::String loc;
     loc << processor.getLocalIPAddress().toString() << ":" << processor.getUdpLocalPort();
-    localAddressEditor.setText(loc, juce::dontSendNotification);
+    rawLocalAddress = loc;
+    localAddressEditor.setText(displayServerText(loc), juce::dontSendNotification);
+}
+
+void RoomLobbyView::refreshLiveModeDisplay()
+{
+    if (rawPublicServer.isEmpty())
+        rawPublicServer = processor.getRoomServerAddress();
+    if (rawPrivateServer.isEmpty())
+        rawPrivateServer = processor.getRoomServerAddress();
+
+    const bool live = processor.isLiveModeEnabled();
+    publicServerEditor.setReadOnly(live);
+    privateServerEditor.setReadOnly(live);
+    remoteHostEditor.setReadOnly(live);
+    localAddressEditor.setReadOnly(true);
+
+    const auto publicShown = displayServerText(rawPublicServer);
+    if (publicServerEditor.getText() != publicShown)
+        publicServerEditor.setText(publicShown, false);
+    const auto privateShown = displayServerText(rawPrivateServer);
+    if (privateServerEditor.getText() != privateShown)
+        privateServerEditor.setText(privateShown, false);
+    refreshLocalAddress();
+    const auto remoteShown = displayServerText(rawRemoteHost);
+    if (remoteHostEditor.getText() != remoteShown)
+        remoteHostEditor.setText(remoteShown, false);
+
+    refreshStatusText();
+    recentsListBox.repaint();
+    repaint();
 }
 
 void RoomLobbyView::updateState()
@@ -875,6 +936,7 @@ void RoomLobbyView::updateState()
     updateServerFieldsFromConnectionInfo();
     updateRecents();
     refreshLobby(false);
+    refreshLiveModeDisplay();
 }
 
 void RoomLobbyView::updateServerFieldsFromConnectionInfo()
@@ -884,8 +946,10 @@ void RoomLobbyView::updateServerFieldsFromConnectionInfo()
         updatePrivateServerFields(currConnectionInfo);
     }
     const auto address = processor.getRoomServerAddress();
-    privateServerEditor.setText(address, false);
-    publicServerEditor.setText(address, false);
+    rawPrivateServer = address;
+    rawPublicServer = address;
+    privateServerEditor.setText(displayServerText(address), false);
+    publicServerEditor.setText(displayServerText(address), false);
 
     const auto name =
         currConnectionInfo.userName.isNotEmpty() ? currConnectionInfo.userName : processor.getCurrentUsername();
@@ -1404,11 +1468,22 @@ void RoomLobbyView::textEditorTextChanged(juce::TextEditor& ed)
     if (&ed == &privateRoomEditor)
         privateFormUsesPublicInvite = false;
 
+    if (&ed == &remoteHostEditor)
+        rawRemoteHost = ed.getText();
+
     if (&ed == &privateServerEditor || &ed == &publicServerEditor) {
         const auto address = ed.getText();
+        if (&ed == &privateServerEditor)
+            rawPrivateServer = address;
+        else
+            rawPublicServer = address;
         processor.setRoomServerAddress(address.trim());
         auto& other = (&ed == &privateServerEditor) ? publicServerEditor : privateServerEditor;
-        other.setText(address, false);
+        if (&ed == &privateServerEditor)
+            rawPublicServer = address;
+        else
+            rawPrivateServer = address;
+        other.setText(displayServerText(address), false);
         if (onServerAddressChanged)
             onServerAddressChanged(address.trim());
     }
@@ -1425,7 +1500,8 @@ void RoomLobbyView::textEditorTextChanged(juce::TextEditor& ed)
 
 bool RoomLobbyView::readLobbyConnectionInfo(AooServerConnectionInfo& info)
 {
-    const auto address = RoomServerAddress::parse(publicServerEditor.getText());
+    const auto serverText = processor.isLiveModeEnabled() ? rawPublicServer : publicServerEditor.getText();
+    const auto address = RoomServerAddress::parse(serverText.trim());
     if (!address) {
         setPublicStatus(PublicStatusKind::custom, TRANS("Enter a server address (host or host:port)."), true);
         highlightFieldError(FieldError::publicServer);
@@ -1546,7 +1622,8 @@ void RoomLobbyView::submitLobbyCreateJoin()
 
 void RoomLobbyView::submitPrivateRoomJoin()
 {
-    const auto address = RoomServerAddress::parse(privateServerEditor.getText());
+    const auto serverText = processor.isLiveModeEnabled() ? rawPrivateServer : privateServerEditor.getText();
+    const auto address = RoomServerAddress::parse(serverText.trim());
     if (!address) {
         setPrivateStatus(PrivateStatusKind::custom, TRANS("Enter a server address (host or host:port)."), true);
         highlightFieldError(FieldError::privateServer);
@@ -1570,7 +1647,7 @@ void RoomLobbyView::submitPrivateRoomJoin()
 
 void RoomLobbyView::submitDirectConnect()
 {
-    const auto hostport = remoteHostEditor.getText();
+    const auto hostport = processor.isLiveModeEnabled() ? rawRemoteHost : remoteHostEditor.getText();
     const auto toks = juce::StringArray::fromTokens(hostport, ":/ ", "");
     juce::String host;
     int port = 11000;
@@ -1626,10 +1703,13 @@ void RoomLobbyView::showPastedConnection(const AooServerConnectionInfo& info)
         privateRoomEditor.setText(info.groupName, false);
     privateFormHasInvite = true;
     privateFormUsesPublicInvite = info.groupIsPublic;
-    if (info.serverHost.isNotEmpty())
-        privateServerEditor.setText(connectionHostText(info), false);
+    if (info.serverHost.isNotEmpty()) {
+        rawPrivateServer = connectionHostText(info);
+        privateServerEditor.setText(displayServerText(rawPrivateServer), false);
+    }
 
-    if (RoomServerAddress::parse(privateServerEditor.getText())) {
+    const auto serverText = processor.isLiveModeEnabled() ? rawPrivateServer : privateServerEditor.getText();
+    if (RoomServerAddress::parse(serverText.trim())) {
         setPrivateStatus(PrivateStatusKind::pastedReady);
     } else {
         setPrivateStatus(PrivateStatusKind::custom, TRANS("Enter a server address (host or host:port)."), true);
@@ -1657,8 +1737,10 @@ bool RoomLobbyView::copyInfoToClipboard()
         return false;
 
     const bool isPublic = joined ? currConnectionInfo.groupIsPublic : privateFormUsesPublicInvite;
+    const auto manualServerText =
+        processor.isLiveModeEnabled() ? rawPrivateServer : privateServerEditor.getText();
     const auto server = joined ? RoomServerAddress::parse(connectionHostText(currConnectionInfo))
-                               : RoomServerAddress::parse(privateServerEditor.getText());
+                               : RoomServerAddress::parse(manualServerText.trim());
     const auto invite = !isPublic && groupPassword.isEmpty() && RoomInvite::parseCode(groupName) == groupName
                             ? RoomInvite::link(groupName, server)
                             : RoomInvite::parameterLink(groupName, groupPassword, isPublic, server);

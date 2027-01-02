@@ -514,7 +514,9 @@ public:
         pencil,
         close,
         lock,
-        unlock
+        unlock,
+        eye,
+        eyeSlash
     };
     void setIcon(Icon i) { icon = i; repaint(); }
     void setIconOnly(bool only) { iconOnly = only; repaint(); }
@@ -702,6 +704,16 @@ public:
                 wave.quadraticTo(x + w * 0.98f, cy, x + w * 0.68f, y + h * 0.70f);
                 g.strokePath(wave, PathStrokeType(1.5f, PathStrokeType::curved, PathStrokeType::rounded));
             }
+        } else if (icon == Icon::eye || icon == Icon::eyeSlash) {
+            Path eye;
+            eye.startNewSubPath(x + w * 0.08f, cy);
+            eye.cubicTo(x + w * 0.28f, y + h * 0.18f, x + w * 0.72f, y + h * 0.18f, x + w * 0.92f, cy);
+            eye.cubicTo(x + w * 0.72f, y + h * 0.82f, x + w * 0.28f, y + h * 0.82f, x + w * 0.08f, cy);
+            eye.closeSubPath();
+            g.strokePath(eye, PathStrokeType(1.55f, PathStrokeType::curved, PathStrokeType::rounded));
+            g.fillEllipse(cx - w * 0.11f, cy - h * 0.20f, w * 0.22f, h * 0.40f);
+            if (icon == Icon::eyeSlash)
+                g.drawLine(x + w * 0.12f, y + h * 0.86f, x + w * 0.88f, y + h * 0.14f, 1.9f);
         } else if (icon == Icon::pencil) {
             Path pen;
             pen.startNewSubPath(x + w * 0.18f, y + h * 0.82f);
@@ -804,6 +816,154 @@ private:
     Colour accent;
     float targetHover = 0.0f, targetPress = 0.0f;
     float hover = 0.0f, press = 0.0f;
+};
+
+// Hold-to-peek eye button used beside masked room code / server fields.
+// The real value is only surfaced while the pointer is physically held down
+// (or Space/Enter is held while focused) and Live mode is active. Any mouse
+// up, mouse exit, or focus loss immediately re-masks.
+class RoomPeekButton final : public Component, public SettableTooltipClient
+{
+public:
+    RoomPeekButton()
+    {
+        setWantsKeyboardFocus(true);
+        setMouseCursor(MouseCursor::PointingHandCursor);
+        setRepaintsOnMouseActivity(true);
+    }
+
+    std::function<void(bool)> onRevealChanged;
+
+    void setLiveModeEnabled(bool enabled)
+    {
+        if (liveModeEnabled == enabled)
+            return;
+        liveModeEnabled = enabled;
+        if (!enabled)
+            resetHeld();
+        repaint();
+    }
+
+    bool isRevealing() const { return liveModeEnabled && held; }
+
+    void resetHeld()
+    {
+        mouseHeld = false;
+        keyHeld = false;
+        setHeld(false);
+    }
+
+    void mouseEnter(const MouseEvent&) override { hovered = true; repaint(); }
+    void mouseExit(const MouseEvent&) override
+    {
+        hovered = false;
+        mouseHeld = false;
+        updateHeld();
+        repaint();
+    }
+    void mouseDown(const MouseEvent& e) override
+    {
+        if (e.mods.isLeftButtonDown()) {
+            if (!hasKeyboardFocus(false))
+                grabKeyboardFocus();
+            mouseHeld = true;
+            updateHeld();
+        }
+    }
+    void mouseUp(const MouseEvent&) override
+    {
+        mouseHeld = false;
+        updateHeld();
+    }
+    void mouseDrag(const MouseEvent& e) override
+    {
+        if (!getLocalBounds().contains(e.getPosition())) {
+            mouseHeld = false;
+            updateHeld();
+        }
+    }
+    bool keyPressed(const KeyPress& key) override
+    {
+        if (key == KeyPress::spaceKey || key == KeyPress::returnKey) {
+            keyHeld = true;
+            updateHeld();
+            return true;
+        }
+        return false;
+    }
+    bool keyStateChanged(bool isKeyDown) override
+    {
+        if (!isKeyDown && keyHeld) {
+            keyHeld = false;
+            updateHeld();
+            return true;
+        }
+        return false;
+    }
+    void focusLost(FocusChangeType) override
+    {
+        mouseHeld = false;
+        keyHeld = false;
+        updateHeld();
+        repaint();
+    }
+    void focusGained(FocusChangeType) override { repaint(); }
+    void enablementChanged() override
+    {
+        if (!isEnabled())
+            resetHeld();
+        repaint();
+    }
+    void visibilityChanged() override
+    {
+        if (!isVisible())
+            resetHeld();
+        repaint();
+    }
+    void paint(Graphics& g) override
+    {
+        auto bounds = getLocalBounds().toFloat().reduced(0.5f);
+        const float radius = 8.0f;
+        if (held && liveModeEnabled)
+            g.setColour(violetAccent.withAlpha(0.20f));
+        else
+            g.setColour(hovered ? surfaceHigh : fieldBg);
+        g.fillRoundedRectangle(bounds, radius);
+        g.setColour((held && liveModeEnabled) ? violetAccent : edgeControl.withAlpha(0.75f));
+        g.drawRoundedRectangle(bounds, radius, 1.2f);
+        const float iconSize = jmin(17.0f, jmax(12.0f, jmin(bounds.getWidth(), bounds.getHeight()) * 0.62f));
+        const auto iconArea = juce::Rectangle<float>(bounds.getCentreX() - iconSize * 0.5f,
+                                                    bounds.getCentreY() - iconSize * 0.5f, iconSize, iconSize);
+        const bool revealing = isRevealing();
+        RoomButton::drawIcon(g, (liveModeEnabled && !revealing) ? RoomButton::Icon::eyeSlash : RoomButton::Icon::eye,
+                             iconArea, revealing ? violetAccent : textSecondary);
+        if (shouldDrawFocusRing(*this)) {
+            g.setColour(focusRing);
+            g.drawRoundedRectangle(bounds.reduced(1.0f), radius, 2.0f);
+        }
+    }
+
+private:
+    void updateHeld()
+    {
+        const bool next = liveModeEnabled && (mouseHeld || keyHeld);
+        setHeld(next);
+    }
+    void setHeld(bool next)
+    {
+        if (held == next)
+            return;
+        held = next;
+        repaint();
+        if (onRevealChanged)
+            onRevealChanged(held);
+    }
+
+    bool liveModeEnabled = false;
+    bool hovered = false;
+    bool mouseHeld = false;
+    bool keyHeld = false;
+    bool held = false;
 };
 
 } // namespace roomstyle

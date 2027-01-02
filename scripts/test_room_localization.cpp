@@ -198,6 +198,15 @@ int main(int argc, char** argv)
         "Digital Beep",
         "Remote",
         "Remote Metronome",
+        // PR2 Persistent Live mode masking
+        "Live mode",
+        "Hidden",
+        "Privacy",
+        "Invite link copied",
+        "Hold to reveal",
+        "Copy invite link",
+        "Hide server addresses, IPs, ports and room codes",
+        "Room created. Invite hidden in Live mode.",
     };
 
     const char* coreUtf8Keys[] = {

@@ -702,6 +702,7 @@ SonobusAudioProcessor::capturePersistentStateSnapshot(bool includecache, bool in
     extraTree.setProperty(linkMonitoringDelayTimesKey, mLinkMonitoringDelayTimes, nullptr);
     extraTree.setProperty(lastUsernameKey, getCurrentUsername(), nullptr);
     extraTree.setProperty(roomServerAddressKey, getRoomServerAddress(), nullptr);
+    extraTree.setProperty(liveModeEnabledKey, isLiveModeEnabled(), nullptr);
     extraTree.setProperty(aooServerEnabledKey, isAooServerEnabled(), nullptr);
     extraTree.setProperty(sharedReverbSendMutedKey, isSharedReverbSendMuted(), nullptr);
     extraTree.setProperty(sharedReverbBypassedKey, isSharedReverbBypassed(), nullptr);
@@ -1109,6 +1110,7 @@ void SonobusAudioProcessor::setStateInformationWithOptions(const void* data, int
             setMixerInsertWellHeight((int)extraTree.getProperty(mixerInsertWellHeightKey, mixerInsertWellHeight));
             setMixerInputBayCollapsed((bool)extraTree.getProperty(mixerInputBayCollapsedKey, mixerInputBayCollapsed));
             setMixerInputBayWidth((int)extraTree.getProperty(mixerInputBayWidthKey, mixerInputBayWidth));
+            setLiveModeEnabled((bool)extraTree.getProperty(liveModeEnabledKey, isLiveModeEnabled()));
             setMixerLiveSmoothEnabled((bool)extraTree.getProperty(mixerLiveSmoothEnabledKey, mixerLiveSmoothEnabled));
             setMixerLiveSmoothDurationMs(
                 (int)extraTree.getProperty(mixerLiveSmoothDurationMsKey, mixerLiveSmoothDurationMs));
